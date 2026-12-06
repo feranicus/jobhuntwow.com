@@ -26,7 +26,36 @@ import argparse, os, re, shutil, sys, time
 # droplet, which is what stopped the old one-pager claiming jobhuntwow.com through `{$DOMAIN}`.
 # A hostname in the block but NOT here is half-wired: we would serve it while a stranger's block
 # could still claim it. tests/test_gate_integrity.py asserts the two lists agree.
-OURS = {"jobhuntwow.com", "www.jobhuntwow.com", "jobhw.org", "www.jobhw.org"}
+# DERIVED FROM THE SNIPPET WE ARE ABOUT TO INSTALL, not typed.
+#
+# This was a literal four-name set. It still named jobhuntwow.com and its www after 6 Dec 2026,
+# when that domain expired and stopped being ours - so this script would have gone on stripping a
+# vhost for a name somebody else now owns, on a droplet shared with other projects.
+#
+# It cannot import backend/app/hosts: this file runs ON THE DROPLET, where only the deploy context
+# exists. So it reads the hostnames out of the very snippet it is installing, which IS the one
+# home for "what we serve" - the same file tests/test_gate_integrity.py compares against the app.
+# Falls back to the canonical pair if the snippet cannot be parsed, never to the dead names.
+def _ours_from(snippet_path: str) -> set:
+    out, depth = set(), 0
+    try:
+        for raw in open(snippet_path, encoding="utf-8").read().splitlines():
+            ln = raw.strip()
+            if not ln or ln.startswith("#"):
+                continue
+            if depth == 0 and ln.endswith("{"):
+                for tok in ln[:-1].split(","):
+                    tok = tok.strip().lower()
+                    if re.match(r"^[a-z0-9.\-]+\.[a-z]{2,}$", tok):
+                        out.add(tok)
+            depth += ln.count("{") - ln.count("}")
+    except OSError:
+        pass
+    return out or {"jobhw.org", "www.jobhw.org"}
+
+
+OURS = _ours_from(os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                               "caddy", "jobhuntwow.caddy"))
 BEGIN, END = "# jhw:jobhuntwow BEGIN", "# jhw:jobhuntwow END"
 
 

@@ -740,7 +740,13 @@ def main() -> int:
         say("    Next:  python jhw.py diagnose")
         return 1
     tag_known_good()
-    say("\n[OK] RELEASED and VERIFIED: https://jobhuntwow.com  (fingerprint %s)" % fp_after)
+    # THE BANNER NAMES THE HOST THAT WAS ACTUALLY VERIFIED. It said jobhuntwow.com while
+    # _public_ok() probed jobhw.org - the one line the operator reads, naming a domain the
+    # company no longer owns (class 26).
+    import sys as _s3
+    _s3.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "backend"))
+    from app import hosts as _h3
+    say("\n[OK] RELEASED and VERIFIED: https://%s  (fingerprint %s)" % (_h3.CANONICAL, fp_after))
     return 0
 
 

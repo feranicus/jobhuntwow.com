@@ -15,6 +15,28 @@ from __future__ import annotations
 import argparse, os, subprocess, sys, tarfile, tempfile
 
 HERE = os.path.abspath(os.path.dirname(__file__))
+
+# THE HOST THIS DEPLOY VERIFIES, FROM ITS ONE HOME (backend/app/hosts.py).
+#
+# Eight places in this file said "jobhuntwow.com" as a literal: the --resolve pin, three probe
+# URLs, the cache-control probe, the evidence dump and two printed banners. After the canonical
+# host moved to jobhw.org on 6 Dec 2026 every one of those probed a domain that had EXPIRED and
+# now serves a GoDaddy parking page, so the in-ssh verify printed five FAIL lines - "public
+# traffic NEVER reached jhw-web (something else owns the vhost)" - about a perfectly healthy
+# deploy. Something else really does own that vhost: somebody else owns the domain.
+#
+# The run still said RELEASED and VERIFIED, which is the worse half: those FAIL lines are printed
+# and not acted on, so the banner contradicted the evidence directly above it.
+def _canon_host():
+    try:
+        sys.path.insert(0, os.path.join(HERE, "backend"))
+        from app import hosts as _h
+        return _h.CANONICAL
+    except Exception:
+        return "jobhw.org"
+
+
+CANON = _canon_host()
 HOST = os.environ.get("DROPLET_HOST", "64.225.108.200")
 USER = os.environ.get("DROPLET_USER", "root")
 
@@ -208,7 +230,7 @@ def remote_script(with_caddy: bool) -> str:
              ]
     if with_caddy:
         lines += [
-            "echo '== make jobhuntwow.com belong to jhw-web (and nothing else) =='",
+            "echo '== make %s belong to jhw-web (and nothing else) =='" % CANON,
             "CADDY_CT=\"$(docker ps --format '{{.Names}}' | grep -i caddy | head -1)\"",
             "CF=\"$(docker inspect \"$CADDY_CT\" --format '{{range .Mounts}}{{if eq .Destination \"/etc/caddy/Caddyfile\"}}{{.Source}}{{end}}{{end}}')\"",
             # The old one-pager block claims the host through {$DOMAIN}, so it has NO comment
@@ -242,14 +264,14 @@ def remote_script(with_caddy: bool) -> str:
         ]
     lines += [
         "echo '== verify (each URL asserted for its OWN expected content) =='",
-        "R='--resolve jobhuntwow.com:443:127.0.0.1'",
+        "R='--resolve %s:443:127.0.0.1'" % CANON,
         # DECISIVE TEST: tag the request and look for the tag in OUR container's access log.
         # Content matching alone fooled us once already -- the static one-pager was a byte-copy
         # of our landing page, so '/ -> landing OK' passed while the app was never reached.
         "PROBE=\"jhwprobe$(date +%s)\"",
-        "H=\"$(curl -sk $R \"https://jobhuntwow.com/api/health?$PROBE=1\" || true)\"",
-        "L=\"$(curl -sk $R https://jobhuntwow.com/ || true)\"",
-        "P=\"$(curl -sk $R https://jobhuntwow.com/login || true)\"",
+        "H=\"$(curl -sk $R \"https://%s/api/health?$PROBE=1\" || true)\"" % CANON,
+        "L=\"$(curl -sk $R https://%s/ || true)\"" % CANON,
+        "P=\"$(curl -sk $R https://%s/login || true)\"" % CANON,
         "sleep 1",
         "OK=1",
         "if docker logs --since 120s jhw-web 2>&1 | grep -q \"$PROBE\"; then echo '  public traffic REACHES jhw-web   OK'; else OK=0; echo '  public traffic NEVER reached jhw-web   FAIL (something else owns the vhost)'; fi",
@@ -258,14 +280,14 @@ def remote_script(with_caddy: bool) -> str:
         # a stale browser cache made a correct deploy look broken for a day: assert the header
         # -D - (GET, headers to stdout), NOT -I (HEAD): the SPA route serves GET, and a HEAD
         # 405 made this assert fail on a deploy whose header was actually correct.
-        "CC=\"$(curl -sk -o /dev/null -D - $R https://jobhuntwow.com/ | tr -d '\\r' | grep -i '^cache-control:' || true)\"",
+        "CC=\"$(curl -sk -o /dev/null -D - $R https://%s/ | tr -d '\\r' | grep -i '^cache-control:' || true)\"" % CANON,
         "case \"$CC\" in *no-cache*) echo '  /          -> no-cache header          OK' ;; *) OK=0; echo \"  /          -> MISSING no-cache ($CC)  FAIL\" ;; esac",
         "case \"$P\" in *'id=\"root\"'*) echo '  /login     -> SPA shell          OK' ;; *) OK=0; echo '  /login     -> NOT the SPA        FAIL'; echo \"      got: $(echo \"$P\" | head -c 90)\" ;; esac",
         "if [ \"$OK\" = 0 ]; then",
         "  echo '--- EVIDENCE: every site address Caddy has ---'",
         "  grep -nE '^[^[:space:]#].*\\{[[:space:]]*$' \"$CF\" || true",
         "  echo '--- EVIDENCE: response headers for /api/health ---'",
-        "  curl -sk -o /dev/null -D - $R https://jobhuntwow.com/api/health | head -12 || true",
+        "  curl -sk -o /dev/null -D - $R https://%s/api/health | head -12 || true" % CANON,
         "  echo '--- EVIDENCE: last 20 lines of jhw-web log ---'",
         "  docker logs --tail 20 jhw-web 2>&1 || true",
         "fi",
@@ -337,7 +359,7 @@ def main():
     # verified the real subject inside that session (a tagged /api/health probe read back out of
     # jhw-web's own access log), and `python ship.py` verifies it again in phase 5.
     print("\n=== 3/3 the site is deployed and was verified in the session above ===")
-    print("    https://jobhuntwow.com/  ·  /tailor  ·  /pipeline  ·  /api/health")
+    print("    https://%s/  ·  /tailor  ·  /pipeline  ·  /api/health" % CANON)
 
 
 if __name__ == "__main__":
