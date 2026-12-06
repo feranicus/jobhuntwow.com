@@ -59,9 +59,19 @@ try:
     app.add_middleware(perseus_client.Middleware)
 except Exception as _perseus_exc:  # never take the app down over telemetry
     print('PERSEUS SIDECAR NOT WIRED: %r' % (_perseus_exc,), flush=True)
-_DEFAULT_ORIGINS = ["https://jobhuntwow.com", "https://www.jobhuntwow.com",
-                    "http://localhost:5173", "http://127.0.0.1:5173",
-                    "http://localhost:8090", "http://127.0.0.1:8090"]
+from . import hosts as _hosts          # MODULE level: _DEFAULT_ORIGINS below is evaluated at
+                                       # import, and the existing `from . import hosts` sits
+                                       # inside install() at line ~194 - far below this line.
+                                       # MODULE ORDER IS EXECUTION ORDER (class 48): reading the
+                                       # name here without this would raise NameError on boot.
+# THE CANONICAL HOST COMES FROM ITS ONE HOME (hosts.py), not from a second copy here. This list
+# held only the jobhuntwow.com pair, so after the 6 Dec 2026 move to jobhw.org a browser on the
+# live domain would have been refused by CORS on every credentialed request - the site loads and
+# then nothing works, which is the hardest shape of this bug to read from a log.
+_DEFAULT_ORIGINS = (["https://%s" % _hosts.CANONICAL]
+                    + ["https://%s" % h for h in sorted(_hosts.REDIRECT_HOSTS)]
+                    + ["http://localhost:5173", "http://127.0.0.1:5173",
+                       "http://localhost:8090", "http://127.0.0.1:8090"])
 _CORS_ORIGINS = ([o.strip() for o in CORS_ORIGINS.split(",") if o.strip()]
                  if CORS_ORIGINS and CORS_ORIGINS != "*" else _DEFAULT_ORIGINS)
 
@@ -178,7 +188,7 @@ try:
         service=_os.environ.get("SERVICE", "jhw-web"),
         events_log=_os.environ.get("EVENTS_LOG", ""),
         grafana_hint=_os.environ.get("OBS_GRAFANA_HINT",
-                                     "https://godeyes.ai/observe/d/jobhuntwow"),
+                                     "https://cybergod.ai/observe/d/jobhuntwow"),
     )
     # ADDED BEFORE observability's middleware ON PURPOSE. Starlette runs the last-added
     # middleware outermost, so adding the redirect here puts it INSIDE the observer: a visitor who

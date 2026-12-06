@@ -2,14 +2,22 @@
 # Edit THIS file and redeploy. NEVER hand-edit the droplet's Caddyfile: the deploy strips
 # everything between the markers and re-appends this block, so a manual edit is lost.
 
-# ONE canonical URL: https://jobhuntwow.com — and every other name we own is PROXIED HERE so the
+# ONE canonical URL: https://jobhw.org — and every other name we own is PROXIED HERE so the
 # application can answer the redirect itself. A `redir` in this file is one line and works, and it
 # also means the request never reaches the only process that writes an event: nobody who types the
 # short domain would appear anywhere in our record, and "show me everyone trying to enter
 # jobhw.org" could not be answered at all. backend/app/hosts.py issues the 301, in one hop, after
 # the request has been observed with host=<what they typed>. The ACME challenge is never
 # redirected (a bounced challenge is a certificate outage), which that module asserts.
-www.jobhuntwow.com, jobhw.org, www.jobhw.org {
+# www OF THE CANONICAL NAME, proxied rather than `redir`ed so hosts.py answers the 301 after the
+# request has been observed carrying the Host the visitor actually typed.
+#
+# jobhuntwow.com and www.jobhuntwow.com WERE listed here through the move, on the assumption their
+# DNS still pointed at this droplet - the only window in which our own visitors can be handed to
+# the new address. MEASURED 6 Dec 2026: it does not. The names now answer 114 bytes from somebody
+# else's server. Serving a vhost for a domain we do not control gains nothing and costs a
+# certificate Caddy can never renew, because the ACME challenge cannot reach us.
+www.jobhw.org {
 	log {
 		output stdout
 		format json
@@ -19,10 +27,10 @@ www.jobhuntwow.com, jobhw.org, www.jobhw.org {
 	}
 }
 
-jobhuntwow.com {
+jobhw.org {
 	# JSON access log -> Caddy stdout -> videodead-promtail (docker_sd) -> Loki, labelled
 	# container="videodead-caddy-1". This is what the "JobHuntWOW — traffic" Grafana dashboard
-	# reads: {container="videodead-caddy-1"} | json | request_host="jobhuntwow.com". Without it
+	# reads: {container="videodead-caddy-1"} | json | request_host="jobhw.org". Without it
 	# the dashboard is empty (no access logs for this host). 1:1 with cybergod.ai's traffic board.
 	log {
 		output stdout

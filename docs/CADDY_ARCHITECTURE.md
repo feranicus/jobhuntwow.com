@@ -20,7 +20,7 @@ scripts, not theory.
   a shared external Docker network (`videodead_appnet`).
 - **Independent projects behind it** (each its own compose project, none may disturb another):
   - `jobhuntwow` → `jobhuntwow.com` → `jhw-web:8000`
-  - `colt-stack` → `cybergod.ai`, `godeyes.ai/observe` (Grafana)
+  - `colt-stack` → `cybergod.ai`, `cybergod.ai/observe` (Grafana)
   - `videodead` → its own sites; **owns the Caddyfile and the caddy container**
   - Amnezia VPN, Joplin — unrelated, HTTP-independent.
 - **The Caddyfile:** a single file on the host at **`/opt/videodead/Caddyfile`**, **bind-mounted as
@@ -33,7 +33,7 @@ internet :443
 videodead-caddy-1   (reads /etc/caddy/Caddyfile once at start; owns TLS for ALL hosts)
       ├── jobhuntwow.com      → reverse_proxy jhw-web:8000
       ├── cybergod.ai         → reverse_proxy colt-web:8000
-      ├── godeyes.ai/observe  → Grafana
+      ├── cybergod.ai/observe  → Grafana
       └── <your project>      → reverse_proxy <your-container>:<port>
                          (all reachable over the external network videodead_appnet)
 ```

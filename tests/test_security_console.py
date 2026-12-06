@@ -231,16 +231,29 @@ check('_event_writer["installed"] = True' in _main
       and '_event_writer["nominated"] and not _event_writer["installed"]' in _main,
       "silencing the sidecar is undone if the nominated writer never installs")
 
-buf = io.StringIO()
-with contextlib.redirect_stdout(buf):
-    r = call("GET", "/pipeline", host=b"jobhw.org")
-short = [json.loads(ln) for ln in buf.getvalue().splitlines()
-         if ln.startswith("{") and '"evt": "http"' in ln]
-check(r["status"] == 301 and r["headers"].get("location") == "https://jobhuntwow.com/pipeline",
-      "the short domain is redirected in one hop", str(r["headers"].get("location")))
-check(bool(short) and short[0].get("host") == "jobhw.org" and short[0].get("status") == 301,
-      "AND it is OBSERVED on the way through - the point of proxying it instead of redirecting "
-      "it upstream", str(short[:1])[:90])
+# DERIVED FROM hosts.py, NOT RETYPED (6 Dec 2026). This probed jobhw.org and expected a 301 to
+# jobhuntwow.com, which was correct until the canonical host moved. jobhw.org is now the canonical
+# host and redirects nothing, so the assertion failed on a correct app - and the ONE-HOP property
+# it exists to prove is about whichever alias is current, never about one spelling (class 17).
+import sys as _sys2
+_sys2.path.insert(0, os.path.join(ROOT, "backend"))
+from app import hosts as _h2                                    # noqa: E402
+_alias = sorted(_h2.REDIRECT_HOSTS)[0] if _h2.REDIRECT_HOSTS else ""
+check(bool(_alias), "there is an alias to redirect at all - otherwise the two checks below are "
+      "vacuous", "REDIRECT_HOSTS=%s" % sorted(_h2.REDIRECT_HOSTS))
+if _alias:
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        r = call("GET", "/pipeline", host=_alias.encode())
+    short = [json.loads(ln) for ln in buf.getvalue().splitlines()
+             if ln.startswith("{") and '"evt": "http"' in ln]
+    _want = "https://%s/pipeline" % _h2.CANONICAL
+    check(r["status"] == 301 and r["headers"].get("location") == _want,
+          "an alias is redirected to the canonical host in one hop",
+          "%s -> %s (wanted %s)" % (_alias, r["headers"].get("location"), _want))
+    check(bool(short) and short[0].get("host") == _alias and short[0].get("status") == 301,
+          "AND it is OBSERVED on the way through - the point of proxying it instead of "
+          "redirecting it upstream", str(short[:1])[:90])
 
 print("-" * 78)
 print("%d checks run, %d failed" % (_ran[0], len(_fails)))

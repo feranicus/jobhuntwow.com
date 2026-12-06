@@ -32,7 +32,28 @@ import urllib.request
 HERE = os.path.dirname(os.path.abspath(__file__))
 BLOCK = os.path.join(HERE, "deploy", "caddy", "jobhuntwow.caddy")
 DROPLET = os.environ.get("DROPLET_HOST", "64.225.108.200")
-CANON = "jobhuntwow.com"          # the one canonical host everything else redirects to
+def _canon():
+    """The canonical host, read from its ONE HOME: backend/app/hosts.py.
+
+    THIS LINE WAS A SECOND COPY (`CANON = "jobhuntwow.com"`) and it is why the transition to
+    jobhw.org on 6 Dec 2026 could half-happen. test_gate_integrity.py asserts
+    `_hosts.CANONICAL == _dom.CANON`, which is the right check and was perfectly green while BOTH
+    said the old domain. Two homes agreeing is not the same as one home being right, and the
+    newer one always loses (class 32).
+
+    Falls back to the literal only if the app module cannot be imported at all, which on this
+    machine means the backend is missing - a broken checkout, not a configuration choice. The
+    fallback is the NEW domain, so a failed import cannot silently resurrect the old one.
+    """
+    try:
+        sys.path.insert(0, os.path.join(HERE, "backend"))
+        from app import hosts as _h
+        return _h.CANONICAL
+    except Exception:
+        return "jobhw.org"
+
+
+CANON = _canon()                  # the one canonical host everything else redirects to
 
 
 def hostnames() -> list:
@@ -81,7 +102,14 @@ def probe(url: str) -> tuple:
 
 def main() -> int:
     hosts = hostnames()
-    extra = [h for h in hosts if not h.endswith(CANON)]
+    # EVERY NAME THAT MUST REDIRECT, which is every served name except the canonical one.
+    #
+    # This was `not h.endswith(CANON)`, a stand-in for "is a subdomain of the canonical" that
+    # happened to produce the right list while the canonical was jobhuntwow.com. After the move to
+    # jobhw.org it excluded www.jobhw.org - which ends with "jobhw.org" - so the new domain's www
+    # dropped out of the DNS rows and the redirect checks below, silently. That is the same shape
+    # as www.jobhw.org being absent from the estate roster for six days: not broken, unexamined.
+    extra = [h for h in hosts if h != CANON]
     print("THE DROPLET            %s" % DROPLET)
     print("CANONICAL HOST         https://%s" % CANON)
     print("SERVED BY OUR BLOCK    %s" % ", ".join(hosts))

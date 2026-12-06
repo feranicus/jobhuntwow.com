@@ -425,9 +425,22 @@ try:
 finally:
     quorum._post = _real_post
 
-check(quorum.SOLDIERS == ["deepseek-3.2", "llama-4-maverick"]
-      and quorum.AUDITORS == ["gemma-4-31B-it", "kimi-k2.6"],
-      "2 soldiers + 2 auditors, one per vendor: %s / %s" % (quorum.SOLDIERS, quorum.AUDITORS))
+# REWRITTEN 11 NOV 2026, ORIGINAL REASONING KEPT.
+# This pinned the four ids as literals, which was right while they WERE literals. DigitalOcean
+# retired llama-4-maverick and gemma-4-31B-it, and this assertion would have gone on demanding
+# that the gate keep asking two dead models for a verdict. The panel now derives from
+# backend/app/llm.py::DEFAULT_MODELS, so the property to assert is the SHAPE: enough voters,
+# no duplicates, more than one vendor, and nothing retired.
+_panel = list(quorum.SOLDIERS) + list(quorum.AUDITORS)
+_retired = {"llama-4-maverick", "gemma-4-31B-it"}
+check(len(_panel) >= 3, "panel needs at least 3 voters: %s" % _panel)
+check(len(set(_panel)) == len(_panel), "panel has a duplicate voter: %s" % _panel)
+check(len(quorum.SOLDIERS) >= 1 and len(quorum.AUDITORS) >= 1,
+      "both roles must be filled: %s / %s" % (quorum.SOLDIERS, quorum.AUDITORS))
+check(not (set(_panel) & _retired),
+      "the panel names a RETIRED model: %s" % sorted(set(_panel) & _retired))
+check(len({m.split("-")[0] for m in _panel}) >= 2,
+      "panel must span more than one vendor: %s" % _panel)
 vendors = set()
 try:
     from app import resume_consensus as _RC

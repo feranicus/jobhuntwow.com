@@ -94,7 +94,7 @@ def main():
         print("  %-40s -> %-40s [%s]" % (title[:40], twin["title"][:40], status))
         made += 1
     print("\n  mirrored %d cybergod dashboard(s) for jobhuntwow; skipped %d." % (made, skipped))
-    print("  open godeyes.ai/observe/dashboards -> the 'JobHuntWOW —' copies.")
+    print("  open cybergod.ai/observe/dashboards -> the 'JobHuntWOW —' copies.")
 
 
 if __name__ == "__main__":

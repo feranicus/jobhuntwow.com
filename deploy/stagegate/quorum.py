@@ -53,8 +53,65 @@ import sys
 # chosen from MEASURED evidence on the real prompt (see MODEL_SELECTION / CLAUDE.md), not taste.
 # Do not invent ids here: a marketing name from a pricing page ("deepseek-v4-flash") once sat at
 # the head of a chain and returned HTTP 404 on every call for days, silently degrading.
-SOLDIERS = ["deepseek-3.2", "llama-4-maverick"]
-AUDITORS = ["gemma-4-31B-it", "kimi-k2.6"]
+def _panel():
+    """The gate panel, taken from this project's OWN roster rather than restated here.
+
+    These two literals named llama-4-maverick and gemma-4-31B-it, both of which DigitalOcean
+    retired in November 2026, so the staging gate was asking dead models for a verdict and
+    counting their silence. backend/app/llm.py already resolves roles against the LIVE catalog in
+    verified_model_for(); the gate had no such protection because it kept its own copy of the
+    list. Same defect as the sibling project, found the same week, fixed the same way.
+    """
+    # READ THE LITERAL, DO NOT EXECUTE THE MODULE. Importing backend/app/llm.py drags in httpx
+    # and the rest of the application, which is not available where the gate runs: the first
+    # version of this raised ImportError and fell back to a two-model panel, loudly, which is how
+    # this was caught. ast.literal_eval on the DEFAULT_MODELS assignment reads the same roster
+    # with no imports and no side effects.
+    import ast as _ast
+    here = os.path.dirname(os.path.abspath(__file__))
+    # PREFER resume_consensus.CHAIN: it is this project's EXPLICIT four-vendor panel, chosen so a
+    # provider-wide 429 cannot silence everyone. DEFAULT_MODELS is a role map and dedupes to three.
+    cand = os.path.abspath(os.path.join(here, os.pardir, os.pardir,
+                                        "backend", "app", "resume_consensus.py"))
+    alt = os.path.abspath(os.path.join(here, os.pardir, os.pardir, "backend", "app", "llm.py"))
+    models = []
+    if os.path.isfile(cand):
+        try:
+            tree = _ast.parse(open(cand, encoding="utf-8").read())
+            for node in tree.body:
+                if isinstance(node, _ast.Assign) and any(
+                        getattr(t, "id", "") == "CHAIN" for t in node.targets):
+                    models = [m for m in _ast.literal_eval(node.value) if m]
+                    break
+        except Exception as e:
+            print("[quorum] could not read CHAIN (%s)" % type(e).__name__, file=sys.stderr)
+    if not models and os.path.isfile(alt):
+        try:
+            tree = _ast.parse(open(alt, encoding="utf-8").read())
+            d = {}
+            for node in tree.body:
+                if isinstance(node, _ast.Assign) and any(
+                        getattr(t, "id", "") == "DEFAULT_MODELS" for t in node.targets):
+                    d = _ast.literal_eval(node.value)
+                    break
+            for role in ("answer", "answer2", "answer3", "content"):
+                v = d.get(role)
+                if v and v not in models:
+                    models.append(v)
+        except Exception as e:
+            print("[quorum] could not read DEFAULT_MODELS from backend/app/llm.py (%s): the "
+                  "panel falls back" % type(e).__name__, file=sys.stderr)
+    if len(models) < 2:
+        models = ["deepseek-3.2", "kimi-k2.6"]
+        print("[quorum] !! panel is SHORT (%s). This verdict carries less weight than a full "
+              "quorum." % ", ".join(models), file=sys.stderr)
+    # CEIL, not floor: with three distinct models floor gives one soldier and two auditors, and
+    # the gate is meant to be led by the soldiers. Four gives the original 2 + 2.
+    cut = max(1, (len(models) + 1) // 2)
+    return models[:cut], models[cut:] or models[:cut]
+
+
+SOLDIERS, AUDITORS = _panel()
 
 # Reviewer answer ceiling. NOT 900: the sibling project asked for <= 3 reasons + <= 3 risks at 400
 # chars each plus two 500-char fields, which is ~1020 tokens of CONTENT, so a reviewer answering

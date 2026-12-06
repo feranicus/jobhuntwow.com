@@ -457,9 +457,11 @@ check(len({RC.vendor(m) for m in RC.CHAIN}) == 4,
       "the committed chain spans FOUR vendors (no shared failure domain)",
       sorted({RC.vendor(m) for m in RC.CHAIN}))
 # two different authors (resume by one model, cover by another) -> the auditor must differ from BOTH
-a = RC.pick_auditor(["deepseek-3.2", "llama-4-maverick"])
-check(a not in ("deepseek-3.2", "llama-4-maverick"), "differs from BOTH authors", a)
-check(RC.vendor(a) not in ("deepseek", "meta"), "and from both their vendors", RC.vendor(a))
+_two = RC.CHAIN[:2]                      # whoever the first two authors are today
+a = RC.pick_auditor(list(_two))
+check(a not in _two, "differs from BOTH authors", "%s vs %s" % (a, _two))
+check(RC.vendor(a) not in {RC.vendor(m) for m in _two},
+      "and from both their vendors", RC.vendor(a))
 # an operator override may NOT reinstate the author
 os.environ["JHW_TAILOR_AUDITOR"] = "deepseek-3.2"
 check(RC.pick_auditor(["deepseek-3.2"]) != "deepseek-3.2",
@@ -476,7 +478,7 @@ section("10  with no distinct model, the audit is REFUSED rather than faked")
 
 check(RC.pick_auditor(["solo-model"], chn=["solo-model"]) is not None,
       "a single-model chain still finds a distinct auditor from the committed chain")
-check(RC.pick_auditor(["deepseek-3.2", "llama-4-maverick"], chn=RC.CHAIN) is not None,
+check(RC.pick_auditor(list(RC.CHAIN[:2]), chn=RC.CHAIN) is not None,
       "two authors out of four still leaves a distinct auditor")
 onlymodel = RC.CHAIN + ["deepseek-3.2"]
 check(RC.pick_auditor(set(RC.CHAIN) | {"other"}, chn=RC.CHAIN) is None,
@@ -599,9 +601,12 @@ def by_model(good):
 poster7, log7 = stub(resume=by_model(good_resume()), cover=good_cover(), audit={"verdict": "pass"})
 res7 = run(RC.tailor(PROFILE, JD, poster=poster7, rounds=0))
 check(res7["resume"] is not None, "a usable resume is still produced")
-check(res7["authors"]["resume"] == "llama-4-maverick",
+# DERIVED, NOT PINNED (11 Nov 2026). This named llama-4-maverick because it was CHAIN[1]. When
+# DigitalOcean retired it and the chain was rebuilt, the assertion demanded that a retired model
+# author the resume. The property is "the SECOND model takes over", not "this id does".
+check(res7["authors"]["resume"] == RC.CHAIN[1],
       "the THIN head model is rejected and the NEXT model authors it",
-      res7["authors"]["resume"])
+      "%s (expected CHAIN[1]=%s)" % (res7["authors"]["resume"], RC.CHAIN[1]))
 check(any(a["model"] == "deepseek-3.2" and not a["ok"] and "THIN" in a["why"]
           for a in res7["attempts"]),
       "the rejected attempt is RECORDED with its reason, not hidden",

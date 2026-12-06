@@ -627,6 +627,10 @@ def record_attachment(job_id: str, meta: dict, label: str = "") -> dict:
            "kind": (meta.get("kind") or ""), "bytes": int(meta.get("bytes") or 0),
            "chars": int(meta.get("chars") or 0), "words": int(meta.get("words") or 0),
            "text_note": (meta.get("text_note") or ""), "label": (label or "")[:120], "ts": now}
+    # DERIVED from chars, never stored twice - one home. It rides on the returned row because the
+    # panel that just uploaded prints "N words read" or "kept, but <reason>" off `added.has_text`,
+    # and nothing ever set that key: a perfectly readable transcript reported as unreadable.
+    row["has_text"] = row["chars"] > 0
     try:
         with _conn() as c:
             c.executescript(_SCHEMA)
@@ -655,7 +659,10 @@ def attachments_for(job_id: str, limit: int = 100) -> list:
                 (job_id, int(limit)))
             ks = ("att_id", "job_id", "name", "kind", "bytes", "chars", "words", "text_note",
                   "label", "ts")
-            return [dict(zip(ks, r)) for r in cur.fetchall()]
+            out = [dict(zip(ks, r)) for r in cur.fetchall()]
+            for o in out:
+                o["has_text"] = (o.get("chars") or 0) > 0
+            return out
     except Exception as e:
         _log(evt="tracker_error", where="attachments_for", err=repr(e)[:180])
         return []
@@ -1135,6 +1142,17 @@ def _selftest() -> int:
     _pre_st = get(jid).get("stage")
     record_attachment(jid, {"name": "rejection.pdf", "kind": "pdf", "bytes": 10})
     ck(get(jid).get("stage") == _pre_st, "attaching a file NEVER moves the card")
+    # THE PANEL PRINTS THIS KEY, so it has to exist. It did not: `added.has_text` was undefined on
+    # every upload, so a transcript we had read 110 words out of said "kept, but no text could be
+    # read". Found by driving the real route end to end, invisible to every check that stopped at
+    # the index row.
+    ck(all("has_text" in a for a in attachments_for(jid))
+       and [a["has_text"] for a in attachments_for(jid)]
+           == [(a["chars"] or 0) > 0 for a in attachments_for(jid)],
+       "every attachment row says whether text was read - the panel prints it, so it must exist")
+    ck(_a1.get("has_text") is True and _a1["chars"] > 0,
+       "...and the row RETURNED by the upload carries it too, or a readable file reports as "
+       "unreadable")
     ck(len(detail(jid).get("attachments") or []) == 2
        and "notes" in detail(jid) and "mails" in detail(jid),
        "ONE detail shape carries the row, its mail, his notes and its attachments")

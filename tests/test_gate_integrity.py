@@ -519,8 +519,23 @@ _fc_spec = _ilu.spec_from_file_location("fix_caddy", os.path.join(ROOT, "deploy"
 _fc = _ilu.module_from_spec(_fc_spec)
 _fc_spec.loader.exec_module(_fc)
 
+sys.path.insert(0, os.path.join(ROOT, 'backend'))
+from app import hosts as _hosts_for_block          # noqa: E402  (one home for the host set)
 _served = set(_dom.hostnames())
-check(len(_served) >= 4, "the managed Caddy block names its hostnames (%s)" % ", ".join(sorted(_served)))
+# WAS `len(_served) >= 4` until 6 Dec 2026. That floor meant "the block is not empty", but it
+# encoded the four-name estate of the day it was written - jobhuntwow.com, its www, jobhw.org and
+# its www. When the first two were retired (the domain expired and is no longer ours) the block
+# correctly named two hostnames and this check read it as a broken block (class 17).
+#
+# The real property is not a COUNT: it is that Caddy serves exactly the canonical host and the
+# aliases the app redirects, with nothing missing and nothing extra. Derived from the app's own
+# one home, so retiring or adding a name needs no edit here.
+_claimed = {_hosts_for_block.CANONICAL} | set(_hosts_for_block.REDIRECT_HOSTS)
+check(bool(_served), "the managed Caddy block names some hostname at all (%s)"
+      % (", ".join(sorted(_served)) or "NONE - an empty block serves nobody"))
+check(_served == _claimed,
+      "the block serves exactly what the app claims (served=%s claimed=%s)"
+      % (", ".join(sorted(_served)), ", ".join(sorted(_claimed))))
 check(_served <= set(_fc.OURS),
       "every hostname we serve is one the deploy also claims (fix_caddy.OURS)")
 check(_dom.CANON in _served, "the canonical host is one of them")

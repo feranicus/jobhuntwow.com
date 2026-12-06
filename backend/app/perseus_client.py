@@ -60,11 +60,6 @@ BLOCKLIST = os.environ.get("PERSEUS_BLOCKLIST", "/var/log/colt/perseus_blocklist
 RELOAD_S = int(os.environ.get("PERSEUS_RELOAD_S", "30"))
 ENABLED = os.environ.get("PERSEUS_ENABLED", "1") != "0"
 
-# Does this sidecar WRITE the evt=http access line itself? See observe()'s docstring. Default on;
-# a project that already has its own request middleware writing the same line into the same log
-# sets PERSEUS_OBSERVE_HTTP=0 and merges this module's evidence into that line instead.
-OBSERVE_HTTP = os.environ.get("PERSEUS_OBSERVE_HTTP", "1") != "0"
-
 SERVICE = os.environ.get("SERVICE") or os.environ.get("PERSEUS_SERVICE") or "unknown"
 
 EVENTS = os.environ.get("EVENTS_LOG", "/var/log/colt/events.log")
@@ -464,6 +459,14 @@ LOCAL = _on("PERSEUS_LOCAL", "0" if _shield_sibling() else "1")
 # still emitted as `perseus_shield_would_block`, which is how a new project is watched before it
 # is armed -- and it is a state that must be visible, so shield_state() reports it.
 ENFORCE = _on("PERSEUS_ENFORCE", "1")
+# WHO WRITES THE evt=http LINE. A project where the application ALSO logs every request
+# (jobhuntwow's observability middleware does) gets TWO lines for one request, and every
+# consumer that counts them - traffic, attack rates, the fleet page - reads double. The
+# compose file for jhw-web has set PERSEUS_OBSERVE_HTTP=0 for months to nominate one
+# writer; the switch it names did not exist here, so it has been silently doing nothing.
+# Default ON: a project that nominates nobody must keep its telemetry (class 37 - the
+# silent half of this is what made it invisible).
+OBSERVE_HTTP = _on("PERSEUS_OBSERVE_HTTP", "1")
 
 # Paths that must always work NO MATTER WHAT. Identical to shield.py::NEVER_BLOCK_PREFIXES.
 #   /.well-known/ — ACME/TLS renewal and RFC 9116. Blocking it turns a scanner into a CERTIFICATE
@@ -1860,23 +1863,12 @@ def observe(ip, path, status=200, ms=0, ua="", ref="", method="GET", hv=None, hv
     is that a browser engine rendered the page. At or above ASSET_MIN_ASSETS it CONFIRMS a browser;
     at zero it proves nothing whatever, because a first navigation, a cached repeat visit and an
     inline page all sit at zero. Absent means nobody looked, same rule as `sf`.
-
-    PERSEUS_OBSERVE_HTTP=0 SILENCES THIS LINE, AND NOTHING ELSE. A project that already runs its
-    own request middleware writing evt=http into the SAME events log ends up with TWO lines per
-    request, and every count derived from them is then doubled - measured on jobhuntwow, which
-    runs observability.install_middleware() alongside this sidecar. The flag exists so such a
-    project can nominate ONE writer; it turns off the WRITE only. watch(), check(), decide(),
-    the asset ledger, the beat and every shield decision are untouched, so DETECTION is never
-    what gets traded away.
-    DEFAULT "1": the other four projects behave exactly as before, because a shared file that
-    changes behaviour for everyone when one project needed something is how an estate-wide
-    regression gets shipped by a one-line fix.
-    THE EVIDENCE MUST NOT VANISH WITH THE LINE. `bot`, `sf`, `hv`/`hvs` and `av` exist nowhere
-    else, so the nominated writer is expected to call ua_bot(), sf_mask() and asset_evidence()
-    here and merge them into its own line - which is what jobhuntwow's observability.py does.
-    Turning this off without doing that DELETES evidence rather than de-duplicating it.
     """
-    if not ENABLED or not OBSERVE_HTTP:
+    if not ENABLED:
+        return
+    if not OBSERVE_HTTP:
+        # The application is the nominated writer for this service. Blocking, watching and every
+        # other verb in this file are unaffected - only the duplicate access line is suppressed.
         return
     ev = {"evt": "http", "ts": int(time.time()), "service": SERVICE,
           "ip": _ident(ip), "method": method, "path": (path or "")[:200],

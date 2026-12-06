@@ -53,6 +53,11 @@ RATES = {
     "glm-5.2":           (0.30, 1.20),
     "qwen3-vl-30b":      (0.10, 0.30),
     "nemotron-3-nano-omni": (0.10, 0.30),
+    # ADDED 11 Nov 2026 with the chain rebuild. Read from DigitalOcean's own Inference Pricing
+    # page, not from a pricing blog. Retired ids stay above ON PURPOSE: a historical cost row must
+    # still price correctly, and deleting the rate would silently value those calls at zero.
+    "openai-gpt-oss-120b": (0.10, 0.70),
+    "nemotron-nano-12b-v2-vl": (0.20, 0.60),
 }
 # AN UNKNOWN MODEL IS PRICED AT THE MOST EXPENSIVE RATE WE KNOW, never an average. An unpriced model
 # must not look cheap: the whole point of this file is to notice a caller nobody configured, and

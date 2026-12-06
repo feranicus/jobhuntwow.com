@@ -177,7 +177,7 @@ def build(hours=24):
     L.append("-" * 72)
     L.append("Personal data in this report (email, IP, country) is processed for security monitoring")
     L.append("and service administration — GDPR Art. 6(1)(f). Retention: see jobhuntwow.com/privacy.")
-    L.append("Full detail: godeyes.ai/observe -> 'JobHuntWOW - Electronic (app events)'")
+    L.append("Full detail: cybergod.ai/observe -> 'JobHuntWOW - Electronic (app events)'")
     return day, "\n".join(L)
 
 

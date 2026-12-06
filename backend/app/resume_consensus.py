@@ -59,7 +59,17 @@ from typing import Any, Callable, Optional
 #                     stays in the chain because a fourth vendor is a real hedge.
 # NOT chained, deliberately: any thinking/reasoning model (kimi-k3, glm-5.x, qwen3.5-397b,
 # deepseek-r1-distill). They emit chain-of-thought and break a strict-JSON contract.
-CHAIN = ["deepseek-3.2", "llama-4-maverick", "gemma-4-31B-it", "kimi-k2.6"]
+# CHAIN REPLACED 11 NOV 2026. DigitalOcean RETIRED llama-4-maverick (moved to dedicated
+# inference) and gemma-4-31B-it (gone from the catalog), so two of the four peers above were
+# answering 404 on every call. The sibling project measured what that costs on a live customer
+# run: enrichment coverage 20% against an 80% floor and a false-positive audit recorded as
+# "unaudited", because the auditor resolved to a retired model.
+#   deepseek-3.2          DeepSeek   measured, serving production
+#   mistral-3-14B         Mistral    measured here at 570ms, already role answer2/driver2
+#   openai-gpt-oss-120b   OpenAI     Apache 2.0 open weights. UNPROVEN on this account; it is
+#                                    cheap to be wrong because a 403/404 is remembered per run
+#   kimi-k2.6             Moonshot   last, for the reason recorded above: it fails SLOWLY
+CHAIN = ["deepseek-3.2", "mistral-3-14B", "openai-gpt-oss-120b", "kimi-k2.6"]
 
 # PER-MODEL PARAMETER POLICY - constraints the API PUBLISHES, encoded so we do not pay a wasted
 # round-trip to rediscover them on every single call.

@@ -578,20 +578,51 @@ def _public_ok() -> bool:
     that shape cost the sibling project two "successful" deploys over a blank site. And a browser
     UA is required: the bot gate serves an unrecognised agent a 404, so a curl-shaped probe would
     record a working app as broken.
+
+    AND IT MUST BE OUR DOMAIN THAT ANSWERS (6 Dec 2026).
+
+    These two URLs were hardcoded to jobhuntwow.com. That name EXPIRED and is now a GoDaddy
+    parking page offering it for sale - which answers 200 and is comfortably over the 200-byte
+    floor. So this verifier would have graded a stranger's advert as a healthy deploy, on every
+    ship, indefinitely. The code-and-bytes rule above was written against exactly this class of
+    failure and still could not see it, because the SUBJECT was wrong, not the measurement.
+
+    The host now comes from its one home (backend/app/hosts.py) and the probe asserts WHERE IT
+    LANDED: urlopen follows redirects, so the old app 301ing jobhw.org -> jobhuntwow.com would
+    otherwise have been graded by whatever answered at the end of that hop. That is the whole bug
+    the operator reported, and this is the check that would have caught it at deploy time.
     """
+    import os as _os
+    import sys as _sys
     import urllib.request
+    _sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), "backend"))
+    from app import hosts as _h
+    canon = _h.CANONICAL
+
+    sane, why = _h.canonical_is_sane()
+    say("  canonical host %-22s %s" % (canon, "OK" if sane else "REFUSED: " + why))
+    if not sane:
+        return False
+
     ua = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
           "(KHTML, like Gecko) Chrome/125.0 Safari/537.36")
     allok = True
-    for url, want in (("https://jobhuntwow.com/api/health", 200),
-                      ("https://jobhuntwow.com/", 200)):
+    for path, want in (("/api/health", 200), ("/", 200)):
+        url = "https://%s%s" % (canon, path)
         try:
             req = urllib.request.Request(url, headers={"User-Agent": ua})
             with urllib.request.urlopen(req, timeout=25) as r:
                 body = r.read() or b""
-                good = r.status == want and len(body) > 200
-                say("  %-38s %s  %d bytes%s" % (url, r.status, len(body),
-                                                "" if good else "   <-- EMPTY BODY"))
+                landed = (r.geturl() or url)
+                host = landed.split("//", 1)[-1].split("/")[0].split(":")[0].lower()
+                on_us = host == canon
+                good = r.status == want and len(body) > 200 and on_us
+                note = ""
+                if not on_us:
+                    note = "   <-- LANDED ON %s, NOT OURS" % host
+                elif len(body) <= 200:
+                    note = "   <-- EMPTY BODY"
+                say("  %-38s %s  %d bytes%s" % (url, r.status, len(body), note))
                 allok = allok and good
         except Exception as e:
             say("  %-38s FAILED  %r" % (url, e))

@@ -181,14 +181,25 @@ ck("main_installs_that_middleware", bool(installs),
 pc_src = src("perseus_client.py")
 pc_tree = code_only(pc_src, "perseus_client.py")
 pc_obs = next((n for n in ast.walk(pc_tree) if isinstance(n, ast.FunctionDef) and n.name == "observe"), None)
+# THE PROPERTY, NOT ONE SHAPE OF IT (widened 6 Dec 2026, original reasoning kept).
+#
+# This required the guard's test to be an ast.BoolOp, because the implementation it was written
+# against read `if not ENABLED or not OBSERVE_HTTP: return`. A plain `if not OBSERVE_HTTP: return`
+# is the same property in simpler words and was scored as MISSING - the check rejected a correct
+# implementation, which is class 4: assert the property, never the spelling.
+#
+# What must be true is unchanged and still falsifiable: somewhere in observe() there is an `if`
+# whose condition negates OBSERVE_HTTP and whose body returns. Drop the guard and this fails.
 gated = False
 if pc_obs is not None:
     for node in ast.walk(pc_obs):
-        if isinstance(node, ast.If) and isinstance(node.test, ast.BoolOp):
-            names = {x.operand.id for x in ast.walk(node.test)
-                     if isinstance(x, ast.UnaryOp) and isinstance(x.operand, ast.Name)}
-            if "OBSERVE_HTTP" in names and any(isinstance(b, ast.Return) for b in node.body):
-                gated = True
+        if not isinstance(node, ast.If):
+            continue
+        names = {x.operand.id for x in ast.walk(node.test)
+                 if isinstance(x, ast.UnaryOp) and isinstance(x.op, ast.Not)
+                 and isinstance(x.operand, ast.Name)}
+        if "OBSERVE_HTTP" in names and any(isinstance(b, ast.Return) for b in node.body):
+            gated = True
 ck("sidecar_write_is_switchable", gated,
    "perseus_client.observe() returns early on `not OBSERVE_HTTP`")
 

@@ -47,7 +47,7 @@ colt-stack/videodead; we reuse it (see §5).
 |---|---|---|---|
 | `jobhuntwow.com` (+ `www` → apex redirect) | droplet `64.225.108.200` | the app, via shared Caddy → `jhw-web:8000` | (apex A-record → droplet) |
 | `cybergod.ai` | droplet | Colt web cabinet | **GoDaddy** (ns07/ns08.domaincontrol.com) |
-| `godeyes.ai/observe` | droplet | shared Grafana | — |
+| `cybergod.ai/observe` | droplet | shared Grafana | — |
 
 The landing sibling repo carries a `CNAME` file (`jobhuntwow.com`) for GitHub Pages, but the **live
 app is served from the droplet, not Pages** — do not let Pages re-claim the domain.

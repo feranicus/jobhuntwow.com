@@ -30,10 +30,11 @@ DEFAULT_MODELS = {
     # Env override per role: JHW_MODEL_<ROLE>. agent.llm_answer retries down answer/answer2/answer3.
     "answer":   "deepseek-3.2",      # screening answers (main)
     "answer2":  "mistral-3-14B",     # backup (diff vendor)
-    "answer3":  "llama-4-maverick",  # 3rd (diff vendor)
+    "answer3":  "kimi-k2.6",         # 3rd (diff vendor). Was llama-4-maverick,
+                                     # RETIRED by DigitalOcean 9 Nov 2026.
     "driver":   "deepseek-3.2",      # generic DOM driver (main)
     "driver2":  "mistral-3-14B",
-    "driver3":  "llama-4-maverick",
+    "driver3":  "kimi-k2.6",         # was llama-4-maverick, retired 9 Nov 2026
     "extract":  "deepseek-3.2",      # JD->JSON (reliable)
     "extract_fb": "mistral-3-14B",
     # DEMOTED 2026-08-16. The bot reported, verbatim:
@@ -84,7 +85,10 @@ FALLBACK_LADDER = {
     "vision":  ["nemotron-3-nano-omni", "qwen3-vl-30b", "deepseek-3.2"],
     "fast2":   ["nemotron-3-nano-omni", "mistral-3-14B"],
 }
-_DEFAULT_LADDER = ["deepseek-3.2", "mistral-3-14B", "llama-4-maverick"]
+# llama-4-maverick removed 11 Nov 2026: RETIRED, so the last rung of the universal
+# ladder could never answer. verified_model_for() would have caught it at run time,
+# which is exactly why nobody noticed the ladder was one rung shorter than it looked.
+_DEFAULT_LADDER = ["deepseek-3.2", "mistral-3-14B", "kimi-k2.6"]
 
 _CATALOG: set = set()          # live ids, fetched once per process
 _RESOLVED: dict = {}           # role -> the slug we PROVED answers
