@@ -57,7 +57,10 @@ paths = allow_paths(src)
 check(bool(paths), "the allowlist was parsed", paths)
 
 # ---- 1. it has not quietly grown -------------------------------------------------------------
-MAX = 8
+# 9 since 2026-12-08: ci_key.py, the sibling's key-delivery script copied one-to-one, names the
+# PEM delimiters its own detector matches on. The number only ever moves with a reason written
+# beside the entry in .gitleaks.toml, and the entry must still earn its place below.
+MAX = 9
 check(len(paths) <= MAX,
       "the allowlist is still small (%d of at most %d entries)" % (len(paths), MAX), paths)
 
@@ -100,6 +103,10 @@ SHAPES = (
     re.compile(r"\bdoo_v1_[A-Za-z0-9]{16,}"),                      # digitalocean inference
     re.compile(r"BEGIN (RSA |OPENSSH |EC )?PRIVATE KEY"),
 )
+PEM_SHAPE = SHAPES[-1]
+# What a private key's armour actually wraps: a long run of base64. A line of prose or code never
+# reaches 40 unbroken base64 characters by accident.
+KEY_BODY = re.compile(r"[A-Za-z0-9+/=]{40,}")
 # TWO DECLARATIONS ARE VALID, because two tools read them: `pragma: allowlist secret` is the
 # detect-secrets convention this repo's own scanner uses, and `gitleaks:allow` is gitleaks' own
 # inline marker. Demanding only the first flagged a line that was already correctly declared.
@@ -119,10 +126,21 @@ for pat in paths:
         if not os.path.isfile(full):
             continue
         scanned += 1
-        for i, line in enumerate(open(full, encoding="utf-8", errors="replace"), 1):
-            if not any(s.search(line) for s in SHAPES):
+        src_lines = open(full, encoding="utf-8", errors="replace").read().splitlines()
+        for i, line in enumerate(src_lines, 1):
+            hit = [s for s in SHAPES if s.search(line)]
+            if not hit:
                 continue
             if any(d in line for d in PRAGMAS) or PLACEHOLDER.search(line):
+                continue
+            # A `BEGIN ... PRIVATE KEY` HEADER IS A DELIMITER; A KEY IS A HEADER PLUS A BODY.
+            # ci_key.py names that string five times because its own detector splits the armour
+            # on it to read the cipher name. There is nothing to rotate in a header: no base64,
+            # no modulus. So when the PEM regex is the ONLY shape that matched, this asks whether
+            # key MATERIAL follows within three lines, and flags it only then. Every other shape
+            # (a token, an AWS id, an sk- key) IS the credential and is unchanged by this.
+            if all(s is PEM_SHAPE for s in hit) and not any(
+                    KEY_BODY.search(n) for n in src_lines[i:i + 3]):
                 continue
             offenders.append("%s:%d" % (rel, i))
 check(not offenders,
@@ -152,6 +170,39 @@ check(any(s.search(fake) for s in SHAPES)
       "NEGATIVE: an undeclared, non-placeholder credential-shaped line IS caught")
 check(not any(s.search("key = hashlib.sha1(x).hexdigest()[:16]") for s in SHAPES),
       "...and ordinary code that merely says 'key' is not")
+
+# ---- 4a. the HEADER-WITHOUT-A-BODY exemption must not swallow a real key ----------------------
+# The rule added above lets a bare delimiter through. That is a new hole, so it gets its own
+# proof, in both directions, against the same decision the loop makes. The fixture is PROVEN
+# FIRST and is built at runtime from a run of A's: no credential is minted, in this file or on
+# disk, so GitHub's own scanner (which does not read .gitleaks.toml, and should not) has nothing
+# to flag - the 8 Dec alert was exactly that mistake.
+_hdr = "-----BEGIN OPENSSH PRIVATE KEY-----"
+_body = "A" * 64
+check(bool(KEY_BODY.search(_body)) and not KEY_BODY.search('x = "' + _hdr + '"'),
+      "the fixture is real: the synthetic body reads as key material and the delimiter does not")
+
+
+def _flagged(lines):
+    """Exactly the loop's decision, on a list of lines."""
+    out = []
+    for i, line in enumerate(lines, 1):
+        hit = [s for s in SHAPES if s.search(line)]
+        if not hit or any(d in line for d in PRAGMAS) or PLACEHOLDER.search(line):
+            continue
+        if all(s is PEM_SHAPE for s in hit) and not any(
+                KEY_BODY.search(n) for n in lines[i:i + 3]):
+            continue
+        out.append(i)
+    return out
+
+
+check(_flagged(['_OPENSSH_BEGIN = "' + _hdr + '"', "def openssh_cipher(text):"]) == [],
+      "a PEM delimiter with no key material after it is a delimiter, not a credential")
+check(_flagged([_hdr, _body, _body, "-----END OPENSSH PRIVATE KEY-----"]) == [1],
+      "NEGATIVE: a delimiter FOLLOWED BY A BODY is still caught - the exemption has a floor")
+check(_flagged(["token = 1234567890:AA" + "b" * 33]) == [1],
+      "...and a non-PEM credential shape is unaffected by the exemption")
 
 # ---- 4b. every file that DECLARES a secret must be excluded, or the scan fails the gate --------
 # This is the property removing an entry breaks. A file carrying `pragma: allowlist secret` or

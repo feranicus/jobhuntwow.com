@@ -47,4 +47,16 @@ paths = [
     # redactor must blank before a learned answer is written to disk. Found by the guard below,
     # not by a human reading the tree - which is the point of deriving the list.
     '''^agent/flows/memory\.py$''',
+    # ci_key.py is cybergod.ai's key-delivery script, copied one-to-one. It names the OpenSSH
+    # armour delimiters five times - the BEGIN/END lines, written out in full - because that
+    # string is what a key DETECTOR must match on: openssh_cipher() splits the armour on it to
+    # read the cipher name that tells a passphrase-protected key from a usable one. There
+    # is no key BODY anywhere in it -
+    # no base64, nothing to rotate. Obfuscating the delimiters to dodge the scanner would make
+    # the detector worse AND teach the next person that hiding from gitleaks is normal; the
+    # sibling repo allowlists the same path, in the same words, for the same five lines.
+    # The guard on this hole is tests/test_secret_scan.py, which now asks whether a PEM header in
+    # an allowlisted file is accompanied by actual key material - a header alone is a delimiter,
+    # a header followed by a base64 body is a credential and still fails the build.
+    '''^ci_key\.py$''',
 ]
