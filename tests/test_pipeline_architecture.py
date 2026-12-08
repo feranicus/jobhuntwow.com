@@ -212,10 +212,41 @@ check("STAGING_HOST" in lock_of.get("staging", ("", ""))[1],
 check(jobs["production"].get("environment") == "production",
       "production is behind an environment, which is where the required reviewer lives")
 
+# PORTABILITY IS A PROPERTY OF THIS APP, AND IT IS ASSERTED. jobhw.org shares a droplet with the
+# sibling TODAY; it must move to another droplet or another cloud with a docker compose and a DNS
+# record, not a code change. So the lock PATH is derived from the box rather than baked in.
 import teamlock
-check(teamlock.LOCK == "/opt/colt-stack/.deploy.lock",
-      "the DEFAULT lock is the SIBLING'S path - one production droplet, two repos, ONE lock",
-      teamlock.LOCK)
+check(teamlock.lock_path(lambda sc, timeout=60: (0, "SHARED")) == teamlock.SHARED_LOCK,
+      "sharing a box with the sibling takes the SIBLING'S lock - one box, one lock")
+check(teamlock.lock_path(lambda sc, timeout=60: (0, "OWN")) == teamlock.OWN_LOCK,
+      "...and on its OWN droplet it takes its own, so the move is config, not code",
+      teamlock.OWN_LOCK)
+
+# NOTHING ELSE IN THE DEPLOY PATH MAY NAME THE SIBLING'S STACK. One grep over the files that
+# actually run a deploy: if the sibling's name appears outside teamlock's derived default, the
+# app has grown a second thing to unpick before it can move.
+_sib = re.compile(r"colt-stack|colt_events|videodead")
+_coupled = []
+for rel in ("deploy_direct.py", "ship.py", "estate.py", "ghcr.py"):
+    _src = open(os.path.join(ROOT, rel), encoding="utf-8").read()
+    _hits = []
+    for i, ln in enumerate(_src.splitlines()):
+        code = ln.split("#", 1)[0]                      # a trailing comment is prose, not code
+        if not _sib.search(code):
+            continue
+        # OVERRIDABLE IS PORTABLE. Both spellings count: python's os.environ/getenv, and the
+        # shell's `${VAR:-default}` inside the remote script. The first version of this check
+        # knew only the python one and flagged `${JHW_EVENTS_VOLUME:-colt-stack_colt_events}`,
+        # which is precisely the shape it exists to ask for.
+        if ("os.environ" in code or "getenv" in code
+                or re.search(r"\$\{[A-Z_]+:-[^}]*(colt-stack|colt_events|videodead)", code)):
+            continue
+        _hits.append(i + 1)
+    if _hits:
+        _coupled.append("%s:%s" % (rel, _hits))
+check(not _coupled,
+      "the deploy scripts name the sibling's stack only through an env var with a default - "
+      "moving the app does not mean editing them", _coupled or "none")
 
 # ---- 6. the build path was not disturbed while the pull was added ----------------------------
 import deploy_direct as dd

@@ -53,22 +53,55 @@ import sys
 # chosen from MEASURED evidence on the real prompt (see MODEL_SELECTION / CLAUDE.md), not taste.
 # Do not invent ids here: a marketing name from a pricing page ("deepseek-v4-flash") once sat at
 # the head of a chain and returned HTTP 404 on every call for days, silently degrading.
+# WHERE resume_consensus.py ACTUALLY IS, in both places this file runs.
+#
+# THE BUG THIS FIXES, measured on the 8 Dec staging run: gate.py ships quorum.py ALONE into the
+# container, as /tmp/quorum.py. Every path here was relative to __file__, so inside the container
+# it resolved to /backend/app/resume_consensus.py - which does not exist - the chain could not be
+# read, and the panel fell back. The gate then asked ONE model for FOUR opinions and printed
+#     [quorum] !! panel is SHORT (kimi-k2.6, kimi-k2.6)
+# while the verdict read "2 of 2 answered". Four vendors exist precisely so a provider-wide 429
+# or a model-family blind spot cannot decide a release on its own; one model in four hats is not
+# a panel, it is a single opinion with a quorum's authority.
+#
+# The image puts backend/app at /app/app (Dockerfile.web: COPY backend/app ./app), so that path
+# is tried too. DERIVED from the layouts that exist, not a guess, and every candidate is listed
+# in the failure message so the next person sees where it looked.
+def _chain_candidates():
+    here = os.path.dirname(os.path.abspath(__file__))
+    return [
+        os.path.abspath(os.path.join(here, os.pardir, os.pardir,          # the repo checkout
+                                     "backend", "app", "resume_consensus.py")),
+        "/app/app/resume_consensus.py",                                   # inside jhw-web
+        "/app/resume_consensus.py",
+    ]
+
+
+def _read_chain():
+    """(models, where). ([], "") when it genuinely cannot be read - never a quiet default."""
+    import ast as _ast
+    tried = []
+    for cand in _chain_candidates():
+        tried.append(cand)
+        if not os.path.isfile(cand):
+            continue
+        try:
+            for node in _ast.parse(open(cand, encoding="utf-8").read()).body:
+                if isinstance(node, _ast.Assign) and any(
+                        getattr(t, "id", "") == "CHAIN" for t in node.targets):
+                    v = [m for m in _ast.literal_eval(node.value) if m]
+                    if v:
+                        return v, cand
+        except Exception as e:
+            print("[quorum] %s is unreadable (%s)" % (cand, type(e).__name__), file=sys.stderr)
+    print("[quorum] CHAIN not found. Looked in: %s" % ", ".join(tried), file=sys.stderr)
+    return [], ""
+
+
 def _chain_head(default="kimi-k2.6") -> str:
     """The first model of resume_consensus.CHAIN, read from the file, never retyped."""
-    try:
-        import ast
-        import os as _os
-        src = open(_os.path.join(_os.path.dirname(_os.path.abspath(__file__)),
-                                 "..", "..", "backend", "app", "resume_consensus.py"),
-                   encoding="utf-8").read()
-        for node in ast.parse(src).body:
-            if isinstance(node, ast.Assign) and getattr(node.targets[0], "id", "") == "CHAIN":
-                v = ast.literal_eval(node.value)
-                if v:
-                    return str(v[0])
-    except Exception:
-        pass
-    return default
+    models, _ = _read_chain()
+    return str(models[0]) if models else default
 
 
 def _panel():
@@ -89,20 +122,10 @@ def _panel():
     here = os.path.dirname(os.path.abspath(__file__))
     # PREFER resume_consensus.CHAIN: it is this project's EXPLICIT four-vendor panel, chosen so a
     # provider-wide 429 cannot silence everyone. DEFAULT_MODELS is a role map and dedupes to three.
-    cand = os.path.abspath(os.path.join(here, os.pardir, os.pardir,
-                                        "backend", "app", "resume_consensus.py"))
+    models, _where = _read_chain()
     alt = os.path.abspath(os.path.join(here, os.pardir, os.pardir, "backend", "app", "llm.py"))
-    models = []
-    if os.path.isfile(cand):
-        try:
-            tree = _ast.parse(open(cand, encoding="utf-8").read())
-            for node in tree.body:
-                if isinstance(node, _ast.Assign) and any(
-                        getattr(t, "id", "") == "CHAIN" for t in node.targets):
-                    models = [m for m in _ast.literal_eval(node.value) if m]
-                    break
-        except Exception as e:
-            print("[quorum] could not read CHAIN (%s)" % type(e).__name__, file=sys.stderr)
+    if not os.path.isfile(alt):
+        alt = "/app/app/llm.py"
     if not models and os.path.isfile(alt):
         try:
             tree = _ast.parse(open(alt, encoding="utf-8").read())
@@ -119,14 +142,29 @@ def _panel():
         except Exception as e:
             print("[quorum] could not read DEFAULT_MODELS from backend/app/llm.py (%s): the "
                   "panel falls back" % type(e).__name__, file=sys.stderr)
+    # THE SAME MODEL TWICE IS ONE OPINION, NOT TWO. Whatever the source, the roster is
+    # de-duplicated before it is split: the 8 Dec run shipped a "panel" of kimi, kimi because the
+    # fallback asked for a head it could not read and then named kimi explicitly beside it.
+    seen, uniq = set(), []
+    for m in models:
+        if m and m not in seen:
+            seen.add(m)
+            uniq.append(m)
+    models = uniq
     if len(models) < 2:
-        # NOT a list typed here: the head comes from resume_consensus.CHAIN, which is the one
-        # home. A literal here went stale the day DigitalOcean retired deepseek-3.2 (23 Nov 2026)
-        # and would have put a 404 at the front of the panel on the one run that matters - the
-        # one where the chain could not be read in the first place.
-        models = [_chain_head(), "kimi-k2.6"]
-        print("[quorum] !! panel is SHORT (%s). This verdict carries less weight than a full "
-              "quorum." % ", ".join(models), file=sys.stderr)
+        # A LAST RESORT THAT IS STILL MORE THAN ONE VENDOR. This is reached only when the chain
+        # could not be read at all, which is exactly the run where a single-model panel would be
+        # least noticed - so it names two different vendors and says, loudly, that it did.
+        models = [m for m in (_chain_head(), "mistral-3-14B", "kimi-k2.6") if m]
+        seen, uniq = set(), []
+        for m in models:
+            if m not in seen:
+                seen.add(m)
+                uniq.append(m)
+        models = uniq
+        print("[quorum] !! panel is SHORT (%s) - the model chain could not be read, so this "
+              "verdict carries less weight than a full quorum." % ", ".join(models),
+              file=sys.stderr)
     # CEIL, not floor: with three distinct models floor gives one soldier and two auditors, and
     # the gate is meant to be led by the soldiers. Four gives the original 2 + 2.
     cut = max(1, (len(models) + 1) // 2)

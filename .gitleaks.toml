@@ -35,4 +35,16 @@ paths = [
     '''^DEPLOY\.md$''',
     '''^SECURITY\.md$''',
     '''^CLAUDE\.md$''',
+    # agent/gitops.py IS THE SECRET SCANNER for the apply sandbox. Its selftest carries the
+    # SYNTHETIC credentials a detector must catch - a fake DO key, a fake Telegram token, a fake
+    # api_key - every one marked `# pragma: allowlist secret` and every one inside `_selftest()`.
+    # They are the test corpus; a scanner that cannot be tested is a scanner nobody trusts.
+    # NEVER OBFUSCATED: hiding them from gitleaks would teach the next person to do the same.
+    # `tests/test_secret_scan.py` is the guard on this hole - it proves nothing in an allowlisted
+    # file is a real credential, and that the list has not grown.
+    '''^agent/gitops\.py$''',
+    # agent/flows/memory.py's selftest carries the same kind of synthetic corpus: the strings its
+    # redactor must blank before a learned answer is written to disk. Found by the guard below,
+    # not by a human reading the tree - which is the point of deriving the list.
+    '''^agent/flows/memory\.py$''',
 ]

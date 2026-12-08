@@ -167,6 +167,7 @@ EXPECTED = [
     "api_404_is_json",
     "datadir_writable",
     "chat_stream_delivers",
+    "job_session_minted",
     "job_completes",
     "job_artifacts_rendered",
     "auditor_not_author",
@@ -235,10 +236,18 @@ if [ "$S" = "running" ]; then chk container_running yes "$C is running"; else ch
 
 # docker's OWN healthcheck (the image HEALTHCHECKs /api/health). "running" alone can be a boot loop
 # that has not fallen over yet.
-HS=$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$C" 2>/dev/null)
+# WAIT FOR THE VERDICT BEFORE JUDGING IT. "starting" is docker's word for "I have not finished
+# asking yet" - it is the ABSENCE of a verdict, not a bad one, and scoring it as a failure means
+# the check measures the gate's own impatience. Dockerfile.web declares its own start-period; poll
+# until it resolves, bounded, and only THEN read it.
+for _i in $(seq 1 60); do
+  HS=$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$C" 2>/dev/null)
+  [ "$HS" = "starting" ] || break
+  sleep 2
+done
 case "$HS" in
   healthy)  chk container_healthy yes "docker healthcheck: healthy" ;;
-  starting) chk container_healthy no  "docker healthcheck still 'starting' - it never went healthy" ;;
+  starting) chk container_healthy no  "docker healthcheck STILL 'starting' after 120s of polling - it never resolved, which is not the same as unhealthy and is reported as its own fact" ;;
   none)     chk container_healthy no  "the image declares no healthcheck (Dockerfile.web should)" ;;
   *)        chk container_healthy no  "docker healthcheck: ${HS:-unknown}" ;;
 esac
@@ -250,10 +259,18 @@ if [ "${R:-99}" -le 1 ]; then chk restart_count yes "restarts=$R"; else chk rest
 # the shared proxy. A stray `ports:` entry is a remote-access finding, not a convenience.
 PB=$(docker inspect -f '{{json .HostConfig.PortBindings}}' "$C" 2>/dev/null)
 PM=$(docker inspect -f '{{json .NetworkSettings.Ports}}' "$C" 2>/dev/null)
-case "${PB}${PM}" in
-  'null{}'|'{}{}'|'{}null'|'nullnull') chk no_published_ports yes "no host port bindings (bindings=$PB mapped=$PM)" ;;
-  *) chk no_published_ports no "the container PUBLISHES ports: bindings=$PB mapped=$PM" ;;
-esac
+# ASSERT THE PROPERTY, NEVER A LIST OF SPELLINGS. This enumerated four exact strings, so the
+# ordinary healthy shape - `{"8000/tcp":null}`, meaning the image EXPOSES the port and nothing is
+# published to a host - fell through to the failure arm and reported a security finding about a
+# container that is correctly closed. EXPOSE is a declaration; a host binding is a hole. The
+# question is "is any host binding present", and docker will answer it directly.
+HOSTBOUND=$(docker inspect -f '{{range $p, $conf := .NetworkSettings.Ports}}{{if $conf}}{{$p}} {{end}}{{end}}' "$C" 2>/dev/null)
+BINDS=$(docker inspect -f '{{if .HostConfig.PortBindings}}{{len .HostConfig.PortBindings}}{{else}}0{{end}}' "$C" 2>/dev/null)
+if [ -z "$(echo "$HOSTBOUND" | tr -d ' ')" ] && [ "${BINDS:-0}" = "0" ]; then
+  chk no_published_ports yes "no host port binding (exposed-only is correct: bindings=$PB mapped=$PM)"
+else
+  chk no_published_ports no "the container PUBLISHES ports to a host: $HOSTBOUND (bindings=$PB mapped=$PM)"
+fi
 
 U=$($IN id -u 2>/dev/null)
 if [ "$U" = "10001" ]; then chk runs_as_nonroot yes "uid=$U (the non-root user the image creates)"; else chk runs_as_nonroot no "uid=${U:-unknown}, expected 10001"; fi
@@ -337,8 +354,25 @@ cat > /tmp/jhw_gen.json <<'GENEOF'
  "profile":"# Jane Gate\nPresales Solutions Architect, Frankfurt.\n\n## Experience\n### Acme Networks - Senior Presales Engineer (2019-2026)\n- Led technical discovery and demos for enterprise network security deals across DACH.\n- Ran RFP responses with legal and finance; qualified opportunities with MEDDICC.\n- Designed SASE and ZTNA architectures for retail and manufacturing customers.\n### Globex GmbH - Network Engineer (2015-2019)\n- Operated MPLS and SD-WAN estates for German mid-market customers.\n\n## Skills\nSASE, ZTNA, SD-WAN, MPLS, MEDDICC, RFP leadership, German (native), English (fluent)\n"}
 GENEOF
 docker cp /tmp/jhw_gen.json "$C":/tmp/jhw_gen.json >/dev/null 2>&1
+# THE JOB ENDPOINT IS BEHIND THE SESSION, AND SO IT SHOULD BE - `api_auth` above proves exactly
+# that, by getting a 401 with no cookie. So this check must SIGN IN, or it measures the lock
+# rather than the product: for three releases it reported "HTTP 401, 0 rendered file(s)" and that
+# read as a broken tailor when the tailor was never asked.
+#
+# The session is minted by the APP'S OWN `auth.make_session()`, inside the container, with the
+# container's own SESSION_SECRET. Not a bypass header, not a test-only door in the product: there
+# is no code path here that production does not have, and a signed cookie this twin can mint is
+# one any signed-in person could present. The address is a synthetic one (.invalid, RFC 2606).
+GSESS=$($IN python -c "import sys; sys.path.insert(0,'/app');
+from app.auth import make_session, SESSION_COOKIE
+print(SESSION_COOKIE + '=' + make_session('gate@staging.invalid'))" 2>/dev/null | tr -d '\r')
+if [ -z "$GSESS" ]; then
+  chk job_session_minted no "could not mint a session with the app's own auth.make_session() - the job checks below cannot sign in, so they measure nothing"
+else
+  chk job_session_minted yes "signed in as gate@staging.invalid using the app's OWN session signer (no test-only door exists in the product)"
+fi
 GC=$($IN curl -s -o /tmp/jhw_gen_out.json -w '%{http_code}' --max-time __JOB_TIMEOUT__ \
-     -X POST -H 'Content-Type: application/json' --data-binary @/tmp/jhw_gen.json \
+     -X POST -H 'Content-Type: application/json' -H "Cookie: $GSESS" --data-binary @/tmp/jhw_gen.json \
      http://127.0.0.1:8000/api/electronic/generate 2>/dev/null)
 $IN sh -c 'cat /tmp/jhw_gen_out.json 2>/dev/null' > /tmp/jhw_gen_out.json 2>/dev/null
 # THE MANIFEST NAMING A FILE IS NOT THE FILE EXISTING WITH CONTENT IN IT. Size the rendered

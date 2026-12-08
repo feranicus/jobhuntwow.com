@@ -1,0 +1,33 @@
+# _config.yml - this repository is an APPLICATION, not a Jekyll site.
+#
+# GitHub Pages is enabled on feranicus/jobhuntwow.com and builds from this branch, so on every
+# push `pages-build-deployment` tried to render every Markdown file in the tree - CLAUDE.md,
+# the decision records, agent/userdata/candidate.md, even SKILL.md - and failed. A third red
+# workflow on every commit is how a person learns to ignore a red workflow.
+#
+# Two honest options: turn Pages off in the repository settings (a console job nobody can script
+# from here), or tell Jekyll to build nothing. This does the second, so the build goes green and
+# stays green until the first is done.
+#
+# NOTHING IS PUBLISHED FROM HERE. The landing page jobhw.org serves is `index.html`, shipped
+# inside the jhw-web image by Dockerfile.web - not by Pages.
+exclude:
+  - "*.md"
+  - agent/
+  - backend/
+  - frontend/
+  - deploy/
+  - docs/
+  - tests/
+  - playrecord/
+  - model-selection-toolkit/
+  - hermes-context/
+  - "*.py"
+  - "*.yml"
+  - "*.toml"
+  - Dockerfile.ci
+  - Dockerfile.web
+
+# No theme, no plugins: nothing to render, nothing to fail.
+theme: null
+plugins: []

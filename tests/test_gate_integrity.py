@@ -169,11 +169,24 @@ cases = re.findall(r"^\s*\*\)\s*chk\s+(\S+)\s+(yes|no)", HEALTH, re.M)
 check(cases and all(v == "no" for _, v in cases),
       "every case fallback arm scores NO (%d fallback arm(s): %s)"
       % (len(cases), ", ".join("%s=%s" % c for c in cases)))
-mutant = HEALTH.replace("*) chk no_published_ports no", "*) chk no_published_ports yes", 1)
-check(mutant != HEALTH and any(
+# THE MUTATION IS BUILT FROM WHAT THE SCRIPT ACTUALLY CONTAINS, not from one check's name. It
+# named `no_published_ports`, and the day that check stopped being a `case` (it now asks docker
+# for the bindings instead of matching four string spellings) the mutation became a no-op and the
+# negative test reported a detector that had detected nothing. A mutation that changes nothing
+# proves nothing - so take the first REAL fallback arm and flip that one.
+_arms = re.findall(r"^\s*\*\)\s*chk\s+(\S+)\s+no\b", HEALTH, re.M)
+check(bool(_arms), "the script still HAS a case fallback arm to mutate (%d found)" % len(_arms))
+# ...and SUBSTITUTED BY REGEX, because the real arms are column-aligned with runs of spaces
+# (`*)        chk container_healthy no`). A literal built with single spaces matched nothing and
+# the "mutation" silently left the script untouched - the second way this same line measured
+# nothing today. The assertion below that `mutant != HEALTH` is what caught both.
+mutant = (re.sub(r"(^\s*\*\)\s*chk\s+%s\s+)no\b" % re.escape(_arms[0]), r"\1yes",
+                 HEALTH, count=1, flags=re.M) if _arms else HEALTH)
+check(_arms and mutant != HEALTH and any(
     ln.strip().startswith("*)") and re.search(r"\bchk\s+\S+\s+yes\b", ln)
     for ln in mutant.splitlines()),
-    "NEGATIVE: the wildcard detector finds a reintroduced `*) chk ... yes`")
+    "NEGATIVE: the wildcard detector finds a reintroduced `*) chk ... yes` (mutated %s)"
+    % (_arms[0] if _arms else "nothing"))
 
 # ============================================================== 3  EXPECTED cannot drift
 print("\n[3] EXPECTED and the script cannot drift apart")

@@ -6,9 +6,16 @@ serialises jobs inside one repository; it cannot see the other repository, and i
 operator's laptop running `python ship.py` at the same moment. The droplet is the only thing every
 deploy path touches, so the lock is a `mkdir` there - atomic, and visible to all three.
 
-**THE LOCK PATH IS DELIBERATELY THE SIBLING'S.** `/opt/colt-stack/.deploy.lock` is cybergod's
-lock, and taking the same one is the entire point: two deploys that would fight over one
-Caddyfile now queue instead. A second lock file would be two locks and no mutual exclusion.
+**THE LOCK PATH IS A PROPERTY OF THE BOX, NOT OF THIS APP.** Today jobhw.org shares a droplet
+with cybergod.ai, so it takes cybergod's lock - `/opt/colt-stack/.deploy.lock` - because two
+deploys that would fight over one Caddyfile must queue, and a second lock file would be two locks
+and no mutual exclusion.
+
+**BUT THIS APP MUST STAY PORTABLE.** The day jobhw.org moves to its own droplet or another cloud,
+there is no sibling stack and that path means nothing. So the path is DERIVED, not baked:
+`lock_path()` uses the shared lock only when the shared stack is actually there, and otherwise
+this app's own. One env var (`DEPLOY_LOCK`) overrides either way. Moving the app is then a
+`docker compose` and a DNS record - not a code change.
 
 IT FAILS OPEN. If the droplet cannot be reached, the lock is UNKNOWN and the deploy proceeds -
 being unable to ask must never become being unable to ship. It clears by STALENESS (45 minutes),
@@ -27,7 +34,11 @@ import sys
 HOST = os.environ.get("DROPLET_HOST", "")
 USER = os.environ.get("DROPLET_USER", "root")
 KEY = os.environ.get("SSH_KEY", "")
-LOCK = os.environ.get("DEPLOY_LOCK", "/opt/colt-stack/.deploy.lock")
+# The shared stack's lock, used ONLY while we actually share a box with it. OWN_LOCK is this
+# app's own - the one a fresh droplet, a different cloud or a laptop gets.
+SHARED_LOCK = "/opt/colt-stack/.deploy.lock"
+OWN_LOCK = "/opt/jobhuntwow/.deploy.lock"
+LOCK = os.environ.get("DEPLOY_LOCK", "") or SHARED_LOCK
 STALE_S = int(os.environ.get("DEPLOY_LOCK_STALE_S", "2700"))        # 45 minutes
 
 
@@ -39,6 +50,28 @@ def _host() -> str:
         return estate.production_host()
     except Exception:
         return "64.225.108.200"
+
+
+def lock_path(runner=None) -> str:
+    """Which lock to take. DEPLOY_LOCK wins; otherwise the shared one if the shared stack is
+    really on this box, else our own.
+
+    ASK THE BOX, NEVER ASSUME. A path that exists on today's droplet and nowhere else is the kind
+    of assumption that makes "move it to another cloud" a code change instead of a config change.
+    If the question cannot be asked (no ssh, a new host), the answer is OUR OWN lock: a lock we
+    can definitely create beats a path that may not exist."""
+    env = (os.environ.get("DEPLOY_LOCK") or "").strip()
+    if env:
+        return env
+    probe = runner or _ssh
+    try:
+        rc, out = probe("test -d %s && echo SHARED || echo OWN"
+                        % os.path.dirname(SHARED_LOCK), timeout=25)
+        if "SHARED" in (out or ""):
+            return SHARED_LOCK
+    except Exception:
+        pass
+    return OWN_LOCK
 
 
 def who() -> str:
@@ -130,7 +163,7 @@ def acquire(owner=None, runner=_ssh, stale_s=None) -> tuple:
     """(ok, info). FAILS OPEN: an unreachable droplet returns ok=True with RESULT=unknown."""
     owner = owner or who()
     try:
-        rc, out = runner(_ACQUIRE % {"lock": LOCK, "owner": owner,
+        rc, out = runner(_ACQUIRE % {"lock": lock_path(runner), "owner": owner,
                                      "stale": int(stale_s or STALE_S)})
     except Exception as e:
         return True, {"RESULT": "unknown", "ERROR": repr(e)[:160]}
@@ -145,7 +178,8 @@ def acquire(owner=None, runner=_ssh, stale_s=None) -> tuple:
 def release(owner=None, runner=_ssh, force=False) -> dict:
     owner = owner or who()
     try:
-        _, out = runner(_RELEASE % {"lock": LOCK, "owner": owner, "force": "1" if force else "0"})
+        _, out = runner(_RELEASE % {"lock": lock_path(runner), "owner": owner,
+                                    "force": "1" if force else "0"})
     except Exception as e:
         return {"RESULT": "unknown", "ERROR": repr(e)[:160]}
     return _parse(out) or {"RESULT": "unknown"}
@@ -153,7 +187,7 @@ def release(owner=None, runner=_ssh, force=False) -> dict:
 
 def status(runner=_ssh) -> dict:
     try:
-        _, out = runner(_STATUS % {"lock": LOCK})
+        _, out = runner(_STATUS % {"lock": lock_path(runner)})
     except Exception as e:
         return {"RESULT": "unknown", "ERROR": repr(e)[:160]}
     return _parse(out) or {"RESULT": "unknown"}
@@ -222,9 +256,32 @@ def _selftest() -> int:
         if not c:
             fails.append(m)
 
-    print("[teamlock] one lock on the droplet, shared with the sibling project")
-    ck(LOCK == "/opt/colt-stack/.deploy.lock",
-       "the lock path is the SIBLING'S - two repos deploying to one droplet need ONE lock")
+    print("[teamlock] one lock per BOX, and the app stays portable")
+
+    def _shared(script, timeout=60):
+        return 0, "SHARED"
+
+    def _alone(script, timeout=60):
+        return 0, "OWN"
+
+    def _unreachable(script, timeout=60):
+        raise OSError("no route to host")
+
+    _keep = os.environ.pop("DEPLOY_LOCK", None)
+    try:
+        ck(lock_path(_shared) == SHARED_LOCK,
+           "sharing a droplet with the sibling -> the SIBLING'S lock (one box, one lock)")
+        ck(lock_path(_alone) == OWN_LOCK,
+           "its OWN droplet or another cloud -> its own lock, so moving it is not a code change")
+        ck(lock_path(_unreachable) == OWN_LOCK,
+           "a box we cannot even ask -> our own lock; a lock we can create beats a path that "
+           "may not exist")
+        os.environ["DEPLOY_LOCK"] = "/opt/x/.l"
+        ck(lock_path(_shared) == "/opt/x/.l", "an explicit DEPLOY_LOCK always wins")
+        os.environ.pop("DEPLOY_LOCK")
+    finally:
+        if _keep is not None:
+            os.environ["DEPLOY_LOCK"] = _keep
 
     # A fake droplet: a dict that behaves like the filesystem the shell script manipulates.
     import time as _t

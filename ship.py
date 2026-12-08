@@ -312,6 +312,9 @@ def do_tests() -> bool:
                 # stayed the head of the chain and of five roles in llm.py for a fortnight,
                 # costing a 404 on every call. This derives every home from the tree.
                 "tests/test_model_chain.py",
+                # THE GUARD ON THE GITLEAKS ALLOWLIST. Every excluded path is a file where a real
+                # credential could land unseen, so the exclusion ships with its own check.
+                "tests/test_secret_scan.py",
                 # estate.py is the one home for both droplet addresses.
                 "estate.py", "ghcr.py",
                 # CLAUDE.md is re-injected on every turn: its size is a correctness property.
