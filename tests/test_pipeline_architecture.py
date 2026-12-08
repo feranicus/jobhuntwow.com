@@ -298,6 +298,37 @@ check(estate.staging_host() and estate.staging_host() != estate.production_host(
       "the staging twin has an address and it is not production's",
       "%s vs %s" % (estate.staging_host(), estate.production_host()))
 
+# ---- 7b. the deploy key is MEASURED in CI, by the one home ------------------------------------
+# The staging job died on `DROPLET_SSH_KEY is not a usable OpenSSH private key` and then listed
+# THREE possible causes without measuring any of them - which names none. The composite action now
+# calls ci_key.py, so the runner says WHICH: a passphrase (read out of the base64, because a modern
+# OpenSSH key hides it from its armour), CRLF, the .pub half, a truncated paste. Behaviour AND
+# wiring: ci_key.py's own selftest proves the rules, this proves the action actually calls it.
+_act = os.path.join(ROOT, ".github", "actions", "ssh-key", "action.yml")
+check(os.path.exists(_act), "the ssh-key composite action is there", _act)
+if os.path.exists(_act):
+    _ad = yaml.safe_load(open(_act, encoding="utf-8"))
+    _steps = (_ad.get("runs") or {}).get("steps") or []
+    _body = "\n".join(str(st.get("run") or "") for st in _steps)
+    # STRIP THE COMMENTS AND THE HELP TEXT BEFORE GREPPING. The first version of this check passed
+    # against a mutant that had removed the call entirely, because the action's own comment and its
+    # error message both say "ci_key.py" - a check matching its own explanation, for the twentieth
+    # time in this estate. Assert the CALL SITE: a line that is not a comment and not an echo.
+    _live = [ln for ln in _body.splitlines()
+             if ln.strip() and not ln.strip().startswith("#")
+             and not ln.strip().startswith(("echo ", 'echo"', "echo\t"))]
+    _calls = [ln for ln in _live
+              if re.search(r"python3?\s+\S*ci_key\.py\S*\s+--(key|check)\b", ln)]
+    check(bool(_calls),
+          "the runner MEASURES the key with ci_key.py - one home, not a second word list",
+          (_calls[0].strip()[:90] if _calls else "NO CALL SITE, only prose"))
+    check("exit 1" in _body,
+          "...and a bad key FAILS the job rather than being carried to the first ssh")
+    check("$DEPLOY_KEY" not in _body.split("printf", 1)[0],
+          "the key value is never echoed before it is written, and never passed in argv")
+    check(os.path.exists(os.path.join(ROOT, "ci_key.py")),
+          "...and the file the action calls EXISTS in this checkout (it runs from the workspace)")
+
 # ---- 8. the test phase must NAME what broke ---------------------------------------------------
 # A green --test run prints ~1700 lines. When it fails in CI the only thing worth reading is WHICH
 # suite, and that line was last seen 1400 lines earlier, formatted exactly like the ok lines around

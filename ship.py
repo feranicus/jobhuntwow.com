@@ -392,6 +392,10 @@ def do_tests() -> bool:
 
     # (d2) THE DEPLOY LOCK. Its contracts need a flag (its bare entry point is the CLI that talks
     #      to a real droplet), so it gets its own line rather than a special case in the loop.
+    # (d3) ci_key.py is the SIBLING'S file, copied one-to-one (one line of delta: the repo), so
+    #      its contracts are proven in cybergod.ai's suite and are not re-run here. It is covered
+    #      by the compile/null-byte pass above, and `python ship.py --fix-ci-key` exercises it.
+
     if run([sys.executable, os.path.join(HERE, "teamlock.py"), "--selftest"], timeout=120) != 0:
         say("  [X] FAILED: teamlock.py")
         ok = False
@@ -755,10 +759,53 @@ def main() -> int:
     ap.add_argument("--rollback", nargs="?", const="last-known-good", default=None,
                     metavar="TAG", help="reset to last-known-good (or TAG) and redeploy it")
     ap.add_argument("-m", "--message", default="", help="commit message")
+    ap.add_argument("--fix-ci-key", action="store_true",
+                    help="authorize the CI deploy key on every droplet, prove it, and write it "
+                         "into every secret scope - then ship normally")
     a = ap.parse_args()
 
     if a.rollback:
         return do_rollback(a.rollback)
+
+    if a.fix_ci_key:
+        # THE SIBLING'S BLOCK, same order and same reasons. ci_key.py here IS cybergod.ai's file
+        # (one line of delta: the repository), so the mechanism, the key and the failure modes are
+        # the ones already paid for there.
+        import ci_key
+        say("\n" + "-" * 74)
+        say("  CI DEPLOY KEY - prove it, then set the secret from it")
+        say("-" * 74)
+        kp = ci_key.find_key()
+        # ALWAYS RE-AUTHORIZE, never infer the droplet's state from this laptop's own login:
+        # check() proves THIS MACHINE can log in, which says nothing about whether the runner's
+        # public half is still in the droplet's authorized_keys. Idempotent by construction.
+        if kp and ci_key.parses(kp)[0] is True:
+            _ok, rows = ci_key.authorize_everywhere(kp)
+            for label, _host, row_ok, detail in rows:
+                say("  %s authz: %-10s %s" % ("[ok]" if row_ok else "[X] ", label, detail))
+        ok_key = bool(kp) and ci_key.check(kp)
+        if not ok_key:
+            if not kp:
+                say("  no private key found in %s" % ", ".join(ci_key.CANDIDATES))
+            # Authorize before minting: rotating a working credential to repair one missing line
+            # in an authorized_keys file is a far bigger act than the fault.
+            ok_key, kp = ci_key.ensure_usable(kp)
+        if not ok_key:
+            say("\n  [X] no key could be made usable by GitHub Actions. The secret was NOT")
+            say("      touched and nothing was shipped.")
+            return 2
+        scopes = ci_key.scopes()
+        if scopes:
+            say("  %s is defined in: %s" % (ci_key.SECRET, ", ".join(sc for sc, _ in scopes)))
+            say("  (GitHub: the LOWEST level wins -> %s)" % scopes[-1][0])
+        else:
+            say("  scopes could not be read from GitHub - writing every scope the workflows use")
+        ok_push, details = ci_key.push_everywhere(kp)
+        for label, pok, d in details:
+            say("  %s %-22s %s" % ("[ok]" if pok else "[X] ", label, d))
+        if not ok_push:
+            return 2
+        say("  continuing with the normal ship.")
 
     # SAY WHAT THIS DEPLOY CARRIES THAT THE LIVE SITE DOES NOT, before anything else. "I do not see
     # the feature on the page" and "that feature has not been deployed yet" look identical from a

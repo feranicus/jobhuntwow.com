@@ -230,15 +230,15 @@ asked for, is a refusal dressed as prudence and wastes a whole round trip.
 
 | Fact | Value |
 |---|---|
-| Two products, two commands | **the WEBSITE** (jobhuntwow.com · /tailor · /pipeline) ships with `python ship.py` and needs **no Docker on this PC** — the droplet builds it over ONE ssh session. **The LOCAL apply sandbox** (Chromium + noVNC driving Workday/Ashby/Greenhouse) is `python jhw.py`, and that one needs Docker Desktop. Never let one demand the other's prerequisites. |
-| ONE orchestrator | `agent/jhw.py`. The repo-root `jhw.py` is a LAUNCHER that forwards argv + exit code. A copy of the entry point is the same defect as a value with four homes, except it is the thing the operator types. |
+| Two products, two commands | **the WEBSITE** (jobhw.org · /tailor · /pipeline) ships with `python ship.py`, **no Docker on this PC** — the droplet builds it over ONE ssh session. **The LOCAL apply sandbox** (Chromium + noVNC driving Workday/Ashby/Greenhouse) is `python jhw.py` and needs Docker Desktop. Never let one demand the other's prerequisites. |
+| ONE orchestrator | `agent/jhw.py`; the repo-root `jhw.py` is a LAUNCHER forwarding argv + exit code. A copied entry point is a value with two homes, except it is the thing the operator types. |
 | The answer ladder | **recorded human answer → learned answer → written rule / profile → 3-LLM panel → the human.** A model is the FOURTH thing consulted, never the first. |
-| Recordings are ground truth | `playrecord/` codegen → `flows/recordings.py` → `flows/knowledge/<ats>.json`, compiled automatically inside `apply`. The raw recording holds his typed password and is NEVER committed. |
+| Recordings are ground truth | `playrecord/` codegen → `flows/recordings.py` → `flows/knowledge/<ats>.json`, compiled inside `apply`. The raw recording holds his password and is NEVER committed. |
 | The phone | the NATIONAL number, digits only: **15785541545**. `+49 …` is rejected by Greenhouse AND Workday. The country code belongs in the country selector. |
-| Workday | phone = THREE controls (country code FIRST, then device, then digits, each read back) · asks with a BUTTON whose name carries its current value · the date box is three spin inputs · confirmation is `Job_Application_ID=` in the URL or a modal that says "Succes(s)fully" (the site's own typo). |
-| Greenhouse | Submit is **`Submit application`** · uploads go through `Attach` inside the `Resume/CV*` GROUP · a react-select has no `<select>` and VIRTUALISES long lists (type to narrow) · `First Name` needs `exact=True`. |
+| Workday | phone = THREE controls (country code FIRST, then device, then digits, each read back) · asks with a BUTTON whose name carries its value · the date box is three spin inputs · confirmation is `Job_Application_ID=` in the URL or a modal saying "Succes(s)fully" (their typo). |
+| Greenhouse | Submit is **`Submit application`** · uploads go through `Attach` inside the `Resume/CV*` GROUP · a react-select has no `<select>` and VIRTUALISES long lists · `First Name` needs `exact=True`. |
 | Ashby | one long page · upload → location typeahead → salary/notice → radios → essays → `Submit Application` · answers come from his recording first. |
-| Models by ROLE alias | `backend/app/llm.py` is the one home. jhw-answer deepseek-3.2 · jhw-answer2 mistral-3-14B · jhw-answer3 llama-4-maverick (three vendors, quorum 2 of 3) · jhw-speak kimi-k2.6 speaks and never decides. A model id is an EXTERNAL fact: `verified_model_for()` checks the live catalog, fails open. |
+| Models by ROLE alias | `backend/app/llm.py` is the one home - READ IT, never a list here (this row used to name two models that were retired in November). Three vendors, quorum 2 of 3; kimi speaks and never decides. A model id is an EXTERNAL fact: `verified_model_for()` checks the live catalog, fails open. |
 | One store per fact | credentials `flows/atscreds.py` · learning `flows/memory.py` (nothing is learned until the SITE confirms) · applications `backend/app/tracker.py` · document names `backend/app/docnames.py`. |
 | Submission is authorised | end-to-end, by the candidate (2026-07-21). `JHW_AUTOSUBMIT=0` restores stop-at-Review. |
 
@@ -341,20 +341,17 @@ a diagnostic. `grep` the history file for the phrase if you need the incident.
 
 # WHAT LIVES WHERE
 
-- `agent/jhw.py` — the orchestrator (every verb, `_SELFTESTS`, the safepoint, the docker precondition).
-- `agent/flows/` — the drivers: `ashby.py` · `greenhouse.py` · `workday.py` · `llm_driver.py` (generic)
-  · readers `vision.py` `seers.py` `som.py` · ladder `recordings.py` `learned.py` `memory.py`
-  `choose.py` `essay.py` `escalate.py` `speaker.py` `converse.py` · guards `presubmit.py` `conduct.py`
-  `atscreds.py` `mailcode.py` · suites `test_*.py` (all registered in `_SELFTESTS`).
-- `agent/gitops.py` — the safepoint and the guard that keeps credentials out of git.
-- `backend/app/` — the website: `electronic.py` (Tailor: jd → generate → artifacts) ·
-  `resume_consensus.py` · `documents.py` + `docnames.py` (what the files are CALLED) ·
-  `tracker.py` (one row per application) + `digest.py` (the end-of-day mail) · `auth.py` · `llm.py` ·
-  `proxy.py` · `notify.py` · `daily_report.py`.
-- `frontend/src/pages/` — `Tailor.jsx` · `Pipeline.jsx` (reads `/api/applications`) · `Electronic.jsx`.
+`ls` the trees rather than reading a list here; these are the non-obvious homes:
+
+- `agent/jhw.py` — the apply-sandbox orchestrator (every verb, `_SELFTESTS`, the safepoint).
+  `agent/flows/` — the ATS drivers, readers, the answer ladder, the guards and their `test_*.py`.
+  `agent/gitops.py` — the safepoint and the guard that keeps credentials out of git.
+- `backend/app/` — the website. `electronic.py` is the Tailor (jd → generate → artifacts);
+  `docnames.py` owns what the files are CALLED; `tracker.py` is one row per application.
 - `ship.py` — the website orchestrator (tests → commit+push → staging gate → deploy → verify →
-  safepoint). `deploy_direct.py` is its engine: ONE ssh session, built on the droplet.
-- `docs/decisions/HISTORY-2026-07-to-2026-09.md` — the evidence for every rule above.
+  safepoint); `deploy_direct.py` is its engine, ONE ssh session, built on the droplet.
+  `ci_key.py` + `stagegate.py` — the CI deploy key, cybergod's file copied one-to-one.
+- `docs/decisions/` — the evidence for every rule above.
 
 ---
 
@@ -406,18 +403,18 @@ a diagnostic. `grep` the history file for the phrase if you need the incident.
 - **ONE `evt=http` WRITER, NOMINATED IN CODE** (main.py), and only if it imports. Carries `host`.
 - **THE CONSOLE NEVER RENDERS "I COULD NOT LOOK" AS ZERO.** Admin-only server-side, fails closed;
   unreadable source -> `None` + a caveat. Offenders ranked by DISTINCT paths.
-- **A SYNTHETIC AUDIT MUST NOT PAGE THE OPERATOR** (`ALERTS_ENABLED=0`, out loud), and
-  **`deploy_probe` is a GATE**: it printed `EVENTS_LOG_UNWRITABLE` and exited 0.
+- **A SYNTHETIC AUDIT MUST NOT PAGE THE OPERATOR** (`ALERTS_ENABLED=0`, out loud); **`deploy_probe`
+  is a GATE**: it printed `EVENTS_LOG_UNWRITABLE` and exited 0.
 
 ## THE PORTFOLIO AND THE TOP-5 COVER LETTER (2026-09-22)
 - **`portfolio.py` is the one home for his projects**, and the per-posting selection is ARITHMETIC,
   never a model: the posting's own words against each project's stack, tags and title, carrying
   `matched` (labelled as derived); a posting that matches nothing selects NOTHING.
 - **AN IMPORT PROPOSES, IT DOES NOT SAVE.** `portfolio.parse_text` splits a PDF/Word file
-  deterministically (every proposed value is a substring of his own file); only his Save writes.
+  deterministically (every proposed value is a substring of his file); only his Save writes.
 - **TOP-5 IS A CONTRACT, NOT A PROMPT.** Exactly five reasons each with proof; four or six is a
-  rejected draft, and `revision_ok` refuses a revision that turns them back into prose. **A floor
-  is measured against the document it guards** - the prose floor called every good letter THIN.
+  rejected draft, and `revision_ok` refuses one that turns them back into prose. **A floor is
+  measured against the document it guards** - the prose floor called every good letter THIN.
 
 ## PARSE IS NOT RUN — the white screen (2026-09-22)
 - **One undefined identifier unmounted the whole cabinet**: `txt(...)` in Tailor.jsx, defined only
@@ -451,9 +448,9 @@ a diagnostic. `grep` the history file for the phrase if you need the incident.
   (`teamlock.lock_path()` ASKS the box; `${JHW_EVENTS_VOLUME:-...}`), asserted by a grep over the
   deploy scripts. The two `ship.py` files are NOT merged: one orchestrator PER PRODUCT.
 - **A CHECK THAT SHIPS ALONE CANNOT READ ITS REPO.** `gate.py` copies `quorum.py` into the
-  container by itself, so every `__file__`-relative path broke and the panel ran as ONE model in
-  four hats. Candidates come from the layouts that EXIST, the roster is de-duplicated, and a short
-  panel names two vendors and says so.
+  container alone, so every `__file__`-relative path broke and the panel ran as ONE model in four
+  hats. Candidates come from the layouts that EXIST, the roster is de-duplicated, a short panel
+  names two vendors and says so.
 - **`starting` IS NOT A VERDICT, AND A 401 IS NOT A BROKEN PRODUCT.** The gate scored docker's
   `starting` as unhealthy and never signed in to the job endpoint it was testing. It polls for the
   verdict, and signs in with the app's OWN session signer - no test-only door.
@@ -467,18 +464,23 @@ a diagnostic. `grep` the history file for the phrase if you need the incident.
   A fixture that NAMES a model measures the allowlist, not the thing it claims to.
 - **A SESSION IS NOT AN ACCOUNT, A SHELL IS NOT THE APPLICATION, AND A PHASE MUST NAME WHAT
   FAILED.** `current_user()` refuses a signed cookie with no user row, so the gate's minted session
-  401'd and three releases reported a tailor nobody asked - it creates the account with
-  `users.create_user()` first. `id=root` is four bytes of HTML, so `spa_assets_served` fetches
-  every `/assets/` file the shell names; A VITE SHELL IS ONE LINE, so `sed` kept only the LAST
-  match and dropped the JavaScript - prove the fixture first. 1700 green lines then `[X] TESTS
-  FAILED` is a hunt: `do_tests()` reprints its failures, DERIVED from every `ok = False`.
-- **THE LAPTOP IS NOT THE RUNNER.** Three suites green on his box, red in the gate, none a
-  product defect: a GITIGNORED subject (`frontend/dist/`), a SIBLING-repo subject (`fleet.py` - a
-  gate that can never go green teaches bypass, so SKIP saying NOT MEASURED), and a key in HIS
-  `.env` that made the wallet suite measure the key guard, not the budget gate. **PER-FORMAT
-  FLOORS**: 6000 bytes called a good 2.6 kB PDF TOO SMALL beside its 37 kB .docx - and the gate
-  now counts the TEXT, an unreadable file UNKNOWN not empty. **A PASS DETAIL MUST SURVIVE THE
-  DEMOTER**, asserted offline through `self_contradictory()` itself.
+  401'd and three releases reported a tailor nobody asked - it creates the account first. `id=root`
+  is four bytes of HTML, so `spa_assets_served` fetches every `/assets/` file the shell names; A
+  VITE SHELL IS ONE LINE, so `sed` kept only the LAST match and dropped the JavaScript - prove the
+  fixture first. 1700 green lines then `[X] TESTS FAILED` is a hunt: `do_tests()` reprints its
+  failures, DERIVED from every `ok = False`.
+- **THE LAPTOP IS NOT THE RUNNER.** Three suites green on his box, red in the gate, none a product
+  defect: a GITIGNORED subject (`frontend/dist/`), a SIBLING-repo subject (`fleet.py` - a gate that
+  can never go green teaches bypass, so SKIP saying NOT MEASURED), and a key in HIS `.env` that
+  made the wallet suite measure the key guard, not the budget gate. **PER-FORMAT FLOORS**: 6000
+  bytes called a good 2.6 kB PDF TOO SMALL beside its 37 kB .docx - the gate counts the TEXT now,
+  an unreadable file UNKNOWN not empty. **A PASS DETAIL MUST SURVIVE THE DEMOTER**, asserted
+  offline through `self_contradictory()` itself.
+- **THE CI DEPLOY KEY IS CYBERGOD'S `ci_key.py`, COPIED ONE-TO-ONE** - delta: one line, the repo.
+  Same key (`~/.ssh/colt_deploy`, already in both droplets); `stagegate.py` adapts `estate.py` to
+  the name it reads; `ship.py --fix-ci-key` is the sibling's block. A re-derivation reproduces the
+  sibling's rules AND invents new ones: mine missed `environment: production` behind a trailing
+  comment. Portability is about what the SITE needs, not who typed a credential script.
 - **A GUARD WHOSE FIRST RUN IS ITS FIRST FALSE POSITIVE** looks exactly like one that works. The
   first GREEN gate (53/53) was refused by the mid-flight fingerprint: `deploy_direct` writes
   `backend/app/BUILD_STAMP` inside `SHIP_DIRS` on every pack, and the gate deploys to the twin.
@@ -496,8 +498,8 @@ a diagnostic. `grep` the history file for the phrase if you need the incident.
   are what a PERSON said, a correlated mail is what we FOUND. Never one list, never summarised,
   neither moves a stage. `when_ts` (the date it is ABOUT) is not the write time; an unparseable
   date stores NO date.
-- **A heading that only renders when there is data hides the difference between "nothing arrived"
-  and "it is switched off".** The Emails heading is always there and carries `mail_status`.
+- **A heading that renders only when there is data hides "nothing arrived" from "it is switched
+  off".** The Emails heading is always there and carries `mail_status`.
 - **`attach.py`: a file on a card is READ ONCE at upload** (pypdf/docx/pptx incl. SPEAKER NOTES/
   xlsx; .vtt keeps the words, drops the timecodes). It NEVER raises - a corrupt deck keeps the file
   and records WHY there is no text. The name is OURS: traversal, Windows path and NUL reduced to
