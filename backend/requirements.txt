@@ -18,6 +18,12 @@ python-pptx==1.0.*     # read the text + SPEAKER NOTES out of a .pptx attached t
 openpyxl==3.1.*        # read the values out of an .xlsx attached to a card
 python-multipart==0.0.*  # REQUIRED by FastAPI for UploadFile; without it the route 500s
 reportlab==4.2.*       # pure-Python PDF (no cairo/pango/wkhtmltopdf needed)
-pillow==12.*           # validate + embed the CV photo (reportlab pulls it in; pin it)
+pillow==13.*           # validate + embed the CV photo (reportlab pulls it in; pin it).
+                       # 12.3.0 carried FIVE CRITICALs (heap overflows in TIFF/FPX/JPEG
+                       # decode, argument injection into Ghostscript); fixed in 13.0.0 and
+                       # the Trivy gate stopped the promotion on them, which is its job.
+                       # reportlab 4.2.5 asks for pillow>=9.0.0 with no ceiling (read from
+                       # its own wheel METADATA), and 13.0.0 needs Python >=3.11 - the
+                       # image is python:3.12-slim, so both hold.
 # geoip country lookup for observability.py (DB-IP Lite, no API key). §6.
 maxminddb==2.*

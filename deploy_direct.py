@@ -61,6 +61,13 @@ APP  = "/opt/jobhuntwow"
 PROJ = "jobhuntwow"                       # isolated compose project: never touches colt-stack/videodead
 
 # The BUILD CONTEXT the droplet needs to build Dockerfile.web, plus the compose + vhost files.
+# THE ONE FILE THE DEPLOY ITSELF WRITES INTO THE TREE. It is generated, gitignored, and lives
+# inside SHIP_DIRS, so anything that fingerprints the shipped set sees it change on every deploy.
+# ship.py's mid-flight guard must skip it or it accuses the deploy of being the editor - which is
+# exactly what happened on the first staging run that ever reached GO. ONE HOME: declared here,
+# written here, and read by ship.py rather than retyped there.
+STAMP_REL = "backend/app/BUILD_STAMP"
+
 SHIP_FILES = ["docker-compose.web.yml", "Dockerfile.web", "index.html",
               "deploy/caddy/jobhuntwow.caddy", "deploy/fix_caddy.py",
               "deploy/whoserves.py"]
@@ -195,7 +202,7 @@ def build_payload() -> str:
     # version the page can show answers that in one glance instead of a round trip.
     stamp = _build_stamp()
     try:
-        with open(os.path.join(HERE, "backend", "app", "BUILD_STAMP"), "w", encoding="utf-8") as fh:
+        with open(os.path.join(HERE, STAMP_REL.replace("/", os.sep)), "w", encoding="utf-8") as fh:
             fh.write(stamp + "\n")
     except Exception as e:
         print("  [!] could not write the build stamp (%s) - the app will say 'unknown'" % e)

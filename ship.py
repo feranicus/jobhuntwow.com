@@ -527,9 +527,16 @@ def pack_fingerprint() -> str:
     touched here (see docs/CICD.md "known gaps"). What this does instead is close the same hole from
     outside: fingerprint the shipped set before staging and again before production and REFUSE to
     promote if a single byte moved in between.
+
+    THE DEPLOY'S OWN STAMP IS NOT THE SOURCE. deploy_direct writes backend/app/BUILD_STAMP into
+    the tree every time it packs, and that file is inside SHIP_DIRS. The staging gate deploys to
+    the twin, so by the time this runs again the stamp has moved - and the guard accused the deploy
+    of being the editor it exists to catch. It skips the stamp, by the name deploy_direct declares,
+    never one retyped here.
     """
     import deploy_direct as dd
     h = hashlib.sha256()
+    stamp = os.path.normpath(dd.STAMP_REL)
     for item in sorted(dd.SHIP_FILES + dd.SHIP_DIRS):
         p = os.path.join(HERE, item)
         if os.path.isfile(p):
@@ -541,7 +548,10 @@ def pack_fingerprint() -> str:
                 if os.path.splitext(f)[1] in dd.SKIP_EXT or f.endswith(".env"):
                     continue
                 fp = os.path.join(root, f)
-                h.update(os.path.relpath(fp, HERE).replace("\\", "/").encode())
+                rel = os.path.relpath(fp, HERE)
+                if os.path.normpath(rel) == stamp:
+                    continue
+                h.update(rel.replace("\\", "/").encode())
                 h.update(open(fp, "rb").read())
     return h.hexdigest()[:16]
 

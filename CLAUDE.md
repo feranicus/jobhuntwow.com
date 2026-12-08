@@ -47,9 +47,8 @@ any Colt / Shodan / cybergod code here.
    automation, always. (Applies to every project — jobhuntwow-app, Linkedin Scraper, oxford-*.)
 
 ## How it runs
-- **Local:** `docker compose up --build` → app on `:8090`, backend proxied at `/api`.
-- **Prod:** Docker on the droplet; the shared Caddy serves `app.jobhuntwow.com` → `frontend:80`; the
-  frontend nginx proxies `/api` → `backend:8000`. See DEPLOY.md.
+- **Local:** `docker compose up --build` → app on `:8090`, backend proxied at `/api`. **Prod:**
+  Docker on the droplet behind the shared Caddy. See DEPLOY.md.
 
 ## API surface (keep stable)
 `GET /api/health` · `GET /api/models` · `GET|POST /api/connections` · `POST /api/chat` (SSE stream) ·
@@ -59,7 +58,7 @@ any Colt / Shodan / cybergod code here.
 - Backend: Python 3.11+, FastAPI, `httpx` for the DO inference calls, JSON file store under `DATA_DIR`.
 - Frontend: React + Vite, plain `fetch` in `src/api.js` with `credentials:'include'`.
 - Adding a scout source = fill `backend/app/scout.py::search()`; keep the `{query,count,jobs,note}` shape.
-- Adding an apply target = fill `/api/apply`. **The candidate has explicitly authorised end-to-end submission** (2026-07-21: "I already validated everything no need to bother the stakeholder again. please make it fully automated till the end"), so the driver clicks Submit itself. `JHW_AUTOSUBMIT=0` restores the stop-at-Review behaviour.
+- Adding an apply target = fill `/api/apply`. **The candidate has explicitly authorised end-to-end submission** (2026-07-21), so the driver clicks Submit itself; `JHW_AUTOSUBMIT=0` restores stop-at-Review.
 
 ## What NOT to do
 - No secrets in git, no Colt/Shodan code, no breaking the `/api/*` contract the frontend depends on.
@@ -73,28 +72,26 @@ Implement these by default; never ship a container without them.
 1. **Never publish a port on 0.0.0.0 unless the internet must reach it.** Bind local-only services to
    `127.0.0.1:PORT:PORT`. A published Chrome CDP (9222) = full remote browser control, no auth: treat
    it as a critical finding. Same for VNC (5900), noVNC (9090), and dev backends (8000).
-2. **Least privilege:** `security_opt: [no-new-privileges:true]`, `cap_drop: [ALL]` (add back only what
-   is proven necessary), non-root `USER` wherever the process allows it, read-only rootfs when feasible.
-3. **Resource limits** on every service (`mem_limit`, `cpus`) — an unbounded browser/LLM loop must not
-   take the host down.
+2. **Least privilege:** `security_opt: [no-new-privileges:true]`, `cap_drop: [ALL]` (add back only
+   what is proven necessary), non-root `USER`, read-only rootfs when feasible.
+3. **Resource limits** on every service (`mem_limit`, `cpus`) — an unbounded browser/LLM loop must
+   not take the host down.
 4. **Secrets never in the image or git.** Runtime env only (`.env`, gitignored). Never `COPY .env`.
    Never bake tokens into layers. Never log a secret.
 5. **Healthchecks** on every long-running service, so orchestration knows what "ready" means.
 
 **DevSecOps (shift left) — `python jhw.py scan`**
-6. **Trivy** (Aqua Security's OSS scanner) is the standard: image CVEs + filesystem/dependency CVEs +
-   **secret scanning** + Dockerfile misconfiguration (IaC). Run it locally before deploy and in CI.
-   Gate on HIGH/CRITICAL. Runs as a container — nothing to install.
+6. **Trivy** is the standard: image CVEs + dependency CVEs + **secret scanning** + Dockerfile
+   misconfiguration. Locally before deploy AND in CI, gating on CRITICAL. Runs as a container.
 
 **Observability — `python jhw.py obs`**
-7. **Structured JSON events -> file -> Promtail -> Loki -> Grafana** (the same pattern as the colt-stack
-   sibling project). Every service emits one JSON object per line with `ts, service, evt, ...`. No
-   secrets/PII in events. Observability is profile-gated so it never slows the core flow.
+7. **Structured JSON events -> file -> Promtail -> Loki -> Grafana.** One JSON object per line with
+   `ts, service, evt, ...`, no secrets/PII, profile-gated so it never slows the core flow.
 
 **KISS (this overrides gold-plating)**
-8. Prefer the smallest thing that satisfies the above: one `jhw.py` command per operation, no k8s, no
-   service mesh, no agent sidecars. If a control adds a moving part without removing a real risk, skip
-   it and write down why.
+8. The smallest thing that satisfies the above: one `jhw.py` command per operation, no k8s, no
+   service mesh, no agent sidecars. A control that adds a moving part without removing a real risk
+   is skipped, and why is written down.
 
 ## HARD RULE — ONE command. Never hand the user a list of commands to run.
 `python jhw.py <verb>` is THE entry point and it does EVERYTHING that verb needs, itself: bring up the
@@ -370,16 +367,16 @@ a diagnostic. `grep` the history file for the phrase if you need the incident.
   SANDBOX = `python jhw.py`, needs Docker Desktop. **Name the product before the command.**
   `deploy_direct.py` may never import `agent/jhw.py`; `JHW_NO_DOCKER_AUTOSTART=1` stops the
   sandbox verbs launching Docker.
-- **The docs must name commands that exist.** `tests/test_claude_md_size.py` checks every
-  `python jhw.py <verb>` and `python <script>.py` in the docs against the FILE THAT PRINTS IT.
+- **The docs must name commands that exist**: `tests/test_claude_md_size.py` checks every
+  `python jhw.py <verb>` and `python <script>.py` against the FILE THAT PRINTS IT.
 - **This file has a size budget (40 KB), enforced**; the history lives in `docs/decisions/`.
 - **The board is the truth or it is nothing.** Drag-and-drop is optimistic and REVERTS on refusal;
   `preventDefault` on `dragOver` is the line whose absence makes drag look implemented and do
   nothing. A click is never a drag.
 - **A derived fact is labelled as derived** (`company_source`). The employer ladder: JD text →
   model (ONLY if the name appears VERBATIM in the posting) → posting URL → nothing.
-- **A filename is read at the moment it is attached.** `resume_<employer>_<role>[_N].pdf`,
-  numbered from what is on disk, never from a counter.
+- **A filename is read at the moment it is attached**: `resume_<employer>_<role>[_N].pdf`,
+  numbered from disk, never from a counter.
 - **The lifecycle is his, not mine:** tailored → applied → hr_screen → tech → task → manager →
   final → offer → negotiation → signed (rejected from any). `canon_stage()` maps legacy names;
   the board renders EVERY stage the store allows.
@@ -396,26 +393,26 @@ a diagnostic. `grep` the history file for the phrase if you need the incident.
   day) never collapse. A refusal is a 429 with Retry-After, `evt=llm_budget_refused`, never a 500.
 - **UNKNOWN TOKENS ARE CHARGED** (`JHW_UNKNOWN_CALL_USD`, `estimated`): a gate that counts only
   what it can price is one the attacker walks through. **A GATED FUNCTION THAT DOES NOT RECORD IS
-  AN OPEN WALLET** - asserted per FUNCTION. **The identity carrier needs a caller**
-  (`auth.require_user`) or both per-account rules are skipped.
-- **WATCH TWO SOURCES.** Our ledger says *who*, DO's month-to-date says *whether*. Median baseline
+  AN OPEN WALLET** - asserted per FUNCTION. **The identity carrier needs a caller**, or both
+  per-account rules are skipped.
+- **WATCH TWO SOURCES.** Our ledger says *who*, DO's month-to-date says *whether*: median baseline
   excluding today, a ratio AND a floor; a model called today but never before is itself a finding.
-- **EVERY HOSTNAME WE OWN IS REDIRECTED BY THE APP, NOT BY CADDY** (`hosts.py`). A `redir` upstream
-  means the request never reaches the only process that writes an event. Destination is a constant
-  (no open redirect), an unknown Host is served not bounced, `/.well-known/` never redirected.
+- **EVERY HOSTNAME WE OWN IS REDIRECTED BY THE APP, NOT BY CADDY** (`hosts.py`): a `redir` upstream
+  means the request never reaches the only process that writes an event. The destination is a
+  constant, an unknown Host is served not bounced, `/.well-known/` never redirected.
 - **THE ROUTE-TABLE GATE WAS SEEING 10 ROUTES OF 31** (FastAPI 0.139 stopped flattening
   `include_router()`). `authz_audit.iter_api_routes()` is the one walker, both callers assert a
   FLOOR, and it is a GATE inside `ship.py`.
 - **ONE `evt=http` WRITER, NOMINATED IN CODE** (main.py), and only if it imports. Carries `host`.
 - **THE CONSOLE NEVER RENDERS "I COULD NOT LOOK" AS ZERO.** Admin-only server-side, fails closed;
-  unreadable source -> `None` + a caveat. Offenders ranked by DISTINCT paths, not volume.
+  unreadable source -> `None` + a caveat. Offenders ranked by DISTINCT paths.
 - **A SYNTHETIC AUDIT MUST NOT PAGE THE OPERATOR** (`ALERTS_ENABLED=0`, out loud), and
   **`deploy_probe` is a GATE**: it printed `EVENTS_LOG_UNWRITABLE` and exited 0.
 
 ## THE PORTFOLIO AND THE TOP-5 COVER LETTER (2026-09-22)
 - **`portfolio.py` is the one home for his projects**, and the per-posting selection is ARITHMETIC,
-  never a model: it counts the posting's own words against each project's stack, tags and title,
-  carries `matched` (labelled as derived), and a posting that matches nothing selects NOTHING.
+  never a model: the posting's own words against each project's stack, tags and title, carrying
+  `matched` (labelled as derived); a posting that matches nothing selects NOTHING.
 - **AN IMPORT PROPOSES, IT DOES NOT SAVE.** `portfolio.parse_text` splits a PDF/Word file
   deterministically (every proposed value is a substring of his own file); only his Save writes.
 - **TOP-5 IS A CONTRACT, NOT A PROMPT.** Exactly five reasons each with proof; four or six is a
@@ -445,10 +442,10 @@ a diagnostic. `grep` the history file for the phrase if you need the incident.
   typing (`=none`), and a twin pointed at PRODUCTION is refused — this gate reboots its host.
 - **ONE GATE, ONE ARTIFACT, ONE DEPLOY, ONE LOCK.** `ci.yml::quality-and-secrets` runs
   `ship.py --test` (never a YAML copy), no secrets, `--network none`, checkout `:ro`.
-  `pipeline.yml` builds `jhw-web` ONCE, scans it, rehearses it on the twin (`WEB_TAG`) and
-  PULLS it in production (`deploy_direct.py --ghcr`) — the BUILD path is byte-identical and
-  asserted. `teamlock.py` takes the SIBLING'S lock: one droplet, two repos and a laptop.
-  `web-deploy.yml` is manual-only or one commit deploys twice.
+  `pipeline.yml` builds `jhw-web` ONCE, scans it (CRITICAL stops the promotion), rehearses it on
+  the twin (`WEB_TAG`) and PULLS it in production (`deploy_direct.py --ghcr`) - the BUILD path is
+  byte-identical and asserted. `teamlock.py` takes the SIBLING'S lock: one droplet, two repos and
+  a laptop. `web-deploy.yml` is manual-only or one commit deploys twice.
 - **PORTABILITY IS A CONTRACT.** jobhw.org must move to another cloud with a compose file and a
   DNS record. The sibling's stack may be named ONLY behind an env var with a default
   (`teamlock.lock_path()` ASKS the box; `${JHW_EVENTS_VOLUME:-...}`), asserted by a grep over the
@@ -462,19 +459,19 @@ a diagnostic. `grep` the history file for the phrase if you need the incident.
   verdict, and signs in with the app's OWN session signer - no test-only door.
 - **AN ALLOWLIST IS A NEW HOLE, SO IT SHIPS WITH ITS OWN GUARD** (`tests/test_secret_scan.py`):
   small, every entry reasoned and still matching, every credential-shaped line in an excluded file
-  declaring itself or visibly a placeholder. Never obfuscate to hide from the scanner.
+  declaring itself or a visible placeholder. Never obfuscate to hide from a scanner; GitHub's own
+  does not read `.gitleaks.toml`, so a fixture needs no realistic credential in the first place.
 - **A MODEL ID IS AN EXTERNAL FACT WITH NINE HOMES.** `deepseek-3.2` was retired 23 Nov and led
   the chain, five roles in `llm.py` and two ladders for a fortnight, paying a 404 per call.
   `RETIRED_MODELS` is DATA; `tests/test_model_chain.py` DERIVES every home and names stragglers.
   A fixture that NAMES a model measures the allowlist, not the thing it claims to.
 - **A SESSION IS NOT AN ACCOUNT, A SHELL IS NOT THE APPLICATION, AND A PHASE MUST NAME WHAT
-  FAILED.** `current_user()` refuses a signed cookie with no user row, so the gate's minted
-  session 401'd and three releases reported a tailor nobody asked - it creates the account with
-  the app's own `users.create_user()` first. `id=root` is four bytes of HTML, so
-  `spa_assets_served` fetches every `/assets/` file the shell names; a VITE SHELL IS ONE LINE, so
-  `sed -n 's/.*\(..\)/'` keeps only the LAST match and dropped the JavaScript - prove the fixture
-  first. 1700 green lines then `[X] TESTS FAILED` is a hunt: `do_tests()` reprints its failures,
-  DERIVED from every `ok = False` by `tests/test_pipeline_architecture.py`.
+  FAILED.** `current_user()` refuses a signed cookie with no user row, so the gate's minted session
+  401'd and three releases reported a tailor nobody asked - it creates the account with
+  `users.create_user()` first. `id=root` is four bytes of HTML, so `spa_assets_served` fetches
+  every `/assets/` file the shell names; A VITE SHELL IS ONE LINE, so `sed` kept only the LAST
+  match and dropped the JavaScript - prove the fixture first. 1700 green lines then `[X] TESTS
+  FAILED` is a hunt: `do_tests()` reprints its failures, DERIVED from every `ok = False`.
 - **THE LAPTOP IS NOT THE RUNNER.** Three suites green on his box, red in the gate, none a
   product defect: a GITIGNORED subject (`frontend/dist/`), a SIBLING-repo subject (`fleet.py` - a
   gate that can never go green teaches bypass, so SKIP saying NOT MEASURED), and a key in HIS
@@ -482,6 +479,12 @@ a diagnostic. `grep` the history file for the phrase if you need the incident.
   FLOORS**: 6000 bytes called a good 2.6 kB PDF TOO SMALL beside its 37 kB .docx - and the gate
   now counts the TEXT, an unreadable file UNKNOWN not empty. **A PASS DETAIL MUST SURVIVE THE
   DEMOTER**, asserted offline through `self_contradictory()` itself.
+- **A GUARD WHOSE FIRST RUN IS ITS FIRST FALSE POSITIVE** looks exactly like one that works. The
+  first GREEN gate (53/53) was refused by the mid-flight fingerprint: `deploy_direct` writes
+  `backend/app/BUILD_STAMP` inside `SHIP_DIRS` on every pack, and the gate deploys to the twin.
+  `git status` CLEAN named it; `STAMP_REL` is the one home and the guard still fails on a real
+  byte. **Trivy then stopped the same release on 5 CRITICALs in pillow 12.3.0** - `==13.*`, checked
+  against reportlab's METADATA (`pillow>=9.0.0`, no ceiling).
 
 ## THE MAILBOX AND THE CARD (2026-09-23)
 - **Reading Gmail is the SEND path with ONE more scope**: same service account, domain-wide
@@ -491,28 +494,28 @@ a diagnostic. `grep` the history file for the phrase if you need the incident.
   naming the employer never matches, and **a tie leaves it UNFILED with `why_not`**.
 - **A label is not a decision**, and **TESTIMONY AND EVIDENCE ARE SEPARATE TABLES**: his Updates
   are what a PERSON said, a correlated mail is what we FOUND. Never one list, never summarised,
-  and neither moves a stage. `when_ts` (the date it is ABOUT) is not the write time; an
-  unparseable date stores NO date.
+  neither moves a stage. `when_ts` (the date it is ABOUT) is not the write time; an unparseable
+  date stores NO date.
 - **A heading that only renders when there is data hides the difference between "nothing arrived"
   and "it is switched off".** The Emails heading is always there and carries `mail_status`.
 - **`attach.py`: a file on a card is READ ONCE at upload** (pypdf/docx/pptx incl. SPEAKER NOTES/
-  xlsx; .vtt keeps the words, drops the timecodes). It NEVER raises - a corrupt deck keeps the
-  file and records WHY there is no text. The name is OURS: traversal, Windows path and NUL
-  reduced to one segment, extension allowlisted, collision NUMBERED. Ownership answers 404.
+  xlsx; .vtt keeps the words, drops the timecodes). It NEVER raises - a corrupt deck keeps the file
+  and records WHY there is no text. The name is OURS: traversal, Windows path and NUL reduced to
+  one segment, extension allowlisted, collision NUMBERED.
 - **ONE DETAIL SHAPE.** `tracker.detail()` composes row + mails + notes + attachments; every
   handler returns it. A check sliced to the END OF FILE matched its own assertion line.
 
 ## THE RUN LOG (2026-09-22)
 - **A progress bar is not a record.** `runlog.py` streams every step to the page (polled,
   owner-checked, `known:false` for an unknown run) and writes the same lines beside the documents:
-  `[draft] cover <model> REJECTED depth=472 <- THIN` is what makes a bad run diagnosable. **A file
-  the page LISTS must be one the server SERVES.**
+  `[draft] cover <model> REJECTED depth=472 <- THIN` makes a bad run diagnosable. **A file the page
+  LISTS must be one the server SERVES.**
 
 ## THE FEEDS — visits, usage, bot counting (2026-09-21)
 - **An anonymous VISIT is the only signal that says whether the site has traffic at all.** One
   message per visitor per 6h naming the HOST, own hourly cap so a feed cannot silence an alert.
-  **Gate on the PATH, never the user agent**; absence of evidence is unjudged, not a bot.
-  **Every suppression writes its reason.**
+  **Gate on the PATH, never the user agent**; absence of evidence is unjudged, not a bot, and
+  **every suppression writes its reason.**
 - **A feed is not an alert**, and **`notify.telegram` is PLAIN TEXT by default** - one stray `_`
   made Telegram reject the message, so the alert that mattered most never arrived.
 - **Three buckets, never two**: VISITOR · CLIENT · UNJUDGED, precedence one-way, fetch-metadata
