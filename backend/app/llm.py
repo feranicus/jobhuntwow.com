@@ -26,16 +26,24 @@ DEFAULT_MODELS = {
     # CHOSEN FROM EVIDENCE (compare_models bake-off on our real action-JSON task, 2026-07):
     # all candidates passed the JSON contract, so latency + vendor-diversity decided (MODEL_SELECTION.md).
     # deepseek-3.2 805ms · mistral-3-14B 570ms · llama-4-maverick 1004ms  (3 vendors, all sub-1.1s)
+    # HEAD REPLACED 8 DEC 2026: DigitalOcean RETIRED deepseek-3.2 on 23 Nov, and it was the main
+    # model for FIVE roles here - answer, driver, extract, content, chat - plus two fallback
+    # ladders. A retired id does not fail loudly: `verified_model_for()` catches it at RUN time
+    # and walks the ladder, so the only visible symptom is every one of those roles paying a 404
+    # before it answers. The successor keeps the same vendor, so vendor diversity is unchanged.
+    # THE SUFFIX IS PART OF THE ID: `deepseek-v4.1-flash` and `deepseek-v4.1-flash-1017` are
+    # different models. `tests/test_model_chain.py` DERIVES every home of a retired id from the
+    # tree, so the next deprecation is one failing check naming every straggler, not a grep.
     # REJECTED for the driver loop: glm-5.2 (27.8s), qwen3.5-397b (91.5s) — far too slow per action.
     # Env override per role: JHW_MODEL_<ROLE>. agent.llm_answer retries down answer/answer2/answer3.
-    "answer":   "deepseek-3.2",      # screening answers (main)
+    "answer":   "deepseek-v4.1-flash-1017",  # screening answers (main)
     "answer2":  "mistral-3-14B",     # backup (diff vendor)
     "answer3":  "kimi-k2.6",         # 3rd (diff vendor). Was llama-4-maverick,
                                      # RETIRED by DigitalOcean 9 Nov 2026.
-    "driver":   "deepseek-3.2",      # generic DOM driver (main)
+    "driver":   "deepseek-v4.1-flash-1017",  # generic DOM driver (main)
     "driver2":  "mistral-3-14B",
     "driver3":  "kimi-k2.6",         # was llama-4-maverick, retired 9 Nov 2026
-    "extract":  "deepseek-3.2",      # JD->JSON (reliable)
+    "extract":  "deepseek-v4.1-flash-1017",  # JD->JSON (reliable)
     "extract_fb": "mistral-3-14B",
     # DEMOTED 2026-08-16. The bot reported, verbatim:
     #   "Model unavailable (tried deepseek-v4-pro, deepseek-3.2, llama-4-maverick)"
@@ -43,9 +51,9 @@ DEFAULT_MODELS = {
     # class of defect for `deepseek-v4-flash`: a marketing name is not an API model id, and every
     # call to a phantom id burns a round-trip before the fallback runs. deepseek-3.2 is measured
     # here (805ms, contract-valid), so it leads until `python jhw.py probe` proves v4-pro exists.
-    "content":  "deepseek-3.2",      # resume / cover prose (measured, contract-valid)
+    "content":  "deepseek-v4.1-flash-1017",  # resume / cover prose (the tailor chain head)
     "content_fb": "mistral-3-14B",   # backup: DIFFERENT vendor, a 429 is provider-wide
-    "chat":     "deepseek-3.2",
+    "chat":     "deepseek-v4.1-flash-1017",
     # FAST role: one browser action per call, so wall-clock per call beats prose quality.
     # Measured on the real driver task: mistral-3-14B 570ms < deepseek-3.2 805ms < maverick 1004ms.
     # NOT openai-gpt-oss-120b — it returns HTTP 429 on this account (see CLAUDE.md bake-off).
@@ -81,14 +89,14 @@ DEFAULT_MODELS = {
 # ladder; every fallback is a DIFFERENT VENDOR from the role it is covering, because a 429 or a
 # withdrawal is provider-wide.
 FALLBACK_LADDER = {
-    "speak":   ["kimi-k2.5", "glm-5.2", "mistral-3-14B", "deepseek-3.2"],
-    "vision":  ["nemotron-3-nano-omni", "qwen3-vl-30b", "deepseek-3.2"],
+    "speak":   ["kimi-k2.5", "glm-5.2", "mistral-3-14B", "deepseek-v4.1-flash-1017"],
+    "vision":  ["nemotron-3-nano-omni", "qwen3-vl-30b", "deepseek-v4.1-flash-1017"],
     "fast2":   ["nemotron-3-nano-omni", "mistral-3-14B"],
 }
 # llama-4-maverick removed 11 Nov 2026: RETIRED, so the last rung of the universal
 # ladder could never answer. verified_model_for() would have caught it at run time,
 # which is exactly why nobody noticed the ladder was one rung shorter than it looked.
-_DEFAULT_LADDER = ["deepseek-3.2", "mistral-3-14B", "kimi-k2.6"]
+_DEFAULT_LADDER = ["deepseek-v4.1-flash-1017", "mistral-3-14B", "kimi-k2.6"]
 
 _CATALOG: set = set()          # live ids, fetched once per process
 _RESOLVED: dict = {}           # role -> the slug we PROVED answers

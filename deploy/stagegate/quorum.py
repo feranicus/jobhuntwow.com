@@ -53,6 +53,24 @@ import sys
 # chosen from MEASURED evidence on the real prompt (see MODEL_SELECTION / CLAUDE.md), not taste.
 # Do not invent ids here: a marketing name from a pricing page ("deepseek-v4-flash") once sat at
 # the head of a chain and returned HTTP 404 on every call for days, silently degrading.
+def _chain_head(default="kimi-k2.6") -> str:
+    """The first model of resume_consensus.CHAIN, read from the file, never retyped."""
+    try:
+        import ast
+        import os as _os
+        src = open(_os.path.join(_os.path.dirname(_os.path.abspath(__file__)),
+                                 "..", "..", "backend", "app", "resume_consensus.py"),
+                   encoding="utf-8").read()
+        for node in ast.parse(src).body:
+            if isinstance(node, ast.Assign) and getattr(node.targets[0], "id", "") == "CHAIN":
+                v = ast.literal_eval(node.value)
+                if v:
+                    return str(v[0])
+    except Exception:
+        pass
+    return default
+
+
 def _panel():
     """The gate panel, taken from this project's OWN roster rather than restated here.
 
@@ -102,7 +120,11 @@ def _panel():
             print("[quorum] could not read DEFAULT_MODELS from backend/app/llm.py (%s): the "
                   "panel falls back" % type(e).__name__, file=sys.stderr)
     if len(models) < 2:
-        models = ["deepseek-3.2", "kimi-k2.6"]
+        # NOT a list typed here: the head comes from resume_consensus.CHAIN, which is the one
+        # home. A literal here went stale the day DigitalOcean retired deepseek-3.2 (23 Nov 2026)
+        # and would have put a 404 at the front of the panel on the one run that matters - the
+        # one where the chain could not be read in the first place.
+        models = [_chain_head(), "kimi-k2.6"]
         print("[quorum] !! panel is SHORT (%s). This verdict carries less weight than a full "
               "quorum." % ", ".join(models), file=sys.stderr)
     # CEIL, not floor: with three distinct models floor gives one soldier and two auditors, and

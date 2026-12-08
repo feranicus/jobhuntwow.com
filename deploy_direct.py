@@ -120,6 +120,20 @@ def runtime_env() -> str:
     missing = [k for k in ("DO_INFERENCE_KEY", "GMAIL_SENDER", "GMAIL_SA_B64") if not merged.get(k)]
     if missing:
         print("  [!] missing (OTP mail / LLM may not work): " + ", ".join(missing), flush=True)
+    # A RUNNER HAS NO .env FILES, AND THE DEFAULTS ARE NOT THE RUNTIME ENV.
+    # `sync_secrets.collect()` does not fail when it finds no source: it returns DEFAULTS plus a
+    # FRESHLY MINTED SESSION_SECRET. On a laptop that is a convenience. From CI it would truncate
+    # the droplet's live .env to a defaults-only file with no DO_INFERENCE_KEY (every model path
+    # dead) and a new session secret (every signed-in person logged out) on EVERY release.
+    # So: when the secrets this app cannot run without are absent, REFUSE rather than write.
+    # `JHW_ENV_KEEP=1` says "the droplet's .env is authoritative, leave it alone", which is what
+    # a pull-the-scanned-image deploy wants anyway - the image does not carry secrets.
+    if missing and os.environ.get("JHW_ENV_KEEP") != "1":
+        if os.environ.get("GITHUB_ACTIONS") == "true":
+            sys.exit("[X] REFUSING TO WRITE .env: this runner has none of %s, so the file written\n"
+                     "    would REPLACE the droplet's live secrets with defaults. Set JHW_ENV_KEEP=1\n"
+                     "    to keep the droplet's own .env (what a CI deploy should do), or supply the\n"
+                     "    secrets to this job." % ", ".join(missing))
     # JHW_EXTRA_ENV: comma-separated K=V pairs appended to the runtime env for THIS deploy only.
     # It exists so the staging gate can hand the twin ALERT_DELIVERY=0 without a second .env, a
     # second compose file or a manual step on the droplet - a twin should never page the operator
@@ -198,7 +212,27 @@ def build_payload() -> str:
     return base64.b64encode(raw).decode("ascii")
 
 
-def remote_script(with_caddy: bool) -> str:
+def _sh_quote(v: str) -> str:
+    """A value safe to paste into the remote shell script. Single quotes, with the only escape
+    POSIX sh allows inside them. A token is never put in argv, where `ps` on the droplet shows it."""
+    return "'" + str(v or "").replace("'", "'\"'\"'") + "'"
+
+
+def _ghcr_ref(tag: str) -> str:
+    """ONE HOME for the image name: ghcr.py. A reference assembled at the call site is how the
+    repository half of a name ends up hardcoded in three files while only the tag is threaded."""
+    try:
+        import ghcr
+        img = os.environ.get("WEB_IMAGE", "").strip() or ghcr.WEB_IMAGE
+        return ghcr.ref(img, tag)
+    except Exception:                       # pragma: no cover - never block a deploy on a helper
+        owner = os.environ.get("IMAGE_OWNER", "ghcr.io/feranicus/jobhuntwow-app").rstrip("/").lower()
+        if not owner.startswith("ghcr.io/"):
+            owner = "ghcr.io/" + owner
+        return "%s/jhw-web:%s" % (owner, tag)
+
+
+def remote_script(with_caddy: bool, ghcr_tag: str = "") -> str:
     lines = ["set -e", f"cd {APP}",
              # jhw-web runs as uid 10001 (non-root, by design) but the shared events volume is
              # root-owned, so our writes would fail SILENTLY (log() swallows IO errors). Create the
@@ -209,10 +243,53 @@ def remote_script(with_caddy: bool) -> str:
              "&& docker run --rm -v ${JHW_EVENTS_VOLUME:-colt-stack_colt_events}:/l busybox sh -c "
              "'touch /l/events.log && chown root:10001 /l/events.log && chmod 0664 /l/events.log && ls -l /l/events.log' "
              "|| echo '  [!] shared events volume not found - events still go to stdout'",
-             "echo '== BUILD the image on the droplet (no registry, no CI) =='",
-             f"docker compose -p {PROJ} -f docker-compose.web.yml build",
-             "echo '== (re)start jhw-web (NO --remove-orphans: shared host) =='",
-             f"docker compose -p {PROJ} -f docker-compose.web.yml up -d --force-recreate",
+             ]
+    # ONE ARTIFACT, OR BUILD IT HERE - and the BUILD path below is byte-identical to what it has
+    # always been (`tests/test_pipeline_architecture.py` asserts that, because "I refactored the
+    # deploy while adding a feature" is how a working path breaks silently).
+    #
+    # With a tag, the image CI already built and SCANNED is pulled. That is the whole point of
+    # building once: staging and production then run the same bytes, and a promotion picks a tag
+    # rather than recompiling and hoping. Without one, nothing changes.
+    if ghcr_tag:
+        img = _ghcr_ref(ghcr_tag)
+        lines += [
+            "echo '== PULL the image CI built and scanned (never built here) =='",
+            # A STALE LOGIN DENIES A PUBLIC IMAGE. docker sends whatever config.json holds, so
+            # the anonymous path starts by forgetting: `denied` for a provably pullable image
+            # cost the sibling a whole run.
+            "docker logout ghcr.io >/dev/null 2>&1 || true",
+            # THE TOKEN TRAVELS IN THE PAYLOAD, NOT IN THE ENVIRONMENT. ssh does not forward env
+            # vars (no SendEnv, and the server would have to AcceptEnv them), so a GHCR_TOKEN set
+            # on the runner is simply ABSENT on the droplet: the pull is silently anonymous and
+            # fails on a private package - which is the default for a new one. It is assigned
+            # inside the here-doc the ssh session reads on stdin, never in argv, where it would
+            # show up in the droplet's own `ps`.
+            "GHCR_TOKEN=%s" % _sh_quote(os.environ.get("GHCR_TOKEN", "")),
+            "GHCR_USER=%s" % _sh_quote(os.environ.get("GHCR_USER", "x")),
+            "if [ -n \"$GHCR_TOKEN\" ]; then printf '%s' \"$GHCR_TOKEN\" | "
+            "docker login ghcr.io -u \"$GHCR_USER\" --password-stdin >/dev/null "
+            "&& echo '  ghcr: logged in' "
+            "|| echo '  [!] ghcr login failed - trying anonymously'; "
+            "else echo '  [i] no GHCR_TOKEN: pulling ANONYMOUSLY (works only if the package is public)'; fi",
+            f"docker pull {img} || {{ echo 'GHCR_PULL_FAILED {img}'; exit 1; }}",
+            f"docker tag {img} jhw-web:local",
+            "echo '== (re)start jhw-web from the PULLED image =='",
+        ]
+    else:
+        lines += [
+            "echo '== BUILD the image on the droplet (no registry, no CI) =='",
+            f"docker compose -p {PROJ} -f docker-compose.web.yml build",
+            "echo '== (re)start jhw-web (NO --remove-orphans: shared host) =='",
+        ]
+    # --no-build ON THE PULL PATH, EXPLICITLY. compose only rebuilds when the image is absent,
+    # so tagging the pulled image jhw-web:local is already enough - but "already enough" is a
+    # property of a default, and a default is not a contract. If the pull ever lands a tag compose
+    # cannot see, this FAILS instead of quietly compiling production from source and calling it
+    # the artifact CI scanned.
+    lines += [
+             f"docker compose -p {PROJ} -f docker-compose.web.yml up -d --force-recreate"
+             + (" --no-build" if ghcr_tag else ""),
              "echo -n 'jhw-web image : '; docker inspect jhw-web -f '{{.Config.Image}}'",
              "echo -n 'jhw-web nets  : '; docker inspect jhw-web -f '{{range $k,$v := .NetworkSettings.Networks}}{{$k}} {{end}}'; echo",
              "echo '== wait for the container to answer =='",
@@ -296,7 +373,7 @@ def remote_script(with_caddy: bool) -> str:
     return "\n".join(lines)
 
 
-def full_script(b64: str, env_body: str, with_caddy: bool) -> str:
+def full_script(b64: str, env_body: str, with_caddy: bool, ghcr_tag: str = "") -> str:
     """ONE stdin payload for ONE ssh session.
 
     HARD RULE (CLAUDE.md): sshd throttles rapid repeat connections and Windows OpenSSH cannot
@@ -315,25 +392,38 @@ def full_script(b64: str, env_body: str, with_caddy: bool) -> str:
         # wipe old source so a DELETED file cannot linger in the build context; .env survives
         "rm -rf backend frontend Dockerfile.web index.html deploy",
         "tar xzf ship.tgz && rm -f ship.tgz",
-        "echo '== write runtime .env (chmod 600) =='",
-        "cat > .env <<'JHW_ENV_EOF'",
-        env_body.rstrip("\n"),
-        "JHW_ENV_EOF",
-        "chmod 600 .env",
-        remote_script(with_caddy),
+        # THE DROPLET'S .env IS A STORE, NOT AN ARTIFACT. With JHW_ENV_KEEP=1 the deploy leaves
+        # it exactly as it is and REFUSES if it is not there - a missing env file is a provisioning
+        # problem, and starting the app with defaults hides it behind a running container.
+        ] + ([
+            "echo '== keep the droplet OWN .env (JHW_ENV_KEEP=1) =='",
+            "test -s .env || { echo 'NO_ENV_ON_DROPLET: /opt/jobhuntwow/.env is missing or empty "
+            "and this deploy was told not to write one'; exit 1; }",
+            "chmod 600 .env",
+        ] if env_body is None else [
+            "echo '== write runtime .env (chmod 600) =='",
+            "cat > .env <<'JHW_ENV_EOF'",
+            env_body.rstrip("\n"),
+            "JHW_ENV_EOF",
+            "chmod 600 .env",
+        ]) + [
+        remote_script(with_caddy, ghcr_tag),
     ])
 
 
-def deploy(with_caddy: bool = True):
+def deploy(with_caddy: bool = True, ghcr_tag: str = ""):
     # NO preflight ssh: that was a SECOND connection, and a second connection is exactly what
     # hangs. Build everything locally first, then open ONE session that does the whole job.
-    env_body = runtime_env()
+    # None means "do not touch the droplet's .env" - see full_script().
+    env_body = None if os.environ.get("JHW_ENV_KEEP") == "1" else runtime_env()
+    if env_body is None:
+        print("  runtime env: KEEPING the droplet's own .env (JHW_ENV_KEEP=1)", flush=True)
     b64 = build_payload()
     print("=== 2/3 ONE ssh session: unpack -> build -> start -> Caddy -> verify ===", flush=True)
     print("    (the docker build takes ~2-4 min; output appears as it happens)", flush=True)
     try:
         r = subprocess.run(SSH + [TGT, "bash -s"],
-                           input=full_script(b64, env_body, with_caddy).encode(),
+                           input=full_script(b64, env_body, with_caddy, ghcr_tag).encode(),
                            timeout=1800)
     except subprocess.TimeoutExpired:
         sys.exit("[X] the droplet did not finish within 30 min — run `python jhw.py diagnose`.")
@@ -349,8 +439,11 @@ def deploy(with_caddy: bool = True):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--no-caddy", action="store_true", help="start the app but do not touch the vhost")
+    ap.add_argument("--ghcr", default="", metavar="TAG",
+                    help="pull ghcr.io/<owner>/jhw-web:TAG instead of building here. This is how "
+                         "staging and production run the SAME bytes CI scanned.")
     a = ap.parse_args()
-    deploy(not a.no_caddy)
+    deploy(not a.no_caddy, a.ghcr.strip())
     # NOTHING ABOUT THE LOCAL SANDBOX BELONGS HERE. This used to call `jhw.cmd_status`, which
     # reports the LOCAL apply stack (Chrome + noVNC containers for Workday/Ashby automation) — a
     # different product from the website, and as of 2026-09-18 that verb requires a running Docker

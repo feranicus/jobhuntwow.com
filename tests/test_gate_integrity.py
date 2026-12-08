@@ -16,7 +16,7 @@ Every rule here exists because a green gate once lied somewhere:
   6  the CHECK| protocol has exactly ONE emitter, and its runaway guard sits far above real details
   7  the embedded verdict helper compiles, and its names are declared
   8  the PANEL CANNOT SET THE GATE: the gate is recomputed from the checks after the panel answers
-  9  an unconfigured staging host SKIPS LOUDLY and touches nothing
+  9  the twin is configured BY DEFAULT; switching it off is deliberate and loud
  10  the reboot test cannot pass without a reboot
  11  ship.py refuses to promote on NO-GO, and calls the gate BEFORE the deploy
  12  ship.py does not reimplement the deploy, and never publishes a port or removes orphans
@@ -275,30 +275,81 @@ check(quorum.tuning_is_wired() is False,
 check("BOUNDS = {}" in q, "BOUNDS is committed and empty; adding a key is a reviewable diff")
 
 # ============================================================== 9  unconfigured host SKIPS loudly
-print("\n[9] an unconfigured staging host SKIPS LOUDLY and touches nothing")
+print("\n[9] the twin is configured BY DEFAULT, and can only be switched off deliberately")
+# DOCTRINE CORRECTED 2026-12-08, and the old reasoning is kept here because deleting it loses WHY.
+#
+#   WAS: "there is NO hardcoded staging IP - the host is a parameter or it does not exist", and
+#        "an unset JHW_STAGING_HOST returns SKIP". The intent was good - no surprise droplet, and
+#        a gate that cannot run must say so rather than pass.
+#   WHY IT WAS WRONG: it made the UNSET state the common state, so the gate printed SKIP on every
+#        machine that had not exported the variable and every release shipped UNVALIDATED. It said
+#        so out loud, which is why this was a known gap rather than a silent one - but a safety
+#        net that is off by default on every machine is a note, not a net. The twin is paid for,
+#        same size/image/region as production on purpose, and it has exactly one address.
+#   NOW: estate.py is the ONE HOME for both addresses (an IP is not a credential; the key that
+#        opens it is, and that is never in git). "" is reachable only by TYPING the off switch.
+#
+# What is still asserted from the old rule: gate.py itself holds no address, and a gate that is
+# switched off must say plainly that nothing was validated and must touch no droplet.
 check(not re.search(r'JHW_STAGING_HOST"\s*,\s*"\d', GATE_SRC) and
       not re.search(r"^STAGING\s*=\s*[\"']\d", GATE_SRC, re.M),
-      "there is NO hardcoded staging IP - the host is a parameter or it does not exist")
-_old_ssh, _old_env = gate.ssh_script, os.environ.pop("JHW_STAGING_HOST", None)
+      "gate.py still holds NO address of its own - estate.py is the one home")
+check("import estate" in GATE_SRC and "estate.staging_host()" in GATE_SRC,
+      "...and it reads that one home rather than the environment directly")
+
+import estate as _estate
+
+_keep = {n: os.environ.pop(n, None) for n in ("JHW_STAGING_HOST", "STAGING_HOST")}
+try:
+    check(gate.staging_host() == _estate.STAGING,
+          "an UNSET environment now yields the committed twin (%s), not '' - every release is "
+          "validated by default" % _estate.STAGING)
+except Exception as e:                                   # pragma: no cover
+    check(False, "staging_host() raised with an unset environment: %r" % e)
+finally:
+    for _n, _v in _keep.items():
+        if _v is not None:
+            os.environ[_n] = _v
+
+_old_ssh, _old_env = gate.ssh_script, os.environ.get("JHW_STAGING_HOST")
+os.environ["JHW_STAGING_HOST"] = "none"
 
 
 def _boom(*a, **k):
-    raise AssertionError("an unconfigured gate must not touch any droplet")
+    raise AssertionError("a gate that was switched off must not touch any droplet")
 
 
 gate.ssh_script = _boom
 try:
     res, digest = gate.run()
-    check(res == "SKIP", "an unset JHW_STAGING_HOST returns SKIP, not GO and not NO-GO (%r)" % res)
+    check(res == "SKIP", "switching it OFF returns SKIP, not GO and not NO-GO (%r)" % res)
     check("NOT CONFIGURED" in digest and "JHW_STAGING_HOST" in digest,
-          "the SKIP prints the ONE line that enables it")
+          "the SKIP prints the ONE line that re-enables it")
     check("SKIP, not a pass" in digest,
           "the SKIP states plainly that nothing was validated - a check that cannot run must say so")
 except AssertionError as e:
-    check(False, "the unconfigured gate reached out anyway: %s" % e)
+    check(False, "the switched-off gate reached out anyway: %s" % e)
 finally:
     gate.ssh_script = _old_ssh
-    if _old_env:
+    os.environ.pop("JHW_STAGING_HOST", None)
+    if _old_env is not None:
+        os.environ["JHW_STAGING_HOST"] = _old_env
+
+# A GATE THAT REBOOTS PRODUCTION IS AN OUTAGE WITH A VERDICT ATTACHED.
+_old_env = os.environ.get("JHW_STAGING_HOST")
+os.environ["JHW_STAGING_HOST"] = _estate.PRODUCTION
+gate.ssh_script = _boom
+try:
+    res, digest = gate.run()
+    check(res == "NO-GO", "pointing the twin at PRODUCTION is refused (%r)" % res)
+    check(_estate.PRODUCTION in digest and "REBOOTS" in digest,
+          "...and the refusal names the address and says why")
+except AssertionError as e:
+    check(False, "it tried to reboot production: %s" % e)
+finally:
+    gate.ssh_script = _old_ssh
+    os.environ.pop("JHW_STAGING_HOST", None)
+    if _old_env is not None:
         os.environ["JHW_STAGING_HOST"] = _old_env
 
 # ============================================================== 10  the reboot test needs a reboot

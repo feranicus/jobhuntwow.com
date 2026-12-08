@@ -1,0 +1,71 @@
+# ci.yml - the ONE required check. Its job name is what the branch ruleset points at, so this
+# file decides what "main is protected" MEANS for jobhw.org.
+#
+# IT RUNS THE OPERATOR'S OWN GATE, never a YAML copy of it. `python ship.py --test` is the same
+# phase he runs on his PC: one home for the suites, so a check added to ship.py is in CI the same
+# minute. A YAML re-implementation is how a commit ship.py refuses turns a pipeline green.
+#
+# IT GETS NO SECRETS AND NO NETWORK. `do_tests()` makes zero ssh calls and the suites are
+# stdlib-only standalone scripts, so there is nothing legitimate for a network to do here - and a
+# gate that can reach the internet can be changed by the internet.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quality-and-secrets:
+    name: quality-and-secrets
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0          # gitleaks reads history, not just the working tree
+
+      # FIRST, before anything is built: a secret in the tree must not reach a build log.
+      - name: Secret scan (gitleaks)
+        run: |
+          set -euo pipefail
+          VER=8.24.3
+          curl -sSL "https://github.com/gitleaks/gitleaks/releases/download/v${VER}/gitleaks_${VER}_linux_x64.tar.gz" \
+            | tar -xz -C /usr/local/bin gitleaks
+          gitleaks detect --no-git --source=. --config=.gitleaks.toml --redact --verbose
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Build the gate toolchain (Dockerfile.ci)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile.ci
+          tags: jhw-gates:ci
+          load: true
+          cache-from: type=gha,scope=gates
+          cache-to: type=gha,scope=gates,mode=max
+
+      # The checkout is mounted READ-ONLY and copied into a workspace the gate user owns:
+      # py_compile writes __pycache__ beside the source, and a gate that mutates its own input is
+      # not measuring the input. `cp -a` across the uid boundary returns 0 as non-root (it drops
+      # the ownership it cannot preserve), so `set -e` does not kill it.
+      - name: Gates (python ship.py --test)
+        run: |
+          docker run --rm \
+            --network none \
+            --user 10001:10001 \
+            -v "$PWD:/src:ro" \
+            -e SHIP_GATES_OFFLINE=1 \
+            -e PYTHONIOENCODING=utf-8 \
+            jhw-gates:ci \
+            sh -ec 'cp -a /src/. "$GATE_WORKDIR"/ && cd "$GATE_WORKDIR" && python ship.py --test'

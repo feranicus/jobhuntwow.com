@@ -594,7 +594,10 @@ def by_model(good):
     def f(payload):
         seen_models.append(payload["model"])
         # the head model answers thin; the second model answers properly
-        return good if payload["model"] != "deepseek-3.2" else thin
+        # THE HEAD, DERIVED. This stub makes the FIRST model in the chain answer thin so the
+        # next one has to author; naming a model id pinned it to whoever happened to lead the
+        # chain that month, and the check then failed for the wrong reason when the head changed.
+        return good if payload["model"] != RC.CHAIN[0] else thin
     return f
 
 
@@ -607,7 +610,7 @@ check(res7["resume"] is not None, "a usable resume is still produced")
 check(res7["authors"]["resume"] == RC.CHAIN[1],
       "the THIN head model is rejected and the NEXT model authors it",
       "%s (expected CHAIN[1]=%s)" % (res7["authors"]["resume"], RC.CHAIN[1]))
-check(any(a["model"] == "deepseek-3.2" and not a["ok"] and "THIN" in a["why"]
+check(any(a["model"] == RC.CHAIN[0] and not a["ok"] and "THIN" in a["why"]
           for a in res7["attempts"]),
       "the rejected attempt is RECORDED with its reason, not hidden",
       res7["attempts"])

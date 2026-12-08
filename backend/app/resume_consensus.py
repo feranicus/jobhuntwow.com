@@ -64,12 +64,26 @@ from typing import Any, Callable, Optional
 # answering 404 on every call. The sibling project measured what that costs on a live customer
 # run: enrichment coverage 20% against an 80% floor and a false-positive audit recorded as
 # "unaudited", because the auditor resolved to a retired model.
-#   deepseek-3.2          DeepSeek   measured, serving production
-#   mistral-3-14B         Mistral    measured here at 570ms, already role answer2/driver2
-#   openai-gpt-oss-120b   OpenAI     Apache 2.0 open weights. UNPROVEN on this account; it is
-#                                    cheap to be wrong because a 403/404 is remembered per run
-#   kimi-k2.6             Moonshot   last, for the reason recorded above: it fails SLOWLY
-CHAIN = ["deepseek-3.2", "mistral-3-14B", "openai-gpt-oss-120b", "kimi-k2.6"]
+# HEAD REPLACED 8 DEC 2026, for the SAME reason and from the same cause: DigitalOcean RETIRED
+# deepseek-3.2 on 23 NOV 2026, and it had been the head of this chain ever since. A retired model
+# does not fail loudly - every tailor paid a 404 on the first call and fell through to the second
+# model, which is slower and was never meant to lead. The sibling moved to the successor on the
+# same day; this chain is now the same four vendors in the same order, so one deprecation email
+# is one change in two repos rather than one change and one that nobody made.
+# LISTED IS NOT CALLABLE: `python probe_models.py` calls each of these before a deploy.
+#   deepseek-v4.1-flash-1017  DeepSeek   the successor; the -1017 suffix IS part of the id
+#   mistral-3-14B             Mistral    measured here at 570ms, already role answer2/driver2
+#   openai-gpt-oss-120b       OpenAI     Apache 2.0 open weights
+#   kimi-k2.6                 Moonshot   last, for the reason recorded above: it fails SLOWLY
+CHAIN = ["deepseek-v4.1-flash-1017", "mistral-3-14B", "openai-gpt-oss-120b", "kimi-k2.6"]
+
+# Retired on this account, as DATA rather than as a sentence in a comment, because a chain that
+# names one is a chain whose head 404s. Dates are the deprecation emails'.
+RETIRED_MODELS = {
+    "llama-4-maverick": "2026-11-09",
+    "gemma-4-31B-it": "2026-11-09",
+    "deepseek-3.2": "2026-11-23",
+}
 
 # PER-MODEL PARAMETER POLICY - constraints the API PUBLISHES, encoded so we do not pay a wasted
 # round-trip to rediscover them on every single call.

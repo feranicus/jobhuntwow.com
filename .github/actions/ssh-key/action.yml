@@ -1,0 +1,40 @@
+name: install the deploy key
+description: >
+  Write the deploy key, PROVE OpenSSH can read it, and trust both droplets' host keys.
+  A credential nobody can read back must be proven before it is used: an unparsable key gives
+  "error in libcrypto" at the first ssh, and the next step blames the droplet.
+inputs:
+  key:
+    description: the private key (a GitHub secret)
+    required: true
+  path:
+    description: where to write it
+    required: false
+    default: /home/runner/.ssh/deploy_key
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        DEPLOY_KEY: ${{ inputs.key }}
+        KEY_PATH: ${{ inputs.path }}
+      run: |
+        set -euo pipefail
+        mkdir -p "$(dirname "$KEY_PATH")"
+        # THROUGH AN ENV VAR, never argv: an argument is visible in the process list.
+        printf '%s\n' "$DEPLOY_KEY" > "$KEY_PATH"
+        chmod 600 "$KEY_PATH"
+        # The FINGERPRINT is public and is the line that names the cause when the wrong key is
+        # installed. The key itself is never printed.
+        ssh-keygen -l -f "$KEY_PATH" || true
+        # FAIL HERE, not at the first ssh. -P "" </dev/null so a passphrased key is a failure
+        # rather than a prompt: a check that prompts turns a correct passphrase into
+        # "incorrect passphrase supplied", which reads as a corrupt key.
+        if ! ssh-keygen -y -f "$KEY_PATH" -P "" </dev/null >/dev/null 2>&1; then
+          echo "::error title=Deploy key::DROPLET_SSH_KEY is not a usable OpenSSH private key."
+          echo "  Either it carries a passphrase (a runner has no keyboard), or CRLF line"
+          echo "  endings mangled it on upload, or it is the .pub half."
+          exit 1
+        fi
+        ssh-keyscan -H "${DROPLET_HOST:-64.225.108.200}" >> "$(dirname "$KEY_PATH")/known_hosts" 2>/dev/null || true
+        ssh-keyscan -H "${STAGING_HOST:-165.245.244.174}" >> "$(dirname "$KEY_PATH")/known_hosts" 2>/dev/null || true

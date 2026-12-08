@@ -79,10 +79,15 @@ def test_an_allowed_model_still_streams_and_carries_the_user(monkeypatch):
         seen["model"], seen["user"] = model, user; yield "ok"
     from app import qwen
     monkeypatch.setattr(qwen, "chat_stream", fake_stream)
+    # DERIVED from the allowlist, not typed. A literal pinned this fixture to one model id, so
+    # the day that model was retired and left the chain this test reported the STREAM as broken
+    # when what had changed was the allowlist. The property is "an ALLOWED model streams", and
+    # which model is allowed is the app's business, not the fixture's.
+    allowed = sorted(llm.allowed_models())[0]
     r = _call("POST", "/api/chat", {"messages": [{"role": "user", "content": "hi"}],
-                                    "model": "deepseek-3.2"}, cookie=_session())
+                                    "model": allowed}, cookie=_session())
     assert r["status"] == 200 and r["body"] == b"ok"
-    assert seen["model"] == "deepseek-3.2" and seen["user"] == "wallet-test@example.com"
+    assert seen["model"] == allowed and seen["user"] == "wallet-test@example.com"
 
 
 def test_one_allowlist_for_both_doors():

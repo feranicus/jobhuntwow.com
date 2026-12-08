@@ -131,9 +131,16 @@ Stated here so nobody has to infer it, and repeated verbatim in the panel's brie
 `DO_INFERENCE_KEY` lives in `/opt/jobhuntwow/.env` on the droplet and never on the operator's PC. A
 check that cannot see its subject is not a check.
 
+The four are **derived from `resume_consensus.CHAIN`**, never typed here: three of the models this
+table used to name (`deepseek-3.2`, `llama-4-maverick`, `gemma-4-31B-it`) have since been retired by
+DigitalOcean, and a document that names a dead model teaches the next person to put it back.
+
 ```
-soldiers  deepseek-3.2 · llama-4-maverick     "did this work?"        operational reading
-auditors  gemma-4-31B-it · kimi-k2.6          "what did we miss?"     adversarial reading
+soldiers  CHAIN[0] · CHAIN[1]    "did this work?"        operational reading
+auditors  CHAIN[2] · CHAIN[3]    "what did we miss?"     adversarial reading
+
+          python -c "import sys; sys.path.insert(0,'backend/app'); \
+            import resume_consensus as rc; print(rc.CHAIN)"     # the live answer
 ```
 
 Four **vendors**, not four prompts: a 429 is provider-wide and a blind spot is model-family-wide, so
@@ -242,20 +249,30 @@ for an unrelated reason). Verified by hand, with the tree restored byte-for-byte
 
 ## 6. Enabling the staging droplet
 
-There is **no default host**: a hardcoded IP would either be someone else's box or silently absent.
-Without it the gate returns **SKIP**, prints the line below, and `ship.py` continues while saying the
-release is unvalidated. A check that cannot run must say so — never silently pass, and never fail a
-release for a facility that has not been provisioned.
+**The twin is configured by default** (`estate.STAGING`, `165.245.244.174`), so every release is
+validated unless somebody deliberately switches the gate off with `JHW_STAGING_HOST=none`.
+
+That is a reversal, recorded here with the reasoning: there used to be no default, on the argument
+that a hardcoded IP would either be someone else's box or silently absent. The effect was that the
+gate printed **SKIP** on every machine where the variable had not been exported — which was all of
+them — and every release shipped unvalidated. It said so out loud, which is the only reason this was
+a known gap rather than a silent one, but a safety net that is off by default on every machine is a
+note, not a net. The twin is paid for and has one address; an address is not a credential, and
+committing it makes a change to it a reviewable diff instead of something somebody typed once.
+
+Pointing the twin at production is REFUSED: this gate reboots the host it validates on.
 
 1. Create a droplet that **matches production**: same size, same image, same region (FRA1). A twin
    that differs in those is not a twin — latency to the inference endpoint, host hardware generation
    and kernel line are exactly the variables that make "it worked in staging" untrue. Production is
    `64.225.108.200`, FRA1.
 2. Put your ssh key on it (`ssh root@<ip> echo ok` must work — the same key `deploy_direct.py` uses).
-3. Set one variable:
+3. Nothing to set — `estate.py` carries the address. To point the gate at a DIFFERENT twin, or to
+   switch it off for one run:
 
 ```powershell
-$env:JHW_STAGING_HOST = "<ip>"          # PowerShell
+$env:JHW_STAGING_HOST = "<ip>"          # PowerShell: a different twin
+$env:JHW_STAGING_HOST = "none"          #             switch the gate off, deliberately
 ```
 ```bash
 export JHW_STAGING_HOST=<ip>            # bash

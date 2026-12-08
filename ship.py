@@ -157,6 +157,15 @@ def ensure_app_requirements(py=None):
         return
     print("  %d declared dependency(ies) missing from this Python: %s"
           % (len(missing), ", ".join(n for n, _ in missing)))
+    # OFFLINE (the CI gate runs with --network none, on purpose: a gate that can reach the
+    # internet can be changed by the internet). pip would spend its retries and then print a
+    # connection traceback, which reads like a code fault and is not one. Say the real thing in
+    # one sentence and let the caller fail: the fix is in Dockerfile.ci, not in this run.
+    if os.environ.get("SHIP_GATES_OFFLINE") == "1":
+        print("  [X] OFFLINE GATE: these are declared in backend/requirements.txt but are not in")
+        print("      this image, and the gate has no network to fetch them. The image is wrong,")
+        print("      not the code. Add them to Dockerfile.ci's dependency layer and rebuild.")
+        raise SystemExit(1)
     print("  installing them so the tests exercise the same stack the image builds...")
     for name, spec in missing:
         r = subprocess.run([py, "-m", "pip", "install", "--quiet", "--disable-pip-version-check",
@@ -280,6 +289,14 @@ def do_tests() -> bool:
         else:
             ok = False
             say("  [X] ruff found undefined/duplicate names (see above)")
+    elif os.environ.get("SHIP_GATES_OFFLINE") == "1":
+        # IN THE GATE, A CHECK THAT CANNOT RUN IS A FAILURE. On the operator's own machine a
+        # missing ruff is a nuisance he can fix in ten seconds, so it stays a warning there. In
+        # CI there is nobody to tell, the image is supposed to carry it, and "NOT CHECKED"
+        # printed on every run is how a gate becomes decoration.
+        ok = False
+        say("  [X] ruff is MISSING FROM THE GATE IMAGE - F821/F811/F822 was not checked, and in")
+        say("      CI that is a failure, not a note. Add it to Dockerfile.ci.")
     else:
         say("  [!] ruff COULD NOT BE INSTALLED - F821 WAS NOT CHECKED THIS RUN. Undefined names")
         say("      would reach the droplet unnoticed. Fix by hand: python -m pip install ruff")
@@ -287,6 +304,16 @@ def do_tests() -> bool:
     # (d) the suites. Standalone scripts, stdlib only, no pytest: they must run on the operator's
     #     own machine with no setup, which is the platform five wasted ships were spent relearning.
     for rel in ("tests/test_gate_governance.py", "tests/test_gate_integrity.py",
+                # THE RELEASE PIPELINE ITSELF. One automatic deploy path, the gate carries no
+                # secrets and no network, both droplet jobs take the lock, production PULLS the
+                # image CI scanned rather than compiling its own. Derived from the workflows.
+                "tests/test_pipeline_architecture.py",
+                # A model id is an EXTERNAL FACT. deepseek-3.2 was retired on 23 Nov 2026 and
+                # stayed the head of the chain and of five roles in llm.py for a fortnight,
+                # costing a 404 on every call. This derives every home from the tree.
+                "tests/test_model_chain.py",
+                # estate.py is the one home for both droplet addresses.
+                "estate.py", "ghcr.py",
                 # CLAUDE.md is re-injected on every turn: its size is a correctness property.
                 "tests/test_claude_md_size.py",
                 # the board he drags cards on, and the endpoint the drop calls (real HTTP)
@@ -347,6 +374,15 @@ def do_tests() -> bool:
             ok = False
         else:
             say("  %s  OK" % rel)
+
+    # (d2) THE DEPLOY LOCK. Its contracts need a flag (its bare entry point is the CLI that talks
+    #      to a real droplet), so it gets its own line rather than a special case in the loop.
+    if run([sys.executable, os.path.join(HERE, "teamlock.py"), "--selftest"], timeout=120) != 0:
+        say("  [X] FAILED: teamlock.py")
+        ok = False
+    else:
+        say("  teamlock.py  OK")
+
     # (e) AUTHORISATION, MEASURED ON THE RESPONSE. Every route of this app, every method, driven
     #     in-process and asked anonymously. Incident finding #11 was "no authorisation audit
     #     existed"; this is it, and it is a GATE rather than a report, because opt-in

@@ -1,0 +1,272 @@
+"""test_pipeline_architecture.py - the release pipeline, asserted as PROPERTIES.
+
+This repo deploys to the SAME droplet as the sibling (cybergod.ai), behind the SAME shared Caddy
+that owns :443 for every site on it. So "how we release" is not a local style question: two
+pipelines that disagree about locking, or about whether production builds its own image, collide
+on one box.
+
+WHAT IS ASSERTED HERE IS DERIVED FROM THE FILES, never from a list somebody typed:
+  * the workflows are PARSED, and the properties that matter are read off the parse - one
+    automatic deploy path, the gate carries no secrets and no network, both droplet jobs take the
+    lock, production PULLS.
+  * the gate's dependencies are DERIVED from what `ship.py --test` actually runs, so the day a
+    suite starts needing node, this says so instead of CI dying on MODULE_NOT_FOUND.
+  * the BUILD path of deploy_direct.py is compared against itself with and without a tag, because
+    "I refactored the deploy while adding the pull" is how a working path breaks in silence.
+
+A note on what is NOT claimed: none of this proves the pipeline RAN. It proves the pipeline says
+what it means to say. The evidence that it ran is the staging gate's own log.
+"""
+from __future__ import annotations
+
+import os
+import re
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+sys.path.insert(0, ROOT)
+
+FAILS = []
+
+
+def check(ok, msg, extra=""):
+    print(("  ok    " if ok else "  FAIL  ") + msg + (("   " + str(extra)[:150]) if extra else ""))
+    if not ok:
+        FAILS.append(msg)
+
+
+try:
+    import yaml
+except Exception:                                  # pragma: no cover
+    print("  [!] pyyaml is not installed; the workflow checks CANNOT RUN, which is not a pass.")
+    sys.exit(1)
+
+WF = os.path.join(ROOT, ".github", "workflows")
+
+
+def load(name):
+    with open(os.path.join(WF, name), encoding="utf-8") as fh:
+        return yaml.safe_load(fh), fh.name
+
+
+def triggers(doc):
+    # PyYAML parses a bare `on:` key as the boolean True. Read both spellings or every trigger
+    # check silently measures nothing.
+    return doc.get("on") or doc.get(True) or {}
+
+
+print("=" * 78)
+print("pipeline architecture: one gate, one artifact, one deploy, one lock")
+print("=" * 78)
+
+names = sorted(f for f in os.listdir(WF) if f.endswith((".yml", ".yaml")))
+check(bool(names), "the workflows were found", names)
+
+# ---- 1. ONE automatic deploy path -----------------------------------------------------------
+auto = []
+for n in names:
+    doc, _ = load(n)
+    t = triggers(doc)
+    if "push" not in t:
+        continue
+    # A workflow DEPLOYS if one of its RUN LINES executes a deploy script. Read off the parse,
+    # never off the raw text: ci.yml's own comments mention ship.py while being the one workflow
+    # that deploys nothing, and matching a word a comment also contains measures nothing. (That
+    # is how this check read on its first run.)
+    runs = []
+    for j in (doc.get("jobs") or {}).values():
+        for st in (j.get("steps") or []):
+            if st.get("run"):
+                runs.append(st["run"])
+    body = "\n".join(runs)
+    deploys = re.search(r"deploy_direct\.py", body) or re.search(r"ship\.py(?!\s+--test)", body)
+    if deploys:
+        auto.append(n)
+check(len(auto) == 1, "exactly ONE workflow deploys on a push to main", auto or "none")
+check(auto == ["pipeline.yml"], "...and it is pipeline.yml", auto)
+
+wd, _ = load("web-deploy.yml")
+check("push" not in triggers(wd),
+      "the old web-deploy.yml is MANUAL only - two push-triggered deploys raced on one droplet")
+
+# ---- 2. the gate: no secrets, no network, the operator's own phase ---------------------------
+ci_src = open(os.path.join(WF, "ci.yml"), encoding="utf-8").read()
+ci, _ = load("ci.yml")
+job = ci["jobs"]["quality-and-secrets"]
+check("quality-and-secrets" in ci["jobs"],
+      "the required check keeps its name - the branch ruleset points at this string")
+# ASSERT THE PROPERTY, not the word: "secrets" is in the job's own NAME and in its comments. A
+# secret ENTERS a workflow only through a ${{ secrets.X }} expression.
+check(not re.search(r"\$\{\{\s*secrets\.", ci_src),
+      "the gate is given NO secrets", re.findall(r"\$\{\{\s*secrets\.(\w+)", ci_src) or "none")
+gate_step = [s for s in job["steps"] if "ship.py --test" in (s.get("run") or "")]
+check(len(gate_step) == 1, "the gate runs the operator's OWN phase, once", len(gate_step))
+run = gate_step[0]["run"] if gate_step else ""
+check("--network none" in run, "...with the network OFF")
+check(":ro" in run, "...against a READ-ONLY checkout")
+check("$GATE_WORKDIR" in run or "GATE_WORKDIR" in run,
+      "...copied into a workspace the gate user owns (py_compile writes beside the source)")
+step_names = [(s.get("name") or s.get("uses") or "") for s in job["steps"]]
+gl = [i for i, n in enumerate(step_names) if "gitleaks" in n.lower()]
+bl = [i for i, n in enumerate(step_names) if "Dockerfile.ci" in n]
+check(gl and bl and gl[0] < bl[0],
+      "the secret scan runs BEFORE anything is built - a secret must not reach a build log")
+
+# ---- 3. the gate image carries what the gate actually needs ----------------------------------
+dci = open(os.path.join(ROOT, "Dockerfile.ci"), encoding="utf-8").read()
+check("backend/requirements.txt" in dci,
+      "the gate installs the SAME requirements the shipping image does")
+check(re.search(r"pip install[^\n]*\bruff\b", dci),
+      "ruff is in the image - ship.py's F821 pass is not optional in CI")
+check("USER gates" in dci and "10001" in dci, "the gate runs non-root")
+
+# DERIVED: does anything ship.py --test runs actually need node?
+ship_src = open(os.path.join(ROOT, "ship.py"), encoding="utf-8").read()
+seg = ship_src[ship_src.index("def do_tests("):ship_src.index("def do_git(")]
+suites = sorted(set(re.findall(r'"((?:tests|backend|deploy|agent)/[^"]+\.py|\w+\.py)"', seg)))
+needs_node = []
+for rel in suites:
+    p = os.path.join(ROOT, rel)
+    if not os.path.exists(p):
+        continue
+    s = open(p, encoding="utf-8", errors="replace").read()
+    # An INVOCATION, not the word: `for node in ast.walk(...)` is not a dependency on Node.js.
+    if re.search(r"""["'](?:npx|node)["']|subprocess\.\w+\(\s*\[\s*["']node""", s) or ".mjs\"" in s:
+        needs_node.append(rel)
+# A DENOMINATOR OF ZERO IS NOT A CLEAN RESULT. If the markers that slice do_tests() ever move,
+# `suites` is empty, `needs_node` is empty, and this would have reported "none" while measuring
+# nothing - the count was printed but never asserted.
+check(len(suites) >= 20,
+      "the gate's file list was actually READ before being judged (%d suites)" % len(suites),
+      "slice markers in ship.py still resolve" if suites else "MEASURED NOTHING")
+check(not needs_node,
+      "NO gate-run file invokes node, so Dockerfile.ci correctly omits it (%d suites measured)"
+      % len(suites), needs_node or "none")
+check(("nodejs" in dci) == bool(needs_node),
+      "...and the image agrees with that measurement rather than with a guess")
+
+# ---- 4. one artifact: production PULLS, it does not build ------------------------------------
+pl_src = open(os.path.join(WF, "pipeline.yml"), encoding="utf-8").read()
+pl, _ = load("pipeline.yml")
+jobs = pl["jobs"]
+check(set(["gate", "build", "scan", "staging", "production"]) <= set(jobs),
+      "the five stages are present", sorted(jobs))
+check(jobs["build"]["needs"] == ["gate"], "build waits for the gate")
+check("scan" in jobs["production"]["needs"] and "staging" in jobs["production"]["needs"],
+      "production waits for the scan AND the staging gate", jobs["production"]["needs"])
+# READING `needs:` ALONE IS NOT THE PROPERTY. `if: always() && ...` defeats it - that is the
+# documented purpose of always() - so a job can list four dependencies and run when all four
+# failed. The sibling's line let a workflow_dispatch with a tag deploy with no gate, no scan and
+# no twin. Assert the GUARD, not the list.
+prod_if = " ".join((jobs["production"].get("if") or "").split())
+check("always()" not in prod_if,
+      "...and does NOT use always(), which would cancel every one of those needs", prod_if[:90])
+check("needs.gate.result == 'success'" in prod_if,
+      "...the GATE is required even on the rollback path - a tag is not an exemption")
+check("cancelled()" in prod_if,
+      "...and a cancelled run does not deploy")
+prod_runs = " ".join(s.get("run") or "" for s in jobs["production"]["steps"])
+check("--ghcr" in prod_runs, "production PULLS the scanned image")
+check("docker build" not in prod_runs and "compose" not in prod_runs,
+      "...and never builds its own")
+stag_env = {}
+for s in jobs["staging"]["steps"]:
+    stag_env.update(s.get("env") or {})
+check("WEB_TAG" in stag_env,
+      "staging rehearses the SAME tag, so both run the same bytes", sorted(stag_env))
+scan_run = " ".join(s.get("run") or "" for s in jobs["scan"]["steps"])
+check("--severity CRITICAL" in scan_run and "--exit-code 1" in scan_run,
+      "a CRITICAL finding STOPS the promotion")
+check("sha256sum -c" in scan_run, "...and the scanner itself is checksum-verified")
+
+# ---- 5. one droplet, one deploy --------------------------------------------------------------
+groups = {n: (j.get("concurrency") or {}).get("group") for n, j in jobs.items()
+          if (j.get("concurrency") or {}).get("group")}
+check(len(set(groups.values())) == 1 and set(groups) == {"staging", "production"},
+      "both droplet jobs share ONE concurrency group", groups)
+lock_of = {}
+for name in ("staging", "production"):
+    runs = [s.get("run") or "" for s in jobs[name]["steps"]]
+    acq = [i for i, s in enumerate(jobs[name]["steps"])
+           if "teamlock.py --acquire" in (s.get("run") or "")]
+    rel = [i for i, s in enumerate(jobs[name]["steps"])
+           if "teamlock.py --release" in (s.get("run") or "")]
+    check(len(acq) == 1, "%s takes a lock (a concurrency group cannot see the sibling repo or a "
+                         "laptop)" % name)
+    check(bool(rel) and jobs[name]["steps"][rel[0]].get("if") == "always()",
+          "...and %s releases it even when the job fails" % name,
+          "release step present: %s" % bool(rel))
+    if acq:
+        e = jobs[name]["steps"][acq[0]].get("env") or {}
+        lock_of[name] = (e.get("DEPLOY_LOCK", "<default>"), e.get("DROPLET_HOST", ""))
+
+# EACH JOB LOCKS THE BOX IT TOUCHES. Staging reboots the TWIN; holding production's lock across
+# that would block the sibling repo's deploys for up to the 45-minute staleness window over work
+# that never goes near production.
+check(lock_of.get("staging", ("", ""))[0] != lock_of.get("production", ("", ""))[0],
+      "staging and production take DIFFERENT locks - each on the box it actually touches",
+      lock_of)
+check("STAGING_HOST" in lock_of.get("staging", ("", ""))[1],
+      "...and staging's lock lives on the twin", lock_of.get("staging"))
+check(jobs["production"].get("environment") == "production",
+      "production is behind an environment, which is where the required reviewer lives")
+
+import teamlock
+check(teamlock.LOCK == "/opt/colt-stack/.deploy.lock",
+      "the DEFAULT lock is the SIBLING'S path - one production droplet, two repos, ONE lock",
+      teamlock.LOCK)
+
+# ---- 6. the build path was not disturbed while the pull was added ----------------------------
+import deploy_direct as dd
+build_only = dd.remote_script(False, "")
+pull_only = dd.remote_script(False, "abc123")
+check("docker-compose.web.yml build" in build_only,
+      "with no tag, the droplet still BUILDS exactly as it always did")
+check("docker-compose.web.yml build" not in pull_only and "docker pull" in pull_only,
+      "with a tag, it PULLS and does not build")
+check("--no-build" in pull_only,
+      "...explicitly, so a missing image FAILS instead of quietly compiling production")
+check("docker logout ghcr.io" in pull_only,
+      "the pull forgets any stale login first - a stale credential denies a public image")
+# ssh DOES NOT FORWARD ENV VARS. A GHCR_TOKEN set on the runner is absent on the droplet, so the
+# pull would be silently anonymous and fail on a private package - the default for a new one.
+check(re.search(r"^GHCR_TOKEN=", pull_only, re.M),
+      "the GHCR credential is assigned INSIDE the payload, because ssh forwards no environment")
+check("$GHCR_TOKEN" not in " ".join(
+          l for l in pull_only.splitlines() if l.startswith("docker login")),
+      "...and never appears in a command's arguments, where the droplet's own `ps` shows it")
+
+# THE DROPLET'S .env IS A STORE. A deploy from a runner that has none of the secrets must not
+# rewrite it with defaults and a fresh SESSION_SECRET.
+keep = dd.full_script("Yg==", None, False, "t1")
+check("cat > .env" not in keep and "NO_ENV_ON_DROPLET" in keep,
+      "with JHW_ENV_KEEP the deploy LEAVES the droplet's .env alone, and refuses if it is absent")
+# AND deploy() MUST ACTUALLY PASS None. Asserting that full_script CAN be told to keep the file
+# measures full_script; the defect would be deploy() never telling it. Read the call site.
+import inspect
+_dep = inspect.getsource(dd.deploy)
+check(re.search(r"env_body\s*=\s*None\s+if\s+os\.environ\.get\(", _dep)
+      and "JHW_ENV_KEEP" in _dep,
+      "...and deploy() is what decides that, from JHW_ENV_KEEP - the call site, not the helper")
+_renv = inspect.getsource(dd.runtime_env)
+check("GITHUB_ACTIONS" in _renv and "REFUSING TO WRITE .env" in _renv,
+      "...while a runner with none of the secrets REFUSES rather than writing defaults over them")
+prod_env = {}
+for s_ in jobs["production"]["steps"]:
+    prod_env.update(s_.get("env") or {})
+check(str(prod_env.get("JHW_ENV_KEEP")) == "1",
+      "...and the production job sets it, so CI can never overwrite the live secrets", prod_env.get("JHW_ENV_KEEP"))
+for s in (build_only, pull_only):
+    check(s.count("EVENTS_LOG_UNWRITABLE") == 1,
+          "both paths still GATE on the event log being writable")
+
+# ---- 7. the twin is real, and it is not production -------------------------------------------
+import estate
+check(estate.staging_host() and estate.staging_host() != estate.production_host(),
+      "the staging twin has an address and it is not production's",
+      "%s vs %s" % (estate.staging_host(), estate.production_host()))
+
+print("-" * 78)
+print("%d check(s) failed" % len(FAILS))
+sys.exit(1 if FAILS else 0)

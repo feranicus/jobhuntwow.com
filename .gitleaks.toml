@@ -1,0 +1,38 @@
+# .gitleaks.toml - the secret scanner's configuration for this repo.
+#
+# The repo is PUBLIC. Real credentials (DO_INFERENCE_KEY, the Telegram bot token, the Gmail
+# service-account JSON, the ATS passwords the apply driver types) are gitignored and never
+# committed; this file is about the code that TALKS ABOUT secrets, which a regex cannot tell from
+# a secret.
+#
+# AN ALLOWLIST IS A NEW HOLE, so every entry here is a PATH with a reason, never an obfuscated
+# string: hiding a finding from the scanner teaches the next person to do it too.
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "jhw-do-inference-key"
+description = "DigitalOcean inference key committed by accident"
+regex = '''(?i)(do_inference_key|openai_api_key)\s*[:=]\s*["']?[A-Za-z0-9_\-]{40,}'''
+tags = ["key", "digitalocean"]
+
+[[rules]]
+id = "jhw-telegram-bot-token"
+description = "Telegram bot token committed by accident"
+regex = '''[0-9]{8,12}:AA[A-Za-z0-9_\-]{30,}'''
+tags = ["token", "telegram"]
+
+[allowlist]
+description = "Files that are ABOUT credentials, not files that contain one."
+paths = [
+    # The example env file: placeholders only, and a test asserts they stay placeholders.
+    '''\.env\.example$''',
+    # The secret-handling code itself names the variables it moves; the values never appear.
+    '''sync_secrets\.py$''',
+    # Docs explaining which secret lives where.
+    '''^docs/.*\.md$''',
+    '''^DEPLOY\.md$''',
+    '''^SECURITY\.md$''',
+    '''^CLAUDE\.md$''',
+]

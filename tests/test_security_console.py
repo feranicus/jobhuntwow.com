@@ -175,11 +175,18 @@ check(b"budget" in r["body"].lower() or b"limit" in r["body"].lower(),
 os.environ["AGENT_PROXY_TOKEN"] = "test-token"
 import importlib                                                                # noqa: E402
 importlib.reload(sys.modules["app.proxy"])
-r = call("POST", "/v1/chat/completions", {"model": "deepseek-3.2", "messages": []},
+# THE MODEL IS DERIVED FROM THE APP'S OWN ALLOWLIST, not typed. A literal here was
+# "deepseek-3.2", and when that model was retired (23 Nov 2026) and removed from the chain the
+# proxy answered 403 "model not allowed" BEFORE the budget gate ever ran - so this check reported
+# the budget refusal as broken when what had actually changed was the allowlist. The fixture must
+# name a model the allowlist accepts, or it measures the allowlist instead of the budget.
+from app.llm import allowed_models as _allowed                                  # noqa: E402
+_model = sorted(_allowed())[0]
+r = call("POST", "/v1/chat/completions", {"model": _model, "messages": []},
          token="test-token")
 check(r["status"] == 429 and r["headers"].get("retry-after"),
       "an over-budget proxy call is 429 with Retry-After, never forwarded",
-      "%s %s" % (r["status"], r["headers"].get("retry-after")))
+      "%s %s model=%s" % (r["status"], r["headers"].get("retry-after"), _model))
 
 log = open(os.environ["EVENTS_LOG"], encoding="utf-8").read() if os.path.exists(
     os.environ["EVENTS_LOG"]) else ""

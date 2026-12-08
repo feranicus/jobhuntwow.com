@@ -1,0 +1,251 @@
+# pipeline.yml - the ONE automatic path from a commit on main to jobhw.org.
+#
+#   gate (quality-and-secrets must be green)
+#     -> build jhw-web ONCE, tagged by commit SHA, with provenance
+#     -> scan it (a CRITICAL finding stops the promotion)
+#     -> staging + REBOOT gate, against that same image
+#     -> production (a human approves; takes the droplet lock; PULLS the scanned image)
+#
+# THREE RULES THIS FILE EXISTS TO ENFORCE:
+#   ONE ARTIFACT.  Staging and production run the same bytes. A promotion picks a tag; it never
+#                  rebuilds. Production compiling its own image is how the only internet-facing
+#                  build becomes the one CI never saw.
+#   CI CALLS THE REPO'S SCRIPTS.  stagegate, deploy_direct, teamlock. Re-implementing a deploy in
+#                  YAML is how two writers end up on one Caddyfile.
+#   ONE DROPLET, ONE DEPLOY.  Both droplet jobs are in one concurrency group AND take teamlock -
+#                  because a concurrency group cannot see the sibling repository or a laptop, and
+#                  all three deploy to this box.
+name: pipeline
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Image tag to deploy (a commit SHA, for rollback). Blank = this commit."
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+env:
+  # LOWERCASED: GHCR rejects an uppercase path component, and a GitHub login may carry one.
+  # `github.repository` is not lowercased by Actions, so the build would push a name the pull
+  # then cannot resolve - a 404 that reads exactly like "never pushed".
+  IMAGE_OWNER: ghcr.io/${{ github.repository }}
+  DROPLET_HOST: ${{ vars.DROPLET_HOST || '64.225.108.200' }}
+  STAGING_HOST: ${{ vars.STAGING_HOST || '165.245.244.174' }}
+
+jobs:
+  gate:
+    name: gate (quality-and-secrets must be green)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Wait for the required check on this commit
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const sha = context.sha;
+            const deadline = Date.now() + 25 * 60 * 1000;
+            while (Date.now() < deadline) {
+              const { data } = await github.rest.checks.listForRef({
+                ...context.repo, ref: sha, check_name: 'quality-and-secrets', per_page: 1,
+              });
+              const run = data.check_runs[0];
+              if (run && run.status === 'completed') {
+                // A gate that did not run is not a gate that passed: `skipped` is NOT green.
+                if (run.conclusion === 'success') return;
+                core.setFailed(`quality-and-secrets concluded ${run.conclusion}`);
+                return;
+              }
+              await new Promise(r => setTimeout(r, 15000));
+            }
+            core.setFailed('quality-and-secrets did not complete within 25 minutes');
+
+  build:
+    name: build the artifact (once)
+    needs: [gate]
+    if: ${{ github.event.inputs.tag == '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: meta
+        run: echo "tag=${GITHUB_SHA::12}" >> "$GITHUB_OUTPUT"
+      - name: Build jhw-web
+        id: web
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile.web
+          tags: ${{ env.IMAGE_OWNER }}/jhw-web:${{ steps.meta.outputs.tag }}
+          push: true
+          provenance: true
+          sbom: true
+          cache-from: type=gha,scope=web
+          cache-to: type=gha,scope=web,mode=max
+      - uses: actions/attest-build-provenance@v1
+        with:
+          subject-name: "${{ env.IMAGE_OWNER }}/jhw-web"
+          subject-digest: "${{ steps.web.outputs.digest }}"
+          push-to-registry: true
+
+  scan:
+    name: scan the artifact (CRITICAL stops the promotion)
+    needs: [build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions: { contents: read, packages: read }
+    steps:
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Trivy (pinned, checksum-verified)
+        run: |
+          set -euo pipefail
+          V=0.69.3
+          B="https://github.com/aquasecurity/trivy/releases/download/v${V}"
+          curl -sfLO "$B/trivy_${V}_Linux-64bit.tar.gz"
+          curl -sfLO "$B/trivy_${V}_checksums.txt"
+          grep " trivy_${V}_Linux-64bit.tar.gz\$" "trivy_${V}_checksums.txt" | sha256sum -c -
+          tar xzf "trivy_${V}_Linux-64bit.tar.gz" trivy && sudo install -m0755 trivy /usr/local/bin/trivy
+          IMG="${{ env.IMAGE_OWNER }}/jhw-web:${{ needs.build.outputs.tag }}"
+          trivy image --scanners vuln --severity HIGH     --ignore-unfixed --exit-code 0 \
+                --skip-version-check --timeout 10m "$IMG" | tail -40
+          trivy image --scanners vuln --severity CRITICAL --ignore-unfixed --exit-code 1 \
+                --skip-version-check --timeout 10m "$IMG"
+
+  staging:
+    name: staging + reboot gate
+    needs: [build, scan]
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment: staging
+    concurrency: { group: jhw-droplet, cancel-in-progress: false }
+    permissions: { contents: read, packages: read }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - uses: ./.github/actions/ssh-key
+        with: { key: "${{ secrets.DROPLET_SSH_KEY }}" }
+      # NO PRODUCTION LOCK HERE. This job touches the TWIN only, and it reboots it - holding
+      # production's lock for the length of a reboot test would block the sibling repo's deploys
+      # for up to 45 minutes over work that never goes near production. The twin has its own
+      # lock, on the twin, so two runs cannot reboot it under each other.
+      - name: Take the TWIN's lock
+        env:
+          SSH_KEY: /home/runner/.ssh/deploy_key
+          DROPLET_HOST: ${{ env.STAGING_HOST }}
+          DROPLET_USER: ${{ secrets.DROPLET_USER || 'root' }}
+          DEPLOY_LOCK: /opt/jobhuntwow/.staging.lock
+        run: python3 teamlock.py --acquire
+      - name: Staging gate (deploy the twin, reboot it, re-verify)
+        env:
+          SSH_KEY: /home/runner/.ssh/deploy_key
+          DROPLET_USER: ${{ secrets.DROPLET_USER || 'root' }}
+          JHW_STAGING_HOST: ${{ env.STAGING_HOST }}
+          DROPLET_HOST: ${{ env.DROPLET_HOST }}
+          IMAGE_OWNER: ${{ env.IMAGE_OWNER }}
+          WEB_TAG: ${{ needs.build.outputs.tag }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GHCR_USER: ${{ github.actor }}
+        run: |
+          set -o pipefail
+          python deploy/stagegate/gate.py 2>&1 | tee stagegate.log
+      - name: Release the TWIN's lock
+        if: always()
+        env:
+          SSH_KEY: /home/runner/.ssh/deploy_key
+          DROPLET_HOST: ${{ env.STAGING_HOST }}
+          DROPLET_USER: ${{ secrets.DROPLET_USER || 'root' }}
+          DEPLOY_LOCK: /opt/jobhuntwow/.staging.lock
+        run: python3 teamlock.py --release
+      # GitHub truncates a long log in the browser; the gate's evidence is the whole point of it.
+      - name: Staging gate log (full, untruncated)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: stagegate-log
+          path: stagegate.log
+          retention-days: 14
+          if-no-files-found: warn
+
+  production:
+    name: production (approval + the droplet lock)
+    needs: [gate, build, scan, staging]
+    # `always()` DEFEATS `needs:`, which is the whole point of needs. The sibling's version of
+    # this line let a workflow_dispatch with a tag deploy an arbitrary image with NO gate, NO
+    # vuln scan and NO reboot test, because build/scan/staging are all skipped on that path and
+    # `inputs.tag != ''` was enough on its own. The GATE is never optional - a rollback to a tag
+    # CI already built and scanned is the only reason to skip the rebuild, and that tag was gated
+    # when it was built. `always()` would also run this on a CANCELLED run.
+    if: >-
+      ${{ !cancelled()
+          && needs.gate.result == 'success'
+          && (needs.staging.result == 'success'
+              || (github.event.inputs.tag != '' && needs.staging.result == 'skipped')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment: production          # the required reviewer lives here
+    concurrency: { group: jhw-droplet, cancel-in-progress: false }
+    permissions: { contents: read, packages: read }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - uses: ./.github/actions/ssh-key
+        with: { key: "${{ secrets.DROPLET_SSH_KEY }}" }
+      - id: tag
+        run: |
+          T="${{ github.event.inputs.tag }}"
+          [ -n "$T" ] || T="${{ needs.build.outputs.tag }}"
+          echo "value=$T" >> "$GITHUB_OUTPUT"
+          echo "deploying tag $T"
+      - name: Take the deploy lock
+        env:
+          SSH_KEY: /home/runner/.ssh/deploy_key
+          DROPLET_HOST: ${{ env.DROPLET_HOST }}
+          DROPLET_USER: ${{ secrets.DROPLET_USER || 'root' }}
+        run: python3 teamlock.py --acquire
+      - name: Deploy jhw-web (the scanned image, PULLED - never built here)
+        env:
+          SSH_KEY: /home/runner/.ssh/deploy_key
+          DROPLET_HOST: ${{ env.DROPLET_HOST }}
+          DROPLET_USER: ${{ secrets.DROPLET_USER || 'root' }}
+          IMAGE_OWNER: ${{ env.IMAGE_OWNER }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GHCR_USER: ${{ github.actor }}
+          # The image carries no secrets and this runner has none: the droplet's own .env is
+          # authoritative. Without this the deploy would replace it with defaults.
+          JHW_ENV_KEEP: "1"
+        run: |
+          set -euo pipefail
+          IMAGE_OWNER="$(printf '%s' "$IMAGE_OWNER" | tr 'A-Z' 'a-z')" \
+            python deploy_direct.py --ghcr "${{ steps.tag.outputs.value }}"
+      - name: Release the deploy lock
+        if: always()
+        env:
+          SSH_KEY: /home/runner/.ssh/deploy_key
+          DROPLET_HOST: ${{ env.DROPLET_HOST }}
+          DROPLET_USER: ${{ secrets.DROPLET_USER || 'root' }}
+        run: python3 teamlock.py --release

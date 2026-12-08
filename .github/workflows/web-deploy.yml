@@ -6,15 +6,10 @@ name: Deploy web (jobhuntwow.com)
 # are never touched. See DEPLOY.md.
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "backend/**"
-      - "frontend/**"
-      - "Dockerfile.web"
-      - "docker-compose.web.yml"
-      - "deploy/caddy/**"
-      - ".github/workflows/web-deploy.yml"
+  # MANUAL ONLY since 2026-12-08. This used to fire on every push to main, and so does
+  # pipeline.yml - one commit then produced TWO deploys to ONE droplet, minutes apart, racing
+  # each other over the shared Caddyfile. pipeline.yml is the automatic path now; this stays as
+  # the hand-operated escape hatch for the day the pipeline itself is what is broken.
   workflow_dispatch: {}
 
 concurrency:

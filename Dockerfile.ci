@@ -1,0 +1,48 @@
+# Dockerfile.ci - the pinned toolchain the quality gate runs in. Not shipped, never served.
+#
+# WHY A CONTAINER AT ALL: the gate has to be the SAME on the operator's Windows box and on a
+# GitHub runner, or a green suite on one says nothing about the other. The suites here have
+# already been bitten by that twice (an encoding default, a `>=` that floated).
+#
+# WHAT IS IN HERE IS DERIVED, NOT GUESSED:
+#   * Python deps come from backend/requirements.txt - the same file the shipping image installs,
+#     so the gate exercises the stack that will actually run.
+#   * ruff is the only by-name install; ship.py's F821/F811/F822 pass needs it and it is not an
+#     application dependency.
+#   * NO node. The sibling's gate needs it because its deck builders `require("pptxgenjs")`; this
+#     one was MEASURED over all 34 gate-run files (none invokes node, npx, esbuild or a .mjs - the
+#     only "node" hits in the tree are `ast.walk` loop variables). `tests/test_ci_gate.py`
+#     re-derives that on every run, so the day a gate does need node, the gate says so instead of
+#     dying on MODULE_NOT_FOUND inside CI.
+FROM python:3.12-slim
+
+# git: ship.py reads the index to report what is unshipped. ca-certificates: nothing in the gate
+# reaches the network (--network none), but pip needs them while this image is being BUILT.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates git \
+ && rm -rf /var/lib/apt/lists/*
+
+# Dependency layer first, so a source change does not re-resolve the whole stack.
+COPY backend/requirements.txt /tmp/requirements.txt
+RUN pip install --no-cache-dir -r /tmp/requirements.txt \
+ && pip install --no-cache-dir ruff
+
+# NON-ROOT, and the gate works on a COPY it owns.
+# `py_compile` writes `__pycache__` beside the source. The checkout is mounted read-only (it is
+# the runner's, and a gate that mutates its own input is not measuring the input), so compiling
+# in place fails EACCES on every file - which the sibling's gate rendered as "124 file(s) broken",
+# a syntax verdict with no reason printed. Copy in, then compile.
+RUN useradd --create-home --uid 10001 gates
+USER gates
+ENV GATE_WORKDIR=/home/gates/work
+RUN mkdir -p /home/gates/work
+WORKDIR /home/gates/work
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PYTHONIOENCODING=utf-8 \
+    SHIP_GATES_OFFLINE=1
+
+# No ENTRYPOINT on purpose; ci.yml spells the invocation out so it is readable in the log:
+#   docker run --rm --network none --user 10001:10001 -v "$PWD:/src:ro" jhw-gates:ci \
+#     sh -ec 'cp -a /src/. "$GATE_WORKDIR"/ && cd "$GATE_WORKDIR" && python ship.py --test'

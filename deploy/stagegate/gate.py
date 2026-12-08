@@ -67,7 +67,19 @@ JOB_TIMEOUT = int(os.environ.get("JHW_GATE_JOB_TIMEOUT", "420"))
 
 
 def staging_host() -> str:
-    return os.environ.get("JHW_STAGING_HOST", "").strip()
+    """The twin's address. ONE HOME: estate.py, which carries the committed default.
+
+    It used to be `os.environ.get("JHW_STAGING_HOST", "")` - an env var with no default, so on
+    every machine that had not exported it the gate printed SKIP and the release went out
+    unvalidated. The twin is paid for and has one address; that address is now in the repo, and
+    "" is reachable only by typing JHW_STAGING_HOST=none."""
+    try:
+        import estate
+        return estate.staging_host()
+    except Exception as e:                       # pragma: no cover - a broken import is NOT a GO
+        print("[gate] estate.py could not be read (%r) - falling back to the environment"
+              % (e,), file=sys.stderr)
+        return os.environ.get("JHW_STAGING_HOST", "").strip()
 
 
 def _ssh_base():
@@ -652,8 +664,15 @@ def deploy_to_staging(say) -> bool:
     env = dict(os.environ, DROPLET_HOST=host,
                JHW_EXTRA_ENV=((os.environ.get("JHW_EXTRA_ENV", "") + ",") if
                               os.environ.get("JHW_EXTRA_ENV") else "") + "ALERT_DELIVERY=0")
+    # ONE ARTIFACT. With WEB_TAG set, the twin PULLS the image CI built and scanned, so staging
+    # rehearses the exact bytes production will run. Without it (the operator at his desk), the
+    # twin builds from the packed commit exactly as before. A gate that validates a DIFFERENT
+    # build from the one that ships is a gate on something nobody deploys.
+    _tag = os.environ.get("WEB_TAG", "").strip()
+    if _tag:
+        say("  twin will PULL the CI artifact (tag %s) - the same bytes production gets" % _tag)
     r = subprocess.run([sys.executable, "-c",
-                        "import deploy_direct as dd; dd.deploy(False)"],
+                        "import deploy_direct as dd; dd.deploy(False, %r)" % _tag],
                        cwd=ROOT, env=env)
     if r.returncode != 0:
         say("  [X] the staging deploy failed (exit %s). Production was NOT touched." % r.returncode)
@@ -726,6 +745,19 @@ def run(reboot_test=True, quiet=False):
     say = (lambda *a: None) if quiet else (lambda *a: print("  " + " ".join(str(x) for x in a),
                                                            flush=True))
     host = staging_host()
+    # A GATE THAT REBOOTS PRODUCTION IS AN OUTAGE WITH A VERDICT ATTACHED. The whole reason the
+    # twin exists is that production can never be rebooted as a test; pointing one at the other
+    # (a copied env var, a typo in CI) would do exactly that, with every check still passing.
+    try:
+        import estate
+        if estate.twin_is_production():
+            return "NO-GO", (
+                "REFUSING TO RUN: the staging host and the production host are the same address "
+                "(%s). This gate REBOOTS the host it validates on. Nothing was touched.\n"
+                "    Unset JHW_STAGING_HOST / STAGING_HOST to use the committed twin (%s)."
+                % (host, estate.STAGING))
+    except Exception:
+        pass
     if not host:
         return "SKIP", (
             "STAGING GATE NOT CONFIGURED - no twin to validate on, so nothing was validated.\n"
@@ -844,6 +876,15 @@ def main():
         return 0
     gate, digest = run(reboot_test=not a.no_reboot)
     print("\n" + digest + "\n\nGATE: %s" % gate)
+    # SKIP IS GREEN ONLY WHERE SOMEBODY IS WATCHING. At the operator's desk `ship.py` prints
+    # "Continuing to production UNVALIDATED" and he decides. In CI there is nobody to tell, the
+    # next job reads an exit code, and a green staging job followed by a production deploy is
+    # exactly the thing this gate exists to prevent - so in Actions a SKIP FAILS the job. One
+    # repository variable typed `0` could otherwise switch the gate off and paint it green.
+    if gate == "SKIP" and os.environ.get("GITHUB_ACTIONS") == "true":
+        print("::error title=Staging gate::the gate was SKIPPED, so nothing was validated. In CI "
+              "that is a failure, not a note.")
+        return 1
     return 0 if gate in ("GO", "SKIP") else 1
 
 

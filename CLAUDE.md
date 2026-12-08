@@ -200,8 +200,8 @@ for zero benefit — this PC can already SSH the droplet.
 **IT NEEDS NO DOCKER ON THIS MACHINE**: every docker command travels inside the ssh payload, which
 `tests/test_gate_integrity.py` asserts. Never put a registry or a CI wait back into the deploy, and
 never make the website depend on the local apply sandbox.
-(`jhw.py deploy` and `jhw.py push` HAVE NEVER EXISTED — this section named both for weeks. `jhw.py`
-drives the local apply sandbox; the website is `ship.py`.)
+(`jhw.py deploy` and `jhw.py push` HAVE NEVER EXISTED. `jhw.py` drives the local apply sandbox;
+the website is `ship.py`.)
 
 ## HARD RULE — the engine must never ASK for a fact it already owns
 `candidate_block()` was built ONLY from `templates/resume_data.json`, so the entire
@@ -266,8 +266,8 @@ a diagnostic. `grep` the history file for the phrase if you need the incident.
    without throwing proves only that Playwright acted — not that the widget kept it.
 2. **A click that throws no error is not a submission.** Success is claimed ONLY on the site's own
    confirmation (or an application id the site minted).
-3. **Truncated evidence produces confident false failures.** Read the WHOLE body / the whole group
-   text; `[:400]` once turned a successful upload into `COULD NOT ATTACH`.
+3. **Truncated evidence produces confident false failures.** Read the WHOLE body; `[:400]` once
+   turned a successful upload into `COULD NOT ATTACH`.
 4. **Absence of evidence is never a finding.** An empty page, an empty index and a broken read look
    identical; every completion check must be POSITIVE evidence.
 5. **Blur commits where Escape reverts.** Never press Escape on a date field or over a modal.
@@ -275,8 +275,8 @@ a diagnostic. `grep` the history file for the phrase if you need the incident.
    unsafe under retry.
 
 ## Checks and tests
-7. **A check that cannot RUN is not a check**, and a skip is not a pass ("backend not importable",
-   "catalog unavailable" printed on every run = it has never executed).
+7. **A check that cannot RUN is not a check**, and a skip is not a pass ("catalog unavailable"
+   printed on every run = it has never executed).
 8. **A check that cannot FAIL is unproven.** Mutate the code it guards, confirm it fails, restore.
 9. **Assert the PROPERTY, never a call's spelling** — a grep for `has_text=re.compile(label_rx` broke
    the moment the upload improved, against code that demonstrably works.
@@ -298,20 +298,19 @@ a diagnostic. `grep` the history file for the phrase if you need the incident.
     corrupted file, rewrite the region whole. An anchor's INDENTATION is part of the anchor.
 
 ## Selectors, the DOM and the panel
-18. **A role-name regex is a PREFIX match and `.first` resolves ties by DOM ORDER.** Anchor it, and
-    test the anchor against the strings that must NOT match (`sign in` matched "Sign in with Google"
-    and took the driver off the ATS).
+18. **A role-name regex is a PREFIX match and `.first` resolves ties by DOM ORDER.** Anchor it and
+    test the anchor against strings that must NOT match (`sign in` matched "Sign in with Google").
 19. **A three-letter label must be matched EXACTLY**; prefix matching below 6 characters is refused.
 20. **Scope option lists to the widget's own listbox** — a page-wide `[role=option]` clicked a
-    checkbox label. A selector built from page data must be QUOTED (`[id="…"]`), never interpolated.
+    checkbox label. A selector built from page data is QUOTED (`[id="…"]`), never interpolated.
 21. **Never surface a validation error without the field it belongs to**, and attribute per-field
     messages by GEOMETRY; a SUMMARY banner has no owner.
 22. **A hidden field is not `display:none`** — bot traps hide with clip/clip-path/zero area, and
     `aria-hidden` is an accessibility hint, NOT a visibility fact.
 23. **When two readers look at the same page and disagree, that disagreement IS the bug report.**
 24. **First-wins blinds everything; UNION the readers** and let vision only ADD what the DOM hides.
-25. **One reader, one attribute namespace.** Every reader writing `data-jhw-esc` with its own
-    numbering means the index the panel saw and the element the executor addressed were different.
+25. **One reader, one attribute namespace.** Two readers numbering `data-jhw-esc` their own way
+    means the index the panel saw and the element the executor addressed were different.
 26. **The INDEX is the safety contract:** a model may only name something we already hold a handle
     to, so a hallucinated control is structurally unclickable. Same for a closed option list.
 27. **Every action loop needs a repeat-breaker, scoped to the PAGE** — "same action" on a new page is
@@ -327,11 +326,11 @@ a diagnostic. `grep` the history file for the phrase if you need the incident.
 ## Code, config and one home
 32. **ONE HOME.** A value with several homes drifts and the stale one wins — ENRICH_MODELS had four,
     the ATS store had two key schemes, the github rule had four copies, the orchestrator had two.
-33. **READ THE SIGNATURE.** ~20 times in this project a helper was called with the wrong shape, and a
-    bare `except` made it invisible. Never `except Exception: pass` — log the type and message.
+33. **READ THE SIGNATURE.** ~20 times a helper was called with the wrong shape and a bare
+    `except` hid it. Never `except Exception: pass` — log the type and message.
 34. **PRESENCE IS NOT REACHABILITY.** `"await asker(" in src` is true even under `if False:`.
-35. **A profile is USER-EDITED JSON; its shapes are not ours to assume** (`expertise` is a dict, and
-    `dict[:18]` killed a run before the ask rung existed).
+35. **A profile is USER-EDITED JSON; its shapes are not ours to assume** (`expertise` is a dict;
+    `dict[:18]` killed a run).
 36. **candidate.md is written for a human** — strip the inline `#` comment and the quotes, in EVERY
     parser that reads it.
 37. **Never `sed -i` a bind-mounted FILE** (it changes the inode); compare host vs container hashes.
@@ -342,8 +341,8 @@ a diagnostic. `grep` the history file for the phrase if you need the incident.
     one ssh session per deploy; no POSIX-only APIs.
 
 ## Diagnostics
-41. **Name what you SAW, not what you wanted.** "0 controls indexed" / "no Save-and-Continue button"
-    is unactionable; print the url, the stepper, every visible button, every required-empty field.
+41. **Name what you SAW, not what you wanted.** "0 controls indexed" is unactionable; print the
+    url, the stepper, every visible button, every required-empty field.
 42. **A diagnostic that names a nonexistent command is worse than silence** — resolve a printed
     `python jhw.py <verb>` against the file that PRINTS it (`flows/test_docker.py` §8 enforces this).
 43. **A tail shows whatever was noisiest, not whatever failed.** Print the FAIL lines.
@@ -379,7 +378,7 @@ a diagnostic. `grep` the history file for the phrase if you need the incident.
 - **TWO PRODUCTS, TWO COMMANDS.** WEBSITE = `python ship.py`, no Docker on his PC; LOCAL APPLY
   SANDBOX = `python jhw.py`, needs Docker Desktop. **Name the product before the command.**
   `deploy_direct.py` may never import from `agent/jhw.py`; `JHW_NO_DOCKER_AUTOSTART=1` stops the
-  sandbox verbs launching Docker Desktop.
+  sandbox verbs launching Docker.
 - **The docs must name commands that exist.** `tests/test_claude_md_size.py` checks every
   `python jhw.py <verb>` and `python <script>.py` in the operator-facing docs against the FILE THAT
   PRINTS IT. Five named commands had never existed, one of them in this file.
@@ -387,110 +386,116 @@ a diagnostic. `grep` the history file for the phrase if you need the incident.
   history lives in `docs/decisions/`.
 - **The board is the truth or it is nothing.** Drag-and-drop is optimistic and REVERTS on refusal;
   `preventDefault` on `dragOver` is the line whose absence makes drag look implemented and do
-  nothing; a click is never a drag (`didDrag`).
+  nothing; a click is never a drag.
 - **A derived fact is labelled as derived.** The employer ladder is JD text → model (accepted ONLY
   if the name appears VERBATIM in the posting) → posting URL → nothing, in `company_source`.
-- **A filename is read at the moment it is attached.** `resume_<employer>_<role>[_N].pdf`, numbered
-  from what is on disk, never from a counter.
+- **A filename is read at the moment it is attached.** `resume_<employer>_<role>[_N].pdf`,
+  numbered from what is on disk, never from a counter.
 - **The lifecycle is his, not mine:** tailored → applied → hr_screen → tech → task → manager →
-  final → offer → negotiation → signed (rejected from any). `canon_stage()` maps legacy names,
-  `_migrate()` moves old rows once, the board renders EVERY stage the store allows.
+  final → offer → negotiation → signed (rejected from any). `canon_stage()` maps legacy names and
+  the board renders EVERY stage the store allows.
 - **A hostname we SERVE must be one the deploy CLAIMS** (`fix_caddy.OURS`), every `redir` landing
   on the canonical host in ONE hop. `python domains.py` measures it, and refuses to report a
   finding when it cannot resolve DNS at all.
 
 ## THE WALLET, THE CONSOLE AND THE SHORT DOMAIN (2026-09-21)
-*(the full stack and its boundaries: `SECURITY.md`; the incident that earned it: the LLM-jacking report)*
+*(the full stack and its boundaries: `SECURITY.md`; the incident: the LLM-jacking report)*
 
 - **A paid model call is GATED BEFORE IT IS MADE, at all four chokepoints** (`llm.chat`,
   `llm.complete`, `qwen.chat_stream`, `proxy.chat_completions`). `llm_meter.py` holds four rules —
-  global daily USD, per-account daily USD, per-account calls/h, service calls/h — and **fails OPEN
-  on a storage fault, CLOSED on the budget**. `None` (cannot read) and `0.0` (a quiet day) never
-  collapse into each other. A refusal is a 429 with Retry-After, `evt=llm_budget_refused`, paged;
-  never a 500.
+  global daily USD, per-account daily USD, per-account calls/h, service calls/h — **fails OPEN on
+  a storage fault, CLOSED on the budget**; `None` (cannot read) and `0.0` (a quiet day) never
+  collapse. A refusal is a 429 with Retry-After, `evt=llm_budget_refused`, paged; never a 500.
 - **UNKNOWN TOKENS ARE CHARGED.** A stream carries no `usage`, so an unpriced call costs
-  `JHW_UNKNOWN_CALL_USD` against the caps, marked `estimated`. A gate that only counts what it can
-  price is one the attacker walks through.
-- **A GATED FUNCTION THAT DOES NOT RECORD IS AN OPEN WALLET.** `llm.chat` gated and never
-  recorded for half a day, so the cap excluded the biggest spender — and a suite check asserted
-  that hole was correct. The suite asserts per FUNCTION: if it gates, it records; and the meter
-  write lives in its OWN `try`.
-- **The identity carrier needs a caller.** `llm_meter.set_current_user()` is called by
-  `auth.require_user`; without it both per-account rules are silently skipped everywhere but
-  `/api/chat`.
+  `JHW_UNKNOWN_CALL_USD`, marked `estimated`. A gate that only counts what it can price is one the
+  attacker walks through.
+- **A GATED FUNCTION THAT DOES NOT RECORD IS AN OPEN WALLET.** `llm.chat` gated and never recorded
+  for half a day, so the cap excluded the biggest spender — and a suite check asserted that hole
+  was correct. The suite asserts per FUNCTION: if it gates, it records; the meter write lives in
+  its OWN `try`. **The identity carrier needs a caller** (`auth.require_user`), or both
+  per-account rules are silently skipped.
 - **WATCH TWO SOURCES.** `spend_watch.py`: our ledger says *who*, DO's month-to-date says
-  *whether*. Median baseline excluding today, a ratio AND a floor, and a model called today that
-  was never called before is itself the finding. Needs `DO_API_TOKEN`.
+  *whether*. Median baseline excluding today, a ratio AND a floor; a model called today that was
+  never called before is itself the finding.
 - **EVERY HOSTNAME WE OWN IS REDIRECTED BY THE APP, NOT BY CADDY** (`backend/app/hosts.py`). A
-  `redir` upstream means the request never reaches the only process that writes an event, so "show
-  me everyone entering jobhw.org" had no answer. The destination is a constant in that file (no
-  open redirect), an unknown Host is served rather than bounced, and `/.well-known/` is never
-  redirected — a bounced ACME challenge is a certificate outage.
+  `redir` upstream means the request never reaches the only process that writes an event. The
+  destination is a constant (no open redirect), an unknown Host is served not bounced, and
+  `/.well-known/` is never redirected — a bounced ACME challenge is a certificate outage.
 - **THE ROUTE-TABLE GATE WAS SEEING 10 ROUTES OF 31.** FastAPI 0.139 stopped flattening
-  `include_router()` into `app.routes`, so the gate reported clean over skipped routes.
-  `authz_audit.iter_api_routes()` is the one walker, both callers assert a FLOOR on the count, and
-  `python authz_audit.py` is a GATE inside `ship.py`.
+  `include_router()` into `app.routes`. `authz_audit.iter_api_routes()` is the one walker, both
+  callers assert a FLOOR on the count, and `python authz_audit.py` is a GATE inside `ship.py`.
 - **ONE `evt=http` WRITER, NOMINATED IN CODE** (main.py), not by an env var in one compose file,
   and only if the nominated writer imports. The line carries `host`.
 - **THE CONSOLE NEVER RENDERS "I COULD NOT LOOK" AS ZERO.** `/api/security/overview` +
   `pages/Security.jsx`, admin-only server-side (fails closed). Unreadable source → `None` + a
   caveat. Offenders ranked by DISTINCT paths, not volume.
 - **A SYNTHETIC AUDIT MUST NOT PAGE THE OPERATOR.** The audit and the wallet suite set
-  `ALERTS_ENABLED=0` — detection runs, delivery does not, and the suppression is said out loud.
+  `ALERTS_ENABLED=0` — detection runs, delivery does not, said out loud.
 - **The deploy's `deploy_probe` is a GATE now**: it printed `EVENTS_LOG_UNWRITABLE` and exited 0,
   so a deploy with a dead event pipeline still said DONE.
 
 ## THE PORTFOLIO AND THE TOP-5 COVER LETTER (2026-09-22)
 - **`portfolio.py` is the one home for his projects**, and the per-posting selection is ARITHMETIC,
-  never a model: it counts the posting's own words against each project's stack, tags and title, so
-  it cannot invent a project, it carries `matched` (labelled as derived), and a posting that matches
-  nothing selects NOTHING — an honest empty beats padding.
-- **A PDF/WORD PORTFOLIO IMPORTS, AND THE IMPORT PROPOSES RATHER THAN SAVES.**
-  `portfolio.parse_text` splits a file deterministically (every proposed value is a substring of
-  his own file), and only his Save writes to the store. A scan with no text layer SAYS so.
+  never a model: it counts the posting's own words against each project's stack, tags and title,
+  carries `matched` (labelled as derived), and a posting that matches nothing selects NOTHING.
+- **AN IMPORT PROPOSES, IT DOES NOT SAVE.** `portfolio.parse_text` splits a PDF/Word file
+  deterministically (every proposed value is a substring of his own file); only his Save writes.
+  A scan with no text layer SAYS so.
 - **TOP-5 IS A CONTRACT, NOT A PROMPT.** Exactly five reasons, each with proof; four or six is a
-  rejected draft that walks the chain, and `revision_ok` refuses a revision that turns the five back
-  into prose. **A floor is measured against the document it guards** — `MIN_COVER_TOP5=500`; the
-  700-char prose floor called every good five-reason letter THIN.
+  rejected draft, and `revision_ok` refuses a revision that turns the five back into prose. **A
+  floor is measured against the document it guards** — the 700-char prose floor called every good
+  five-reason letter THIN.
 
 ## PARSE IS NOT RUN — the white screen (2026-09-22)
 - **One undefined identifier unmounted the whole cabinet**: `txt(...)` used in Tailor.jsx, defined
   only in the page it was copied from. esbuild parsed it; the browser threw.
   `tests/test_frontend_symbols.py` asks whether every bare call a page makes is declared, imported
   or a global, and strips TEMPLATES BEFORE JSX prose or it cannot see the `${txt(x)}` that caused
-  it. **`ErrorBoundary` wraps both route trees**, so the next one shows the error, not a blank page.
+  it. **`ErrorBoundary` wraps both route trees.**
 
 ## READ THE DELIVERED ARTIFACT (2026-09-22)
-- **A TOP-5 letter rendered EMPTY** because `cover_struct` in generate() carried only
-  `paragraphs` and dropped `reasons`/`opening`/`close` — same defect as `highlights`/`earlier` on
-  the resume. Every check stopped at the struct; the suite now UNZIPS the DOCX. **`/revise` judges
-  a document in ITS OWN format**, or a top-5 edit is refused as "fewer than 2 paragraphs" and the
-  old file silently stands.
+- **A TOP-5 letter rendered EMPTY** because `cover_struct` in generate() carried only `paragraphs`
+  and dropped `reasons`/`opening`/`close` — same defect as `highlights`/`earlier` on the resume.
+  Every check stopped at the struct; the suite now UNZIPS the DOCX. **`/revise` judges a document
+  in ITS OWN format**, or a top-5 edit is refused as "fewer than 2 paragraphs".
 - **Page furniture is never a job title.** `jd_ingest.looks_like_title()` refuses logo alt text,
   "34 applicants", "2 weeks ago", Easy Apply/Remote/Full-time; `_is_employer_line()` takes a name
-  that reappears as a byline prefix (`Anaconda` / `Anaconda · Germany`) as the EMPLOYER. The old
-  rule produced `cover_letter_anaconda_company-logo-for-anaconda.pdf`.
+  that reappears as a byline prefix as the EMPLOYER.
 
-## THE MAILBOX (2026-09-23)
+## THE PIPELINE — jobhw.org releases like cybergod.ai (2026-12-08)
+*(the incident and every mutation: `docs/decisions/2026-12.md`)*
+- **THE TWIN IS CONFIGURED BY DEFAULT.** `estate.py` is the ONE HOME for both droplet addresses;
+  `JHW_STAGING_HOST=""` used to mean SKIP, so every release shipped unvalidated. "" now needs
+  typing (`=none`), and a twin pointed at PRODUCTION is refused — this gate reboots its host.
+- **ONE GATE, ONE ARTIFACT, ONE DEPLOY, ONE LOCK.** `ci.yml::quality-and-secrets` runs
+  `ship.py --test` (never a YAML copy), no secrets, `--network none`, checkout `:ro`.
+  `pipeline.yml` builds `jhw-web` ONCE, scans it, rehearses it on the twin (`WEB_TAG`) and
+  PULLS it in production (`deploy_direct.py --ghcr`) — the BUILD path is byte-identical and
+  asserted. `teamlock.py` takes the SIBLING'S lock: one droplet, two repos and a laptop.
+  `web-deploy.yml` is manual-only or one commit deploys twice.
+- **A MODEL ID IS AN EXTERNAL FACT WITH NINE HOMES.** `deepseek-3.2` was retired 23 Nov and led
+  the chain, five roles in `llm.py` and two ladders for a fortnight, paying a 404 per call.
+  `RETIRED_MODELS` is DATA; `tests/test_model_chain.py` DERIVES every home and names stragglers.
+  A fixture that NAMES a model measures the allowlist, not the thing it claims to.
+
+## THE MAILBOX AND THE CARD (2026-09-23)
 - **Reading Gmail is the SEND path with ONE more scope**: same service account, Workspace
-  domain-wide delegation, `gmail.readonly`, opt-in `JHW_MAIL_READ=1`. Never `gmail.modify`. POLLED,
-  not Pub/Sub. One injected `fetch` = the only network seam, so the suite runs offline.
+  domain-wide delegation, `gmail.readonly`, opt-in `JHW_MAIL_READ=1`. Never `gmail.modify`.
+  POLLED, not Pub/Sub. One injected `fetch` = the only network seam, so the suite runs offline.
 - **WHICH application a mail is about is ARITHMETIC** (`mailmatch.py`): posting id 5 · employer/ATS
-  domain 3-4 · employer name 3 · role words in subject 2 · arrived after we applied 1, floor 5. A
-  newsletter naming the employer never matches; **a tie leaves it UNFILED with `why_not`**, listed
-  on the console.
+  domain 3-4 · employer name 3 · role words 2 · arrived after we applied 1, floor 5. A newsletter
+  naming the employer never matches; **a tie leaves it UNFILED with `why_not`**.
 - **A label is not a decision.** `classify()` shows rejection/interview/offer; nothing here moves a
   stage. He drags his own cards — asserted by a contract.
 - **TESTIMONY AND EVIDENCE ARE SEPARATE TABLES.** His Updates (`notes`) are what a PERSON said; a
   correlated mail is what we FOUND. Never one list, never summarised, and a note moves no stage.
-  `when_ts` (the date it is ABOUT) is not the write time, and an unparseable date stores NO date.
+  `when_ts` (the date it is ABOUT) is not the write time; an unparseable date stores NO date.
 - **A heading that only renders when there is data hides the difference between "nothing arrived"
   and "it is switched off".** The Emails heading is always there and carries `mail_status`.
 - **`attach.py`: a file on a card is READ ONCE at upload** (pypdf/docx/pptx incl. SPEAKER NOTES/
-  xlsx; a .vtt keeps the words and drops the timecodes). It NEVER raises — a scan or a corrupt
-  deck keeps the file and records WHY there is no text. The name is OURS: traversal, Windows path
-  and NUL reduced to one segment, extension allowlisted, collision NUMBERED, `commonpath` proves
-  the reach. Ownership answers 404, never 403.
+  xlsx; a .vtt keeps the words, drops the timecodes). It NEVER raises — a scan or a corrupt deck
+  keeps the file and records WHY there is no text. The name is OURS: traversal, Windows path and
+  NUL reduced to one segment, extension allowlisted, collision NUMBERED. Ownership answers 404.
 - **ONE DETAIL SHAPE.** `tracker.detail()` composes row + mails + notes + attachments; every
   handler returns it. Returning the bare `get()` row left the note he had just typed out of the
   payload. A check sliced to the END OF FILE matched its own assertion line — shipping slice only.
@@ -498,20 +503,17 @@ a diagnostic. `grep` the history file for the phrase if you need the incident.
 ## THE RUN LOG (2026-09-22)
 - **A progress bar is not a record.** `runlog.py` streams every step of a run to the page (polled,
   owner-checked, `known:false` for an unknown run) and writes the same lines beside the documents.
-  A line is written when something HAPPENS — `[draft] cover deepseek-3.2 REJECTED depth=472 <- THIN`
-  is what makes a bad run diagnosable. `RC.tailor(on_event=...)` carries the chain, every draft
-  verdict with its depth, the auditor and its vendor, and each revision applied or refused.
-- **A file the page LISTS must be one the server SERVES** — the log was listed beside the documents
-  and refused on download by `docnames.looks_generated()`. One home, both directions.
+  A line is written when something HAPPENS — `[draft] cover <model> REJECTED depth=472 <- THIN` is
+  what makes a bad run diagnosable. **A file the page LISTS must be one the server SERVES** — the
+  log was listed beside the documents and refused on download by `docnames.looks_generated()`.
 
 ## THE FEEDS — visits, usage, bot counting (2026-09-21)
 - **An anonymous VISIT is the only signal that says whether the site has traffic at all.**
-  `visitors.note_visit()`: one Telegram message per visitor per 6h, naming the HOST, with its own
-  hourly cap so a feed can never silence an alert. **Gate on the PATH, never the user agent**;
-  absence of evidence is unjudged, not a bot. **Every suppression writes its reason.**
+  `visitors.note_visit()`: one Telegram message per visitor per 6h, naming the HOST, own hourly
+  cap so a feed can never silence an alert. **Gate on the PATH, never the user agent**; absence
+  of evidence is unjudged, not a bot. **Every suppression writes its reason.**
 - **A feed is not an alert** (`alerts.usage()`: own hourly cap, no per-subject cooldown), and
   **`notify.telegram` is PLAIN TEXT by default** — one stray `_` made Telegram reject the message,
   so the alert that mattered most never arrived.
 - **Three buckets, never two** (`visitors.py`): VISITOR · CLIENT · UNJUDGED, precedence one-way,
-  fetch-metadata PRESENCE only, the protocol check dormant until `X-Client-Proto` proves whose
-  version it is. **The WebRTC probe is evidence, never a gate**, and off at both ends.
+  fetch-metadata PRESENCE only. **The WebRTC probe is evidence, never a gate**, off at both ends.
