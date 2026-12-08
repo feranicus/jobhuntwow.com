@@ -169,6 +169,8 @@ jobs:
           WEB_TAG: ${{ needs.build.outputs.tag }}
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GHCR_USER: ${{ github.actor }}
+          # Same as the production job: the runner holds no app secrets, so the twin keeps its own .env.
+          JHW_ENV_KEEP: "1"
         run: |
           set -o pipefail
           python deploy/stagegate/gate.py 2>&1 | tee stagegate.log
