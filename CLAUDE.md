@@ -17,10 +17,9 @@ facts, and the defect classes as one-line rules.
 for a distinctive phrase from the rule. Every rule here was earned by an incident recorded there.
 
 **HOW TO ADD TO IT.** A new incident goes in `docs/decisions/` in the same voice and detail, and
-earns **at most one line here** — only if it must be obeyed on every turn. If a section here grows
-past a few lines, the story belongs in the history file and the rule belongs here.
-`tests/test_claude_md_size.py` FAILS THE BUILD when this file passes its budget, because a rule that
-is only written down goes stale — and this one already did.
+earns **at most one line here** — only if it must be obeyed on every turn. If a section grows past
+a few lines, the story belongs in the month file and the rule belongs here.
+`tests/test_claude_md_size.py` FAILS THE BUILD when this file passes its budget.
 
 ## What this project is
 The interactive JobHuntWOW cabinet: a **React (Vite)** front end + **FastAPI** back end. Hermes chat
@@ -111,10 +110,9 @@ backend + proxy, bring up the sandbox, wait until Chrome's CDP actually answers,
 
 ## HARD RULE — write files with bash heredoc, then MACHINE-VERIFY. Never trust the file editor.
 The Edit/Write file tools have repeatedly, silently CORRUPTED files in this repo: null bytes appended
-(agent.py 757, flows/workday.py 2604 — Python cannot import a file containing null bytes), and hard
-TRUNCATION mid-line (jhw.py cut at the same line twice, ask.py lost ask_human(), both docker-compose.yml
-files cut mid-volume producing `- ../Pr`). Every one of these was shipped to the user as "fixed".
-Therefore, for THIS repo:
+(agent.py, flows/workday.py — Python cannot import a file containing null bytes) and hard TRUNCATION
+mid-line (jhw.py twice, ask.py lost ask_human(), both docker-compose.yml cut mid-volume producing
+`- ../Pr`). Every one was shipped to the user as "fixed". Therefore, for THIS repo:
 1. **Author/repair files with `cat > file <<'EOF' ... EOF` in bash.** Bash writes have never corrupted.
    For surgical edits use a python heredoc (read -> replace -> write) run INSIDE bash.
 2. **ALWAYS machine-verify before saying anything works** — and show the check:
@@ -168,9 +166,9 @@ does both. This is the same HARD RULE as "ONE command, no talmud command blobs".
 
 ## HARDEST RULE — NEVER use the Edit/Write file tools in this repo. Bash-heredoc ONLY. (memorized)
 The Edit/Write tools have truncated or null-padded files REPEATEDLY here: agent.py, workday.py,
-jhw.py (main() tail lost, twice), ask.py, both docker-compose.yml, workday_gevernova.py, and
-backend/app/proxy.py (gen() cut mid-comment). Every one shipped as "fixed". The bash heredoc path has
-NEVER corrupted a file. Therefore, with ZERO exceptions in this project:
+jhw.py (main() tail lost, twice), ask.py, both docker-compose.yml, workday_gevernova.py and
+backend/app/proxy.py. Every one shipped as "fixed". The bash heredoc path has NEVER corrupted a
+file. Therefore, with ZERO exceptions in this project:
 
 1. **Do NOT call the Edit tool. Do NOT call the Write tool.** For ANY create or change, write the file
    with a bash heredoc (`cat > f <<'EOF' ... EOF`) or, for surgical edits, a `python3 - <<'PY'` block
@@ -189,11 +187,9 @@ This supersedes any convenience of the editor. No exceptions, ever, in this repo
 
 ## SETTLED — deploy is DIRECT from the PC. GitHub is NOT in the deploy path. (do not re-litigate)
 **`python ship.py`** (engine: `deploy_direct.py`) = tarball the build context over ONE ssh session
-to /opt/jobhuntwow -> **the droplet builds the image itself**
-(`docker compose -p jobhuntwow -f docker-compose.web.yml build`) -> up -d --force-recreate -> wire
-the marker-scoped Caddy block -> verify with a tagged probe. There is NO `gh workflow run`, NO GHCR
-pull, NO CI wait. Reason: the GitHub round-trip added a 2-minute stall and a second source of truth
-for zero benefit — this PC can already SSH the droplet.
+to /opt/jobhuntwow -> **the droplet builds the image itself** -> up -d --force-recreate -> wire the
+marker-scoped Caddy block -> verify with a tagged probe. NO `gh workflow run`, NO GHCR pull, NO CI
+wait: the GitHub round-trip added a 2-minute stall and a second source of truth for zero benefit.
 **IT NEEDS NO DOCKER ON THIS MACHINE**: every docker command travels inside the ssh payload, which
 `tests/test_gate_integrity.py` asserts. Never put a registry or a CI wait back into the deploy, and
 never make the website depend on the local apply sandbox.
@@ -201,31 +197,29 @@ never make the website depend on the local apply sandbox.
 the website is `ship.py`.)
 
 ## HARD RULE — the engine must never ASK for a fact it already owns
-`candidate_block()` was built ONLY from `templates/resume_data.json`, so the entire
-`## screening_defaults` section of `userdata/candidate.md` (travel=Yes, relocate=No, worked-here=No,
-notice=1 month, salary=150000) never reached the form driver. The agent therefore asked the human
-on Telegram for answers that were sitting on disk, and invented `01-03-2025` as a start date.
-`agent.py::_screening_block()` now appends those defaults verbatim to the facts and RECOMPUTES
-`available_start_date` as today+30d on every run (the literal date in the file goes stale and was
-already two months old). If a value is in candidate.md, asking for it is a defect.
+`candidate_block()` was built ONLY from `templates/resume_data.json`, so the whole
+`## screening_defaults` section of `userdata/candidate.md` never reached the form driver: the agent
+asked the human on Telegram for answers sitting on disk, and invented `01-03-2025` as a start date.
+`agent.py::_screening_block()` appends those defaults verbatim and RECOMPUTES
+`available_start_date` as today+30d every run (the literal date goes stale). If a value is in
+candidate.md, asking for it is a defect.
 
 ## STANDING ORDER — never stop a run on a stall; sweep, then ASK on Telegram
 "do not stop the process if the system is stuck with something even stupid things let it ask me in
-telegram". So when the repeat-breaker trips:
+telegram". When the repeat-breaker trips:
 1. `SWEEP_JS` first answers EVERY visible `<select>` still on its placeholder — `SELECT_DEFAULTS`
-   (relocate=No, travel=Yes, worked-here=No, current-employee=No, noncompete=No, visa=No,
-   how-did-you-hear=Internet) mirrors `## screening_defaults`; anything unlisted takes the FIRST
-   real option, because "yes or no, it doesn't really matter" beats a blocked application.
+   mirrors `## screening_defaults`; anything unlisted takes the FIRST real option, because "yes or
+   no, it doesn't really matter" beats a blocked application.
 2. Only then `ask.ask_human()` on Telegram with the exact refused action + the page's own errors.
    The reply resets that action's counter and the run CONTINUES. It exits only if the human replies
-   `stop`, or if there is no Telegram channel at all.
-A date fill now presses Escape afterwards: the calendar overlay stayed open and the model clicked a
-day at random, which is how `20-08-2026` became `28/07/2026` on screen.
+   `stop`, or there is no Telegram channel at all.
+A date fill presses Escape afterwards: the calendar overlay stayed open and the model clicked a day
+at random, which is how `20-08-2026` became `28/07/2026` on screen.
 
 ## STANDING RULE — BUILD IT. Do not tell the operator what you are not doing. (2026-08-16, memorized)
 His words: *"stop deflecting, memorize do parallelism jobs and multi agents if need to be, stop
-telling me you're not doing."* I ended a reply with "I'm not building that now" about work he had
-just asked for. That is a refusal dressed as prudence and it wastes a whole round trip.
+telling me you're not doing."* Ending a reply with "I'm not building that now", about work he just
+asked for, is a refusal dressed as prudence and wastes a whole round trip.
 1. If he asks for something and it is buildable, BUILD IT in the same turn. State the risk in one
    line if there is one; do not substitute the risk for the work.
 2. **USE SUBAGENTS FOR INDEPENDENT WORK, IN PARALLEL.** A read-only audit of the whole `flows/` tree
@@ -378,8 +372,7 @@ a diagnostic. `grep` the history file for the phrase if you need the incident.
   sandbox verbs launching Docker.
 - **The docs must name commands that exist.** `tests/test_claude_md_size.py` checks every
   `python jhw.py <verb>` and `python <script>.py` in the docs against the FILE THAT PRINTS IT.
-- **This file has a size budget (40 KB), enforced.** A rule only written down goes stale; the
-  history lives in `docs/decisions/`.
+- **This file has a size budget (40 KB), enforced**; the history lives in `docs/decisions/`.
 - **The board is the truth or it is nothing.** Drag-and-drop is optimistic and REVERTS on refusal;
   `preventDefault` on `dragOver` is the line whose absence makes drag look implemented and do
   nothing. A click is never a drag.
@@ -398,9 +391,9 @@ a diagnostic. `grep` the history file for the phrase if you need the incident.
 *(the full stack: `SECURITY.md`; the incident: the LLM-jacking report)*
 
 - **A paid model call is GATED BEFORE IT IS MADE, at all four chokepoints** (`llm.chat`,
-  `llm.complete`, `qwen.chat_stream`, `proxy.chat_completions`). Four rules in `llm_meter.py`;
+  `llm.complete`, `qwen.chat_stream`, `proxy.chat_completions`), by four rules in `llm_meter.py`:
   **fails OPEN on a storage fault, CLOSED on the budget**; `None` (cannot read) and `0.0` (a quiet
-  day) never collapse. A refusal is a 429 with Retry-After, `evt=llm_budget_refused`; never a 500.
+  day) never collapse. A refusal is a 429 with Retry-After, `evt=llm_budget_refused`, never a 500.
 - **UNKNOWN TOKENS ARE CHARGED** (`JHW_UNKNOWN_CALL_USD`, `estimated`): a gate that counts only
   what it can price is one the attacker walks through. **A GATED FUNCTION THAT DOES NOT RECORD IS
   AN OPEN WALLET** - asserted per FUNCTION. **The identity carrier needs a caller**
@@ -482,6 +475,13 @@ a diagnostic. `grep` the history file for the phrase if you need the incident.
   `sed -n 's/.*\(..\)/'` keeps only the LAST match and dropped the JavaScript - prove the fixture
   first. 1700 green lines then `[X] TESTS FAILED` is a hunt: `do_tests()` reprints its failures,
   DERIVED from every `ok = False` by `tests/test_pipeline_architecture.py`.
+- **THE LAPTOP IS NOT THE RUNNER.** Three suites green on his box, red in the gate, none a
+  product defect: a GITIGNORED subject (`frontend/dist/`), a SIBLING-repo subject (`fleet.py` - a
+  gate that can never go green teaches bypass, so SKIP saying NOT MEASURED), and a key in HIS
+  `.env` that made the wallet suite measure the key guard, not the budget gate. **PER-FORMAT
+  FLOORS**: 6000 bytes called a good 2.6 kB PDF TOO SMALL beside its 37 kB .docx - and the gate
+  now counts the TEXT, an unreadable file UNKNOWN not empty. **A PASS DETAIL MUST SURVIVE THE
+  DEMOTER**, asserted offline through `self_contradictory()` itself.
 
 ## THE MAILBOX AND THE CARD (2026-09-23)
 - **Reading Gmail is the SEND path with ONE more scope**: same service account, domain-wide

@@ -245,6 +245,30 @@ check(g.count("out, err, rc = ssh_script(ship_verdict_py() + health_script()") >
 check("health_run_complete" in g, "a cut-short run produces a NAMED failing check")
 
 # ============================================================== 6  one emitter, sane guard
+# ---- 5b. A PASS DETAIL MUST NOT CARRY FAILURE VOCABULARY -------------------------------------
+# The demoter is right and stays: a check that says PASS while its detail describes a failure is a
+# defect in the check. But it reads the WORDS, so an honest limitation written with the wrong noun
+# gets demoted too - "a semantically broken script would still pass" and "random password, never
+# printed" both turned green checks red on the 8 Dec run, and each cost a full staging cycle plus
+# a reboot to discover. The demotion belongs where it is; what was missing is finding out HERE,
+# in a suite that runs in seconds, rather than on the twin six minutes in.
+# DERIVED from the script, through the gate's OWN self_contradictory() - never a second copy of
+# the word list.
+print("\n[5b] a PASS detail must survive the gate's own self-contradiction demoter")
+_pass_details = re.findall(r'chk\s+(\w+)\s+yes\s+"([^"]*)"', HEALTH)
+check(len(_pass_details) >= 10,
+      "the PASS details were found at all (%d) - otherwise the next assertion is vacuous"
+      % len(_pass_details))
+_demoted = [(n, gate.self_contradictory({"ok": True, "detail": d})) for n, d in _pass_details]
+_demoted = [(n, w) for n, w in _demoted if w]
+check(not _demoted,
+      "no PASS detail trips the demoter (%s)"
+      % ("; ".join("%s: %s" % (n, w) for n, w in _demoted)
+         or "all %d clean" % len(_pass_details)))
+_mut = gate.self_contradictory({"ok": True, "detail": "everything is fine and nothing is broken"})
+check(bool(_mut),
+      "NEGATIVE: the demoter still catches failure vocabulary in a PASS detail (%s)" % _mut)
+
 print("\n[6] the CHECK| protocol: one emitter, newline/pipe squashed, runaway guard far above real")
 check(HEALTH.count("printf 'CHECK|") == 1,
       "exactly ONE emitter of the protocol in the whole script (%d)" % HEALTH.count("printf 'CHECK|"))

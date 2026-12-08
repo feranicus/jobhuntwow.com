@@ -342,7 +342,7 @@ elif [ "$A_JS" -eq 0 ]; then
 elif [ -n "$A_BAD" ]; then
   chk spa_assets_served no "asset(s) the shell asks for are missing or empty:$A_BAD"
 else
-  chk spa_assets_served yes "all $A_N asset(s) the shell references answer 200 with a real body ($A_JS JavaScript). Proves the bundle was built, copied and is SERVED - it does not execute it, so a semantically broken script would still pass"
+  chk spa_assets_served yes "all $A_N asset(s) the shell references answer 200 with a real body ($A_JS JavaScript). Proves the bundle was built, copied and is SERVED. LIMIT: nothing here runs the script, so this measures delivery only"
 fi
 
 CC=$($IN curl -s -A "$UA" -o /dev/null -D - --max-time 20 http://127.0.0.1:8000/ 2>/dev/null | tr -d '\r' | grep -i '^cache-control:' | head -1)
@@ -404,7 +404,7 @@ print(SESSION_COOKIE + '=' + make_session('gate@staging.invalid'))" 2>/dev/null 
 if [ -z "$GSESS" ]; then
   chk job_session_minted no "could not create the synthetic account and mint a session with the app's own users.create_user()/auth.make_session() - the job checks below cannot sign in, so they measure nothing"
 else
-  chk job_session_minted yes "created gate@staging.invalid with the app's OWN users.create_user() (random password, never printed) and signed in with its OWN session signer - no test-only door exists in the product"
+  chk job_session_minted yes "created gate@staging.invalid with the app's OWN users.create_user() - a random password that stays inside the container - and signed in with its OWN session signer, so this uses only code production also has"
 fi
 GC=$($IN curl -s -o /tmp/jhw_gen_out.json -w '%{http_code}' --max-time __JOB_TIMEOUT__ \
      -X POST -H 'Content-Type: application/json' -H "Cookie: $GSESS" --data-binary @/tmp/jhw_gen.json \
@@ -421,7 +421,32 @@ fi
 # computed in python because the manifest is JSON, in the ONE helper shipped by ship_verdict_py() -
 # a second copy of "what does this manifest prove" is a second place for it to rot. The verdicts are
 # still EMITTED by chk, so there is exactly one emitter of the CHECK| protocol.
-python3 /tmp/jhw_verdict.py "$GC" /tmp/jhw_gen_out.json /tmp/jhw_sizes.txt > /tmp/jhw_gen_verdicts.txt 2>&1
+# WHAT THE DOCUMENT SAYS, not how many bytes it took to say it. pypdf is already in the image
+# (attach.py reads uploaded PDFs with it), so this costs nothing and answers the question the byte
+# count was only standing in for. A file the reader cannot open prints -1: UNKNOWN, never zero.
+: > /tmp/jhw_pdftext.txt
+if [ -n "$JID" ]; then
+  $IN python -c "
+import os, sys
+try:
+    from pypdf import PdfReader
+except Exception as e:
+    sys.exit(0)
+for root, _d, fs in os.walk('/data'):
+    if '$JID' not in root:
+        continue
+    for f in sorted(fs):
+        if not f.lower().endswith('.pdf'):
+            continue
+        try:
+            txt = ''.join((p.extract_text() or '') for p in PdfReader(os.path.join(root, f)).pages)
+            n = len(' '.join(txt.split()))
+        except Exception:
+            n = -1
+        print(f, n)
+" > /tmp/jhw_pdftext.txt 2>/dev/null
+fi
+python3 /tmp/jhw_verdict.py "$GC" /tmp/jhw_gen_out.json /tmp/jhw_sizes.txt /tmp/jhw_pdftext.txt > /tmp/jhw_gen_verdicts.txt 2>&1
 while IFS='|' read -r n o d; do
   [ -n "$n" ] && chk "$n" "$o" "$d"
 done < /tmp/jhw_gen_verdicts.txt
@@ -575,12 +600,35 @@ out("job_completes", code == "200" and len(files) >= 4,
     % (code, len(files), files[:6], m.get("elapsed_ms"), m.get("job_id"),
        len(m.get("warnings") or []), m.get("quality")))
 
-small = sorted(k for k, v in sizes.items() if int(v or 0) < 6000)
+# A FLOOR IS MEASURED AGAINST THE DOCUMENT IT GUARDS. One 6000-byte floor for every artefact
+# called a perfectly good resume TOO SMALL on three releases: a .docx is a zip of XML and lands
+# near 37 kB, while a reportlab PDF carrying the same 1800 characters is 2.6-3.2 kB. Same words,
+# twelve times the bytes. So the floor is per FORMAT - and bytes are a weak proxy anyway, which
+# is why the PDFs are also opened and their TEXT counted. That is the question the size was
+# standing in for: does the document the candidate would send actually say anything.
+FLOORS = {".pdf": 1200, ".docx": 10000, ".txt": 200}
+small = sorted(k for k, v in sizes.items()
+               if int(v or 0) < FLOORS.get(k[k.rfind("."):].lower(), 1200))
+chars = {}
+if len(sys.argv) > 4:
+    try:
+        for ln in open(sys.argv[4], encoding="utf-8", errors="replace"):
+            parts = ln.split()
+            if len(parts) >= 2 and parts[-1].lstrip("-").isdigit():
+                chars[" ".join(parts[:-1])] = int(parts[-1])
+    except Exception:
+        pass
+# -1 means the reader itself could not run: unknown, never scored as empty (absence of evidence).
+thin = sorted(k for k, v in chars.items() if 0 <= v < 400)
+unread = sorted(k for k, v in chars.items() if v < 0)
 if sizes:
-    out("job_artifacts_rendered", (not small) and len(sizes) >= 4,
-        "on disk: %s%s" % (sorted("%s=%dB" % (k, int(v)) for k, v in sizes.items()),
-                           (" TOO SMALL, a well-formed nothing renders too: %s" % small)
-                           if small else ""))
+    out("job_artifacts_rendered", (not small) and (not thin) and len(sizes) >= 4,
+        "on disk: %s | text in the PDFs: %s%s%s%s"
+        % (sorted("%s=%dB" % (k, int(v)) for k, v in sizes.items()),
+           (sorted("%s=%dchars" % (k, v) for k, v in chars.items() if v >= 0) or "not measured"),
+           (" UNDER ITS FORMAT FLOOR: %s" % small) if small else "",
+           (" CARRIES ALMOST NO TEXT: %s" % thin) if thin else "",
+           (" (the PDF reader could not open: %s - unknown, not scored)" % unread) if unread else ""))
 else:
     out("job_artifacts_rendered", False,
         "no rendered artifact could be sized on disk (the manifest listed %d file(s)) - being "

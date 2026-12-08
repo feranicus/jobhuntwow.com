@@ -30,6 +30,14 @@ os.environ["ALERTS_ENABLED"] = "0"          # detection yes, paging the operator
 _TMP = tempfile.mkdtemp()
 os.environ["EVENTS_LOG"] = os.path.join(_TMP, "events.log")
 os.environ["JHW_METER_DB"] = os.path.join(_TMP, "meter.sqlite")
+# THE LAPTOP IS NOT THE RUNNER. `qwen.chat_stream` refuses with "no DO_INFERENCE_KEY" BEFORE it
+# reaches the budget gate, so on a machine with a real key in the environment this suite measured
+# the gate, and in CI - where there is no key and none should ever be given to the gate container -
+# it measured the key guard and called the wallet check broken. A syntactic placeholder puts the
+# generator on the path under test. Nothing here reaches the network: the gate refuses first, and
+# if it ever stopped refusing the call would fail loudly against --network none, which is the
+# failure this suite exists to catch.
+os.environ.setdefault("DO_INFERENCE_KEY", "test-key-not-a-credential")
 
 _fails = []
 _ran = [0]

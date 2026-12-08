@@ -100,10 +100,22 @@ app_script = directive(sh.CSP_APP, "script-src")
 ck("cabinet_forbids_inline_script", app_script == "'self'",
    "script-src for the cabinet is %r - an injected <script> or onclick= does not execute" % app_script)
 # ...and that is only free because the built shell has none. Prove it, do not assume it.
-dist = read(SPA_DIST)
-inline_in_dist = [b for b in re.findall(r"<script[^>]*>(.*?)</script>", dist, re.S) if b.strip()]
-ck("built_shell_has_no_inline_script", dist and not inline_in_dist,
-   "frontend/dist/index.html carries %d inline script block(s)" % len(inline_in_dist))
+# WHICH SHELL EXISTS DEPENDS ON WHO IS RUNNING THIS. `frontend/dist/` is gitignored, so it is on
+# the operator's machine after a build and NEVER in a fresh checkout - which made this check pass
+# on his box and FAIL in CI, reporting "0 inline script block(s)" as a failure: a detail that reads
+# identical whether or not anything was measured (defect class: a check that cannot see its subject
+# must not answer, and must never render its own blindness as a finding about the system).
+# So: measure the BUILT shell where it exists, the SOURCE shell otherwise, and NAME the one that
+# was read. Vite copies the source shell and injects <script src=...> tags, so a source shell with
+# no inline block cannot produce a built one with inline code - the weaker subject still carries
+# the property. If NEITHER is readable, that is a failure: a scan of nothing is not a clean scan.
+_shell_src, _shell_name = read(SPA_DIST), "frontend/dist/index.html (built)"
+if not _shell_src:
+    _shell_src, _shell_name = read(SPA_SRC), "frontend/index.html (source - dist is gitignored and not built in this checkout)"
+inline_in_dist = [b for b in re.findall(r"<script[^>]*>(.*?)</script>", _shell_src, re.S) if b.strip()]
+ck("built_shell_has_no_inline_script", bool(_shell_src) and not inline_in_dist,
+   "%s carries %d inline script block(s)%s"
+   % (_shell_name, len(inline_in_dist), "" if _shell_src else " - NO SHELL COULD BE READ AT ALL"))
 
 # ------------------------------------------------------------- 4. THE ONE THAT BREAKS THE SITE
 blocks = [b for b in re.findall(r"<script[^>]*>(.*?)</script>", landing_html, re.S) if b.strip()]
