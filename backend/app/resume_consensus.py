@@ -96,6 +96,10 @@ RETIRED_MODELS = {
 # the number out of the error body rather than trusting this table. This entry is the fast path.
 MODEL_PARAMS = {
     "kimi": {"temperature": 0.6, "_drop": ["response_format"]},
+    # COPIED FROM THE SIBLING (enrich.MODEL_PARAMS): mistral answers, verbatim,
+    # "chat_template is not supported for Mistral tokenizers." on every call that carries
+    # chat_template_kwargs. Measured here too: the staging panel lost its mistral vote on every run.
+    "mistral": {"_drop": ["chat_template_kwargs"]},
 }
 
 # vendor of a model id, so an auditor can be chosen from a DIFFERENT vendor than the author.
@@ -210,6 +214,10 @@ def repair_payload(payload: dict, body: str) -> tuple:
     """
     b = str(body or "")
     fixes = []
+    # The sibling's match (enrich._call, checked FIRST as there): the server says "chat_template", not the field name.
+    if re.search(r"chat[_ ]template", b, re.I) or "enable_thinking" in b:
+        if payload.pop("chat_template_kwargs", None) is not None:
+            fixes.append("dropped chat_template_kwargs (the server named chat_template)")
     m = re.search(r"temperature must be ([0-9.]+)", b)
     if m:
         try:
@@ -223,9 +231,6 @@ def repair_payload(payload: dict, body: str) -> tuple:
     elif "response_format" in b or not fixes:
         if payload.pop("response_format", None) is not None:
             fixes.append("dropped response_format")
-    if "chat_template_kwargs" in b or "enable_thinking" in b:
-        if payload.pop("chat_template_kwargs", None) is not None:
-            fixes.append("dropped chat_template_kwargs")
     return payload, fixes
 
 
