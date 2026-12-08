@@ -298,36 +298,47 @@ check(estate.staging_host() and estate.staging_host() != estate.production_host(
       "the staging twin has an address and it is not production's",
       "%s vs %s" % (estate.staging_host(), estate.production_host()))
 
-# ---- 7b. the deploy key is MEASURED in CI, by the one home ------------------------------------
-# The staging job died on `DROPLET_SSH_KEY is not a usable OpenSSH private key` and then listed
-# THREE possible causes without measuring any of them - which names none. The composite action now
-# calls ci_key.py, so the runner says WHICH: a passphrase (read out of the base64, because a modern
-# OpenSSH key hides it from its armour), CRLF, the .pub half, a truncated paste. Behaviour AND
-# wiring: ci_key.py's own selftest proves the rules, this proves the action actually calls it.
+# ---- 7b. the deploy key is PROVEN in CI, by the sibling's composite action -------------------
+# ONE-TO-ONE with feranicus/electronic: `.github/actions/ssh-key/action.yml` is that repo's file,
+# copied byte for byte, and these are its own assertions ported here. It has survived the whole
+# 2026-10 key saga - the CRLF upload that only Linux OpenSSH refuses, the environment secret that
+# beat a correct repository secret, the key with a passphrase a runner can never type - and the
+# shape of its answer is: NAME the key (the fingerprint is public, it is in authorized_keys), then
+# let OpenSSH itself decide whether it is usable, with a closed stdin so it cannot prompt.
+# My own version called ci_key.py from inside the action instead. That was an invention: it makes
+# the action depend on a checkout and a python3 at that point in the job, for a verdict OpenSSH
+# already gives, and it is the fourth thing I rewrote this week that the sibling had working.
 _act = os.path.join(ROOT, ".github", "actions", "ssh-key", "action.yml")
 check(os.path.exists(_act), "the ssh-key composite action is there", _act)
 if os.path.exists(_act):
     _ad = yaml.safe_load(open(_act, encoding="utf-8"))
     _steps = (_ad.get("runs") or {}).get("steps") or []
     _body = "\n".join(str(st.get("run") or "") for st in _steps)
-    # STRIP THE COMMENTS AND THE HELP TEXT BEFORE GREPPING. The first version of this check passed
-    # against a mutant that had removed the call entirely, because the action's own comment and its
-    # error message both say "ci_key.py" - a check matching its own explanation, for the twentieth
-    # time in this estate. Assert the CALL SITE: a line that is not a comment and not an echo.
+    # STRIP COMMENTS AND ECHOES BEFORE GREPPING. A previous version of this check passed against a
+    # mutant that had removed the call entirely, because the action's own comment and its error
+    # text named the same thing it was looking for - a check matching its own explanation.
     _live = [ln for ln in _body.splitlines()
              if ln.strip() and not ln.strip().startswith("#")
              and not ln.strip().startswith(("echo ", 'echo"', "echo\t"))]
-    _calls = [ln for ln in _live
-              if re.search(r"python3?\s+\S*ci_key\.py\S*\s+--(key|check)\b", ln)]
-    check(bool(_calls),
-          "the runner MEASURES the key with ci_key.py - one home, not a second word list",
-          (_calls[0].strip()[:90] if _calls else "NO CALL SITE, only prose"))
+    _live_txt = "\n".join(_live)
+    check("ssh-keygen -l -f" in _live_txt,
+          "the action NAMES the key it installed - a public fingerprint is the difference between "
+          "'the secret is wrong' and 'the secret is THIS key'")
+    check("ssh-keygen -y" in _live_txt and '-P ""' in _live_txt,
+          "...and OpenSSH ITSELF decides whether it is usable, with no prompt on a keyboardless "
+          "runner (the sibling's two assertions, verbatim)")
     check("exit 1" in _body,
           "...and a bad key FAILS the job rather than being carried to the first ssh")
     check("$DEPLOY_KEY" not in _body.split("printf", 1)[0],
           "the key value is never echoed before it is written, and never passed in argv")
-    check(os.path.exists(os.path.join(ROOT, "ci_key.py")),
-          "...and the file the action calls EXISTS in this checkout (it runs from the workspace)")
+    check("printf '%s\\n' \"$DEPLOY_KEY\"" in _live_txt,
+          "the secret travels as BYTES through an env var - a CRLF-mangled upload cost a day, and "
+          "Windows OpenSSH reads the same bytes happily, so it looked healthy everywhere")
+    _hosts = [h for h in (estate.production_host(), estate.staging_host())
+              if h and h not in _body]
+    check(not _hosts,
+          "both droplets' host keys are trusted by the action, so neither job stops on an "
+          "unknown host", _hosts or "production and staging both present")
 
 # ---- 8. the test phase must NAME what broke ---------------------------------------------------
 # A green --test run prints ~1700 lines. When it fails in CI the only thing worth reading is WHICH

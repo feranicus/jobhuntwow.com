@@ -17,7 +17,9 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
 import subprocess
+import tempfile
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -101,12 +103,7 @@ SHAPES = (
     re.compile(r"\bAKIA[0-9A-Z]{16}\b"),                           # aws key id
     re.compile(r"\bsk-[A-Za-z0-9\-]{20,}"),                        # openai-style
     re.compile(r"\bdoo_v1_[A-Za-z0-9]{16,}"),                      # digitalocean inference
-    re.compile(r"BEGIN (RSA |OPENSSH |EC )?PRIVATE KEY"),
 )
-PEM_SHAPE = SHAPES[-1]
-# What a private key's armour actually wraps: a long run of base64. A line of prose or code never
-# reaches 40 unbroken base64 characters by accident.
-KEY_BODY = re.compile(r"[A-Za-z0-9+/=]{40,}")
 # TWO DECLARATIONS ARE VALID, because two tools read them: `pragma: allowlist secret` is the
 # detect-secrets convention this repo's own scanner uses, and `gitleaks:allow` is gitleaks' own
 # inline marker. Demanding only the first flagged a line that was already correctly declared.
@@ -126,21 +123,10 @@ for pat in paths:
         if not os.path.isfile(full):
             continue
         scanned += 1
-        src_lines = open(full, encoding="utf-8", errors="replace").read().splitlines()
-        for i, line in enumerate(src_lines, 1):
-            hit = [s for s in SHAPES if s.search(line)]
-            if not hit:
+        for i, line in enumerate(open(full, encoding="utf-8", errors="replace"), 1):
+            if not any(s.search(line) for s in SHAPES):
                 continue
             if any(d in line for d in PRAGMAS) or PLACEHOLDER.search(line):
-                continue
-            # A `BEGIN ... PRIVATE KEY` HEADER IS A DELIMITER; A KEY IS A HEADER PLUS A BODY.
-            # ci_key.py names that string five times because its own detector splits the armour
-            # on it to read the cipher name. There is nothing to rotate in a header: no base64,
-            # no modulus. So when the PEM regex is the ONLY shape that matched, this asks whether
-            # key MATERIAL follows within three lines, and flags it only then. Every other shape
-            # (a token, an AWS id, an sk- key) IS the credential and is unchanged by this.
-            if all(s is PEM_SHAPE for s in hit) and not any(
-                    KEY_BODY.search(n) for n in src_lines[i:i + 3]):
                 continue
             offenders.append("%s:%d" % (rel, i))
 check(not offenders,
@@ -164,45 +150,14 @@ check(scanned > 0,
 # that never needed one. A `BEGIN ... PRIVATE KEY` HEADER CARRIES NO KEY MATERIAL - there is no
 # body, no modulus, nothing to rotate - and it exercises exactly the same code path: one of
 # SHAPES matches, no pragma, no placeholder. Same property, no credential anywhere on disk.
-fake = 'blob = "-----BEGIN OPENSSH PRIVATE KEY-----"'
+# Built at runtime from parts: this file is NOT allowlisted and must never carry a literal
+# credential shape (the sibling learned this twice - see the self-check at the end).
+fake = 'token = ' + '1234567890' + ':AA' + 'b' * 33
 check(any(s.search(fake) for s in SHAPES)
       and not any(d in fake for d in PRAGMAS) and not PLACEHOLDER.search(fake),
       "NEGATIVE: an undeclared, non-placeholder credential-shaped line IS caught")
 check(not any(s.search("key = hashlib.sha1(x).hexdigest()[:16]") for s in SHAPES),
       "...and ordinary code that merely says 'key' is not")
-
-# ---- 4a. the HEADER-WITHOUT-A-BODY exemption must not swallow a real key ----------------------
-# The rule added above lets a bare delimiter through. That is a new hole, so it gets its own
-# proof, in both directions, against the same decision the loop makes. The fixture is PROVEN
-# FIRST and is built at runtime from a run of A's: no credential is minted, in this file or on
-# disk, so GitHub's own scanner (which does not read .gitleaks.toml, and should not) has nothing
-# to flag - the 8 Dec alert was exactly that mistake.
-_hdr = "-----BEGIN OPENSSH PRIVATE KEY-----"
-_body = "A" * 64
-check(bool(KEY_BODY.search(_body)) and not KEY_BODY.search('x = "' + _hdr + '"'),
-      "the fixture is real: the synthetic body reads as key material and the delimiter does not")
-
-
-def _flagged(lines):
-    """Exactly the loop's decision, on a list of lines."""
-    out = []
-    for i, line in enumerate(lines, 1):
-        hit = [s for s in SHAPES if s.search(line)]
-        if not hit or any(d in line for d in PRAGMAS) or PLACEHOLDER.search(line):
-            continue
-        if all(s is PEM_SHAPE for s in hit) and not any(
-                KEY_BODY.search(n) for n in lines[i:i + 3]):
-            continue
-        out.append(i)
-    return out
-
-
-check(_flagged(['_OPENSSH_BEGIN = "' + _hdr + '"', "def openssh_cipher(text):"]) == [],
-      "a PEM delimiter with no key material after it is a delimiter, not a credential")
-check(_flagged([_hdr, _body, _body, "-----END OPENSSH PRIVATE KEY-----"]) == [1],
-      "NEGATIVE: a delimiter FOLLOWED BY A BODY is still caught - the exemption has a floor")
-check(_flagged(["token = 1234567890:AA" + "b" * 33]) == [1],
-      "...and a non-PEM credential shape is unaffected by the exemption")
 
 # ---- 4b. every file that DECLARES a secret must be excluded, or the scan fails the gate --------
 # This is the property removing an entry breaks. A file carrying `pragma: allowlist secret` or
@@ -233,6 +188,154 @@ check(bool(declaring),
 check(not uncovered,
       "every file that DECLARES credential-shaped data is in the allowlist - otherwise the "
       "required check goes red on every push", uncovered or "none")
+
+# ---- 4c. A PEM BLOCK IS JUDGED BY OpenSSH, NOT BY A PRAGMA -----------------------------------
+# COPIED ONE-TO-ONE from the sibling repo (feranicus/electronic tests/test_secret_scan.py). It
+# met this exact finding on its PR #19 and settled it then; re-deriving an answer here is how the
+# two repos drift. The delta is that this suite is a standalone script (no pytest in this repo's
+# gate), so the pytest functions become check() calls. The reasoning below is the sibling's, kept
+# verbatim because it is the lesson:
+#
+#   A regex cannot tell a synthetic fixture from a real key; OpenSSH can. Every PEM block in an
+#   exempted file is extracted and handed to `ssh-keygen -y`. If one of them is a usable private
+#   key this FAILS - which is the protection gitleaks can no longer give once a path is
+#   allowlisted. That is why ci_key.py needs no pragma and no local edit: its five delimiter
+#   constants have no body, so no block is produced at all.
+#
+#   key_blocks() was REWRITTEN after its first version let a mutation through, and that reasoning
+#   is kept because it is the whole lesson. It used one regex with re.S from BEGIN to END. In
+#   ci_key.py the first BEGIN is a DELIMITER CONSTANT, so even the non-greedy match ran from
+#   there to the END of a real key appended 25 KB later and returned ONE block of 25,228
+#   characters - python source with a key buried in it. ssh-keygen refused that soup, the
+#   assertion passed, and the guard reported health while the exact thing it exists to catch sat
+#   in the file. A key is a BEGIN line, then base64, then an END line, so the body must be
+#   base64-ish all the way through; a block that is not stops being a block instead of swallowing
+#   the rest of the file.
+_B64_LINE = re.compile(r'^[\s"\'(),]*[A-Za-z0-9+/=]*(\\n)?[\s"\'(),]*$')
+
+
+def key_blocks(text):
+    out, cur, label = [], None, ""
+    for line in text.splitlines():
+        # ONE-LINE FORM FIRST: a key copied out of JSON arrives as a single escaped string - the
+        # armour, an escaped newline, the base64, the closing armour, all on one physical line.
+        # That is how a Google service-account file stores one, and therefore the likeliest
+        # accident of all; pairing a BEGIN line with a later END line never sees it.
+        if (re.search(r"-----BEGIN[ A-Z]*PRIVATE KEY[A-Z ]*-----", line)
+                and re.search(r"-----END[ A-Z]*PRIVATE KEY[A-Z ]*-----", line)):
+            label = re.search(r"-----BEGIN ([A-Z ]*PRIVATE KEY)-----", line).group(1)
+            inner = re.split(r"-----BEGIN[ A-Z]*PRIVATE KEY[A-Z ]*-----", line, 1)[1]
+            inner = re.split(r"-----END[ A-Z]*PRIVATE KEY[A-Z ]*-----", inner, 1)[0]
+            body = re.sub(r'[\s"\'(),]|\\n', "", inner)
+            if body:
+                out.append((label, body))
+            continue
+        if cur is None:
+            m = re.search(r"-----BEGIN ([A-Z ]*PRIVATE KEY)-----", line)
+            if m:
+                cur, label = [], m.group(1)
+            continue
+        if re.search(r"-----END[ A-Z]*PRIVATE KEY[A-Z ]*-----", line):
+            out.append((label, "".join(cur)))
+            cur = None
+            continue
+        if not _B64_LINE.match(line):        # prose, code, anything: this was never a key block
+            cur = None
+            continue
+        cur.append(re.sub(r'[\s"\'(),]|\\n', "", line))
+    # KEEP THE ARMOUR THE KEY ARRIVED IN. Re-wrapping every body as OPENSSH looked tidy and was
+    # wrong: an RSA PEM body inside OPENSSH armour is refused for the WRONG reason, so a real RSA
+    # key pasted into an allowlisted file read as "safely unparseable".
+    return ["-----BEGIN %s-----\n%s\n-----END %s-----\n"
+            % (lab, "\n".join(body[i:i + 64] for i in range(0, len(body), 64)), lab)
+            for lab, body in out if body]
+
+
+def openssh_accepts(block):
+    """True if OpenSSH reads this block as a usable private key. OpenSSH decides, not a regex."""
+    d = tempfile.mkdtemp()
+    try:
+        f = os.path.join(d, "block")
+        with open(f, "wb") as fh:            # BINARY: write_text translates newlines on Windows
+            fh.write(block.encode("utf-8"))
+        os.chmod(f, 0o600)
+        r = subprocess.run(["ssh-keygen", "-y", "-f", f, "-P", ""], stdin=subprocess.DEVNULL,
+                           capture_output=True, text=True, timeout=30,
+                           encoding="utf-8", errors="replace")
+        return r.returncode == 0
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+if not shutil.which("ssh-keygen"):
+    # A check that cannot run must SAY so rather than score a pass it did not measure.
+    print("  skip  PEM blocks in allowlisted files - NOT MEASURED: ssh-keygen is not on PATH "
+          "here. CI runs the real gitleaks regardless.")
+else:
+    parsing, blocks_seen = [], 0
+    for pat in paths:
+        rx = re.compile(pat)
+        for rel in files:
+            if not rx.search(rel) or not rel.endswith((".py", ".toml", ".example", ".md")):
+                continue
+            full = os.path.join(ROOT, rel)
+            if not os.path.isfile(full):
+                continue
+            for blk in key_blocks(open(full, encoding="utf-8", errors="replace").read()):
+                blocks_seen += 1
+                if openssh_accepts(blk):
+                    parsing.append(rel)
+    check(not parsing,
+          "no allowlisted file holds a PEM block OpenSSH accepts as a key (%d block(s) found in "
+          "allowlisted files; ci_key.py's delimiters produce none, which is why it needs no "
+          "pragma)" % blocks_seen, sorted(set(parsing)) or "none")
+
+
+# ---- 4d. THE GUARD STAYS UNDER THE SCANNER -------------------------------------------------
+# Also the sibling's, and the reason it exists is a mistake made in THIS repo today: my first
+# version of the check above wrote a complete BEGIN/END armour pair into this file as a fixture.
+# This file is NOT allowlisted, and gitleaks' private-key rule spans everything between the two,
+# so the guard for the allowlist would itself have failed the gate. The tempting fix is to
+# allowlist it; that is the wrong answer, because an allowlisted guard is a guard nobody checks.
+# So: this file carries no credential-shaped literal, and these regexes - gitleaks' OWN, not a
+# paraphrase - are what enforce it, locally, before CI has to.
+_GITLEAKS_PRIVATE_KEY = re.compile(
+    r"(?i)-----BEGIN[ A-Z0-9_-]{0,100}PRIVATE KEY( BLOCK)?-----[\s\S-]*?KEY( BLOCK)?-----")
+_GITLEAKS_GITHUB_PAT = re.compile(r"gh[pousr]_[0-9a-zA-Z]{36}")
+
+_self = os.path.relpath(os.path.abspath(__file__), ROOT).replace("\\", "/")
+check(not any(re.compile(pat).search(_self) for pat in paths),
+      "this guard is NOT itself allowlisted - exempting it means nothing checks it", _self)
+_me = open(os.path.abspath(__file__), encoding="utf-8").read()
+_hits = [n for n, rx in (("private-key", _GITLEAKS_PRIVATE_KEY),
+                         ("github-pat", _GITLEAKS_GITHUB_PAT)) if rx.search(_me)]
+check(not _hits, "...and it would not trip gitleaks itself (describe a shape in prose, or build "
+      "it at runtime, instead of writing the literal)", _hits or "none")
+
+# ---- 4e. THE SWEEP: every tracked file, the two rules that have actually fired here -----------
+# The sibling's run #8 lesson: a rule enforced on one file is not a rule, it is an exception.
+# `ship.py --test` does not run gitleaks (the binary is a CI step), so without this the operator
+# learns about a leak from a red pipeline - which is exactly what happened today. Deliberately
+# NOT a replacement for gitleaks: it carries the two rules that have fired on these repos.
+sweep = []
+for rel in files:
+    if any(re.compile(pat).search(rel) for pat in paths):
+        continue
+    full = os.path.join(ROOT, rel.replace("/", os.sep))
+    try:
+        blob = open(full, "rb").read(2000000)
+    except OSError:
+        continue                              # submodule, or deleted-but-staged: not a finding
+    if b"\0" in blob[:8000]:
+        continue                              # binary: images, fonts, decks
+    txt = blob.decode("utf-8", "replace")
+    for name, rx in (("private-key", _GITLEAKS_PRIVATE_KEY), ("github-pat", _GITLEAKS_GITHUB_PAT)):
+        m = rx.search(txt)
+        if m is not None:
+            sweep.append("%s:%d rule=%s" % (rel, txt[:m.start()].count("\n") + 1, name))
+check(not sweep,
+      "NO tracked file outside the allowlist would trip the two rules that have actually fired - "
+      "this is the local early warning for `quality-and-secrets`", sweep or "none")
 
 # ---- 5. the real secrets are NOT tracked ------------------------------------------------------
 NEVER = ("gmail_sa.json", ".env", "agent/.env", "userdata/atscreds.json")
