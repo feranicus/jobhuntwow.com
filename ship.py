@@ -209,6 +209,12 @@ ENGINE_REMOTE = "/opt/shodan-skill"
 def do_tests() -> bool:
     hr("1/6  TESTS")
     ok = True
+    # WHAT BROKE, NAMED AT THE END. A green run prints ~1700 lines, so when the phase fails the
+    # one thing the operator (or a CI log reader) needs is WHICH suite - and it was last seen
+    # 1400 lines earlier, indistinguishable from the ok lines around it. Every failure below
+    # appends here and the list is reprinted as the final word of the phase. Defect class:
+    # "a tail shows whatever was noisiest, not whatever failed".
+    failed = []
     ensure_app_requirements()
 
     # (a) pip would fail on the droplet three minutes into the build; catching it here is free.
@@ -245,6 +251,7 @@ def do_tests() -> bool:
             for b in bad:
                 say("  [X] requirements.txt: %s" % b)
             ok = False
+            failed.append("backend/requirements.txt does not parse the way pip parses it")
         else:
             say("  backend/requirements.txt parses the way pip parses it       OK")
 
@@ -263,6 +270,7 @@ def do_tests() -> bool:
             bad.append("%s: %s" % (rel, e))
     if bad:
         ok = False
+        failed.append("%d python file(s) do not compile or contain null bytes" % len(bad))
         for b in bad:
             say("  [X] " + b)
     else:
@@ -288,6 +296,7 @@ def do_tests() -> bool:
             say("  ruff F821/F811/F822: no undefined or redefined names       OK")
         else:
             ok = False
+            failed.append("ruff F821/F811/F822: undefined or redefined names")
             say("  [X] ruff found undefined/duplicate names (see above)")
     elif os.environ.get("SHIP_GATES_OFFLINE") == "1":
         # IN THE GATE, A CHECK THAT CANNOT RUN IS A FAILURE. On the operator's own machine a
@@ -295,6 +304,7 @@ def do_tests() -> bool:
         # CI there is nobody to tell, the image is supposed to carry it, and "NOT CHECKED"
         # printed on every run is how a gate becomes decoration.
         ok = False
+        failed.append("ruff is missing from the gate image - F821/F811/F822 never ran")
         say("  [X] ruff is MISSING FROM THE GATE IMAGE - F821/F811/F822 was not checked, and in")
         say("      CI that is a failure, not a note. Add it to Dockerfile.ci.")
     else:
@@ -371,10 +381,12 @@ def do_tests() -> bool:
         if not os.path.exists(p):
             say("  [X] MISSING test file %s - a suite that is absent cannot pass" % rel)
             ok = False
+            failed.append("%s is MISSING" % rel)
             continue
         if run([sys.executable, p], timeout=900) != 0:
             say("  [X] FAILED: %s" % rel)
             ok = False
+            failed.append(rel)
         else:
             say("  %s  OK" % rel)
 
@@ -383,6 +395,7 @@ def do_tests() -> bool:
     if run([sys.executable, os.path.join(HERE, "teamlock.py"), "--selftest"], timeout=120) != 0:
         say("  [X] FAILED: teamlock.py")
         ok = False
+        failed.append("teamlock.py --selftest")
     else:
         say("  teamlock.py  OK")
 
@@ -405,6 +418,7 @@ def do_tests() -> bool:
         say((az.stdout or "") + (az.stderr or ""))
         say("  [X] A ROUTE SERVED CONTENT TO AN ANONYMOUS CALLER - do not ship")
         ok = False
+        failed.append("authz_audit.py: a route served content to an anonymous caller")
     elif az.returncode != 0:
         # BLIND IS NOT CLEAN, AND IT IS NOT A SHIP EITHER. The sibling project printed a warning
         # here and let the deploy proceed; after an incident whose root cause was six days of
@@ -412,8 +426,15 @@ def do_tests() -> bool:
         say("  [X] the authorisation audit could not run (rc=%s) - BLIND, NOT CLEAN" % az.returncode)
         say((az.stdout or "")[-600:])
         ok = False
+        failed.append("authz_audit.py could not run (rc=%s) - blind, not clean" % az.returncode)
     else:
         say("  authz: every non-public route refuses an anonymous caller")
+
+    if failed:
+        say("")
+        say("  WHAT FAILED IN THIS PHASE (%d):" % len(failed))
+        for f in failed:
+            say("    x %s" % f)
     return ok
 
 

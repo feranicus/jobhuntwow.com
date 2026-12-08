@@ -163,6 +163,7 @@ EXPECTED = [
     "api_auth",
     "app_served",
     "spa_shell",
+    "spa_assets_served",
     "html_nocache",
     "api_404_is_json",
     "datadir_writable",
@@ -316,6 +317,34 @@ else
   chk spa_shell no "GET /login is NOT the SPA shell - the frontend build did not land in the image"
 fi
 
+# THE SHELL IS NOT THE APPLICATION. `id="root"` is four bytes of static HTML: a frontend build that
+# produced nothing, or an asset the image never copied, serves that shell perfectly and then shows
+# the operator a white screen - which all three reviewers on the 2026-12-08 run named as the gap
+# this gate had. So: take the asset URLs out of the shell the server just gave us, ask for each one,
+# and require a real body. This proves the bundle EXISTS, IS SERVED and IS NOT EMPTY. It does NOT
+# prove the JavaScript is correct - nothing here executes it - and the detail says so rather than
+# letting a green line read as more than it measured.
+ASSETS=$($IN sh -c "grep -oE '/assets/[^\"]+' /tmp/login.html 2>/dev/null | sort -u" 2>/dev/null)
+A_N=0; A_JS=0; A_BAD=""
+for A in $ASSETS; do
+  A_N=$((A_N+1))
+  AH=$($IN curl -s -o /tmp/asset.bin -w '%{http_code} %{size_download}' --max-time 20 "http://127.0.0.1:8000$A" 2>/dev/null)
+  ACODE=${AH%% *}; ASIZE=${AH##* }
+  case "$A" in *.js) A_JS=$((A_JS+1)) ;; esac
+  if [ "$ACODE" != "200" ] || [ "${ASIZE:-0}" -lt 1024 ]; then
+    A_BAD="$A_BAD $A($ACODE,${ASIZE}B)"
+  fi
+done
+if [ "$A_N" -eq 0 ]; then
+  chk spa_assets_served no "the SPA shell references NO /assets/ file at all - the vite build produced no bundle, and id=root alone would still have passed"
+elif [ "$A_JS" -eq 0 ]; then
+  chk spa_assets_served no "the shell references $A_N asset(s) but not one of them is JavaScript - a cabinet with no script is a white screen"
+elif [ -n "$A_BAD" ]; then
+  chk spa_assets_served no "asset(s) the shell asks for are missing or empty:$A_BAD"
+else
+  chk spa_assets_served yes "all $A_N asset(s) the shell references answer 200 with a real body ($A_JS JavaScript). Proves the bundle was built, copied and is SERVED - it does not execute it, so a semantically broken script would still pass"
+fi
+
 CC=$($IN curl -s -A "$UA" -o /dev/null -D - --max-time 20 http://127.0.0.1:8000/ 2>/dev/null | tr -d '\r' | grep -i '^cache-control:' | head -1)
 case "$CC" in
   *no-cache*) chk html_nocache yes "/ sends $CC" ;;
@@ -363,13 +392,19 @@ docker cp /tmp/jhw_gen.json "$C":/tmp/jhw_gen.json >/dev/null 2>&1
 # container's own SESSION_SECRET. Not a bypass header, not a test-only door in the product: there
 # is no code path here that production does not have, and a signed cookie this twin can mint is
 # one any signed-in person could present. The address is a synthetic one (.invalid, RFC 2606).
-GSESS=$($IN python -c "import sys; sys.path.insert(0,'/app');
+GSESS=$($IN python -c "import sys, secrets; sys.path.insert(0,'/app');
+from app import users
 from app.auth import make_session, SESSION_COOKIE
+try:
+    users.create_user('gate@staging.invalid', secrets.token_urlsafe(24))
+except Exception:
+    pass
+assert users.get_user('gate@staging.invalid'), 'the account was not created'
 print(SESSION_COOKIE + '=' + make_session('gate@staging.invalid'))" 2>/dev/null | tr -d '\r')
 if [ -z "$GSESS" ]; then
-  chk job_session_minted no "could not mint a session with the app's own auth.make_session() - the job checks below cannot sign in, so they measure nothing"
+  chk job_session_minted no "could not create the synthetic account and mint a session with the app's own users.create_user()/auth.make_session() - the job checks below cannot sign in, so they measure nothing"
 else
-  chk job_session_minted yes "signed in as gate@staging.invalid using the app's OWN session signer (no test-only door exists in the product)"
+  chk job_session_minted yes "created gate@staging.invalid with the app's OWN users.create_user() (random password, never printed) and signed in with its OWN session signer - no test-only door exists in the product"
 fi
 GC=$($IN curl -s -o /tmp/jhw_gen_out.json -w '%{http_code}' --max-time __JOB_TIMEOUT__ \
      -X POST -H 'Content-Type: application/json' -H "Cookie: $GSESS" --data-binary @/tmp/jhw_gen.json \

@@ -298,6 +298,34 @@ check(estate.staging_host() and estate.staging_host() != estate.production_host(
       "the staging twin has an address and it is not production's",
       "%s vs %s" % (estate.staging_host(), estate.production_host()))
 
+# ---- 8. the test phase must NAME what broke ---------------------------------------------------
+# A green --test run prints ~1700 lines. When it fails in CI the only thing worth reading is WHICH
+# suite, and that line was last seen 1400 lines earlier, formatted exactly like the ok lines around
+# it: "[X] TESTS FAILED" at the bottom said nothing. do_tests() now collects every failure and
+# reprints them as the final word of the phase - so this check DERIVES the failure sites from the
+# AST rather than trusting that somebody remembered to add the append next to the tenth one.
+import ast as _ast
+_ship_src = open(os.path.join(ROOT, "ship.py"), encoding="utf-8").read()
+_do_tests = [n for n in _ast.walk(_ast.parse(_ship_src))
+             if isinstance(n, _ast.FunctionDef) and n.name == "do_tests"]
+check(len(_do_tests) == 1, "do_tests() was found in ship.py", len(_do_tests))
+if _do_tests:
+    _fn = _do_tests[0]
+    _sites = [n.lineno for n in _ast.walk(_fn) if isinstance(n, _ast.Assign)
+              and any(isinstance(t, _ast.Name) and t.id == "ok" for t in n.targets)
+              and isinstance(n.value, _ast.Constant) and n.value.value is False]
+    _appends = [n.lineno for n in _ast.walk(_fn) if isinstance(n, _ast.Call)
+                and isinstance(n.func, _ast.Attribute) and n.func.attr == "append"
+                and isinstance(n.func.value, _ast.Name) and n.func.value.id == "failed"]
+    check(len(_sites) >= 8, "the phase still has failure sites to name (otherwise this is vacuous)",
+          len(_sites))
+    _orphans = [l for l in _sites if not any(abs(a - l) <= 3 for a in _appends)]
+    check(not _orphans,
+          "EVERY way this phase can fail is named in the summary - a silent one is a 1700-line hunt",
+          "unnamed at line(s): %s" % (_orphans or "none"))
+    check("WHAT FAILED IN THIS PHASE" in _ast.get_source_segment(_ship_src, _fn),
+          "...and the summary is actually printed at the end of the phase")
+
 print("-" * 78)
 print("%d check(s) failed" % len(FAILS))
 sys.exit(1 if FAILS else 0)

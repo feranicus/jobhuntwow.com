@@ -137,9 +137,16 @@ check(scanned > 0,
 # proof costs nothing and leaves nothing behind.
 # THE FIXTURE IS PROVEN FIRST. My first one contained "0000", which the placeholder rule
 # legitimately matches - so the negative test failed against a correct guard, which is a test of
-# the fixture, not of the code. The body below carries no placeholder marker.
-fake = 'BOT_TOKEN = "8123456789:AAH-qTbz7Lm2Rv9Xk4Dh1Ws6Pj3Ng8Yc5Fa"'  # gitleaks:allow
-fake = fake.split("  # gitleaks")[0]          # strip the marker this file needs for itself
+# the fixture, not of the code.
+#
+# MY SECOND ONE WAS A WELL-FORMED TELEGRAM BOT TOKEN, AND GITHUB'S OWN SECRET SCANNING FLAGGED IT
+# (push protection and the repo's secret alerts do not read `.gitleaks.toml`, and nothing should
+# expect them to - a platform scanner that honoured a file in the repo it is scanning would be
+# useless). The repair is NOT to hide it: it is to stop minting a realistic credential for a test
+# that never needed one. A `BEGIN ... PRIVATE KEY` HEADER CARRIES NO KEY MATERIAL - there is no
+# body, no modulus, nothing to rotate - and it exercises exactly the same code path: one of
+# SHAPES matches, no pragma, no placeholder. Same property, no credential anywhere on disk.
+fake = 'blob = "-----BEGIN OPENSSH PRIVATE KEY-----"'
 check(any(s.search(fake) for s in SHAPES)
       and not any(d in fake for d in PRAGMAS) and not PLACEHOLDER.search(fake),
       "NEGATIVE: an undeclared, non-placeholder credential-shaped line IS caught")
