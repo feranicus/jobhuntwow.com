@@ -42,6 +42,17 @@ Postgres, a worker container or Meilisearch return only if SQLite measurably fai
    - Honesty: a `javascript:` URL from the feed is dropped. "Not built yet" is reported as
      such, never as zero results.
    - Contracts: `python backend/app/ats_feed.py`.
+   **1b (9 Dec): last 30 days only, plus the original site's filters.**
+   - Age: a job is as old as the OLDEST date we have for it, the ATS date or the
+     aggregator's `first_seen`. An edit that bumps Greenhouse's `updated_at` does not make an
+     August posting new.
+   - Dropped at ingest: jobs with no date at all. Ashby, BambooHR and Lever send none, so
+     `first_seen` is their only date.
+   - The 30-day cap is applied again at search time. `JHW_ATS_MAX_AGE_DAYS` sets it.
+   - Filters added: company, include keywords (any), exclude keywords (none), experience level
+     (intern/entry/mid/senior), date posted (24h/3/7/14/30 days), hide recruiter-posted.
+   - Not added: salary, which needs the aggregator's CC BY-NC salary tables. Status and applied
+     tracking already live on the Pipeline board.
 2. **Live and wider: Ever Jobs as a sidecar, then `ats-scrapers` for what is still missing.**
    - Add the ATS the feed lacks: Personio, SuccessFactors, Taleo, Phenom, Oracle RC,
      SmartRecruiters.

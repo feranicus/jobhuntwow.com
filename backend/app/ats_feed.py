@@ -39,6 +39,11 @@ FEED_BASE = os.getenv("JHW_ATS_FEED", "https://riley-dorrington.github.io/job-bo
 ENABLED = os.getenv("JHW_ATS_FEED_ENABLED", "1") != "0"
 CHECK_EVERY_S = int(os.getenv("JHW_ATS_FEED_CHECK_S", str(6 * 3600)))
 MIN_COMPLETE = 0.5          # fewer than half the manifest's jobs = a broken download, not a feed
+# ONLY JOBS FROM THE LAST MONTH (operator, 9 Dec 2026: "maximum within one month, not more").
+# The feed itself keeps anything still OPEN that it saw in the last 30 days, which is not the same
+# thing: a posting first seen in August that is still listed is in the feed. So the age is ours.
+MAX_AGE_DAYS = int(os.getenv("JHW_ATS_MAX_AGE_DAYS", "30"))
+LEVELS = ("intern", "entry", "mid", "senior")     # the aggregator's job_tier_classification()
 SOURCE = "job-board-aggregator (Riley-Dorrington), daily"
 
 _lock = threading.Lock()
@@ -63,6 +68,47 @@ def _fetch(url: str, timeout: int = 90) -> bytes:
         return r.read()
 
 
+def _date(v):
+    """A date out of whatever the ATS sent: ISO (with Z, offset or date only), epoch s/ms, RFC 2822."""
+    import datetime as _dt
+    if v is None or v == "":
+        return None
+    try:
+        if isinstance(v, (int, float)) or (isinstance(v, str) and v.strip().isdigit()):
+            x = float(v)
+            x = x / 1000.0 if x > 1e11 else x
+            return _dt.datetime.fromtimestamp(x, _dt.timezone.utc).date()
+        t = str(v).strip()
+        try:
+            return _dt.datetime.fromisoformat(t.replace("Z", "+00:00")).date()
+        except ValueError:
+            pass
+        try:
+            return _dt.date.fromisoformat(t[:10])
+        except ValueError:
+            pass
+        from email.utils import parsedate_to_datetime
+        return parsedate_to_datetime(t).date()
+    except Exception:
+        return None
+
+
+def posted_date(j: dict):
+    """How old the posting is, CONSERVATIVELY: the OLDEST date we have for it.
+    The ATS date (Greenhouse updated_at, Workday postedOn, iCIMS, Workable, Paylocity, JOIN) can be
+    refreshed by an edit; `first_seen` is when the aggregator first saw it. If either is older than
+    a month the job is older than a month. Ashby, BambooHR and Lever send no date, so for them
+    first_seen is the only evidence there is."""
+    ds = [d for d in (_date(j.get("updated_at")), _date(j.get("posted_at")), _date(j.get("first_seen"))) if d]
+    return min(ds) if ds else None
+
+
+def _cutoff(days=None):
+    import datetime as _dt
+    days = MAX_AGE_DAYS if days is None else max(0, min(int(days), MAX_AGE_DAYS))
+    return (_dt.datetime.now(_dt.timezone.utc).date() - _dt.timedelta(days=days)).isoformat()
+
+
 def _safe_url(u) -> str:
     u = str(u or "").strip()
     return u if u.lower().startswith(("https://", "http://")) else ""
@@ -73,9 +119,10 @@ def _row(j: dict):
     title = str(j.get("title") or "").strip()
     if not url or not title:
         return None
+    d = posted_date(j)
     return (str(j.get("ats") or "")[:40], str(j.get("company") or j.get("company_slug") or "")[:200],
             title[:300], str(j.get("location") or "")[:300], 1 if j.get("remote") else 0, url[:1000],
-            str(j.get("updated_at") or j.get("posted_at") or "")[:40], str(j.get("skill_level") or "")[:20])
+            d.isoformat() if d else "", str(j.get("skill_level") or "")[:20], 1 if j.get("is_recruiter") else 0)
 
 
 def _meta(con, key):
@@ -120,7 +167,9 @@ def refresh(fetch=None, force: bool = False) -> dict:
             os.remove(tmp)
         con = sqlite3.connect(tmp)
         con.execute("CREATE TABLE jobs (id TEXT, ats TEXT, company TEXT, title TEXT, location TEXT,"
-                    " remote INTEGER, url TEXT, updated_at TEXT, level TEXT)")
+                    " remote INTEGER, url TEXT, posted TEXT, level TEXT, recruiter INTEGER)")
+        cutoff = _cutoff()
+        seen, too_old, undated = 0, 0, 0
         con.execute("CREATE TABLE meta (k TEXT PRIMARY KEY, v TEXT)")
         n, nbytes, bad_chunks = 0, 0, []
         for i, name in enumerate(chunks, 1):
@@ -135,26 +184,39 @@ def refresh(fetch=None, force: bool = False) -> dict:
             rows = []
             for j in data if isinstance(data, list) else []:
                 r = _row(j) if isinstance(j, dict) else None
-                if r:
-                    rows.append((hashlib.sha1(r[5].encode()).hexdigest()[:16],) + r)
-            con.executemany("INSERT INTO jobs VALUES (?,?,?,?,?,?,?,?,?)", rows)
+                if not r:
+                    continue
+                seen += 1
+                if not r[6]:                  # no date at all: cannot be shown to be under a month
+                    undated += 1
+                    continue
+                if r[6] < cutoff:
+                    too_old += 1
+                    continue
+                rows.append((hashlib.sha1(r[5].encode()).hexdigest()[:16],) + r)
+            con.executemany("INSERT INTO jobs VALUES (?,?,?,?,?,?,?,?,?,?)", rows)
             n += len(rows)
-        if expected and n < expected * MIN_COMPLETE:
+        # COMPLETENESS IS MEASURED ON WHAT ARRIVED, not on what we kept: the age filter drops most
+        # of a healthy feed, and a guard that counted kept rows would refuse every good day.
+        if expected and seen < expected * MIN_COMPLETE:
             con.close()
             os.remove(tmp)
             why = "only %d of %d jobs arrived (%d chunk(s) failed: %s) - kept the previous index" % (
-                n, expected, len(bad_chunks), "; ".join(bad_chunks[:3]))
+                seen, expected, len(bad_chunks), "; ".join(bad_chunks[:3]))
             _state["error"] = why
             _log(evt="ats_feed_refresh", result="refused", why=why)
             return {"result": "refused", "why": why}
         con.execute("CREATE INDEX jobs_ats ON jobs(ats)")
+        con.execute("CREATE INDEX jobs_posted ON jobs(posted)")
         con.executemany("INSERT INTO meta VALUES (?,?)", [
             ("last_updated", version), ("jobs", str(n)), ("built_at", str(int(time.time()))),
-            ("source", SOURCE), ("bad_chunks", json.dumps(bad_chunks))])
+            ("source", SOURCE), ("bad_chunks", json.dumps(bad_chunks)), ("seen", str(seen)),
+            ("too_old", str(too_old)), ("undated", str(undated)), ("max_age_days", str(MAX_AGE_DAYS))])
         con.commit()
         con.close()
         os.replace(tmp, db_path())                     # the swap is the only moment the index changes
-        out = {"result": "rebuilt", "version": version, "jobs": n, "expected": expected,
+        out = {"result": "rebuilt", "version": version, "jobs": n, "expected": expected, "seen": seen,
+               "too_old": too_old, "undated": undated, "max_age_days": MAX_AGE_DAYS,
                "bad_chunks": len(bad_chunks), "mb": round(nbytes / 1e6, 1), "s": round(time.time() - t0, 1)}
         _log(evt="ats_feed_refresh", **out)
         return out
@@ -186,8 +248,24 @@ def status() -> dict:
     return out
 
 
-def search(query: str = "", location: str = "", remote_only: bool = False, ats=None, limit: int = 50) -> dict:
-    """Every word of the query must appear in the title; location is a substring of the location."""
+def _kw(text):
+    """'senior, staff lead' -> ['senior', 'staff', 'lead'] (comma or space separated, like the original)."""
+    return [w for w in str(text or "").replace(",", " ").split() if w][:12]
+
+
+def _like(w):
+    return "%" + str(w).replace("%", "").replace("_", "") + "%"
+
+
+def search(query: str = "", location: str = "", remote_only: bool = False, ats=None, limit: int = 50,
+           company: str = "", include: str = "", exclude: str = "", levels=None, days=None,
+           hide_recruiters: bool = False) -> dict:
+    """The original site's filters, server-side:
+      query      every word must be in the title        include  ANY of these words in the title
+      exclude    NONE of these words in the title        company  substring of the company
+      location   substring of the location               levels   intern / entry / mid / senior
+      days       posted within N days (capped at MAX_AGE_DAYS - nothing older ever shows)
+      hide_recruiters  drop postings the aggregator flagged as from a recruiting agency"""
     st = status()
     if not st["loaded"]:
         if st["building"]:
@@ -197,32 +275,42 @@ def search(query: str = "", location: str = "", remote_only: bool = False, ats=N
         else:
             note = "the ATS index has not been built yet"
         return {"jobs": [], "total": 0, "note": note, "index": st}
-    where, args = [], []
-    for w in [w for w in str(query or "").split() if w][:8]:
-        where.append("title LIKE ?")
-        args.append("%" + w.replace("%", "").replace("_", "") + "%")
-    if location.strip():
-        where.append("location LIKE ?")
-        args.append("%" + location.strip().replace("%", "").replace("_", "") + "%")
+    where, args = ["posted >= ?"], [_cutoff(days)]
+    for w in _kw(query)[:8]:
+        where.append("title LIKE ?"); args.append(_like(w))
+    inc = _kw(include)
+    if inc:
+        where.append("(" + " OR ".join(["title LIKE ?"] * len(inc)) + ")"); args += [_like(w) for w in inc]
+    for w in _kw(exclude):
+        where.append("title NOT LIKE ?"); args.append(_like(w))
+    if str(company or "").strip():
+        where.append("company LIKE ?"); args.append(_like(company.strip()))
+    if str(location or "").strip():
+        where.append("location LIKE ?"); args.append(_like(location.strip()))
     if remote_only:
         where.append("remote = 1")
+    if hide_recruiters:
+        where.append("recruiter = 0")
+    lv = [x for x in (levels or []) if x in LEVELS]
+    if lv:
+        where.append("level IN (%s)" % ",".join("?" * len(lv))); args += lv
     ats = [a for a in (ats or []) if isinstance(a, str) and a.strip()]
     if ats:
-        where.append("ats IN (%s)" % ",".join("?" * len(ats)))
-        args += ats
-    sql_where = (" WHERE " + " AND ".join(where)) if where else ""
+        where.append("ats IN (%s)" % ",".join("?" * len(ats))); args += ats
+    sql_where = " WHERE " + " AND ".join(where)
     limit = max(1, min(int(limit or 50), 200))
     con = sqlite3.connect(db_path())
     try:
         total = con.execute("SELECT COUNT(*) FROM jobs" + sql_where, args).fetchone()[0]
-        rows = con.execute("SELECT id, ats, company, title, location, remote, url, updated_at, level FROM jobs"
-                           + sql_where + " ORDER BY updated_at DESC LIMIT ?", args + [limit]).fetchall()
+        rows = con.execute("SELECT id, ats, company, title, location, remote, url, posted, level, recruiter FROM jobs"
+                           + sql_where + " ORDER BY posted DESC LIMIT ?", args + [limit]).fetchall()
     finally:
         con.close()
     jobs = [{"id": r[0], "ats": r[1], "company": r[2], "role": r[3], "location": r[4], "remote": bool(r[5]),
-             "url": r[6], "posted": r[7], "level": r[8]} for r in rows]
+             "url": r[6], "posted": r[7], "level": r[8], "recruiter": bool(r[9])} for r in rows]
     return {"jobs": jobs, "total": total,
-            "note": "%d match(es) in %d jobs from %s, feed of %s" % (total, st["jobs"], SOURCE, st["version"]),
+            "note": "%d match(es) among %d jobs posted in the last %d days, from %s, feed of %s"
+                    % (total, st["jobs"], MAX_AGE_DAYS, SOURCE, st["version"]),
             "index": st}
 
 
@@ -255,17 +343,27 @@ def _selftest() -> int:
     tmpd = tempfile.mkdtemp()
     os.environ["JHW_ATS_DB"] = os.path.join(tmpd, "idx.sqlite")
     FEED_BASE = "https://feed.invalid/chunks"
+    import datetime as _dt
+    today = _dt.datetime.now(_dt.timezone.utc).date()
+    ago = lambda n: (today - _dt.timedelta(days=n)).isoformat()                       # noqa: E731
     jobs0 = [
         {"company": "acme", "title": "Senior Project Manager", "location": "Berlin, Germany", "remote": False,
-         "url": "https://acme.wd3.myworkdayjobs.com/x/job/1", "ats": "Workday", "updated_at": "2026-12-08"},
+         "url": "https://acme.wd3.myworkdayjobs.com/x/job/1", "ats": "Workday", "updated_at": ago(2),
+         "first_seen": ago(2) + "T10:00:00Z", "skill_level": "senior"},
         {"company": "beta", "title": "Project Manager (Remote)", "location": "Remote - Germany", "remote": True,
-         "url": "https://boards.greenhouse.io/beta/jobs/2", "ats": "Greenhouse", "updated_at": "2026-12-07"},
+         "url": "https://boards.greenhouse.io/beta/jobs/2", "ats": "Greenhouse", "updated_at": ago(1),
+         "first_seen": ago(20) + "T10:00:00Z", "skill_level": "mid", "is_recruiter": True},
         {"company": "gamma", "title": "Data Engineer", "location": "Munich", "remote": False,
-         "url": "https://jobs.ashbyhq.com/gamma/3", "ats": "Ashby", "updated_at": "2026-12-06"},
+         "url": "https://jobs.ashbyhq.com/gamma/3", "ats": "Ashby", "first_seen": ago(5) + "T00:00:00Z",
+         "skill_level": "entry"},
+        {"company": "old", "title": "Project Manager", "location": "Berlin", "first_seen": ago(45) + "T00:00:00Z",
+         "updated_at": ago(1), "url": "https://boards.greenhouse.io/old/jobs/9", "ats": "Greenhouse"},
+        {"company": "nodate", "title": "Project Manager", "location": "Berlin",
+         "url": "https://jobs.lever.co/nodate/1", "ats": "Lever"},
         {"company": "evil", "title": "Project Manager", "location": "Berlin",
          "url": "javascript:alert(1)", "ats": "Lever"},
     ]
-    feed = {"jobs_manifest.json": json.dumps({"chunks": ["jobs_chunk_0.json.gz"], "totalJobs": 4,
+    feed = {"jobs_manifest.json": json.dumps({"chunks": ["jobs_chunk_0.json.gz"], "totalJobs": 6,
                                               "last_updated": "2026-12-08T20:36:29Z"}).encode(),
             "jobs_chunk_0.json.gz": gzip.compress(json.dumps(jobs0).encode())}
     calls = []
@@ -278,6 +376,9 @@ def _selftest() -> int:
        "before the first build, search says the index is not built - never 'no jobs found'")
     r = refresh(fetch=fake)
     ck(r.get("result") == "rebuilt" and r.get("jobs") == 3, "the feed is ingested", r)
+    ck(r.get("too_old") == 1, "a job first seen 45 days ago is dropped even though its ATS date says yesterday "
+       "(the OLDEST date decides - an edit does not make a posting new)", r)
+    ck(r.get("undated") == 1, "a job with no date at all is dropped - it cannot be shown to be under a month", r)
     ck(all(u.startswith("https://feed.invalid/chunks/") for u in calls), "every request went through the seam - no network")
     s = search("project manager")
     ck(s["total"] == 2, "every word of the query must be in the title", [j["role"] for j in s["jobs"]])
@@ -286,6 +387,19 @@ def _selftest() -> int:
     ck(search("manager", location="berlin")["total"] == 1, "location is a case-insensitive substring")
     ck(search("", ats=["Ashby"])["total"] == 1, "the ATS filter narrows to that ATS")
     ck(search("100%_ manager")["total"] >= 0, "LIKE wildcards in the query are not operators")
+    # beta's Greenhouse date is yesterday but the aggregator first saw it 20 days ago: 20 days old.
+    ck([j["company"] for j in search("", days=3)["jobs"]] == ["acme"],
+       "date posted: within 3 days, aged by the OLDEST date", [j["company"] for j in search("", days=3)["jobs"]])
+    ck(sorted(j["company"] for j in search("", days=21)["jobs"]) == ["acme", "beta", "gamma"], "within 21 days")
+    ck(search("", days=365)["total"] == 3, "asking for a year still returns at most a month - the cap holds")
+    ck(search("manager", include="senior, lead")["total"] == 1, "include keywords: ANY of them in the title")
+    ck(search("manager", exclude="senior")["total"] == 1, "exclude keywords: NONE of them in the title")
+    ck(search("", company="gam")["total"] == 1, "company is a substring match")
+    ck(search("", levels=["entry"])["total"] == 1 and search("", levels=["bogus"])["total"] == 3,
+       "experience level filters, and an unknown level is ignored rather than matching nothing")
+    ck(search("project manager", hide_recruiters=True)["total"] == 1, "recruiter-posted jobs can be hidden")
+    ck(_date(1796761195000) == _date(1796761195) and _date("Tue, 08 Dec 2026 10:00:00 GMT") is not None
+       and _date("garbage") is None, "dates parse from epoch ms/s and RFC 2822; garbage is None, not today")
     n = len(calls)
     ck(refresh(fetch=fake).get("result") == "current" and len(calls) == n + 1,
        "an unchanged manifest costs one request and rebuilds nothing")
