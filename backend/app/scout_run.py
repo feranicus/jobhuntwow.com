@@ -73,7 +73,12 @@ def _stream(body, should_stop, opener=None):
 
 def _body(p, boards, ats=False):
     max_days = ats_feed.MAX_AGE_DAYS if not p.get("days") else max(1, min(int(p["days"]), ats_feed.MAX_AGE_DAYS))
-    b = {"searchTerm": str(p.get("query") or "").strip() or None, "resultsWanted": PER_BOARD,
+    # NO TITLE BUT INCLUDE WORDS -> ASK THE BOARDS FOR THEM. With searchTerm empty Ever Jobs runs in
+    # LIST mode: every board returns its newest jobs of ANY kind, and our "include" filter then
+    # throws almost all of them away (2026-12-09: "cloud" -> 2,620 found, 145 kept). The first
+    # include word becomes the search term; the ANY-of-include filter still runs on what comes back.
+    term = str(p.get("query") or "").strip() or (ats_feed._kw(p.get("include")) or [""])[0]
+    b = {"searchTerm": term or None, "resultsWanted": PER_BOARD,
          "hoursOld": max_days * 24, "descriptionFormat": "plain", "siteType": list(boards)}
     if str(p.get("location") or "").strip():
         b["location"] = p["location"].strip()
@@ -87,19 +92,33 @@ def _body(p, boards, ats=False):
     return b, max_days
 
 
+# Why a found job was not kept, in words the log can show.
+WHY = {"title": "title lacks your words", "include": "no include word in the title",
+       "exclude": "an exclude word in the title", "level": "other experience level", "place": "outside the location",
+       "not_remote": "not remote", "too_old": "older than the date window", "undated": "no date",
+       "no_url_or_title": "no link"}
+
+
+def _drop(run, ps, why):
+    run["dropped"][why] = run["dropped"].get(why, 0) + 1
+    ps["why"][why] = ps["why"].get(why, 0) + 1
+
+
 def _run_chunk(run, boards, ats, opener=None):
     rid, p = run["id"], run["params"]
     body, max_days = _body(p, boards, ats)
     cutoff = (_dt.datetime.now(_dt.timezone.utc).date() - _dt.timedelta(days=max_days)).isoformat()
     tag = ", ".join(boards)
     runlog.line(rid, "[live] -> asking %s (up to %d each)" % (tag, PER_BOARD))
-    per = {b: {"got": 0, "kept": 0} for b in boards}
+    per = {b: {"got": 0, "kept": 0, "why": {}} for b in boards}
     end, n_lines = None, 0
     t0 = time.monotonic()
     try:
         for ln in _stream(body, lambda: run["stop"], opener):
             n_lines += 1
             t = ln.get("type")
+            if t == "progress" and not ln.get("sourcesTotal"):
+                continue                       # the 0/0 header line says nothing
             if t == "progress":
                 runlog.line(rid, "[live]    %s: %s/%s boards done, %s jobs so far (%ds)" % (
                     boards[0] + ("+%d" % (len(boards) - 1) if len(boards) > 1 else ""),
@@ -108,18 +127,19 @@ def _run_chunk(run, boards, ats, opener=None):
             elif t == "job":
                 j = ln.get("data") or {}
                 site = str(j.get("site") or j.get("atsType") or "?")
-                per.setdefault(site, {"got": 0, "kept": 0})["got"] += 1
+                ps = per.setdefault(site, {"got": 0, "kept": 0, "why": {}})
+                ps["got"] += 1
                 job, why = ever_jobs.to_job(j, cutoff)
                 if job is None:
-                    run["dropped"][why] = run["dropped"].get(why, 0) + 1
+                    _drop(run, ps, why)
                     continue
                 if p.get("remote_only") and not job["remote"]:
-                    run["dropped"]["not_remote"] = run["dropped"].get("not_remote", 0) + 1
+                    _drop(run, ps, "not_remote")
                     continue
                 why = ever_jobs._keep(job, p.get("include"), p.get("exclude"), p.get("levels"),
                                       p.get("location"), p.get("query"))
                 if why:
-                    run["dropped"][why] = run["dropped"].get(why, 0) + 1
+                    _drop(run, ps, why)
                     continue
                 with _lock:
                     if job["url"] not in run["jobs"]:
@@ -147,9 +167,12 @@ def _run_chunk(run, boards, ats, opener=None):
     probs = {str(x.get("site")): str(x.get("reason")) for x in ((end or {}).get("problemSources") or [])
              if isinstance(x, dict)}
     for b in boards:
-        s = per.get(b, {"got": 0, "kept": 0})
+        s = per.get(b, {"got": 0, "kept": 0, "why": {}})
         why = probs.get(b, "")
-        runlog.line(rid, "[live]    %-18s %4d found, %4d kept%s" % (b, s["got"], s["kept"], ("  - " + why) if why else ""))
+        top = sorted(s["why"].items(), key=lambda kv: -kv[1])[:3]
+        dropped = ("  dropped: " + ", ".join("%s %d" % (WHY.get(k, k), n) for k, n in top)) if top else ""
+        runlog.line(rid, "[live]    %-18s %4d found, %4d kept%s%s" % (b, s["got"], s["kept"],
+                    ("  - " + why) if why else "", dropped))
     if end is None:
         runlog.line(rid, "[live] !! %s: the stream ended without its 'end' line - treated as incomplete" % tag)
     elif end.get("complete") is False:
@@ -198,8 +221,11 @@ def _work(run, opener=None):
                 with _lock:
                     run["todo"] = list(todo)
                 pct = 5 + int(90 * run["boards_done"] / max(1, total))
-                runlog.progress(rid, min(pct, 95), "%d/%d boards searched, %d jobs kept, %ds" % (
-                    run["boards_done"], total, len(run["jobs"]), int(time.monotonic() - t0)))
+                key = (run["boards_done"], len(run["jobs"]))
+                if key != run.get("_last") or time.monotonic() - run.get("_last_t", 0) >= 15:
+                    run["_last"], run["_last_t"] = key, time.monotonic()
+                    runlog.progress(rid, min(pct, 95), "%d/%d boards searched, %d jobs kept, %ds" % (
+                        run["boards_done"], total, len(run["jobs"]), int(time.monotonic() - t0)))
                 time.sleep(1.0)
         with _lock:
             todo = run["requeue"] + todo
@@ -213,6 +239,11 @@ def _work(run, opener=None):
         _log(evt="scout_run_error", err="%s: %s" % (type(e).__name__, str(e)[:200]))
     finally:
         left = sum(len(c[0]) for c in run["todo"])
+        if run["dropped"]:
+            runlog.line(rid, "[summary] live jobs found but not kept: " + ", ".join(
+                "%s %d" % (WHY.get(k, k), n) for k, n in sorted(run["dropped"].items(), key=lambda kv: -kv[1])))
+        if p.get("remote_only"):
+            runlog.line(rid, "[summary] 'Remote only' keeps only jobs the source MARKS remote - many boards never mark it; untick it to see the rest")
         run["running"] = False
         msg = ("stopped by you" if run["stop"] else "finished") + ": %d jobs, %d board(s) left" % (len(run["jobs"]), left)
         runlog.done(rid, msg)

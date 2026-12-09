@@ -158,12 +158,12 @@ def _keep(job, include, exclude, levels, location, query=""):
     t = job["role"].lower()
     inc = [w.lower() for w in ats_feed._kw(include)]
     if inc and not any(w in t for w in inc):
-        return "filtered"
+        return "include"
     if any(w.lower() in t for w in ats_feed._kw(exclude)):
-        return "filtered"
+        return "exclude"
     lv = [x for x in (levels or []) if x in ats_feed.LEVELS]
     if lv and job["level"] not in lv:
-        return "filtered"
+        return "level"
     return ""
 
 

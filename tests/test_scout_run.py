@@ -115,6 +115,17 @@ ck(scout_run.state(rid, "someone@else.org")["known"] is False
    and not scout_run.stop(rid, "someone@else.org"),
    "another account can neither read nor stop the run")
 
+# NO TITLE, ONLY AN INCLUDE WORD: the boards are asked FOR it, not listed and then filtered away
+asked.clear()
+rid5 = scout_run.start("me@x.org", {"query": "", "include": "cloud", "live": True}, opener=opener, wait=True)
+ck(asked and all(b["searchTerm"] == "cloud" for b in asked),
+   "an include word with no title becomes the search term (list mode found 2,620 and kept 145)",
+   asked[0].get("searchTerm") if asked else None)
+log5 = "\n".join(scout_run.state(rid5, "me@x.org")["lines"])
+ck("dropped:" in log5 and "no include word in the title" in log5 and "[summary]" in log5,
+   "the log says per board WHY found jobs were not kept, and sums it up at the end")
+ck(log5.count("PROGRESS:") < 40, "progress is logged on change, not once a second", log5.count("PROGRESS:"))
+
 src = open(os.path.join(ROOT, "backend", "app", "main.py"), encoding="utf-8").read()
 for route in ("/api/scout/run", "/api/scout/run/{run_id}", "/api/scout/run/{run_id}/results",
               "/api/scout/run/{run_id}/stop", "/api/scout/run/{run_id}/continue"):
