@@ -367,21 +367,6 @@ else
   chk datadir_writable no "/data is NOT writable by the app user - the store and every artifact write fails"
 fi
 
-# ---- THE LIVE MODEL PATH, END TO END. /api/chat is a StreamingResponse; a stream that opens and
-# ---- emits nothing is the empty-200 of streaming, so count the BYTES.
-$IN sh -c 'printf %s "{\"messages\":[{\"role\":\"user\",\"content\":\"Reply with the single word: ready\"}]}" > /tmp/chat.json'
-# BYTES ARE NOT AN ANSWER (the panel, every run): a refusal or an inference error is also streamed
-# as text, so the stream must carry the WORD we asked for and none of the app's warning prefix.
-CB=$($IN sh -c 'curl -s --max-time 90 -X POST -H "Content-Type: application/json" --data-binary @/tmp/chat.json http://127.0.0.1:8000/api/chat 2>/dev/null | head -c 2000' | tr '\n|' '  ')
-SB=$(printf '%s' "$CB" | wc -c | tr -d ' ')
-if printf '%s' "$CB" | grep -q '⚠'; then
-  chk chat_stream_delivers no "POST /api/chat answered with the app's warning instead of the model: $(printf '%s' "$CB" | cut -c1-200)"
-elif printf '%s' "$CB" | grep -qi 'ready'; then
-  chk chat_stream_delivers yes "POST /api/chat streamed ${SB} bytes and the model said the word it was asked for: '$(printf '%s' "$CB" | cut -c1-60)'"
-else
-  chk chat_stream_delivers no "POST /api/chat streamed ${SB:-0} bytes without the requested word: '$(printf '%s' "$CB" | cut -c1-200)'"
-fi
-
 # ---- A REAL JOB, END TO END, AND WE READ THE OUTPUT. "The endpoint returned 200" is not "the job
 # ---- worked": a well-formed nothing parses perfectly and renders an empty document.
 cat > /tmp/jhw_gen.json <<'GENEOF'
@@ -413,6 +398,29 @@ if [ -z "$GSESS" ]; then
 else
   chk job_session_minted yes "created gate@staging.invalid with the app's OWN users.create_user() - a random password that stays inside the container - and signed in with its OWN session signer, so this uses only code production also has"
 fi
+
+# ---- THE LIVE MODEL PATH, END TO END. /api/chat is a StreamingResponse; a stream that opens and
+# ---- emits nothing is the empty-200 of streaming, so count the BYTES.
+$IN sh -c 'printf %s "{\"messages\":[{\"role\":\"user\",\"content\":\"Reply with the single word: ready\"}]}" > /tmp/chat.json'
+# BYTES ARE NOT AN ANSWER (the panel, every run): a refusal or an inference error is also streamed
+# as text, so the stream must carry the WORD we asked for and none of the app's warning prefix.
+# SIGNED IN, with the session minted above. 2026-12-09: this check passed for weeks on 30 bytes
+# that were '{"detail":"Not authenticated"}' - it measured the LOCK, not the model. The panel kept
+# saying 30 bytes proved nothing; requiring the word is what exposed it.
+CB=$($IN curl -s --max-time 90 -X POST -H 'Content-Type: application/json' -H "Cookie: $GSESS" --data-binary @/tmp/chat.json http://127.0.0.1:8000/api/chat 2>/dev/null | head -c 2000 | tr '\n|' '  ')
+SB=$(printf '%s' "$CB" | wc -c | tr -d ' ')
+if [ -z "$GSESS" ]; then
+  chk chat_stream_delivers no "no session could be minted (see job_session_minted), so the chat was never asked - not measured"
+elif printf '%s' "$CB" | grep -q '"detail"'; then
+  chk chat_stream_delivers no "POST /api/chat refused the signed-in session: $(printf '%s' "$CB" | cut -c1-200)"
+elif printf '%s' "$CB" | grep -q '⚠'; then
+  chk chat_stream_delivers no "POST /api/chat answered with the app's warning instead of the model: $(printf '%s' "$CB" | cut -c1-200)"
+elif printf '%s' "$CB" | grep -qi 'ready'; then
+  chk chat_stream_delivers yes "POST /api/chat streamed ${SB} bytes and the model said the word it was asked for: '$(printf '%s' "$CB" | cut -c1-60)'"
+else
+  chk chat_stream_delivers no "POST /api/chat streamed ${SB:-0} bytes without the requested word: '$(printf '%s' "$CB" | cut -c1-200)'"
+fi
+
 GC=$($IN curl -s -o /tmp/jhw_gen_out.json -w '%{http_code}' --max-time __JOB_TIMEOUT__ \
      -X POST -H 'Content-Type: application/json' -H "Cookie: $GSESS" --data-binary @/tmp/jhw_gen.json \
      http://127.0.0.1:8000/api/electronic/generate 2>/dev/null)
@@ -919,8 +927,14 @@ def ask_panel(evidence: dict, say) -> dict:
     except Exception as e:
         say("  [!] the panel did not return JSON (%s). The gate is unaffected - it is decided by "
             "the deterministic checks." % type(e).__name__)
+        # NAME WHAT CAME BACK. 2026-12-09 printed only "ValueError" with an empty stderr, which is
+        # unactionable: the raw answer and the ssh rc say whether the panel crashed, timed out or
+        # printed prose.
+        say("      ssh rc=%s, %d byte(s) came back" % (rc, len(out or "")))
+        for line in ((body or "").strip()[-800:] or "(nothing at all)").splitlines():
+            say("      | " + line)
         if (err or "").strip():
-            say("      stderr: " + (err or "").strip()[:300])
+            say("      stderr: " + (err or "").strip()[-600:])
         return {}
 
 
