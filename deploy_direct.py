@@ -252,6 +252,11 @@ def everjobs_lines() -> list:
     sha = EVER_JOBS_SHA
     return [
         "echo '== Ever Jobs sidecar: ever-co/jobs@%s (pinned) =='" % sha[:12],
+        # WHAT HAPPENED SINCE THE LAST DEPLOY, read before this one touches it: a sidecar the
+        # kernel killed mid-search shows OOMKilled/restarts here and nowhere else the operator reads.
+        "docker inspect -f '  ever-jobs before this deploy: status={{.State.Status}} "
+        "oom_killed={{.State.OOMKilled}} restarts={{.RestartCount}} exit={{.State.ExitCode}} "
+        "started={{.State.StartedAt}}' ever-jobs 2>/dev/null || echo '  ever-jobs before this deploy: not present'",
         # THE KEY IS MINTED ON THE BOX, ONCE, and never leaves it: not in git, not in the payload.
         "test -s everjobs.env || { K=\"$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \\n')\"; "
         "printf 'API_KEYS=%s\\nEVER_JOBS_API_KEY=%s\\n' \"$K\" \"$K\" > everjobs.env; unset K; "

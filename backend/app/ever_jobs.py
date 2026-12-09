@@ -14,6 +14,7 @@ shape Job Scout already renders from ats_feed, under the same rules:
 import datetime as _dt
 import json
 import os
+import time
 import urllib.error
 import urllib.request
 
@@ -34,6 +35,34 @@ ALL_CATEGORIES = ["job-board", "niche", "regional", "remote", "government", "fre
 
 # Ever Jobs careerLevel.level -> the four levels the Scout filter speaks.
 _LEVEL = {"internship": "intern", "new_grad": "entry", "entry": "entry", "mid": "mid"}
+
+
+def _log(**k):
+    try:
+        print(json.dumps(k), flush=True)
+    except Exception as e:                # an event line must never cost the search
+        print("ever_jobs log failed: %s" % type(e).__name__, flush=True)
+
+
+def _health(timeout=3):
+    """Is the sidecar up AT ALL? -> True / False / None (could not ask). Read-only, 3 s."""
+    try:
+        with urllib.request.urlopen(_url() + "/health", timeout=timeout) as r:
+            return 200 <= r.status < 300
+    except urllib.error.HTTPError:
+        return True                       # it answered, so it is alive
+    except Exception:
+        return False
+
+
+def _why_dropped(e, secs, alive):
+    """NAME WHAT WE SAW. 'RemoteDisconnected' alone cannot tell a dead sidecar from a cut search."""
+    base = "live sources unreachable: %s after %ds" % (type(e).__name__, secs)
+    if alive is False:
+        return base + " - the Ever Jobs service is not answering /health either (down or restarting; a search that kills it reads exactly like this)"
+    if alive is True:
+        return base + " - the Ever Jobs service is up, so it was THIS search that was cut off, not the service"
+    return base
 
 
 def _url():
@@ -99,7 +128,7 @@ def _keep(job, include, exclude, levels, location):
 
 
 def search(query="", location="", remote_only=False, company="", include="", exclude="", levels=None,
-           days=None, limit=50, post=None) -> dict:
+           days=None, limit=50, post=None, health=None) -> dict:
     """Never raises. Returns {"jobs": [...], "note": "...", "ok": bool, "dropped": {...}}."""
     if not _key():
         return {"jobs": [], "ok": False, "dropped": {},
@@ -116,6 +145,7 @@ def search(query="", location="", remote_only=False, company="", include="", exc
     ex = ats_feed._kw(exclude)
     if ex:
         body["excludeTitleTerms"] = ex
+    t0 = time.monotonic()
     try:
         data = (post or _post)(_url() + "/api/jobs/search", body,
                                {"Content-Type": "application/json", "x-api-key": _key()}, TIMEOUT_S)
@@ -123,8 +153,11 @@ def search(query="", location="", remote_only=False, company="", include="", exc
         return {"jobs": [], "ok": False, "dropped": {},
                 "note": "live sources answered HTTP %d (%s)" % (e.code, "key refused" if e.code in (401, 403) else "error")}
     except Exception as e:
-        return {"jobs": [], "ok": False, "dropped": {},
-                "note": "live sources unreachable: %s" % type(e).__name__}
+        secs = int(time.monotonic() - t0)
+        alive = (health or _health)()
+        _log(evt="ever_jobs_error", err="%s: %s" % (type(e).__name__, str(e)[:200]), s=secs,
+             sidecar_alive=alive, query=str(query or "")[:80])
+        return {"jobs": [], "ok": False, "dropped": {}, "note": _why_dropped(e, secs, alive)}
     cutoff = (_dt.datetime.now(_dt.timezone.utc).date() - _dt.timedelta(days=max_days)).isoformat()
     jobs, dropped = [], {}
     for j in (data.get("jobs") or []) if isinstance(data, dict) else []:
@@ -219,8 +252,14 @@ def _selftest() -> int:
 
     def down(*a):
         raise OSError("connection refused")
-    r = search("x", post=down)
+    r = search("x", post=down, health=lambda: False)
     ck(not r["ok"] and "unreachable" in r["note"] and r["jobs"] == [], "sidecar down: reported, never 'no jobs'", r["note"])
+    ck("not answering /health" in r["note"], "a dead sidecar is NAMED as down, not just 'unreachable'", r["note"])
+    r = search("x", post=down, health=lambda: True)
+    ck("service is up" in r["note"] and "cut off" in r["note"],
+       "a live sidecar that dropped the search is named as such - the two need opposite repairs", r["note"])
+    r = search("x", post=down, health=lambda: None)
+    ck(r["note"].startswith("live sources unreachable: OSError after"), "could not ask = no claim either way", r["note"])
 
     def refused(*a):
         raise urllib.error.HTTPError("u", 401, "no", {}, None)

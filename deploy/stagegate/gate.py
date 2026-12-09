@@ -32,7 +32,8 @@ WHAT THIS GATE DOES *NOT* PROVE, stated here so nobody has to infer it
     the vhost, TLS, or SSE buffering through Caddy. Production proves that separately via
     `jhw.py status` (which tags a request and greps jhw-web's own access log for the tag).
   * the ATS apply drivers run in a local sandbox on the operator's PC, never on a droplet.
-  * `engine_fresh` hashes backend python only - not the frontend bundle, not the landing page.
+  * `engine_fresh` hashes backend python; `frontend_fresh` proves the bundle was BUILT from the
+    shipped frontend sources. Neither executes the JavaScript, and the landing page is not hashed.
 """
 from __future__ import annotations
 
@@ -173,6 +174,7 @@ EXPECTED = [
     "job_artifacts_rendered",
     "auditor_not_author",
     "engine_fresh",
+    "frontend_fresh",
     "events_written",
     # The alert chain, fired for real against the twin. See the ALERTCHAIN block in HEALTH.
     "probe_paths_are_refused",
@@ -368,11 +370,16 @@ fi
 # ---- THE LIVE MODEL PATH, END TO END. /api/chat is a StreamingResponse; a stream that opens and
 # ---- emits nothing is the empty-200 of streaming, so count the BYTES.
 $IN sh -c 'printf %s "{\"messages\":[{\"role\":\"user\",\"content\":\"Reply with the single word: ready\"}]}" > /tmp/chat.json'
-SB=$($IN sh -c 'curl -s --max-time 90 -X POST -H "Content-Type: application/json" --data-binary @/tmp/chat.json http://127.0.0.1:8000/api/chat 2>/dev/null | head -c 2000 | wc -c' | tr -d ' ')
-if [ "${SB:-0}" -ge 4 ]; then
-  chk chat_stream_delivers yes "POST /api/chat streamed ${SB} bytes (the DO proxy, the key and the stream all work)"
+# BYTES ARE NOT AN ANSWER (the panel, every run): a refusal or an inference error is also streamed
+# as text, so the stream must carry the WORD we asked for and none of the app's warning prefix.
+CB=$($IN sh -c 'curl -s --max-time 90 -X POST -H "Content-Type: application/json" --data-binary @/tmp/chat.json http://127.0.0.1:8000/api/chat 2>/dev/null | head -c 2000' | tr '\n|' '  ')
+SB=$(printf '%s' "$CB" | wc -c | tr -d ' ')
+if printf '%s' "$CB" | grep -q '⚠'; then
+  chk chat_stream_delivers no "POST /api/chat answered with the app's warning instead of the model: $(printf '%s' "$CB" | cut -c1-200)"
+elif printf '%s' "$CB" | grep -qi 'ready'; then
+  chk chat_stream_delivers yes "POST /api/chat streamed ${SB} bytes and the model said the word it was asked for: '$(printf '%s' "$CB" | cut -c1-60)'"
 else
-  chk chat_stream_delivers no "POST /api/chat delivered ${SB:-0} bytes - the stream opened and emitted nothing (key, proxy or model)"
+  chk chat_stream_delivers no "POST /api/chat streamed ${SB:-0} bytes without the requested word: '$(printf '%s' "$CB" | cut -c1-200)'"
 fi
 
 # ---- A REAL JOB, END TO END, AND WE READ THE OUTPUT. "The endpoint returned 200" is not "the job
@@ -436,10 +443,16 @@ for root, _d, fs in os.walk('/data'):
     if '$JID' not in root:
         continue
     for f in sorted(fs):
-        if not f.lower().endswith('.pdf'):
+        low = f.lower()
+        if not low.endswith(('.pdf', '.docx')):
             continue
         try:
-            txt = ''.join((p.extract_text() or '') for p in PdfReader(os.path.join(root, f)).pages)
+            if low.endswith('.pdf'):
+                txt = ''.join((p.extract_text() or '') for p in PdfReader(os.path.join(root, f)).pages)
+            else:
+                # A .docx is OPENED, not weighed (the panel): a zip of broken XML has a size too.
+                import docx
+                txt = ' '.join(par.text for par in docx.Document(os.path.join(root, f)).paragraphs)
             n = len(' '.join(txt.split()))
         except Exception:
             n = -1
@@ -464,6 +477,20 @@ elif [ -n "$SUM_IN" ] && [ "$SUM_IN" = "$SUM_ON" ]; then
   chk engine_fresh yes "backend python in the container matches the shipped sources ($N_IN files, ${SUM_IN}) - covers backend/app/*.py only, NOT the frontend bundle"
 else
   chk engine_fresh no "STALE CONTAINER: container=${SUM_IN} ($N_IN files) vs shipped=${SUM_ON} ($N_ON files) - the image was not rebuilt from this source"
+fi
+
+# ---- THE SPA BUNDLE WAS BUILT FROM THIS SOURCE. Named by the panel on every run: engine_fresh saw
+# ---- the backend only. Dockerfile.web writes /app/frontend_srchash in the SAME RUN as `npm run
+# ---- build`, after it succeeds; here the same hash is recomputed over the shipped frontend/.
+FS_IN=$($IN sh -c 'cat /app/frontend_srchash 2>/dev/null' | tr -d ' \n')
+FS_ON=$(cd __APP_DIR__/frontend 2>/dev/null && find src index.html package.json vite.config.js -type f 2>/dev/null | LC_ALL=C sort | xargs sha256sum 2>/dev/null | sha256sum | cut -d" " -f1)
+FN_ON=$(cd __APP_DIR__/frontend 2>/dev/null && find src index.html package.json vite.config.js -type f 2>/dev/null | LC_ALL=C sort | wc -l | tr -d ' ')
+if [ -z "$FS_IN" ] || [ "${FN_ON:-0}" -lt 3 ]; then
+  chk frontend_fresh no "could not read the bundle's source hash (image='${FS_IN:-none}', shipped files=${FN_ON:-0}) - the check could not see its subject, which is not the same as a match"
+elif [ "$FS_IN" = "$FS_ON" ]; then
+  chk frontend_fresh yes "the SPA bundle in the image was built from the shipped frontend sources ($FN_ON files, $FS_IN), hash written by the build step itself - delivery and provenance, not execution"
+else
+  chk frontend_fresh no "STALE BUNDLE: image built from ${FS_IN} vs shipped ${FS_ON} ($FN_ON files) - the SPA was not rebuilt from this source"
 fi
 
 EL=$($IN sh -c 'printenv EVENTS_LOG' 2>/dev/null)
@@ -623,12 +650,12 @@ thin = sorted(k for k, v in chars.items() if 0 <= v < 400)
 unread = sorted(k for k, v in chars.items() if v < 0)
 if sizes:
     out("job_artifacts_rendered", (not small) and (not thin) and len(sizes) >= 4,
-        "on disk: %s | text in the PDFs: %s%s%s%s"
+        "on disk: %s | text read back out of each document (PDF and DOCX opened, not weighed): %s%s%s%s"
         % (sorted("%s=%dB" % (k, int(v)) for k, v in sizes.items()),
            (sorted("%s=%dchars" % (k, v) for k, v in chars.items() if v >= 0) or "not measured"),
            (" UNDER ITS FORMAT FLOOR: %s" % small) if small else "",
            (" CARRIES ALMOST NO TEXT: %s" % thin) if thin else "",
-           (" (the PDF reader could not open: %s - unknown, not scored)" % unread) if unread else ""))
+           (" (the reader could not open: %s - unknown, not scored)" % unread) if unread else ""))
 else:
     out("job_artifacts_rendered", False,
         "no rendered artifact could be sized on disk (the manifest listed %d file(s)) - being "

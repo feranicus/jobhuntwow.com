@@ -14,7 +14,10 @@ WORKDIR /fe
 COPY frontend/package.json frontend/package-lock.json* ./
 RUN npm install --no-audit --no-fund
 COPY frontend/ ./
-RUN npm run build && test -f /fe/dist/index.html
+# FRONTEND FRESHNESS, written by the SAME RUN as the build and only after it succeeds, so an old
+# dist/ can never carry it. The gate recomputes this over the shipped frontend/ (frontend_fresh).
+RUN npm run build && test -f /fe/dist/index.html \
+ && find src index.html package.json vite.config.js -type f 2>/dev/null | LC_ALL=C sort | xargs sha256sum | sha256sum | cut -d' ' -f1 > /fe/srchash
 
 # ------------------------------------------------------------------ stage 2: FastAPI + SPA
 FROM python:3.12-slim
@@ -38,6 +41,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY backend/app ./app
 COPY --from=fe /fe/dist ./frontend_dist
+COPY --from=fe /fe/srchash ./frontend_srchash
 # the public one-pager (self-contained, 0 external assets) becomes the site root
 COPY index.html ./landing.html
 
