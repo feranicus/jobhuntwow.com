@@ -4,7 +4,7 @@
      more, plus the 39 ATS boards when a company is named. Slower (up to ~1 minute), so opt-in.
 Same rules for both: nothing older than a month, only http(s) links, a source that fails is named.
 The {query,count,jobs,note} shape is the contract the Scout page reads."""
-from . import ats_feed, ever_jobs
+from . import ats_feed, ever_jobs, scout_run
 
 
 def sources() -> dict:
@@ -32,9 +32,13 @@ def sources() -> dict:
             "repos": ["https://github.com/ever-co/jobs"],
             "how": "on every search with 'Also search live' ticked, one request fans out to the boards "
                    "below at that moment; nothing is stored",
-            "limits": ["up to %d results PER BOARD per search" % ever_jobs.PER_SOURCE,
-                       "the fan-out stops starting new boards after 60 s - the note says when that "
-                       "left boards unsearched",
+            "limits": ["up to %d results PER BOARD per search (Ever Jobs' own cap, "
+                       "EVER_JOBS_MAX_RESULTS_WANTED, which we set)" % scout_run.PER_BOARD,
+                       "boards are searched %d at a time in chunks of %d; after %d s no new chunk "
+                       "starts and you can Continue with the boards that are left, or Stop at any "
+                       "time and keep what was found" % (scout_run.PARALLEL, scout_run.CHUNK, scout_run.BUDGET_S),
+                       "a board that is still searching when you press Stop gives nothing (Ever Jobs "
+                       "discards a cut search) - it is kept for Continue",
                        "many boards ignore 'posted within', so older jobs come back and we drop them",
                        "big boards (LinkedIn, Indeed, Glassdoor) can block automated searches - a "
                        "blocked board is NAMED in the note, never silently empty",

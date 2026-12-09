@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { getJSON, postJSON } from "../api.js";
 
 // Every value from the backend is coerced to text before it renders (CLAUDE.md rule 5): the
@@ -62,15 +62,47 @@ export default function Scout() {
     if (!src) { try { setSrc(await getJSON("/api/scout/sources")); } catch (e) { setSrc({ error: txt(e?.message || e) }); } }
   };
 
+  // A SEARCH IS A RUN (backend scout_run.py): the log streams while it works, Stop keeps what was
+  // found, Continue searches the boards the 3-minute budget left.
+  const [runId, setRunId] = useState("");
+  const [lines, setLines] = useState([]);
+  const [st, setSt] = useState(null);
+  const pollRef = useRef(null);
+  const logRef = useRef(null);
+  const stopPolling = () => { if (pollRef.current) { clearInterval(pollRef.current); pollRef.current = null; } };
+  useEffect(() => () => stopPolling(), []);
+  useEffect(() => { if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight; }, [lines]);
+  const loadResults = async (rid) => {
+    try { const r = await getJSON(`/api/scout/run/${encodeURIComponent(rid)}/results`);
+      setPage(0); setRes({ ...r, note: "" }); } catch (e) { setErr(txt(e?.message || e)); }
+  };
+  const poll = (rid) => {
+    stopPolling();
+    let after = 0;
+    pollRef.current = setInterval(async () => {
+      try {
+        const r = await getJSON(`/api/scout/run/${encodeURIComponent(rid)}?after=${after}`);
+        if (Array.isArray(r.lines) && r.lines.length) { setLines((old) => old.concat(r.lines.map(txt))); }
+        after = Number(r.next) || after;
+        setSt(r);
+        if (r.known === false || (r.done && !r.running)) { stopPolling(); setBusy(false); loadResults(rid); }
+      } catch (e) { setErr(txt(e?.message || e)); }
+    }, 1500);
+  };
   const run = async () => {
-    setBusy(true); setErr("");
+    setBusy(true); setErr(""); setRes(null); setLines([]); setSt(null);
     try {
-      setPage(0);
-      setRes(await postJSON("/api/scout", {
+      const r = await postJSON("/api/scout/run", {
         query: f.query, company: f.company, location: f.location, include: f.include, exclude: f.exclude,
         ats: f.ats ? [f.ats] : [], levels: f.level ? [f.level] : [], days: f.days ? Number(f.days) : null,
-        remote_only: f.remote_only, hide_recruiters: f.hide_recruiters, live: f.live, limit: 1000 }));
-    } catch (e) { setErr(txt(e?.message || e)); } finally { setBusy(false); }
+        remote_only: f.remote_only, hide_recruiters: f.hide_recruiters, live: f.live });
+      setRunId(txt(r.run_id)); poll(txt(r.run_id));
+    } catch (e) { setErr(txt(e?.message || e)); setBusy(false); }
+  };
+  const stopRun = async () => { try { await postJSON(`/api/scout/run/${encodeURIComponent(runId)}/stop`, {}); } catch (e) { setErr(txt(e?.message || e)); } };
+  const continueRun = async () => {
+    try { await postJSON(`/api/scout/run/${encodeURIComponent(runId)}/continue`, {});
+      setBusy(true); poll(runId); } catch (e) { setErr(txt(e?.message || e)); }
   };
   const apply = async (job) => {
     const first = await postJSON("/api/apply", { job_id: job.id, confirm: false });
@@ -104,14 +136,32 @@ export default function Scout() {
           <label><input type="checkbox" checked={f.remote_only} onChange={set("remote_only")} /> Remote only</label>
           <label><input type="checkbox" checked={f.hide_recruiters} onChange={set("hide_recruiters")} /> Hide recruiter-posted jobs</label>
           <label title="Ever Jobs: LinkedIn, Indeed, Glassdoor, Google Jobs and 150+ more; with a Company, its ATS too. Takes up to a minute.">
-            <input type="checkbox" checked={f.live} onChange={set("live")} /> Also search live: LinkedIn, Indeed, Glassdoor + 150 more (up to 1 min)</label>
-          <button className="btn" onClick={run} disabled={busy}>{busy ? (f.live ? "Searching live sources… up to a minute" : "Searching…") : "Scout jobs"}</button>
+            <input type="checkbox" checked={f.live} onChange={set("live")} /> Also search live: LinkedIn, Indeed, Glassdoor + 150 more (up to 3 min, you can stop)</label>
+          <button className="btn" onClick={run} disabled={busy}>{busy ? (f.live ? "Searching live sources… up to 3 minutes" : "Searching…") : "Scout jobs"}</button>
         </div>
       </div>
       {err && <p className="page-sub" style={{ color: "var(--danger, #c0392b)" }}>{err}</p>}
+      {runId && (
+        <div className="card" style={{ marginBottom: 14 }}>
+          <div className="row" style={{ justifyContent: "space-between" }}>
+            <b>{txt(st?.msg) || "starting…"}</b>
+            <span className="page-sub" style={{ margin: 0 }}>{Number(st?.pct) || 0}% · {Number(st?.jobs) || 0} jobs · boards {Number(st?.boards_done) || 0}/{Number(st?.boards_total) || 0}</span>
+          </div>
+          <div className="bar"><div className="bar-fill" style={{ width: `${Number(st?.pct) || 0}%` }} /></div>
+          <div className="row" style={{ gap: 8, margin: "8px 0" }}>
+            {st?.running && <button className="btn sm ghost" onClick={stopRun}>Stop and show what was found</button>}
+            {st?.running && <button className="btn sm ghost" onClick={() => loadResults(runId)}>Show results so far</button>}
+            {st && !st.running && Number(st.boards_left) > 0 && (
+              <button className="btn sm" onClick={continueRun}>Continue: {Number(st.boards_left)} board(s) not searched yet (up to 3 more minutes)</button>)}
+          </div>
+          <pre ref={logRef} style={{ background: "#0b1020", color: "#d7e3ff", padding: 12, borderRadius: 8,
+            maxHeight: 320, overflow: "auto", fontSize: 12, lineHeight: 1.45, whiteSpace: "pre-wrap",
+            wordBreak: "break-word", margin: 0 }}>{lines.join("\n")}</pre>
+        </div>
+      )}
       <p className="page-sub"><button className="btn sm ghost" onClick={openSources}>{showSrc ? "Hide" : "Where do these jobs come from?"}</button></p>
       {showSrc && <SourcesPanel s={src} />}
-      {res && <p className="page-sub">{txt(res.count)} job(s) loaded{Number(res.total) > Number(res.count) ? ` of ${txt(res.total)} matching - narrow the search to see the rest` : ""} · page {page + 1} of {Math.max(1, Math.ceil((res.jobs?.length || 0) / PER))} · <span className="tag">{txt(res.note)}</span></p>}
+      {res && <p className="page-sub">{txt(res.count)} job(s){Number(res.index_total) > 1000 ? ` (the index had ${txt(res.index_total)} matches; the first 1000 are loaded - narrow the search to see the rest)` : ""} · page {page + 1} of {Math.max(1, Math.ceil((res.jobs?.length || 0) / PER))} · <span className="tag">{txt(res.note)}</span></p>}
       {res && (res.jobs?.length || 0) > PER && <Pager page={page} setPage={setPage} n={Math.ceil(res.jobs.length / PER)} />}
       {res?.jobs?.slice(page * PER, page * PER + PER).map(j => (
         <div key={txt(j.id)} className="jobrow">

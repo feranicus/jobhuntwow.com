@@ -1,0 +1,293 @@
+"""A Job Scout search as a RUN: a live log, a progress bar, Stop, and Continue.
+
+Why a run and not one request: the live half (Ever Jobs) is a fan-out to 160+ boards that can take
+minutes, and one blocking POST showed nothing until it ended - and Ever Jobs DISCARDS a whole result
+when the client disconnects (README, Streaming NDJSON). So the boards are searched in CHUNKS of
+CHUNK boards, each one its own NDJSON stream, 2 at a time:
+  * every chunk that finishes is KEPT, so Stop loses at most the chunks in flight;
+  * the log names each chunk's boards, its progress lines, and per board: jobs, kept, or why not;
+  * after BUDGET_S no new chunk is started; the run ends with the boards still unsearched, and
+    Continue searches exactly those, with a fresh budget.
+The daily index is searched first and is instant. Same filters as everywhere: every word of the
+title, the place (or open to it), last 30 days, http(s) links only.
+
+State is in memory (a search is not a record), owner-checked, capped in count and age."""
+from __future__ import annotations
+
+import datetime as _dt
+import json
+import os
+import threading
+import time
+import urllib.error
+import urllib.request
+import uuid
+from concurrent.futures import ThreadPoolExecutor
+
+from . import ats_feed, ever_jobs, runlog
+
+BUDGET_S = int(os.getenv("JHW_SCOUT_BUDGET_S", "180"))        # 3 minutes, then ask the person
+CHUNK = int(os.getenv("JHW_SCOUT_CHUNK", "8"))                 # boards per NDJSON stream
+PARALLEL = int(os.getenv("JHW_SCOUT_PARALLEL", "2"))           # streams at once (sidecar has 1 GB)
+PER_BOARD = int(os.getenv("JHW_SCOUT_PER_BOARD", "1000"))      # resultsWanted, per board
+READ_TIMEOUT_S = int(os.getenv("JHW_SCOUT_READ_TIMEOUT_S", "45"))  # progress lines come every ~10 s
+MAX_RUNS = 30
+_runs: dict = {}
+_lock = threading.Lock()
+
+
+def _log(**k):
+    try:
+        print(json.dumps(k), flush=True)
+    except Exception as e:
+        print("scout_run log failed: %s" % type(e).__name__, flush=True)
+
+
+def _chunks(boards):
+    return [boards[i:i + CHUNK] for i in range(0, len(boards), CHUNK)]
+
+
+def _stream(body, should_stop, opener=None):
+    """Yield parsed NDJSON lines from the sidecar. Closing early is how Stop works."""
+    req = urllib.request.Request(ever_jobs._url() + "/api/jobs/search?format=ndjson",
+                                 data=json.dumps(body).encode(),
+                                 headers={"Content-Type": "application/json",
+                                          "x-api-key": ever_jobs._key()}, method="POST")
+    r = (opener or urllib.request.urlopen)(req, timeout=READ_TIMEOUT_S)
+    try:
+        for raw in r:
+            if should_stop():
+                return
+            raw = raw.strip()
+            if raw:
+                try:
+                    yield json.loads(raw)
+                except ValueError:
+                    continue
+    finally:
+        try:
+            r.close()
+        except Exception as e:
+            _log(evt="scout_stream_close_error", err=type(e).__name__)
+
+
+def _body(p, boards, ats=False):
+    max_days = ats_feed.MAX_AGE_DAYS if not p.get("days") else max(1, min(int(p["days"]), ats_feed.MAX_AGE_DAYS))
+    b = {"searchTerm": str(p.get("query") or "").strip() or None, "resultsWanted": PER_BOARD,
+         "hoursOld": max_days * 24, "descriptionFormat": "plain", "siteType": list(boards)}
+    if str(p.get("location") or "").strip():
+        b["location"] = p["location"].strip()
+    if p.get("remote_only"):
+        b["isRemote"] = True
+    if ats and str(p.get("company") or "").strip():
+        b["companySlug"] = p["company"].strip().lower().replace(" ", "")
+    ex = ats_feed._kw(p.get("exclude"))
+    if ex:
+        b["excludeTitleTerms"] = ex
+    return b, max_days
+
+
+def _run_chunk(run, boards, ats, opener=None):
+    rid, p = run["id"], run["params"]
+    body, max_days = _body(p, boards, ats)
+    cutoff = (_dt.datetime.now(_dt.timezone.utc).date() - _dt.timedelta(days=max_days)).isoformat()
+    tag = ", ".join(boards)
+    runlog.line(rid, "[live] -> asking %s (up to %d each)" % (tag, PER_BOARD))
+    per = {b: {"got": 0, "kept": 0} for b in boards}
+    end, n_lines = None, 0
+    t0 = time.monotonic()
+    try:
+        for ln in _stream(body, lambda: run["stop"], opener):
+            n_lines += 1
+            t = ln.get("type")
+            if t == "progress":
+                runlog.line(rid, "[live]    %s: %s/%s boards done, %s jobs so far (%ds)" % (
+                    boards[0] + ("+%d" % (len(boards) - 1) if len(boards) > 1 else ""),
+                    ln.get("sourcesDone"), ln.get("sourcesTotal"), ln.get("jobs"),
+                    int(time.monotonic() - t0)))
+            elif t == "job":
+                j = ln.get("data") or {}
+                site = str(j.get("site") or j.get("atsType") or "?")
+                per.setdefault(site, {"got": 0, "kept": 0})["got"] += 1
+                job, why = ever_jobs.to_job(j, cutoff)
+                if job is None:
+                    run["dropped"][why] = run["dropped"].get(why, 0) + 1
+                    continue
+                if p.get("remote_only") and not job["remote"]:
+                    run["dropped"]["not_remote"] = run["dropped"].get("not_remote", 0) + 1
+                    continue
+                why = ever_jobs._keep(job, p.get("include"), p.get("exclude"), p.get("levels"),
+                                      p.get("location"), p.get("query"))
+                if why:
+                    run["dropped"][why] = run["dropped"].get(why, 0) + 1
+                    continue
+                with _lock:
+                    if job["url"] not in run["jobs"]:
+                        run["jobs"][job["url"]] = job
+                        per[site]["kept"] += 1
+            elif t == "end":
+                end = ln
+            elif t == "error":
+                runlog.line(rid, "[live] !! %s: the search failed mid-stream: %s" % (tag, str(ln.get("message"))[:200]))
+    except urllib.error.HTTPError as e:
+        runlog.line(rid, "[live] !! %s: HTTP %d%s" % (tag, e.code, " (key refused)" if e.code in (401, 403) else ""))
+        return
+    except Exception as e:
+        alive = ever_jobs._health()
+        runlog.line(rid, "[live] !! %s: %s after %ds - %s" % (
+            tag, type(e).__name__, int(time.monotonic() - t0),
+            "the Ever Jobs service is down or restarting" if alive is False else "the service is up; this stream was cut"))
+        return
+    if run["stop"] and end is None:
+        # Not lost: put back, so Continue searches it. Ever Jobs discards a cut stream.
+        with _lock:
+            run["requeue"].append((boards, ats))
+        runlog.line(rid, "[live] stopped: %s abandoned in flight - kept for Continue" % tag)
+        return
+    probs = {str(x.get("site")): str(x.get("reason")) for x in ((end or {}).get("problemSources") or [])
+             if isinstance(x, dict)}
+    for b in boards:
+        s = per.get(b, {"got": 0, "kept": 0})
+        why = probs.get(b, "")
+        runlog.line(rid, "[live]    %-18s %4d found, %4d kept%s" % (b, s["got"], s["kept"], ("  - " + why) if why else ""))
+    if end is None:
+        runlog.line(rid, "[live] !! %s: the stream ended without its 'end' line - treated as incomplete" % tag)
+    elif end.get("complete") is False:
+        runlog.line(rid, "[live] !! %s: incomplete (%s), %s board(s) never ran" % (tag, end.get("stopReason"), end.get("sourcesSkipped")))
+    with _lock:
+        run["boards_done"] += len(boards)
+
+
+def _work(run, opener=None):
+    rid, p = run["id"], run["params"]
+    t0 = time.monotonic()
+    try:
+        if not run["index_done"]:
+            runlog.progress(rid, 2, "searching the daily ATS index")
+            r = ats_feed.search(p.get("query", ""), p.get("location", ""), remote_only=p.get("remote_only"),
+                                ats=p.get("ats") or None, limit=1000, company=p.get("company", ""),
+                                include=p.get("include", ""), exclude=p.get("exclude", ""),
+                                levels=p.get("levels"), days=p.get("days"),
+                                hide_recruiters=p.get("hide_recruiters"))
+            with _lock:
+                for j in r.get("jobs") or []:
+                    run["jobs"].setdefault(j["url"], j)
+            run["index_total"] = r.get("total", 0)
+            runlog.line(rid, "[index] " + str(r.get("note")))
+            run["index_done"] = True
+        if not p.get("live"):
+            return
+        if not ever_jobs._key():
+            runlog.line(rid, "[live] not configured on this server (no EVER_JOBS_API_KEY) - index only")
+            return
+        todo = list(run["todo"])
+        total = run["boards_total"]
+        runlog.line(rid, "[live] %d board(s) to search in chunks of %d, %d at a time, budget %ds" % (
+            sum(len(c[0]) for c in todo), CHUNK, PARALLEL, BUDGET_S))
+        futs = {}
+        with ThreadPoolExecutor(max_workers=PARALLEL) as pool:
+            while todo or futs:
+                while todo and len(futs) < PARALLEL and not run["stop"] and time.monotonic() - t0 < BUDGET_S:
+                    boards, ats = todo.pop(0)
+                    futs[pool.submit(_run_chunk, run, boards, ats, opener)] = (boards, ats)
+                if not futs:
+                    break
+                done = [f for f in futs if f.done()]
+                for f in done:
+                    futs.pop(f)
+                with _lock:
+                    run["todo"] = list(todo)
+                pct = 5 + int(90 * run["boards_done"] / max(1, total))
+                runlog.progress(rid, min(pct, 95), "%d/%d boards searched, %d jobs kept, %ds" % (
+                    run["boards_done"], total, len(run["jobs"]), int(time.monotonic() - t0)))
+                time.sleep(1.0)
+        with _lock:
+            todo = run["requeue"] + todo
+            run["requeue"] = []
+            run["todo"] = list(todo)
+        if todo and not run["stop"]:
+            runlog.line(rid, "[live] budget of %ds reached: %d board(s) not searched yet - Continue to search them"
+                        % (BUDGET_S, sum(len(c[0]) for c in todo)))
+    except Exception as e:
+        runlog.line(rid, "!! the search failed: %s: %s" % (type(e).__name__, str(e)[:200]))
+        _log(evt="scout_run_error", err="%s: %s" % (type(e).__name__, str(e)[:200]))
+    finally:
+        left = sum(len(c[0]) for c in run["todo"])
+        run["running"] = False
+        msg = ("stopped by you" if run["stop"] else "finished") + ": %d jobs, %d board(s) left" % (len(run["jobs"]), left)
+        runlog.done(rid, msg)
+        _log(evt="scout_run", run=rid, jobs=len(run["jobs"]), boards_done=run["boards_done"], left=left,
+             stopped=run["stop"], s=int(time.monotonic() - t0), user=run["owner"])
+
+
+def start(owner: str, params: dict, opener=None, wait=False) -> str:
+    rid = "scout-" + uuid.uuid4().hex[:12]
+    company = str(params.get("company") or "").strip()
+    todo = [(c, False) for c in _chunks(ever_jobs.SITES_SEARCH + ever_jobs.SITES_COMPANY)]
+    if company:   # the ATS boards need a company (Ever Jobs skips them without companySlug)
+        todo += [(c, True) for c in _chunks(ever_jobs.SITES_ATS)]
+    run = {"id": rid, "owner": owner, "params": dict(params), "jobs": {}, "dropped": {}, "todo": todo,
+           "boards_total": sum(len(c[0]) for c in todo), "boards_done": 0, "index_done": False,
+           "index_total": 0, "requeue": [], "stop": False, "running": True, "started": time.time()}
+    with _lock:
+        if len(_runs) >= MAX_RUNS:
+            for k in sorted(_runs, key=lambda k: _runs[k]["started"])[:len(_runs) - MAX_RUNS + 1]:
+                _runs.pop(k, None)
+        _runs[rid] = run
+    runlog.start(rid, owner, "JOB SCOUT: %r" % str(params.get("query") or ""))
+    th = threading.Thread(target=_work, args=(run, opener), daemon=True)
+    th.start()
+    if wait:
+        th.join()
+    return rid
+
+
+def _get(rid, owner):
+    r = _runs.get(str(rid))
+    return r if r and r["owner"] == owner else None
+
+
+def stop(rid, owner) -> bool:
+    r = _get(rid, owner)
+    if r:
+        r["stop"] = True
+        runlog.line(rid, "[you] Stop pressed - finishing with what has been found")
+    return bool(r)
+
+
+def resume(rid, owner, opener=None, wait=False) -> bool:
+    r = _get(rid, owner)
+    if not r or r["running"] or not r["todo"]:
+        return False
+    r["stop"], r["running"] = False, True
+    with runlog._lock:
+        x = runlog._runs.get(rid)
+        if x:
+            x["done"] = False
+    runlog.line(rid, "[you] Continue pressed - searching the remaining boards for another %ds" % BUDGET_S)
+    th = threading.Thread(target=_work, args=(r, opener), daemon=True)
+    th.start()
+    if wait:
+        th.join()
+    return True
+
+
+def state(rid, owner, after=0) -> dict:
+    lines, nxt, st = runlog.read(rid, after, owner=owner)
+    r = _get(rid, owner)
+    if not r:
+        return {"lines": lines, "next": nxt, "known": False}
+    return {"lines": lines, "next": nxt, **st, "running": r["running"], "jobs": len(r["jobs"]),
+            "index_total": r["index_total"], "boards_done": r["boards_done"],
+            "boards_total": r["boards_total"], "boards_left": sum(len(c[0]) for c in r["todo"]),
+            "dropped": dict(r["dropped"])}
+
+
+def results(rid, owner) -> dict:
+    r = _get(rid, owner)
+    if not r:
+        return {"known": False, "jobs": []}
+    jobs = sorted(r["jobs"].values(), key=lambda j: j.get("posted") or "", reverse=True)
+    return {"known": True, "jobs": jobs, "count": len(jobs), "index_total": r["index_total"],
+            "boards_done": r["boards_done"], "boards_left": sum(len(c[0]) for c in r["todo"]),
+            "dropped": dict(r["dropped"]), "running": r["running"]}

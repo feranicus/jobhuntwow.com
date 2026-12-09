@@ -492,6 +492,42 @@ def do_scout(req: ScoutReq, user: str = Depends(require_user)):
                         company=req.company, include=req.include, exclude=req.exclude, levels=req.levels,
                         days=req.days, hide_recruiters=req.hide_recruiters, live=req.live)
 
+# A SEARCH AS A RUN (scout_run.py): live log + progress, Stop keeps what was found, Continue
+# searches the boards the 3-minute budget left. Owner-checked on every route.
+@app.post("/api/scout/run")
+def scout_run_start(req: ScoutReq, user: str = Depends(require_user)):
+    from . import scout_run as _sr
+    rid = _sr.start(user, {"query": req.query, "location": req.location, "remote_only": req.remote_only,
+                           "ats": req.ats, "company": req.company, "include": req.include,
+                           "exclude": req.exclude, "levels": req.levels, "days": req.days,
+                           "hide_recruiters": req.hide_recruiters, "live": req.live})
+    return {"run_id": rid}
+
+
+@app.get("/api/scout/run/{run_id}")
+def scout_run_state(run_id: str, after: int = 0, user: str = Depends(require_user)):
+    from . import scout_run as _sr
+    return _sr.state(run_id, user, after)
+
+
+@app.get("/api/scout/run/{run_id}/results")
+def scout_run_results(run_id: str, user: str = Depends(require_user)):
+    from . import scout_run as _sr
+    return _sr.results(run_id, user)
+
+
+@app.post("/api/scout/run/{run_id}/stop")
+def scout_run_stop(run_id: str, user: str = Depends(require_user)):
+    from . import scout_run as _sr
+    return {"stopped": _sr.stop(run_id, user)}
+
+
+@app.post("/api/scout/run/{run_id}/continue")
+def scout_run_continue(run_id: str, user: str = Depends(require_user)):
+    from . import scout_run as _sr
+    return {"continued": _sr.resume(run_id, user)}
+
+
 @app.get("/api/scout/sources")
 def scout_sources(user: str = Depends(require_user)):
     return scout.sources()
