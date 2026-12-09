@@ -68,7 +68,12 @@ PROJ = "jobhuntwow"                       # isolated compose project: never touc
 # written here, and read by ship.py rather than retyped there.
 STAMP_REL = "backend/app/BUILD_STAMP"
 
-SHIP_FILES = ["docker-compose.web.yml", "Dockerfile.web", "index.html",
+# Ever Jobs (github.com/ever-co/jobs) - the live sources behind Job Scout. PINNED: the droplet
+# downloads exactly this commit's tarball, so "it worked yesterday" means the same code today.
+# Bump it deliberately, after reading what changed.
+EVER_JOBS_SHA = "6782fc666410a131e39f29db638e3671dee3265a"      # 2026-12-06, PR #180
+
+SHIP_FILES = ["docker-compose.web.yml", "docker-compose.everjobs.yml", "Dockerfile.web", "index.html",
               "deploy/caddy/jobhuntwow.caddy", "deploy/fix_caddy.py",
               "deploy/whoserves.py"]
 SHIP_DIRS  = ["backend", "frontend"]
@@ -239,6 +244,34 @@ def _ghcr_ref(tag: str) -> str:
         return "%s/jhw-web:%s" % (owner, tag)
 
 
+def everjobs_lines() -> list:
+    """The Ever Jobs sidecar: key, pinned source, build, start. BEST EFFORT BY DESIGN.
+    It is an optional source of Job Scout results; a failed build or a GitHub outage must never take
+    jobhw.org down, so every failure prints EVER_JOBS_DEPLOY_FAILED and the deploy carries on
+    (the site then says the live sources are unavailable - it never pretends there are none)."""
+    sha = EVER_JOBS_SHA
+    return [
+        "echo '== Ever Jobs sidecar: ever-co/jobs@%s (pinned) =='" % sha[:12],
+        # THE KEY IS MINTED ON THE BOX, ONCE, and never leaves it: not in git, not in the payload.
+        "test -s everjobs.env || { K=\"$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \\n')\"; "
+        "printf 'API_KEYS=%s\\nEVER_JOBS_API_KEY=%s\\n' \"$K\" \"$K\" > everjobs.env; unset K; "
+        "echo '  minted a new Ever Jobs API key (everjobs.env)'; }",
+        "chmod 600 everjobs.env",
+        "EJ_SHA=%s" % sha,
+        "if [ \"$(cat ever-jobs-src/.sha 2>/dev/null)\" != \"$EJ_SHA\" ]; then "
+        "rm -rf ever-jobs-src.new && mkdir -p ever-jobs-src.new && "
+        "curl -fsSL --max-time 300 \"https://codeload.github.com/ever-co/jobs/tar.gz/$EJ_SHA\" "
+        "| tar xz -C ever-jobs-src.new --strip-components=1 && echo \"$EJ_SHA\" > ever-jobs-src.new/.sha && "
+        "rm -rf ever-jobs-src && mv ever-jobs-src.new ever-jobs-src && echo '  source fetched' "
+        "|| echo '  [!] EVER_JOBS_DEPLOY_FAILED: could not fetch the pinned source'; "
+        "else echo '  source already at the pinned commit'; fi",
+        "if [ -f ever-jobs-src/Dockerfile ]; then "
+        "EVER_JOBS_SHA=${EJ_SHA:0:12} timeout 1800 docker compose -p %s-everjobs -f docker-compose.everjobs.yml up -d --build "
+        "&& echo '  ever-jobs: started' || echo '  [!] EVER_JOBS_DEPLOY_FAILED: build or start failed - Job Scout keeps its daily index'; "
+        "fi" % PROJ,
+    ]
+
+
 def remote_script(with_caddy: bool, ghcr_tag: str = "") -> str:
     lines = ["set -e", f"cd {APP}",
              # jhw-web runs as uid 10001 (non-root, by design) but the shared events volume is
@@ -251,6 +284,7 @@ def remote_script(with_caddy: bool, ghcr_tag: str = "") -> str:
              "'touch /l/events.log && chown root:10001 /l/events.log && chmod 0664 /l/events.log && ls -l /l/events.log' "
              "|| echo '  [!] shared events volume not found - events still go to stdout'",
              ]
+    lines += everjobs_lines()
     # ONE ARTIFACT, OR BUILD IT HERE - and the BUILD path below is byte-identical to what it has
     # always been (`tests/test_pipeline_architecture.py` asserts that, because "I refactored the
     # deploy while adding a feature" is how a working path breaks silently).

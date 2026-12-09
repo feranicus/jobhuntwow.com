@@ -53,6 +53,21 @@ Postgres, a worker container or Meilisearch return only if SQLite measurably fai
      (intern/entry/mid/senior), date posted (24h/3/7/14/30 days), hide recruiter-posted.
    - Not added: salary, which needs the aggregator's CC BY-NC salary tables. Status and applied
      tracking already live on the Pipeline board.
+   **1c (9 Dec): Ever Jobs integrated, every source included (operator's decision).**
+   - Sidecar container `ever-jobs` (`docker-compose.everjobs.yml`), built on the droplet from
+     ever-co/jobs pinned at `6782fc6` (`deploy_direct.EVER_JOBS_SHA`).
+   - Private and bounded: no published port, API key minted on the box (`everjobs.env`),
+     non-root, read-only, 1 GB / 1 CPU.
+   - Best-effort: a failed build prints `EVER_JOBS_DEPLOY_FAILED` and the site still ships.
+   - Scout's "Also search live" box calls it with every category (LinkedIn, Indeed, Glassdoor,
+     Google Jobs and the rest). A Company name becomes `companySlug`, which switches on its 39
+     ATS boards.
+   - Same 30-day / undated / http(s) rules as the index, merged by URL. A source that fails is
+     named in the note.
+   - LinkedIn, Indeed and Glassdoor forbid scraping in their terms, and it runs from the
+     droplet's IP: the operator chose to include them.
+   - Also fixed: an index built by older code was trusted because its feed date matched
+     (500 "no such column"). The index now carries `SCHEMA`, and a search never 500s.
 2. **Live and wider: Ever Jobs as a sidecar, then `ats-scrapers` for what is still missing.**
    - Add the ATS the feed lacks: Personio, SuccessFactors, Taleo, Phenom, Oracle RC,
      SmartRecruiters.

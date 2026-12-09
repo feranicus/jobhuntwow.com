@@ -346,6 +346,10 @@ def do_tests() -> bool:
                 # Job Scout's ATS index: the aggregator feed is ingested, a half-arrived feed never
                 # replaces a good index, a javascript: URL never reaches the page, no network.
                 "backend/app/ats_feed.py",
+                # The LIVE half of Job Scout: the Ever Jobs sidecar (LinkedIn, Indeed, Glassdoor and
+                # 150+ more). Mapping, 30-day rule, named failures; and its container is pinned,
+                # private, bounded and unable to stop a deploy.
+                "backend/app/ever_jobs.py", "tests/test_ever_jobs_sidecar.py",
                 "tests/test_spa_guard.py",
                 "tests/test_security_headers.py",
                 "tests/test_alert_chain.py",

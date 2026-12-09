@@ -1,0 +1,237 @@
+"""ever_jobs - the LIVE half of Job Scout: the Ever Jobs sidecar (github.com/ever-co/jobs, MIT).
+
+One POST to http://ever-jobs:3001/api/jobs/search fans out to 160+ sources - LinkedIn, Indeed,
+Glassdoor, Google Jobs and the other search boards, the company career APIs, and (when a company
+is named) the 39 ATS boards via `companySlug`. This module turns that answer into the same job
+shape Job Scout already renders from ats_feed, under the same rules:
+
+  * nothing older than ats_feed.MAX_AGE_DAYS, and a job with no date is dropped - "within a month"
+    cannot be shown for it (the operator's rule, 9 Dec 2026);
+  * only http(s) URLs reach the page - the sources are third-party text;
+  * the sidecar being down, unconfigured or slow is REPORTED, never rendered as "no jobs";
+  * tests reach no network: post() is the one injected seam.
+"""
+import datetime as _dt
+import json
+import os
+import urllib.error
+import urllib.request
+
+try:
+    from . import ats_feed
+except ImportError:                       # `python backend/app/ever_jobs.py` (ship.py runs it so)
+    import sys as _sys
+    _sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import ats_feed                       # noqa: E402
+
+TIMEOUT_S = int(os.getenv("EVER_JOBS_TIMEOUT_S", "90"))      # the sidecar's own fan-out stops at 60 s
+PER_SOURCE = int(os.getenv("EVER_JOBS_RESULTS_PER_SOURCE", "25"))
+
+# EVERY category Ever Jobs has (README "Choosing sources by category"), named explicitly so the
+# fan-out never depends on an image default like DEFAULT_SITE_NAMES. "ats" selects the 39 ATS
+# boards only when a company is named (companySlug); without one Ever Jobs skips them by design.
+ALL_CATEGORIES = ["job-board", "niche", "regional", "remote", "government", "freelance", "company", "ats"]
+
+# Ever Jobs careerLevel.level -> the four levels the Scout filter speaks.
+_LEVEL = {"internship": "intern", "new_grad": "entry", "entry": "entry", "mid": "mid"}
+
+
+def _url():
+    return os.getenv("EVER_JOBS_URL", "http://ever-jobs:3001").rstrip("/")
+
+
+def _key():
+    return os.getenv("EVER_JOBS_API_KEY", "").strip()
+
+
+def _post(url, body, headers, timeout):
+    req = urllib.request.Request(url, data=json.dumps(body).encode(), headers=headers, method="POST")
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return json.loads(r.read() or b"{}")
+
+
+def _loc(v):
+    if isinstance(v, dict):
+        return ", ".join(str(v.get(k)) for k in ("city", "state", "country") if v.get(k))
+    return str(v or "")
+
+
+def _level(j):
+    cl = j.get("careerLevel")
+    lv = (cl.get("level") if isinstance(cl, dict) else cl) or ""
+    return _LEVEL.get(str(lv), "senior" if lv else "")
+
+
+def to_job(j: dict, cutoff: str):
+    """One Ever Jobs job -> the Scout shape, or (None, why) when it must not be shown."""
+    url = ats_feed._safe_url(j.get("jobUrlDirect") or j.get("applyUrl") or j.get("jobUrl"))
+    title = str(j.get("title") or "").strip()
+    if not url or not title:
+        return None, "no_url_or_title"
+    d = ats_feed._date(j.get("datePosted"))
+    if not d:
+        return None, "undated"
+    if d.isoformat() < cutoff:
+        return None, "too_old"
+    import hashlib
+    return {"id": "ej-" + hashlib.sha1(url.encode()).hexdigest()[:14],
+            "ats": str(j.get("atsType") or j.get("site") or "")[:40],
+            "company": str(j.get("companyName") or "")[:200], "role": title[:300],
+            "location": _loc(j.get("location"))[:300], "remote": bool(j.get("isRemote")),
+            "url": url[:1000], "posted": d.isoformat(), "level": _level(j), "recruiter": False,
+            "source": "live"}, ""
+
+
+def _keep(job, include, exclude, levels, location):
+    t = job["role"].lower()
+    inc = [w.lower() for w in ats_feed._kw(include)]
+    if inc and not any(w in t for w in inc):
+        return False
+    if any(w.lower() in t for w in ats_feed._kw(exclude)):
+        return False
+    lv = [x for x in (levels or []) if x in ats_feed.LEVELS]
+    if lv and job["level"] not in lv:
+        return False
+    if str(location or "").strip() and location.strip().lower() not in job["location"].lower() \
+            and not job["remote"]:
+        return False
+    return True
+
+
+def search(query="", location="", remote_only=False, company="", include="", exclude="", levels=None,
+           days=None, limit=50, post=None) -> dict:
+    """Never raises. Returns {"jobs": [...], "note": "...", "ok": bool, "dropped": {...}}."""
+    if not _key():
+        return {"jobs": [], "ok": False, "dropped": {},
+                "note": "live sources are not configured on this server (no EVER_JOBS_API_KEY)"}
+    max_days = ats_feed.MAX_AGE_DAYS if days is None else max(1, min(int(days), ats_feed.MAX_AGE_DAYS))
+    body = {"searchTerm": str(query or "").strip() or None, "resultsWanted": PER_SOURCE,
+            "hoursOld": max_days * 24, "descriptionFormat": "plain", "siteCategories": ALL_CATEGORIES}
+    if str(location or "").strip():
+        body["location"] = location.strip()
+    if remote_only:
+        body["isRemote"] = True
+    if str(company or "").strip():
+        body["companySlug"] = company.strip().lower().replace(" ", "")
+    ex = ats_feed._kw(exclude)
+    if ex:
+        body["excludeTitleTerms"] = ex
+    try:
+        data = (post or _post)(_url() + "/api/jobs/search", body,
+                               {"Content-Type": "application/json", "x-api-key": _key()}, TIMEOUT_S)
+    except urllib.error.HTTPError as e:
+        return {"jobs": [], "ok": False, "dropped": {},
+                "note": "live sources answered HTTP %d (%s)" % (e.code, "key refused" if e.code in (401, 403) else "error")}
+    except Exception as e:
+        return {"jobs": [], "ok": False, "dropped": {},
+                "note": "live sources unreachable: %s" % type(e).__name__}
+    cutoff = (_dt.datetime.now(_dt.timezone.utc).date() - _dt.timedelta(days=max_days)).isoformat()
+    jobs, dropped = [], {}
+    for j in (data.get("jobs") or []) if isinstance(data, dict) else []:
+        if not isinstance(j, dict):
+            continue
+        job, why = to_job(j, cutoff)
+        if job is None:
+            dropped[why] = dropped.get(why, 0) + 1
+            continue
+        if remote_only and not job["remote"]:
+            dropped["not_remote"] = dropped.get("not_remote", 0) + 1
+            continue
+        if not _keep(job, include, exclude, levels, location):
+            dropped["filtered"] = dropped.get("filtered", 0) + 1
+            continue
+        jobs.append(job)
+    jobs.sort(key=lambda x: x["posted"], reverse=True)
+    sources = sorted({j["ats"] for j in jobs if j["ats"]})
+    note = "%d live match(es) from %d source(s)" % (len(jobs), len(sources))
+    probs = [p for p in ((data.get("problemSources") if isinstance(data, dict) else None) or []) if isinstance(p, dict)]
+    if probs:
+        note += "; %d source(s) had problems (%s)" % (len(probs), ", ".join(
+            "%s: %s" % (p.get("site"), p.get("reason")) for p in probs[:6]))
+    if dropped.get("too_old") or dropped.get("undated"):
+        note += "; dropped %d older than %d days and %d without a date" % (
+            dropped.get("too_old", 0), max_days, dropped.get("undated", 0))
+    return {"jobs": jobs[:max(1, min(int(limit or 50), 200))], "ok": True, "dropped": dropped, "note": note,
+            "sources": sources, "partial": isinstance(data, dict) and data.get("complete") is False}
+
+
+# ------------------------------------------------------------------------------- contracts
+def _selftest() -> int:
+    fails = []
+
+    def ck(c, m, d=""):
+        print(("  ok   " if c else "  FAIL ") + m + (" - %s" % d if d else ""))
+        if not c:
+            fails.append(m)
+
+    today = _dt.datetime.now(_dt.timezone.utc).date()
+    ago = lambda n: (today - _dt.timedelta(days=n)).isoformat()                       # noqa: E731
+    answer = {"count": 6, "jobs": [
+        {"site": "linkedin", "title": "Senior Project Manager", "companyName": "Siemens",
+         "jobUrl": "https://www.linkedin.com/jobs/view/1", "location": {"city": "Berlin", "country": "Germany"},
+         "datePosted": ago(3), "isRemote": False, "careerLevel": {"level": "senior"}},
+        {"site": "indeed", "title": "Project Manager", "companyName": "SAP",
+         "jobUrl": "https://de.indeed.com/viewjob?jk=2", "location": {"city": "Walldorf", "country": "Germany"},
+         "datePosted": ago(10), "isRemote": True, "careerLevel": {"level": "mid"}},
+        {"site": "glassdoor", "title": "Project Manager", "companyName": "Old GmbH",
+         "jobUrl": "https://www.glassdoor.de/job/3", "location": {"country": "Germany"}, "datePosted": ago(50)},
+        {"site": "google", "title": "Project Manager", "companyName": "NoDate",
+         "jobUrl": "https://example.org/4", "location": {"country": "Germany"}},
+        {"site": "remoteok", "title": "Project Manager", "companyName": "Evil",
+         "jobUrl": "javascript:alert(1)", "datePosted": ago(1)},
+        {"site": "workday", "atsType": "workday", "title": "Project Manager Intern", "companyName": "BMW",
+         "jobUrl": "https://bmw.wd3.myworkdayjobs.com/x/1", "location": {"city": "Munich", "country": "Germany"},
+         "datePosted": ago(2), "careerLevel": {"level": "internship"}}]}
+    sent = {}
+
+    def fake(url, body, headers, timeout):
+        sent.update(url=url, body=body, headers=headers, timeout=timeout)
+        return answer
+
+    os.environ.pop("EVER_JOBS_API_KEY", None)
+    r = search("project manager", post=fake)
+    ck(not r["ok"] and "not configured" in r["note"] and not sent, "no key: says so, and sends nothing")
+    os.environ["EVER_JOBS_API_KEY"] = "k-test"
+    r = search("project manager", "Germany", post=fake)
+    ck(sent.get("url", "").endswith("/api/jobs/search") and sent["headers"].get("x-api-key") == "k-test",
+       "the request goes to the sidecar with the key in the header", sent.get("url"))
+    ck(sent["body"]["hoursOld"] == 30 * 24, "the sidecar is asked for the last 30 days only", sent["body"])
+    ck("siteType" not in sent["body"] and sent["body"].get("siteCategories") == ALL_CATEGORIES,
+       "every category is asked for by name - LinkedIn, Indeed, Glassdoor and the rest, not an image default")
+    roles = [(j["company"], j["ats"]) for j in r["jobs"]]
+    ck(roles == [("BMW", "workday"), ("Siemens", "linkedin"), ("SAP", "indeed")],
+       "mapped, newest first, dated within 30 days", roles)
+    ck(r["dropped"].get("too_old") == 1 and r["dropped"].get("undated") == 1 and r["dropped"].get("no_url_or_title") == 1,
+       "a 50-day-old job, an undated job and a javascript: URL are all dropped", r["dropped"])
+    ck(all(j["url"].startswith("https://") for j in r["jobs"]), "only http(s) URLs reach the page")
+    ck([j["level"] for j in r["jobs"]] == ["intern", "senior", "mid"], "career levels map to Scout's four")
+    ck(len(search("project manager", exclude="intern", post=fake)["jobs"]) == 2, "exclude keywords also filter live results")
+    ck(sent["body"].get("excludeTitleTerms") == ["intern"], "...and are passed to the sidecar too")
+    ck([j["company"] for j in search("project manager", remote_only=True, post=fake)["jobs"]] == ["SAP"],
+       "remote-only keeps only remote live jobs")
+    search("", company="Deutsche Bank", post=fake)
+    ck(sent["body"].get("companySlug") == "deutschebank", "a company name becomes companySlug - the 39 ATS boards switch on")
+    ck(sent["body"]["searchTerm"] is None, "an empty query is list mode, as Ever Jobs defines it")
+    search("x", days=3, post=fake)
+    ck(sent["body"]["hoursOld"] == 72, "date posted 3 days -> hoursOld 72")
+    search("x", days=999, post=fake)
+    ck(sent["body"]["hoursOld"] == 30 * 24, "asking for more than a month is capped at a month")
+
+    def down(*a):
+        raise OSError("connection refused")
+    r = search("x", post=down)
+    ck(not r["ok"] and "unreachable" in r["note"] and r["jobs"] == [], "sidecar down: reported, never 'no jobs'", r["note"])
+
+    def refused(*a):
+        raise urllib.error.HTTPError("u", 401, "no", {}, None)
+    ck("key refused" in search("x", post=refused)["note"], "a 401 is named as a refused key")
+    answer["problemSources"] = [{"site": "linkedin", "reason": "blocked"}]
+    ck("linkedin: blocked" in search("project manager", post=fake)["note"],
+       "a source that failed is NAMED in the note - a blocked LinkedIn is not 'LinkedIn has no jobs'")
+    print("ever_jobs selftest: %d check(s) failed" % len(fails))
+    return 1 if fails else 0
+
+
+if __name__ == "__main__":
+    import sys
+    sys.exit(_selftest())

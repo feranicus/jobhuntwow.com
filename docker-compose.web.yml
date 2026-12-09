@@ -22,6 +22,10 @@ services:
     container_name: jhw-web
     env_file:
       - .env                      # runtime secrets on the droplet (DO_INFERENCE_KEY, AGENT_PROXY_TOKEN, ...)
+      # EVER_JOBS_API_KEY for the Ever Jobs sidecar (docker-compose.everjobs.yml). OPTIONAL: with no
+      # file the site still starts and Job Scout says the live sources are not configured.
+      - path: everjobs.env
+        required: false
     environment:
       - DATA_DIR=/data
       - FRONTEND_DIST=/app/frontend_dist
@@ -42,6 +46,7 @@ services:
       # The probe-shaped 404 (backend/app/spa_guard.py). Default ON in code; named here so it can
       # be turned off with a container restart and no deploy if it ever refuses a real page.
       - JHW_PROBE_404=1
+      - EVER_JOBS_URL=http://ever-jobs:3001
       # What this project serves, DECLARED. A declaration is available on the first request; a
       # learned route is not. Mirrors spa_guard.CLIENT_ROUTES, which mirrors frontend/src/App.jsx.
       - PERSEUS_OUR_ROUTES=/,/login,/signup,/scout,/pipeline,/electronic,/tailor,/hermes,/connections,/security

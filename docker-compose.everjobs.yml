@@ -1,0 +1,66 @@
+# Ever Jobs (github.com/ever-co/jobs, MIT) - the live half of Job Scout.
+# 160+ sources behind one REST API: LinkedIn, Indeed, Glassdoor, Google Jobs and 105 more boards,
+# 39 ATS (Workday, Personio, SuccessFactors, Taleo, Phenom, iCIMS ... - per company, via
+# companySlug) and 15 company career APIs. jhw-web calls it at http://ever-jobs:3001.
+#
+# BUILT ON THE DROPLET from a PINNED commit (EVER_JOBS_SHA, set by deploy_direct.py, which
+# downloads that exact tarball into ./ever-jobs-src). Nothing here tracks a moving branch.
+# Its own compose project (jobhuntwow-everjobs): jhw-web's `up --force-recreate` never touches it,
+# and a failed build of this one never stops the site.
+#
+# HARD RULES (CLAUDE.md containers):
+#   * NO published ports - only containers on the shared network reach it, and they need the key.
+#   * API key auth ON; the key lives in ./everjobs.env (chmod 600), generated on the droplet,
+#     never in git or the image. jhw-web reads the same file.
+#   * non-root, no-new-privileges, cap_drop ALL, read-only root, memory + CPU limits, healthcheck.
+services:
+  ever-jobs:
+    image: ever-jobs:${EVER_JOBS_SHA:-unpinned}
+    build:
+      context: ./ever-jobs-src
+      dockerfile: Dockerfile
+    container_name: ever-jobs
+    env_file:
+      - everjobs.env               # API_KEYS=<k> and EVER_JOBS_API_KEY=<k>, generated on the droplet
+    environment:
+      - NODE_ENV=production
+      - PORT=3001
+      - ENABLE_API_KEY_AUTH=true
+      - API_KEY_HEADER_NAME=x-api-key
+      - ENABLE_SWAGGER=false       # no public docs surface on a private service
+      - ENABLE_CACHE=true          # a repeated Scout query within 30 min is not a second crawl
+      - CACHE_EXPIRY=1800
+      - LOG_LEVEL=warn
+      - EVER_JOBS_FANOUT_DEADLINE_MS=60000    # a Scout request waits at most ~1 minute
+      - EVER_JOBS_CRAWL_PRESET=polite
+      - EVER_JOBS_CRAWL_CONTACT=https://jobhw.org
+    user: "1000:1000"              # the `node` user of the node:alpine base image
+    read_only: true
+    tmpfs:
+      - /app/logs
+      - /tmp
+    networks:
+      - appnet
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    mem_limit: 1g
+    cpus: 1.0
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:3001/health || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+networks:
+  appnet:
+    external: true
+    name: ${JHW_NETWORK:-videodead_appnet}

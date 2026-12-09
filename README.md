@@ -499,5 +499,8 @@ values). Both are in `backend/requirements.txt`, so the droplet build picks them
 Lever, Ashby, BambooHR, iCIMS, Workable, Paylocity, JOIN), held in `DATA_DIR/ats_index.sqlite` and
 refreshed by a background thread in `jhw-web` (`backend/app/ats_feed.py`). Env: `JHW_ATS_FEED_ENABLED=0`
 switches it off, `JHW_ATS_FEED` points at another feed, `JHW_ATS_FEED_CHECK_S` sets the check interval.
-Plan, sources, licences and next iterations: `docs/ATS_SEARCH_PLAN.md`. Ships with `python ship.py`.
+Ticking "Also search live" adds the Ever Jobs sidecar (`docker-compose.everjobs.yml`, ever-co/jobs pinned in
+`deploy_direct.EVER_JOBS_SHA`): LinkedIn, Indeed, Glassdoor, Google Jobs and 150+ more, plus a named
+company's ATS. The deploy builds and starts it best-effort and mints its API key on the droplet
+(`/opt/jobhuntwow/everjobs.env`). Plan, sources, licences and next iterations: `docs/ATS_SEARCH_PLAN.md`. Ships with `python ship.py`.
 

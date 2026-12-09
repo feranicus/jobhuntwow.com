@@ -44,6 +44,12 @@ MIN_COMPLETE = 0.5          # fewer than half the manifest's jobs = a broken dow
 # thing: a posting first seen in August that is still listed is in the feed. So the age is ours.
 MAX_AGE_DAYS = int(os.getenv("JHW_ATS_MAX_AGE_DAYS", "30"))
 LEVELS = ("intern", "entry", "mid", "senior")     # the aggregator's job_tier_classification()
+# THE INDEX'S SHAPE HAS A VERSION. 9 Dec 2026: the first deploy built the index with an
+# `updated_at` column; the next deploy's code queried `posted` and `recruiter`, saw the SAME feed
+# date, decided the index was current, skipped the rebuild - and every search 500'd with "no such
+# column". A file written by older code is not "current" just because its data is. Bump this
+# whenever the jobs table changes, and an old file is rebuilt instead of trusted.
+SCHEMA = "2"
 SOURCE = "job-board-aggregator (Riley-Dorrington), daily"
 
 _lock = threading.Lock()
@@ -134,11 +140,14 @@ def _meta(con, key):
 
 
 def _current_version():
+    """The feed date of the index on disk - but ONLY if it was built in today's shape."""
     p = db_path()
     if not os.path.isfile(p):
         return None
     con = sqlite3.connect(p)
     try:
+        if _meta(con, "schema") != SCHEMA:
+            return None
         return _meta(con, "last_updated")
     finally:
         con.close()
@@ -210,6 +219,7 @@ def refresh(fetch=None, force: bool = False) -> dict:
         con.execute("CREATE INDEX jobs_posted ON jobs(posted)")
         con.executemany("INSERT INTO meta VALUES (?,?)", [
             ("last_updated", version), ("jobs", str(n)), ("built_at", str(int(time.time()))),
+            ("schema", SCHEMA),
             ("source", SOURCE), ("bad_chunks", json.dumps(bad_chunks)), ("seen", str(seen)),
             ("too_old", str(too_old)), ("undated", str(undated)), ("max_age_days", str(MAX_AGE_DAYS))])
         con.commit()
@@ -242,7 +252,10 @@ def status() -> dict:
     if os.path.isfile(p):
         con = sqlite3.connect(p)
         try:
-            out.update(loaded=True, jobs=int(_meta(con, "jobs") or 0), version=_meta(con, "last_updated"))
+            if _meta(con, "schema") == SCHEMA:
+                out.update(loaded=True, jobs=int(_meta(con, "jobs") or 0), version=_meta(con, "last_updated"))
+            else:                        # the file itself is the more specific fact than a stale error
+                out["error"] = "the index on disk is from an older version and is being rebuilt"
         finally:
             con.close()
     return out
@@ -270,6 +283,8 @@ def search(query: str = "", location: str = "", remote_only: bool = False, ats=N
     if not st["loaded"]:
         if st["building"]:
             note = "the ATS index is being built (%s) - try again in a few minutes" % (st["progress"] or "starting")
+        elif "older version" in st["error"]:
+            note = "the ATS index is being rebuilt after an upgrade - try again in a few minutes"
         elif st["error"]:
             note = "the ATS index could not be built: " + st["error"]
         else:
@@ -299,13 +314,20 @@ def search(query: str = "", location: str = "", remote_only: bool = False, ats=N
         where.append("ats IN (%s)" % ",".join("?" * len(ats))); args += ats
     sql_where = " WHERE " + " AND ".join(where)
     limit = max(1, min(int(limit or 50), 200))
-    con = sqlite3.connect(db_path())
     try:
-        total = con.execute("SELECT COUNT(*) FROM jobs" + sql_where, args).fetchone()[0]
-        rows = con.execute("SELECT id, ats, company, title, location, remote, url, posted, level, recruiter FROM jobs"
-                           + sql_where + " ORDER BY posted DESC LIMIT ?", args + [limit]).fetchall()
-    finally:
-        con.close()
+        con = sqlite3.connect(db_path())
+        try:
+            total = con.execute("SELECT COUNT(*) FROM jobs" + sql_where, args).fetchone()[0]
+            rows = con.execute("SELECT id, ats, company, title, location, remote, url, posted, level, recruiter FROM jobs"
+                               + sql_where + " ORDER BY posted DESC LIMIT ?", args + [limit]).fetchall()
+        finally:
+            con.close()
+    except sqlite3.Error as e:
+        # A SEARCH NEVER 500s ON THE INDEX. The page gets a sentence it can show, and the event
+        # log gets the class and message - an HTML "Internal Server Error" helped nobody.
+        _log(evt="ats_feed_search_error", err="%s: %s" % (type(e).__name__, str(e)[:200]))
+        return {"jobs": [], "total": 0, "index": st,
+                "note": "the ATS index could not be read (%s) - it will be rebuilt" % type(e).__name__}
     jobs = [{"id": r[0], "ats": r[1], "company": r[2], "role": r[3], "location": r[4], "remote": bool(r[5]),
              "url": r[6], "posted": r[7], "level": r[8], "recruiter": bool(r[9])} for r in rows]
     return {"jobs": jobs, "total": total,
@@ -412,6 +434,26 @@ def _selftest() -> int:
     ck(not os.path.exists(db_path() + ".building"), "no half-built file is left behind")
     r = refresh(fetch=lambda u: (_ for _ in ()).throw(OSError("network down")))
     ck(r.get("result") == "error" and status()["loaded"], "a dead network is an error with a reason, and the index survives", r.get("why"))
+    # THE 9 DEC OUTAGE, REPRODUCED: an index built by OLDER code with the SAME feed date.
+    old = os.path.join(tmpd, "old.sqlite")
+    os.environ["JHW_ATS_DB"] = old
+    oc = sqlite3.connect(old)
+    oc.execute("CREATE TABLE jobs (id TEXT, ats TEXT, company TEXT, title TEXT, location TEXT, remote INTEGER,"
+               " url TEXT, updated_at TEXT, level TEXT)")
+    oc.execute("CREATE TABLE meta (k TEXT PRIMARY KEY, v TEXT)")
+    oc.executemany("INSERT INTO meta VALUES (?,?)", [("last_updated", "2026-12-08T20:36:29Z"), ("jobs", "3")])
+    oc.commit(); oc.close()
+    r0 = search("manager")
+    ck(r0["total"] == 0 and "rebuilt after an upgrade" in r0["note"],
+       "an index from older code is NOT searched (no 500) and the page is told it is being rebuilt", r0["note"])
+    feed["jobs_manifest.json"] = json.dumps({"chunks": ["jobs_chunk_0.json.gz"], "totalJobs": 6,
+                                             "last_updated": "2026-12-08T20:36:29Z"}).encode()
+    r1 = refresh(fetch=fake)
+    ck(r1.get("result") == "rebuilt", "...and the SAME feed date does not save it: it is rebuilt, not trusted", r1)
+    ck(search("project manager")["total"] == 2, "after the rebuild the new columns answer")
+    bad = sqlite3.connect(old); bad.execute("DROP TABLE jobs"); bad.commit(); bad.close()
+    r2 = search("x")
+    ck(r2["jobs"] == [] and "could not be read" in r2["note"], "a broken index is a sentence on the page, never a 500", r2["note"])
     print("ats_feed selftest: %d check(s) failed" % len(fails))
     return 1 if fails else 0
 

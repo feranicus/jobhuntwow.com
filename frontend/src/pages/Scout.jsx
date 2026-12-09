@@ -11,7 +11,7 @@ const DAYS = [["", "Last 30 days"], ["1", "Last 24 hours"], ["3", "Last 3 days"]
 
 export default function Scout() {
   const [f, setF] = useState({ query: "project manager", company: "", location: "Germany", ats: "", level: "",
-                               days: "", include: "", exclude: "", remote_only: false, hide_recruiters: false });
+                               days: "", include: "", exclude: "", remote_only: false, hide_recruiters: false, live: false });
   const set = (k) => (e) => setF({ ...f, [k]: e.target.type === "checkbox" ? e.target.checked : e.target.value });
   const [res, setRes] = useState(null);
   const [err, setErr] = useState("");
@@ -24,7 +24,7 @@ export default function Scout() {
       setRes(await postJSON("/api/scout", {
         query: f.query, company: f.company, location: f.location, include: f.include, exclude: f.exclude,
         ats: f.ats ? [f.ats] : [], levels: f.level ? [f.level] : [], days: f.days ? Number(f.days) : null,
-        remote_only: f.remote_only, hide_recruiters: f.hide_recruiters, limit: 100 }));
+        remote_only: f.remote_only, hide_recruiters: f.hide_recruiters, live: f.live, limit: 100 }));
     } catch (e) { setErr(txt(e?.message || e)); } finally { setBusy(false); }
   };
   const apply = async (job) => {
@@ -40,7 +40,7 @@ export default function Scout() {
   return (
     <>
       <h1 className="page-h">Job Scout</h1>
-      <p className="page-sub">Open roles straight from the ATS - Workday, Greenhouse, Lever, Ashby, BambooHR, iCIMS and more. Last 30 days only.</p>
+      <p className="page-sub">Open roles from the ATS (Workday, Greenhouse, Lever, Ashby, BambooHR, iCIMS…) and, live, LinkedIn, Indeed, Glassdoor and 150+ more. Last 30 days only.</p>
       <div className="card" style={{ marginBottom: 16 }}>
         <div className="row" style={{ flexWrap: "wrap", gap: 12 }} onKeyDown={onKey}>
           <label style={field}>Job title<input className="input" value={f.query} onChange={set("query")} placeholder="e.g. project manager" /></label>
@@ -58,7 +58,9 @@ export default function Scout() {
         <div className="row" style={{ flexWrap: "wrap", gap: 16, marginTop: 12 }}>
           <label><input type="checkbox" checked={f.remote_only} onChange={set("remote_only")} /> Remote only</label>
           <label><input type="checkbox" checked={f.hide_recruiters} onChange={set("hide_recruiters")} /> Hide recruiter-posted jobs</label>
-          <button className="btn" onClick={run} disabled={busy}>{busy ? "Searching…" : "Scout jobs"}</button>
+          <label title="Ever Jobs: LinkedIn, Indeed, Glassdoor, Google Jobs and 150+ more; with a Company, its ATS too. Takes up to a minute.">
+            <input type="checkbox" checked={f.live} onChange={set("live")} /> Also search live: LinkedIn, Indeed, Glassdoor + 150 more (up to 1 min)</label>
+          <button className="btn" onClick={run} disabled={busy}>{busy ? (f.live ? "Searching live sources… up to a minute" : "Searching…") : "Scout jobs"}</button>
         </div>
       </div>
       {err && <p className="page-sub" style={{ color: "var(--danger, #c0392b)" }}>{err}</p>}
@@ -69,7 +71,8 @@ export default function Scout() {
             <b>{txt(j.role)}</b> <span className="tag">{txt(j.ats)}</span>
             {j.level ? <span className="tag">{txt(j.level)}</span> : null}
             {j.remote ? <span className="tag">remote</span> : null}
-            {j.recruiter ? <span className="tag">recruiter</span> : null}<br/>
+            {j.recruiter ? <span className="tag">recruiter</span> : null}
+            {j.source === "live" ? <span className="tag">live</span> : null}<br/>
             <small style={{ color: "var(--muted)" }}>{txt(j.company)} · {txt(j.location)}{j.posted ? ` · posted ${txt(j.posted)}` : ""}</small>
           </div>
           <div className="row">

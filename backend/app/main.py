@@ -324,6 +324,7 @@ class ScoutReq(BaseModel):
     levels: list[str] = []       # intern / entry / mid / senior
     days: int | None = None      # posted within N days; never more than ats_feed.MAX_AGE_DAYS
     hide_recruiters: bool = False
+    live: bool = False           # also ask the Ever Jobs sidecar (LinkedIn, Indeed, Glassdoor, ...)
 
 class ApplyReq(BaseModel):
     job_id: str
@@ -465,7 +466,7 @@ async def chat(req: ChatReq, request: Request, user: str = Depends(require_user)
 def do_scout(req: ScoutReq, user: str = Depends(require_user)):
     return scout.search(req.query, req.location, remote_only=req.remote_only, ats=req.ats, limit=req.limit,
                         company=req.company, include=req.include, exclude=req.exclude, levels=req.levels,
-                        days=req.days, hide_recruiters=req.hide_recruiters)
+                        days=req.days, hide_recruiters=req.hide_recruiters, live=req.live)
 
 @app.post("/api/apply")
 def do_apply(req: ApplyReq, user: str = Depends(require_user)):
