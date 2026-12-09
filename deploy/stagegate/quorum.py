@@ -281,8 +281,14 @@ WHAT EACH CHECK ALREADY MEASURES (one line each - do not ask for what is already
                             LIMIT, already accepted: nothing on the twin EXECUTES the JavaScript
                             (no browser there). Undefined identifiers - the one white-screen this
                             project shipped - are caught before the gate by tests/test_frontend_symbols.py.
-  * data_persists           a marker on /data carrying the boot_id it was written under. After the
-                            reboot it must still be there with the OLD boot_id: the volume survived.
+  * data_persists           BEFORE the reboot: /data is a real mounted volume (docker inspect), so
+                            nothing is ephemeral. AFTER it: the marker the pre-reboot pass wrote is
+                            still there under the OLD boot_id AND the job that pass produced still
+                            has its files on /data - the app's own data, not just a token.
+  * job_completes warnings  text in << >> is the APP's own message, quoted. "The independent review
+                            was REFUSED" is the tailor's audit guard working: a reviewer that calls
+                            more than half the claims invented is refused and the draft stands, and
+                            the person is told to read it. The flagged claims are printed beside it.
   * job_artifacts_rendered  each DOCX and PDF is OPENED and its text counted (not weighed).
   * security_alert_fires    probe paths are fired at the twin and the security_alert EVENT must be
                             written. Delivery (Telegram/e-mail) is DELIBERATELY off on the twin

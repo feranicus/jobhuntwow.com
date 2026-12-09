@@ -368,24 +368,33 @@ else
   chk datadir_writable no "/data is NOT writable by the app user - the store and every artifact write fails"
 fi
 
-# THE DATA SURVIVES A REBOOT (the panel, 2026-12-09: "no check confirms persistence"). A marker on
-# /data carries the boot_id it was written under; after the reboot it must still be there with the
-# OLD id. Absent before the reboot = the first run on this volume, said as such; absent AFTER the
-# reboot is the failure this exists to catch.
+# THE DATA SURVIVES A REBOOT, measured two ways (the panel, 2026-12-09, twice):
+#  * BEFORE the reboot: /data is a real MOUNT. A marker comparison cannot mean anything on the boot
+#    it was written in, and a container with NO volume at /data would have passed that vacuously.
+#  * AFTER the reboot: the marker written by the pre-reboot pass is still there under the OLD
+#    boot_id AND the job that pass produced still has its files - the app's own data, not a token.
+#    The marker is written at the END of each pass, once that pass's job id is known.
 BID=$(cat /proc/sys/kernel/random/boot_id 2>/dev/null)
+MNT=$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Type}} {{.Name}}{{.Source}}{{end}}{{end}}' "$C" 2>/dev/null)
 PREV=$($IN sh -c 'cat /data/.gate_persist 2>/dev/null')
-if [ -z "$PREV" ] && [ "__POST_REBOOT__" = "1" ]; then
-  chk data_persists no "the marker written to /data BEFORE the reboot is gone - the volume did not survive it"
-elif [ -z "$PREV" ]; then
-  chk data_persists yes "no earlier marker on /data (first run on this volume) - written now under boot ${BID:0:8}; the post-reboot pass is the measurement"
-elif [ "$PREV" != "$BID" ]; then
-  chk data_persists yes "/data still holds the marker written under boot ${PREV:0:8}, read under boot ${BID:0:8} - the volume survived a reboot"
+PBID=${PREV%% *}; PJID=${PREV#* }; [ "$PJID" = "$PREV" ] && PJID=""
+if [ -z "$MNT" ]; then
+  chk data_persists no "nothing is mounted at /data - everything the app writes is lost when the container is recreated"
 elif [ "__POST_REBOOT__" = "1" ]; then
-  chk data_persists no "after the reboot /data holds only a marker from THIS boot (${BID:0:8}) - the pre-reboot one did not survive, or the reboot did not happen"
+  PN=0
+  [ -n "$PJID" ] && PN=$($IN sh -c "cd /data 2>/dev/null && find . -path '*$PJID*' -type f | wc -l" 2>/dev/null | tr -d ' ')
+  if [ -z "$PREV" ]; then
+    chk data_persists no "the marker the pre-reboot pass wrote to /data is gone - the volume did not survive the reboot"
+  elif [ "$PBID" = "$BID" ]; then
+    chk data_persists no "after the reboot /data holds only a marker from THIS boot (${BID:0:8}) - the pre-reboot one was lost, or no reboot happened"
+  elif [ -z "$PJID" ] || [ "${PN:-0}" -lt 4 ]; then
+    chk data_persists no "the marker survived (boot ${PBID:0:8} -> ${BID:0:8}) but the job written before the reboot (${PJID:-none}) has ${PN:-0} file(s) on /data - the app's own data did not"
+  else
+    chk data_persists yes "the job written before the reboot ($PJID) still has $PN file(s) on /data ($MNT), marker from boot ${PBID:0:8} read under boot ${BID:0:8}"
+  fi
 else
-  chk data_persists yes "/data holds this boot's own marker (${BID:0:8}) - same boot, nothing to compare yet"
+  chk data_persists yes "/data is a mounted volume ($MNT); the post-reboot pass checks it kept this pass's job and marker"
 fi
-$IN sh -c "printf %s '$BID' > /data/.gate_persist" 2>/dev/null
 
 # ---- A REAL JOB, END TO END, AND WE READ THE OUTPUT. "The endpoint returned 200" is not "the job
 # ---- worked": a well-formed nothing parses perfectly and renders an empty document.
@@ -448,6 +457,7 @@ $IN sh -c 'cat /tmp/jhw_gen_out.json 2>/dev/null' > /tmp/jhw_gen_out.json 2>/dev
 # THE MANIFEST NAMING A FILE IS NOT THE FILE EXISTING WITH CONTENT IN IT. Size the rendered
 # artifacts where they actually live: inside the container, under DATA_DIR.
 JID=$(sed -n 's/.*"job_id"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' /tmp/jhw_gen_out.json | head -1)
+[ -n "$JID" ] && $IN sh -c "printf '%s %s' '$BID' '$JID' > /data/.gate_persist" 2>/dev/null
 : > /tmp/jhw_sizes.txt
 if [ -n "$JID" ]; then
   $IN sh -c "cd /data 2>/dev/null && find . -path '*$JID*' -type f \( -name '*.pdf' -o -name '*.docx' \) -printf '%f %s\n' 2>/dev/null" > /tmp/jhw_sizes.txt 2>/dev/null
@@ -650,13 +660,30 @@ except Exception as e:
     sys.exit(0)
 
 files = [f for f in (m.get("files") or []) if isinstance(f, str)]
+
+
+def _audit_said(m):
+    # WHAT the reviewer flagged when its round was refused - so REFUSED is evidence, not a mood.
+    # (No triple quotes in here: VERDICT_PY is itself a raw triple-quoted string.)
+    try:
+        rounds = ((m.get("audit") or {}).get("rounds") or [])
+        r = rounds[-1] if rounds else {}
+        inv = [x.get("text") or x.get("claim") or x.get("where") for x in
+               ((r.get("kept") or {}).get("invented_facts") or [])][:2]
+        if not (r.get("refused_all") or inv):
+            return ""
+        return " <<audit: %s; flagged: %s>>" % (str(r.get("refused_reason") or "")[:140],
+                                                 "; ".join(str(x)[:90] for x in inv if x) or "-")
+    except Exception as e:
+        return " <<audit unreadable: %s>>" % type(e).__name__
 out("job_completes", code == "200" and len(files) >= 4,
     "HTTP %s, %d rendered file(s) %s, elapsed %sms, job_id=%s, warnings=%d %s, quality=%s"
     % (code, len(files), files[:6], m.get("elapsed_ms"), m.get("job_id"),
        len(m.get("warnings") or []),
        # WHAT the warning SAYS, not only how many (the panel, 2026-12-09) - QUOTED in << >> so the
        # demoter reads it as the app's words, not as this check's verdict
-       " ".join("<<%s>>" % str(w)[:160].replace(">>", "> >") for w in (m.get("warnings") or [])[:3]),
+       " ".join("<<%s>>" % str(w)[:160].replace(">>", "> >") for w in (m.get("warnings") or [])[:3])
+       + _audit_said(m),
        m.get("quality")))
 
 # A FLOOR IS MEASURED AGAINST THE DOCUMENT IT GUARDS. One 6000-byte floor for every artefact
