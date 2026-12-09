@@ -1,18 +1,13 @@
-"""Job scouting. v0.1 returns realistic sample jobs; the real LinkedIn + company-site
-scout (reusing linkedin_verifier.py stealth patterns) plugs in here later."""
+"""Job scouting. Iteration 1 of docs/ATS_SEARCH_PLAN.md: search the ATS index built from
+job-board-aggregator's daily feed (ats_feed.py). The {query,count,jobs,note} shape is the
+contract the Scout page reads, so it stays; `total` and `index` are additions.
 
-SAMPLE = [
-    {"id": "wd-1",  "company": "Delivery Hero", "role": "Senior Data Engineer", "location": "Berlin · Remote",
-     "ats": "Workday",        "url": "https://deliveryhero.wd3.myworkdayjobs.com/...", "fit": 86},
-    {"id": "sf-1",  "company": "SAP",           "role": "Analytics Engineer",   "location": "Walldorf · Hybrid",
-     "ats": "SuccessFactors", "url": "https://careers.sap.com/...",               "fit": 79},
-    {"id": "pe-1",  "company": "Personio",      "role": "BI Engineer",          "location": "Munich",
-     "ats": "Personio",       "url": "https://personio.jobs.personio.com/...",    "fit": 81},
-    {"id": "hb-1",  "company": "HelloFresh",    "role": "Data Engineer",        "location": "Berlin",
-     "ats": "Greenhouse",     "url": "https://boards.greenhouse.io/...",          "fit": 74},
-]
+The old hardcoded SAMPLE jobs are gone on purpose: four invented postings rendered as search
+results is the page lying to the person using it."""
+from . import ats_feed
 
-def search(query: str, location: str = "", remote: bool = True):
-    q = (query or "").lower()
-    jobs = [j for j in SAMPLE if not q or q in j["role"].lower() or q in j["company"].lower()]
-    return {"query": query, "count": len(jobs), "jobs": jobs, "note": "v0.1 sample data - real LinkedIn/ATS scout wires in here"}
+
+def search(query: str, location: str = "", remote_only: bool = False, ats=None, limit: int = 50):
+    r = ats_feed.search(query, location, remote_only=remote_only, ats=ats, limit=limit)
+    return {"query": query, "count": len(r["jobs"]), "total": r["total"], "jobs": r["jobs"],
+            "note": r["note"], "index": r["index"]}

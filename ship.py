@@ -343,6 +343,9 @@ def do_tests() -> bool:
                 # (plain-text delivery, the real artifact route, observe_http's caller, one
                 # evt=http line per request, and the fleet page's count).
                 "backend/app/spa_guard.py",
+                # Job Scout's ATS index: the aggregator feed is ingested, a half-arrived feed never
+                # replaces a good index, a javascript: URL never reaches the page, no network.
+                "backend/app/ats_feed.py",
                 "tests/test_spa_guard.py",
                 "tests/test_security_headers.py",
                 "tests/test_alert_chain.py",

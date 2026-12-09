@@ -493,3 +493,11 @@ ownership check rather than trusting the job id.
 
 New Python dependencies: `python-pptx` (slides and speaker notes) and `openpyxl` (spreadsheet
 values). Both are in `backend/requirements.txt`, so the droplet build picks them up.
+
+## Job Scout - ATS search
+`POST /api/scout` searches an index of job-board-aggregator's daily ATS feed (Workday, Greenhouse,
+Lever, Ashby, BambooHR, iCIMS, Workable, Paylocity, JOIN), held in `DATA_DIR/ats_index.sqlite` and
+refreshed by a background thread in `jhw-web` (`backend/app/ats_feed.py`). Env: `JHW_ATS_FEED_ENABLED=0`
+switches it off, `JHW_ATS_FEED` points at another feed, `JHW_ATS_FEED_CHECK_S` sets the check interval.
+Plan, sources, licences and next iterations: `docs/ATS_SEARCH_PLAN.md`. Ships with `python ship.py`.
+

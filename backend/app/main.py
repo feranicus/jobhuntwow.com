@@ -251,6 +251,19 @@ except Exception as _e:      # observability must NEVER stop the app from bootin
     print('{"evt":"telemetry_init","result":"error","err":"%s"}' % repr(_e)[:160], flush=True)
 
 
+# ---- Job Scout's ATS index (ats_feed.py): one daemon thread downloads job-board-aggregator's
+# daily feed into DATA_DIR/ats_index.sqlite and rebuilds only when the feed moves. Its own try:
+# a feed that cannot be fetched must never stop the app from booting.
+try:
+    from . import ats_feed as _ats_feed
+
+    @app.on_event("startup")
+    async def _start_ats_feed():
+        _ats_feed.start_background()
+except Exception as _e:
+    print('{"evt":"ats_feed_init","result":"error","err":"%s"}' % repr(_e)[:160], flush=True)
+
+
 # ---- security headers. LAST middleware added == OUTERMOST, and that ordering is the point: it has
 # to decorate the 404s the SPA probe guard returns as well as the pages the app serves, or every
 # refused-scanner response would go out bare. Ten headers, one of which (CSP) is written from the
@@ -301,7 +314,10 @@ class ConnReq(BaseModel):
 class ScoutReq(BaseModel):
     query: str = ""
     location: str = ""
-    remote: bool = True
+    remote: bool = True          # legacy field, kept so an old client still validates
+    remote_only: bool = False
+    ats: list[str] = []
+    limit: int = 50
 
 class ApplyReq(BaseModel):
     job_id: str
@@ -441,7 +457,7 @@ async def chat(req: ChatReq, request: Request, user: str = Depends(require_user)
 # ---------- job scout + apply (v0.1 stubs, real agent plugs in) ----------
 @app.post("/api/scout")
 def do_scout(req: ScoutReq, user: str = Depends(require_user)):
-    return scout.search(req.query, req.location, req.remote)
+    return scout.search(req.query, req.location, remote_only=req.remote_only, ats=req.ats, limit=req.limit)
 
 @app.post("/api/apply")
 def do_apply(req: ApplyReq, user: str = Depends(require_user)):
