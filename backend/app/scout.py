@@ -7,6 +7,45 @@ The {query,count,jobs,note} shape is the contract the Scout page reads."""
 from . import ats_feed, ever_jobs
 
 
+def sources() -> dict:
+    """Where Job Scout's jobs come from, said plainly - for the Sources panel. The index half is
+    MEASURED from the database on disk; the live half is Ever Jobs' own list at the pinned commit."""
+    st = ats_feed.status()
+    return {
+        "index": {
+            "name": "job-board-aggregator (Riley Dorrington)",
+            "repos": ["https://github.com/Riley-Dorrington/job-board-aggregator",
+                      "https://github.com/Riley-Dorrington/job-board-data"],
+            "how": "a daily GitHub Actions scrape of ~20,000 companies' public ATS job boards, "
+                   "published as gzip chunks; we download it once a day and index it here",
+            "limits": ["updated once a day, so a posting from this morning may not be in it yet",
+                       "nine ATS only: Greenhouse, Lever, Ashby, BambooHR, iCIMS, Paylocity, Workday, "
+                       "Join, Workable - LinkedIn/Indeed are NOT in it",
+                       "only companies its harvester discovered (Common Crawl), not every employer",
+                       "jobs older than 30 days are pruned upstream, and we drop undated ones",
+                       "the code is MIT; its company lists are CC BY-NC 4.0 (non-commercial)"],
+            "loaded": st.get("loaded"), "jobs": st.get("jobs"), "feed_date": st.get("version"),
+            "per_ats": ats_feed.ats_counts(),
+        },
+        "live": {
+            "name": "Ever Jobs (ever-co/jobs), self-hosted beside the site",
+            "repos": ["https://github.com/ever-co/jobs"],
+            "how": "on every search with 'Also search live' ticked, one request fans out to the boards "
+                   "below at that moment; nothing is stored",
+            "limits": ["up to %d results PER BOARD per search" % ever_jobs.PER_SOURCE,
+                       "the fan-out stops starting new boards after 60 s - the note says when that "
+                       "left boards unsearched",
+                       "many boards ignore 'posted within', so older jobs come back and we drop them",
+                       "big boards (LinkedIn, Indeed, Glassdoor) can block automated searches - a "
+                       "blocked board is NAMED in the note, never silently empty",
+                       "the %d ATS boards only run when you fill in Company" % len(ever_jobs.SITES_ATS)],
+            "configured": bool(ever_jobs._key()),
+            "boards": ever_jobs.SITES_SEARCH, "ats": ever_jobs.SITES_ATS,
+            "company_sites": ever_jobs.SITES_COMPANY,
+        },
+    }
+
+
 def search(query: str, location: str = "", remote_only: bool = False, ats=None, limit: int = 50,
            live: bool = False, **filters):
     r = ats_feed.search(query, location, remote_only=remote_only, ats=ats, limit=limit, **filters)

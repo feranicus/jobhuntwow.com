@@ -492,6 +492,10 @@ def do_scout(req: ScoutReq, user: str = Depends(require_user)):
                         company=req.company, include=req.include, exclude=req.exclude, levels=req.levels,
                         days=req.days, hide_recruiters=req.hide_recruiters, live=req.live)
 
+@app.get("/api/scout/sources")
+def scout_sources(user: str = Depends(require_user)):
+    return scout.sources()
+
 @app.post("/api/apply")
 def do_apply(req: ApplyReq, user: str = Depends(require_user)):
     if not req.confirm:

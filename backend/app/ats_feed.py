@@ -261,6 +261,24 @@ def status() -> dict:
     return out
 
 
+def ats_counts() -> dict:
+    """{ats: jobs} MEASURED from the index on disk - what the daily feed really holds, per ATS."""
+    p = db_path()
+    if not os.path.isfile(p):
+        return {}
+    con = sqlite3.connect(p)
+    try:
+        if _meta(con, "schema") != SCHEMA:
+            return {}
+        return {str(a or "?"): int(n) for a, n in
+                con.execute("SELECT ats, COUNT(*) FROM jobs GROUP BY ats ORDER BY COUNT(*) DESC")}
+    except sqlite3.Error as e:
+        _log(evt="ats_feed_counts_error", err=type(e).__name__)
+        return {}
+    finally:
+        con.close()
+
+
 def _kw(text):
     """'senior, staff lead' -> ['senior', 'staff', 'lead'] (comma or space separated, like the original)."""
     return [w for w in str(text or "").replace(",", " ").split() if w][:12]
@@ -313,7 +331,7 @@ def search(query: str = "", location: str = "", remote_only: bool = False, ats=N
     if ats:
         where.append("ats IN (%s)" % ",".join("?" * len(ats))); args += ats
     sql_where = " WHERE " + " AND ".join(where)
-    limit = max(1, min(int(limit or 50), 200))
+    limit = max(1, min(int(limit or 50), 1000))   # the page paginates; 1000 rows is ~300 KB
     try:
         con = sqlite3.connect(db_path())
         try:

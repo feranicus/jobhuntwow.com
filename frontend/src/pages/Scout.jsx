@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { postJSON } from "../api.js";
+import { getJSON, postJSON } from "../api.js";
 
 // Every value from the backend is coerced to text before it renders (CLAUDE.md rule 5): the
 // jobs come from a third-party feed, so a shape change must never white-screen the page.
@@ -9,6 +9,42 @@ const LEVELS = [["", "All"], ["intern", "Intern"], ["entry", "Entry"], ["mid", "
 // Nothing older than a month is ever in the index, so "Any time" means the last 30 days.
 const DAYS = [["", "Last 30 days"], ["1", "Last 24 hours"], ["3", "Last 3 days"], ["7", "Last 7 days"], ["14", "Last 14 days"]];
 
+function Pager({ page, setPage, n }) {
+  return (
+    <div className="row" style={{ gap: 6, margin: "8px 0" }}>
+      <button className="btn sm ghost" disabled={page <= 0} onClick={() => setPage(page - 1)}>← Prev</button>
+      <span className="page-sub" style={{ margin: 0 }}>page {page + 1} / {n}</span>
+      <button className="btn sm ghost" disabled={page >= n - 1} onClick={() => setPage(page + 1)}>Next →</button>
+    </div>
+  );
+}
+
+function SourcesPanel({ s }) {
+  if (!s) return <div className="card">loading sources…</div>;
+  if (s.error) return <div className="card" style={{ color: "#c0392b" }}>{txt(s.error)}</div>;
+  const ix = s.index || {}, lv = s.live || {};
+  const list = (a) => (Array.isArray(a) ? a.map(txt).join(", ") : "");
+  const repos = (a) => (Array.isArray(a) ? a : []).map((u) => (
+    <div key={txt(u)}><a href={/^https:\/\//.test(txt(u)) ? txt(u) : "#"} target="_blank" rel="noopener noreferrer">{txt(u)}</a></div>));
+  const per = ix.per_ats && typeof ix.per_ats === "object" ? Object.entries(ix.per_ats) : [];
+  return (
+    <div className="card" style={{ marginBottom: 14 }}>
+      <h3>1. Daily ATS index - {txt(ix.name)}</h3>
+      {repos(ix.repos)}
+      <p>{txt(ix.how)}. {ix.loaded ? `${txt(ix.jobs)} jobs indexed, feed of ${txt(ix.feed_date)}.` : "The index is not loaded yet."}</p>
+      {per.length > 0 && <p><b>Per ATS (measured from our index):</b> {per.map(([a, k]) => `${txt(a)} ${txt(k)}`).join(" · ")}</p>}
+      <ul>{(ix.limits || []).map((l, i) => <li key={i}>{txt(l)}</li>)}</ul>
+      <h3>2. Live search - {txt(lv.name)}</h3>
+      {repos(lv.repos)}
+      <p>{txt(lv.how)}. {lv.configured ? "Configured on this server." : "NOT configured on this server."}</p>
+      <ul>{(lv.limits || []).map((l, i) => <li key={i}>{txt(l)}</li>)}</ul>
+      <p><b>Job boards ({(lv.boards || []).length}):</b> {list(lv.boards)}</p>
+      <p><b>ATS boards ({(lv.ats || []).length}, need a Company):</b> {list(lv.ats)}</p>
+      <p><b>Company career sites ({(lv.company_sites || []).length}):</b> {list(lv.company_sites)}</p>
+    </div>
+  );
+}
+
 export default function Scout() {
   const [f, setF] = useState({ query: "project manager", company: "", location: "Germany", ats: "", level: "",
                                days: "", include: "", exclude: "", remote_only: false, hide_recruiters: false, live: false });
@@ -17,14 +53,23 @@ export default function Scout() {
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
   const [applyLog, setApplyLog] = useState(null);
+  const [page, setPage] = useState(0);
+  const [src, setSrc] = useState(null);
+  const [showSrc, setShowSrc] = useState(false);
+  const PER = 50;
+  const openSources = async () => {
+    setShowSrc(!showSrc);
+    if (!src) { try { setSrc(await getJSON("/api/scout/sources")); } catch (e) { setSrc({ error: txt(e?.message || e) }); } }
+  };
 
   const run = async () => {
     setBusy(true); setErr("");
     try {
+      setPage(0);
       setRes(await postJSON("/api/scout", {
         query: f.query, company: f.company, location: f.location, include: f.include, exclude: f.exclude,
         ats: f.ats ? [f.ats] : [], levels: f.level ? [f.level] : [], days: f.days ? Number(f.days) : null,
-        remote_only: f.remote_only, hide_recruiters: f.hide_recruiters, live: f.live, limit: 100 }));
+        remote_only: f.remote_only, hide_recruiters: f.hide_recruiters, live: f.live, limit: 1000 }));
     } catch (e) { setErr(txt(e?.message || e)); } finally { setBusy(false); }
   };
   const apply = async (job) => {
@@ -64,8 +109,11 @@ export default function Scout() {
         </div>
       </div>
       {err && <p className="page-sub" style={{ color: "var(--danger, #c0392b)" }}>{err}</p>}
-      {res && <p className="page-sub">showing {txt(res.count)} of {txt(res.total)} · <span className="tag">{txt(res.note)}</span></p>}
-      {res?.jobs?.map(j => (
+      <p className="page-sub"><button className="btn sm ghost" onClick={openSources}>{showSrc ? "Hide" : "Where do these jobs come from?"}</button></p>
+      {showSrc && <SourcesPanel s={src} />}
+      {res && <p className="page-sub">{txt(res.count)} job(s) loaded{Number(res.total) > Number(res.count) ? ` of ${txt(res.total)} matching - narrow the search to see the rest` : ""} · page {page + 1} of {Math.max(1, Math.ceil((res.jobs?.length || 0) / PER))} · <span className="tag">{txt(res.note)}</span></p>}
+      {res && (res.jobs?.length || 0) > PER && <Pager page={page} setPage={setPage} n={Math.ceil(res.jobs.length / PER)} />}
+      {res?.jobs?.slice(page * PER, page * PER + PER).map(j => (
         <div key={txt(j.id)} className="jobrow">
           <div>
             <b>{txt(j.role)}</b> <span className="tag">{txt(j.ats)}</span>
@@ -81,6 +129,7 @@ export default function Scout() {
           </div>
         </div>
       ))}
+      {res && (res.jobs?.length || 0) > PER && <Pager page={page} setPage={setPage} n={Math.ceil(res.jobs.length / PER)} />}
       {applyLog && (
         <div className="card" style={{ marginTop: 14 }}>
           <h3>✅ {txt(applyLog.status)} — {txt(applyLog.job_id)}</h3>

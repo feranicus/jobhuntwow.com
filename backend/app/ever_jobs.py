@@ -26,7 +26,17 @@ except ImportError:                       # `python backend/app/ever_jobs.py` (s
     import ats_feed                       # noqa: E402
 
 TIMEOUT_S = int(os.getenv("EVER_JOBS_TIMEOUT_S", "90"))      # the sidecar's own fan-out stops at 60 s
-PER_SOURCE = int(os.getenv("EVER_JOBS_RESULTS_PER_SOURCE", "25"))
+# Per SOURCE, not per search (README: default 15, clamped to EVER_JOBS_MAX_RESULTS_WANTED=1000).
+# 25 was our own choice and it was the ceiling on every board - 100 is still 1/10 of the clamp.
+PER_SOURCE = int(os.getenv("EVER_JOBS_RESULTS_PER_SOURCE", "100"))
+# WHAT EVER JOBS CAN SEARCH, copied from its README `siteType` table at the PINNED commit
+# (deploy_direct.EVER_JOBS_SHA). It has no endpoint that lists them, so this is a copy - and it is
+# labelled as one on the Sources panel. Search boards run on every live search; ATS boards only when
+# a company is named (Ever Jobs skips them without companySlug); company career sites run on every search.
+SITES_SEARCH = ['linkedin', 'indeed', 'zip_recruiter', 'glassdoor', 'google', 'bayt', 'naukri', 'bdjobs', 'internshala', 'exa', 'upwork', 'remoteok', 'remotive', 'jobicy', 'himalayas', 'arbeitnow', 'weworkremotely', 'usajobs', 'adzuna', 'reed', 'jooble', 'careerjet', 'dice', 'simplyhired', 'wellfound', 'stepstone', 'monster', 'careerbuilder', 'builtin', 'snagajob', 'dribbble', 'themuse', 'workingnomads', 'fourdayweek', 'startupjobs', 'nodesk', 'web3career', 'echojobs', 'jobstreet', 'careeronestop', 'arbeitsagentur', 'hackernews', 'landingjobs', 'findwork', 'jobdataapi', 'authenticjobs', 'cryptojobslist', 'jobspresso', 'higheredjobs', 'fossjobs', 'larajobs', 'pythonjobs', 'drupaljobs', 'realworkfromanywhere', 'golangjobs', 'wordpressjobs', 'talroo', 'infojobs', 'jobtechdev', 'francetravail', 'navjobs', 'jobsacuk', 'jobindex', 'getonboard', 'freelancercom', 'joinrise', 'canadajobbank', 'reliefweb', 'undpjobs', 'devitjobs', 'pyjobs', 'vuejobs', 'conservationjobs', 'coroflot', 'berlinstartupjobs', 'railsjobs', 'elixirjobs', 'crunchboard', 'cryptocurrencyjobs', 'hasjob', 'icrunchdata', 'swissdevjobs', 'germantechjobs', 'virtualvocations', 'nofluffjobs', 'greenjobsboard', 'eurojobs', 'opensourcedesignjobs', 'academiccareers', 'remotefirstjobs', 'djinni', 'headhunter', 'habrcareer', 'mycareersfuture', 'jobsinjapan', 'duunitori', 'jobsch', 'guardianjobs', 'androidjobs', 'iosdevjobs', 'devopsjobs', 'functionalworks', 'powertofly', 'clojurejobs', 'ecojobs', 'jobsbylevel', 'simplifyjobs']
+SITES_ATS = ['ashby', 'greenhouse', 'lever', 'workable', 'smartrecruiters', 'rippling', 'workday', 'recruitee', 'teamtailor', 'bamboohr', 'personio', 'jazzhr', 'icims', 'taleo', 'successfactors', 'jobvite', 'adp', 'ukg', 'breezyhr', 'comeet', 'pinpoint', 'manatal', 'paylocity', 'freshteam', 'bullhorn', 'trakstar', 'hiringthing', 'loxo', 'fountain', 'deel', 'phenom', 'jobylon', 'homerun', 'jobscore', 'talentlyft', 'crelate', 'ismartrecruit', 'recruiterflow', 'inhire']
+SITES_COMPANY = ['amazon', 'apple', 'microsoft', 'nvidia', 'tiktok', 'uber', 'cursor', 'google_careers', 'meta', 'netflix', 'stripe', 'openai', 'ibm', 'boeing', 'zoom']
+
 
 # EVERY category Ever Jobs has (README "Choosing sources by category"), named explicitly so the
 # fan-out never depends on an image default like DEFAULT_SITE_NAMES. "ats" selects the 39 ATS
@@ -212,6 +222,12 @@ def search(query="", location="", remote_only=False, company="", include="", exc
     if probs:
         note += "; %d source(s) had problems (%s)" % (len(probs), ", ".join(
             "%s: %s" % (p.get("site"), p.get("reason")) for p in probs[:6]))
+    # WAS THE CRAWL COMPLETE? (README "Was the crawl complete?") The fan-out stops STARTING sources
+    # at EVER_JOBS_FANOUT_DEADLINE_MS; a skipped source contributed nothing, which is not "no jobs".
+    if isinstance(data, dict) and data.get("complete") is False:
+        sk = data.get("sourcesSkipped")
+        note += "; crawl INCOMPLETE (%s): %s source(s) never ran" % (
+            data.get("stopReason") or "?", sk if sk is not None else "some")
     if dropped.get("title") or dropped.get("place"):
         note += "; dropped %d whose title lacks '%s' and %d outside %s" % (
             dropped.get("title", 0), str(query or "").strip(), dropped.get("place", 0),
@@ -219,7 +235,7 @@ def search(query="", location="", remote_only=False, company="", include="", exc
     if dropped.get("too_old") or dropped.get("undated"):
         note += "; dropped %d older than %d days and %d without a date" % (
             dropped.get("too_old", 0), max_days, dropped.get("undated", 0))
-    return {"jobs": jobs[:max(1, min(int(limit or 50), 200))], "ok": True, "dropped": dropped, "note": note,
+    return {"jobs": jobs[:max(1, min(int(limit or 50), 1000))], "ok": True, "dropped": dropped, "note": note,
             "sources": sources, "partial": isinstance(data, dict) and data.get("complete") is False}
 
 
@@ -324,6 +340,12 @@ def _selftest() -> int:
         raise urllib.error.HTTPError("u", 401, "no", {}, None)
     ck("key refused" in search("x", post=refused)["note"], "a 401 is named as a refused key")
     answer["problemSources"] = [{"site": "linkedin", "reason": "blocked"}]
+    inc = dict(answer, complete=False, stopReason="deadline", sourcesSkipped=611)
+    ck("crawl INCOMPLETE (deadline): 611 source(s) never ran" in search("project manager", post=lambda *a: inc)["note"],
+       "an INCOMPLETE fan-out is named - boards that never ran are not boards with no jobs")
+    ck(PER_SOURCE >= 100 and len(SITES_SEARCH) >= 100 and len(SITES_ATS) == 39,
+       "100 results per board, and the board lists from the pinned README are present",
+       str((PER_SOURCE, len(SITES_SEARCH), len(SITES_ATS), len(SITES_COMPANY))))
     ck("linkedin: blocked" in search("project manager", post=fake)["note"],
        "a source that failed is NAMED in the note - a blocked LinkedIn is not 'LinkedIn has no jobs'")
     print("ever_jobs selftest: %d check(s) failed" % len(fails))
