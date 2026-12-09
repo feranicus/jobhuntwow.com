@@ -642,6 +642,47 @@ out("auditor_not_author", bool(author) and bool(auditor) and author != auditor,
 """
 
 REBOOT = "echo '#### REBOOT'\n(sleep 1; systemctl reboot) >/dev/null 2>&1 &\necho issued\n"
+
+# THE DAEMON'S OWN ACCOUNT. 2026-12-09: the pre-reboot pass died on "Cannot connect to the Docker
+# daemon" and the run printed 17 missing checks and no cause, so the reboot that followed erased
+# the only live evidence. When a pass is cut short this is read BEFORE the reboot, and the PREVIOUS
+# boot's journal is read after it. It names; it never decides - the gate is still the checks.
+DAEMON = r"""
+echo '#### DAEMON'
+for u in docker containerd; do
+  echo "$u: $(systemctl is-active $u 2>&1) since $(systemctl show $u -p ActiveEnterTimestamp --value 2>&1) restarts=$(systemctl show $u -p NRestarts --value 2>&1)"
+done
+free -m 2>&1 | head -3
+echo '--- kernel: out-of-memory kills, this boot ---'
+journalctl -k --no-pager -o short-iso 2>/dev/null | grep -iE 'out of memory|oom-kill|killed process' | tail -15
+echo '--- docker + containerd journal, last 40 lines ---'
+journalctl -u docker -u containerd --no-pager -o short-iso -n 40 2>&1
+echo '--- dpkg: docker/containerd installs or upgrades (an upgrade restarts the daemon) ---'
+grep -hE ' (upgrade|install) (docker|containerd)' /var/log/dpkg.log 2>/dev/null | tail -5
+echo '#### DAEMON_END'
+"""
+DAEMON_PREV = r"""
+echo '#### DAEMON_PREV'
+echo '--- PREVIOUS boot: out-of-memory kills ---'
+journalctl -b -1 -k --no-pager -o short-iso 2>/dev/null | grep -iE 'out of memory|oom-kill|killed process' | tail -15
+echo '--- PREVIOUS boot: docker + containerd journal, last 40 lines ---'
+journalctl -b -1 -u docker -u containerd --no-pager -o short-iso -n 40 2>&1
+echo '#### DAEMON_END'
+"""
+
+
+def daemon_evidence(say, script) -> str:
+    """Read the daemon's own account and PRINT it in full (a tail shows whatever was noisiest).
+    Never raises: a diagnostic must not be able to fail the gate it explains."""
+    try:
+        o, e, r = ssh_script(script, timeout=90, retries=1)
+    except Exception as ex:
+        o, e, r = "", "%s: %s" % (type(ex).__name__, ex), "exc"
+    text = (o or "").strip() or "(nothing came back: ssh rc=%s %s)" % (r, (e or "").strip()[:200])
+    say("--- DOCKER DAEMON EVIDENCE (read because a pass was cut short) ---")
+    for line in text.splitlines():
+        say("    " + line)
+    return text[-6000:]
 BOOTID = ("echo '#### BOOTID'\ncat /proc/sys/kernel/random/boot_id\nuname -r\n"
           "cut -d. -f1 /proc/uptime\n")
 
@@ -907,6 +948,9 @@ def run(reboot_test=True, quiet=False):
     pre.append(completeness(pre, EXPECTED, "pre-reboot", rc))
     say_check(say, pre[-1])
     checks += pre
+    daemon = {}
+    if "#### HEALTH_END" not in out:
+        daemon["pre_reboot_live"] = daemon_evidence(say, DAEMON)
 
     reboot = {}
     if reboot_test:
@@ -928,6 +972,8 @@ def run(reboot_test=True, quiet=False):
                                      "kernel instance is genuinely new, not merely reachable"
                                      % (waited, now[1], now[2])})
             say_check(say, checks[-1])
+            if daemon:
+                daemon["previous_boot"] = daemon_evidence(say, DAEMON_PREV)
             out2, err2, rc2 = ssh_script(ship_verdict_py() + health_script(),
                                          timeout=JOB_TIMEOUT + 480)
             post = parse_checks(out2)
@@ -954,6 +1000,7 @@ def run(reboot_test=True, quiet=False):
 
     evidence = {"host": host, "role": "staging twin (synthetic fixtures only)",
                 "checks": checks, "expected": expected_all, "reboot": reboot,
+                "docker_daemon": daemon,
                 "container": CONTAINER, "ts": int(time.time())}
 
     say("asking 2 soldiers + 2 auditors to read the SAME evidence (advisory)...")

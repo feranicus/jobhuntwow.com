@@ -145,7 +145,8 @@ def _bash_n(script):
 
 
 if shutil.which("bash"):
-    for name, sc in (("health", gate.ship_verdict_py() + HEALTH), ("provision", PROV)):
+    for name, sc in (("health", gate.ship_verdict_py() + HEALTH), ("provision", PROV),
+                     ("daemon", gate.DAEMON), ("daemon-prev", gate.DAEMON_PREV)):
         rc, err = _bash_n(sc)
         check(rc == 0, "%s: bash -n says the shell is valid (%s)"
               % (name, (err or "clean").strip()[:150]))
