@@ -10,6 +10,7 @@ import { reportProbe } from "./probe.js";
 import Electronic from "./pages/Electronic.jsx";
 import Tailor from "./pages/Tailor.jsx";
 import Security from "./pages/Security.jsx";
+import Users from "./pages/Users.jsx";
 import Login from "./pages/Login.jsx";
 import Signup from "./pages/Signup.jsx";
 import { me as fetchMe, logout as apiLogout } from "./api.js";
@@ -89,6 +90,7 @@ export default function App() {
           {/* Administrator-only. The route is always mounted and the SERVER decides: hiding it
               from the menu is presentation, and anyone can type the URL. */}
           <Route path="/security" element={<Security />} />
+          <Route path="/users" element={<Users />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
         </ErrorBoundary>

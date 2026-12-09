@@ -397,6 +397,14 @@ def notify_telegram(text, markdown=False):
     Nothing we send depends on bold, so the formatting bought nothing and cost the message.
     `markdown=True` remains for a caller that composes its own text and knows it is safe.
     """
+    # THE STAGING TWIN NEVER MESSAGES THE OPERATOR. 2026-12-09: the release gate's synthetic account
+    # (gate@staging.invalid, created INSIDE the twin's container) produced "New job description"
+    # messages on his phone that were indistinguishable from production and read as abuse of
+    # jobhw.org. ALERT_DELIVERY=0 already silenced security alerts on the twin; the usage and visit
+    # feeds bypassed it. One switch, at the transport, so no future feed can bypass it again.
+    if os.environ.get("ALERT_DELIVERY", "1") == "0":
+        emit(evt="telegram_suppressed", reason="ALERT_DELIVERY=0 (staging twin)", text=str(text)[:80])
+        return False
     if not CFG.tg_token:
         return False
     ok = False

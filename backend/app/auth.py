@@ -338,7 +338,7 @@ def current_user(request: Request):
 # address is not a secret, and a list nobody can read in review is a list nobody audits. The sibling
 # project keeps ADMIN_EMAILS next to its partner list for exactly this reason. EXTRA_ADMIN_EMAILS
 # can only ever ADD, and the gate FAILS CLOSED: an unreadable list is not an open door.
-ADMIN_EMAILS = {"feranicus@s4biz.io"}
+ADMIN_EMAILS = {"feranicus@s4biz.io", "feranicus@gmail.com"}
 
 
 def admins() -> set:
@@ -419,9 +419,27 @@ def _deliver(email: str, purpose: str):
                         detail="Could not send the verification email. Try again shortly.")
 
 
+# NAMES THAT CAN NEVER RECEIVE MAIL (RFC 2606 / 6761). The 6-digit code already proves a mailbox
+# exists, but refusing these at the door means a reserved name never gets as far as an account.
+# The release gate's synthetic account is created INSIDE the twin's container, never through here.
+RESERVED_TLDS = (".invalid", ".test", ".example", ".localhost", ".local")
+
+
+def undeliverable_reason(email: str) -> str:
+    e = users.norm_email(email)
+    dom = e.rsplit("@", 1)[-1] if "@" in e else ""
+    if dom.endswith(RESERVED_TLDS) or dom in ("example.com", "example.org", "example.net"):
+        return "That address can never receive mail (%s is a reserved name)." % dom
+    return ""
+
+
 def signup(email: str, password: str) -> dict:
     """Open self-signup: create an UNVERIFIED account, then email a 6-digit code."""
     e = users.norm_email(email)
+    why = undeliverable_reason(e)
+    if why:
+        log(evt="auth", action="signup", result="refused_reserved", email=e)
+        raise HTTPException(status_code=400, detail=why)
     try:
         users.create_user(e, password)
     except users.UserError as ex:

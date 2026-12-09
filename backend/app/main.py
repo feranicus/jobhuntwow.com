@@ -377,6 +377,30 @@ def security_overview(request: Request, hours: float = 24.0,
     return _sec.overview(window_h=h)
 
 
+# ---------- the administrator's user view ----------
+# Every account, who is on the site now, from which addresses, and what each one made. ADMIN-ONLY on
+# the server (require_admin on every route); reading another user's document is LOGGED.
+@app.get("/api/admin/users")
+def admin_users_list(request: Request, admin: str = Depends(require_admin)):
+    from . import admin_users as _au
+    return _au.overview()
+
+
+@app.get("/api/admin/users/{email}")
+def admin_user_detail(email: str, request: Request, admin: str = Depends(require_admin)):
+    from . import admin_users as _au
+    return _au.detail(email)
+
+
+@app.get("/api/admin/users/{email}/artifacts/{job_id}/{filename}")
+def admin_user_artifact(email: str, job_id: str, filename: str, request: Request,
+                        admin: str = Depends(require_admin)):
+    from . import electronic as _el
+    from .auth import log as _alog
+    _alog(evt="admin_artifact_read", admin=admin, owner=email, job_id=job_id, file=filename[:120])
+    return _el.artifact(job_id, filename, email=email)
+
+
 # ---------- health / config ----------
 def _build_stamp() -> str:
     """The build this container is running, written into the payload by deploy_direct at ship time.

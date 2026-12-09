@@ -10,7 +10,7 @@ const items = [
 ];
 // Shown only to an administrator - and that is PRESENTATION. The control is auth.require_admin on
 // the route itself, which runs on the server on every request; anyone can type the URL.
-const adminItems = [["/security", "🛡 Security"]];
+const adminItems = [["/security", "🛡 Security"], ["/users", "👥 Users"]];
 export default function Sidebar({ admin = false }) {
   const [build, setBuild] = useState("");
   useEffect(() => {
