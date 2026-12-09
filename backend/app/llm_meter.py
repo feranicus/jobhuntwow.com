@@ -343,6 +343,14 @@ def report(days=14):
         try:
             llm = _sib("llm")
             known = set(llm.allowed_models())
+            # THE TAILOR'S OWN CHAIN IS OURS TOO. allowed_models() is the list a CALLER may name;
+            # the tailor walks resume_consensus.CHAIN, whose 3rd model (openai-gpt-oss-120b) is on
+            # neither list - so a normal fallback read as "the exact shape of the 2026-09 incident"
+            # (spend_watch on the twin, 2026-12-09). The proxy allowlist is NOT widened by this.
+            try:
+                known |= set(_sib("resume_consensus").CHAIN)
+            except Exception as e:
+                _log(evt="llm_meter_chain_unreadable", err=type(e).__name__)
             out["unknown_models"] = [m["model"] for m in out["per_model"]
                                      if m["model"] and m["model"] not in known]
         except Exception:

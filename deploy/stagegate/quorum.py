@@ -658,13 +658,36 @@ def build_digest(ev, checks, expected, failed, missing, gate, reviews):
     return "\n".join(lines)
 
 
+def slim_evidence(ev, budget=14000):
+    """EVERY CHECK, ALWAYS. The prompt is bounded by shortening DETAILS, never by cutting the list.
+
+    2026-12-09: this was `json.dumps(ev, indent=1)[:9000]`. With 57 checks the cut landed inside the
+    post-reboot pass, so reviewers saw a chat detail end mid-quote and no post-reboot job check at
+    all - and voted NO-GO on "post-reboot job generation is never verified" and "the chat check
+    passed on a truncated answer". Both were artefacts of OUR slice. The evidence now says how many
+    checks it holds, and every one of them is in it."""
+    checks = ev.get("checks") or []
+    width = 320
+    while True:
+        slim = dict(ev)
+        slim["checks"] = [{"name": c.get("name"), "ok": c.get("ok"),
+                           "detail": (lambda d: d if len(d) <= width else d[:width] + " [detail shortened]")(
+                               str(c.get("detail") or ""))} for c in checks]
+        slim["evidence_note"] = ("COMPLETE: %d checks below, every one of them; long details are "
+                                 "shortened and marked, nothing is omitted" % len(checks))
+        out = json.dumps(slim, separators=(",", ":"))
+        if len(out) <= budget or width <= 80:
+            return out
+        width -= 40
+
+
 def main():
     ev = json.load(sys.stdin)
     checks = ev.get("checks") or []
     expected = ev.get("expected") or []
     gate, failed, missing = gate_from_checks(checks, expected)
 
-    slim = json.dumps(ev, indent=1)[:9000]      # bound the prompt: latency scales with prompt size
+    slim = slim_evidence(ev)
     reviews = []
     for m in SOLDIERS:
         reviews.append(dict(role="soldier", **ask_one(m, SOLDIER_PROMPT % (_GOVERNANCE,

@@ -359,6 +359,15 @@ check("BELOW QUORUM" in dig,
       "that cannot fire must never be silent about it")
 
 # =========================================================== 13  the panel's model call
+print("\n[12b] the panel sees EVERY check - the prompt is bounded by shortening details, not the list")
+_cks = [{"name": ("post_reboot_" if i >= 28 else "") + "c%d" % i, "ok": True, "detail": "x" * 700}
+        for i in range(57)]
+_sl = json.loads(quorum.slim_evidence({"checks": _cks, "expected": [c["name"] for c in _cks]}))
+check([c["name"] for c in _sl["checks"]] == [c["name"] for c in _cks],
+      "all 57 checks reach the panel, post-reboot included (the old [:9000] slice kept %d)"
+      % json.dumps({"checks": _cks}, indent=1)[:9000].count('"name"'))
+check(len(json.dumps(_sl)) <= 15000 and "COMPLETE: 57" in _sl["evidence_note"],
+      "and the prompt stays bounded, saying out loud that it is complete")
 print("\n[13] ask_one: the real payload builder, the real repair path, a STUBBED transport")
 # `app` resolves to backend/app as a namespace package, which is exactly how it resolves inside the
 # container (WORKDIR /app, `COPY backend/app ./app`). Nothing here touches the network: quorum._post
