@@ -111,20 +111,50 @@ def to_job(j: dict, cutoff: str):
             "source": "live"}, ""
 
 
-def _keep(job, include, exclude, levels, location):
+# THE SAME RULES AS THE DAILY INDEX, applied to what the live sources send back. Live boards match
+# loosely ("project manager" returned Sales & Telemarketing in Bangladesh, 2026-12-09), so the
+# title and the place are judged HERE, by code, never by the source's own relevance.
+_PLACE_ALIASES = {"germany": ["germany", "deutschland"], "austria": ["austria", "österreich"],
+                  "switzerland": ["switzerland", "schweiz", "suisse"],
+                  "netherlands": ["netherlands", "nederland"], "spain": ["spain", "españa"],
+                  "italy": ["italy", "italia"], "poland": ["poland", "polska"]}
+# A remote job with no place, or one open to a whole region, is still open to you; a remote job
+# pinned to another country ("Dhaka, Bangladesh") is not.
+_ANYWHERE = ("worldwide", "anywhere", "global", "europe", "emea", "remote")
+
+
+def title_matches(query, title):
+    """Every word of the query is in the title (case-insensitive) - the index's own rule."""
+    t = str(title or "").lower()
+    return all(w in t for w in str(query or "").lower().split() if len(w) >= 2)
+
+
+def place_matches(location, job_loc, remote):
+    want = str(location or "").strip().lower()
+    if not want:
+        return True
+    have = str(job_loc or "").lower()
+    if any(a in have for a in _PLACE_ALIASES.get(want, [want])):
+        return True
+    return bool(remote) and (not have.strip() or any(a in have for a in _ANYWHERE))
+
+
+def _keep(job, include, exclude, levels, location, query=""):
+    """-> '' to keep, or the REASON it was dropped (so the note can say how many and why)."""
+    if not title_matches(query, job["role"]):
+        return "title"
+    if not place_matches(location, job["location"], job["remote"]):
+        return "place"
     t = job["role"].lower()
     inc = [w.lower() for w in ats_feed._kw(include)]
     if inc and not any(w in t for w in inc):
-        return False
+        return "filtered"
     if any(w.lower() in t for w in ats_feed._kw(exclude)):
-        return False
+        return "filtered"
     lv = [x for x in (levels or []) if x in ats_feed.LEVELS]
     if lv and job["level"] not in lv:
-        return False
-    if str(location or "").strip() and location.strip().lower() not in job["location"].lower() \
-            and not job["remote"]:
-        return False
-    return True
+        return "filtered"
+    return ""
 
 
 def search(query="", location="", remote_only=False, company="", include="", exclude="", levels=None,
@@ -170,8 +200,9 @@ def search(query="", location="", remote_only=False, company="", include="", exc
         if remote_only and not job["remote"]:
             dropped["not_remote"] = dropped.get("not_remote", 0) + 1
             continue
-        if not _keep(job, include, exclude, levels, location):
-            dropped["filtered"] = dropped.get("filtered", 0) + 1
+        why = _keep(job, include, exclude, levels, location, query)
+        if why:
+            dropped[why] = dropped.get(why, 0) + 1
             continue
         jobs.append(job)
     jobs.sort(key=lambda x: x["posted"], reverse=True)
@@ -181,6 +212,10 @@ def search(query="", location="", remote_only=False, company="", include="", exc
     if probs:
         note += "; %d source(s) had problems (%s)" % (len(probs), ", ".join(
             "%s: %s" % (p.get("site"), p.get("reason")) for p in probs[:6]))
+    if dropped.get("title") or dropped.get("place"):
+        note += "; dropped %d whose title lacks '%s' and %d outside %s" % (
+            dropped.get("title", 0), str(query or "").strip(), dropped.get("place", 0),
+            str(location or "").strip() or "the location")
     if dropped.get("too_old") or dropped.get("undated"):
         note += "; dropped %d older than %d days and %d without a date" % (
             dropped.get("too_old", 0), max_days, dropped.get("undated", 0))
@@ -249,6 +284,30 @@ def _selftest() -> int:
     ck(sent["body"]["hoursOld"] == 72, "date posted 3 days -> hoursOld 72")
     search("x", days=999, post=fake)
     ck(sent["body"]["hoursOld"] == 30 * 24, "asking for more than a month is capped at a month")
+
+    # THE SCREENSHOT, as a fixture: what the live sources really sent for project manager / Germany / remote.
+    loose = {"jobs": [
+        {"site": "bdjobs", "title": "Sales & Telemarketing Executive", "companyName": "Brook",
+         "jobUrl": "https://x.example/1", "location": {"city": "Gulshan 1", "country": "Bangladesh"},
+         "datePosted": ago(0), "isRemote": True},
+        {"site": "bdjobs", "title": "Project Manager", "companyName": "Dhaka Co",
+         "jobUrl": "https://x.example/2", "location": {"city": "Dhaka", "country": "Bangladesh"},
+         "datePosted": ago(0), "isRemote": True},
+        {"site": "himalayas", "title": "Senior Project Manager", "companyName": "Auto1",
+         "jobUrl": "https://x.example/3", "location": {"country": "Deutschland"}, "datePosted": ago(0), "isRemote": True},
+        {"site": "himalayas", "title": "Project Manager (EMEA)", "companyName": "Remote Co",
+         "jobUrl": "https://x.example/4", "location": {"country": "EMEA"}, "datePosted": ago(0), "isRemote": True},
+        {"site": "habr", "title": "Product manager", "companyName": "Miles",
+         "jobUrl": "https://x.example/5", "location": {"city": "Berlin", "country": "Germany"}, "datePosted": ago(0), "isRemote": True}]}
+    r = search("project manager", "Germany", remote_only=True, post=lambda *a: loose)
+    got = sorted(j["company"] for j in r["jobs"])
+    ck(got == ["Auto1", "Remote Co"], "a live result must carry EVERY word of the title, and be in the place or open to it", got)
+    ck(r["dropped"].get("title") == 2 and r["dropped"].get("place") == 1,
+       "and the note counts what was dropped and why", r["note"])
+    ck(place_matches("Germany", "Deutschland", False), "Deutschland is Germany")
+    ck(not place_matches("Germany", "Dhaka, Bangladesh", True), "a remote job pinned to another country is not yours")
+    ck(place_matches("Germany", "", True), "a remote job with no place at all is kept")
+    ck(not title_matches("project manager", "Product manager"), "Product is not Project")
 
     def down(*a):
         raise OSError("connection refused")
