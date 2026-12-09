@@ -263,6 +263,12 @@ check(d[0]["ok"] is True,
 d = gate.parse_checks("CHECK|events_written|yes|3 lines in the log (proves the WRITE; on the twin "
                       "there is no promtail/Loki, so it does not prove the pipeline)")
 check(d[0]["ok"] is True, "an honest limitation in a PASS detail is not a contradiction")
+d = gate.parse_checks("CHECK|job_completes|yes|HTTP 200, 5 files, warnings=1 <<The independent review "
+                      "was REFUSED and nothing was changed>>, quality=ok")
+check(d[0]["ok"] is True, "the APP'S quoted warning (<< >>) is reported, not read as the check's verdict "
+      "- it demoted a green job_completes on both passes, 2026-12-09")
+d = gate.parse_checks("CHECK|job_completes|yes|HTTP 200 but the job FAILED <<fine>>")
+check(d[0]["ok"] is False, "NEGATIVE: failure vocabulary OUTSIDE the quotes still demotes")
 
 m = mutant(os.path.join(SG, "gate.py"), [("        if word:\n", "        if False:\n")],
             "gate_no_demote")

@@ -654,8 +654,10 @@ out("job_completes", code == "200" and len(files) >= 4,
     "HTTP %s, %d rendered file(s) %s, elapsed %sms, job_id=%s, warnings=%d %s, quality=%s"
     % (code, len(files), files[:6], m.get("elapsed_ms"), m.get("job_id"),
        len(m.get("warnings") or []),
-       # WHAT the warning SAYS, not only how many (the panel, 2026-12-09)
-       [str(w)[:160] for w in (m.get("warnings") or [])[:3]], m.get("quality")))
+       # WHAT the warning SAYS, not only how many (the panel, 2026-12-09) - QUOTED in << >> so the
+       # demoter reads it as the app's words, not as this check's verdict
+       " ".join("<<%s>>" % str(w)[:160].replace(">>", "> >") for w in (m.get("warnings") or [])[:3]),
+       m.get("quality")))
 
 # A FLOOR IS MEASURED AGAINST THE DOCUMENT IT GUARDS. One 6000-byte floor for every artefact
 # called a perfectly good resume TOO SMALL on three releases: a .docx is a zip of XML and lands
@@ -779,6 +781,9 @@ _BENIGN = re.compile(r"(?i)(no secret keys|does not prove the pipeline|not the s
                      r"no host port bindings|never mark|not empty)")
 
 
+_QUOTED = re.compile(r"<<.*?(?:>>|$)", re.S)   # an unclosed quote cut at 1000 chars counts too
+
+
 def self_contradictory(c: dict) -> str:
     """"" or a fragment SHOWING THE MATCH IN CONTEXT.
 
@@ -790,6 +795,11 @@ def self_contradictory(c: dict) -> str:
     if not c.get("ok"):
         return ""
     d = str(c.get("detail") or "")
+    # QUOTED PRODUCT TEXT IS NOT THE CHECK'S OWN VERDICT. 2026-12-09: job_completes began quoting the
+    # tailor's warnings (the panel asked to see them), and one said "The independent review was
+    # REFUSED" - the product's guard working as designed - so a green check demoted itself on BOTH
+    # passes. Text between << >> is the app's words, reported, and is not scanned.
+    d = _QUOTED.sub(" ", d)
     if _BENIGN.search(d):
         return ""
     m = _CONTRADICTION.search(d)
