@@ -262,8 +262,11 @@ WHAT EACH CHECK ALREADY MEASURES (one line each - do not ask for what is already
                             is actually in the image and not a 404 from a failed npm build.
   * html_nocache            / carries Cache-Control: no-cache. Without it browsers apply HEURISTIC
                             caching and served a stale landing for over a day on this project.
-  * chat_stream_delivers    POST /api/chat and count the BYTES the stream actually emitted. This is
-                            the live model path end to end (proxy -> DO -> stream), not a ping.
+  * chat_stream_delivers    POST /api/chat SIGNED IN, asking the model to "Reply with the single word:
+                            ready", and PASSES ONLY IF the stream carries that word and none of the
+                            app's warning/refusal text. A short answer is the CORRECT answer to that
+                            prompt; byte count is not the criterion. (It used to count bytes and
+                            passed for weeks on a 30-byte "Not authenticated" - that is fixed.)
   * job_completes           POST /api/electronic/jd then /generate with a tiny JD and a tiny
                             profile, and READ THE OUTPUT: 4 rendered files in the manifest, a
                             non-empty resume, and the artifacts non-trivially sized on disk. "The
@@ -271,9 +274,23 @@ WHAT EACH CHECK ALREADY MEASURES (one line each - do not ask for what is already
   * auditor_not_author      from that same manifest: the auditing model is not the authoring model.
                             The product claim is that nothing marks its own work; this measures it.
   * engine_fresh            sha256 of every backend/app/*.py INSIDE the container against the same
-                            files as shipped. This is the DEPLOY PROOF. It covers backend python
-                            only - NOT the frontend bundle, NOT the landing page - so if you want
-                            to point out that the SPA build is unverified by hash, that is true.
+                            files as shipped. This is the DEPLOY PROOF for the backend.
+  * frontend_fresh          the sha256 of the shipped frontend sources, written by the SAME build
+                            step as `npm run build` (only after it succeeds), compared with the
+                            shipped frontend/. Proves the bundle was built from THIS source. KNOWN
+                            LIMIT, already accepted: nothing on the twin EXECUTES the JavaScript
+                            (no browser there). Undefined identifiers - the one white-screen this
+                            project shipped - are caught before the gate by tests/test_frontend_symbols.py.
+  * data_persists           a marker on /data carrying the boot_id it was written under. After the
+                            reboot it must still be there with the OLD boot_id: the volume survived.
+  * job_artifacts_rendered  each DOCX and PDF is OPENED and its text counted (not weighed).
+  * security_alert_fires    probe paths are fired at the twin and the security_alert EVENT must be
+                            written. Delivery (Telegram/e-mail) is DELIBERATELY off on the twin
+                            (ALERT_DELIVERY=0) so a release never pages the operator; 429s on some
+                            probes are the rate limiter working, not a defect.
+  * deploy / compose        the twin is deployed with the SAME compose file and the SAME
+                            `up -d --force-recreate` production uses; a compose error fails the
+                            deploy before any check runs.
   * events_written          the app appended at least one JSON line to its EVENTS_LOG. On staging
                             no promtail/Loki exists, so this proves the WRITE, not the pipeline.
   * disk / memory           free space and available RAM on the host.

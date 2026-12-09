@@ -168,6 +168,7 @@ EXPECTED = [
     "html_nocache",
     "api_404_is_json",
     "datadir_writable",
+    "data_persists",
     "chat_stream_delivers",
     "job_session_minted",
     "job_completes",
@@ -366,6 +367,25 @@ if $IN sh -c 'touch /data/.gatewrite && rm -f /data/.gatewrite' 2>/dev/null; the
 else
   chk datadir_writable no "/data is NOT writable by the app user - the store and every artifact write fails"
 fi
+
+# THE DATA SURVIVES A REBOOT (the panel, 2026-12-09: "no check confirms persistence"). A marker on
+# /data carries the boot_id it was written under; after the reboot it must still be there with the
+# OLD id. Absent before the reboot = the first run on this volume, said as such; absent AFTER the
+# reboot is the failure this exists to catch.
+BID=$(cat /proc/sys/kernel/random/boot_id 2>/dev/null)
+PREV=$($IN sh -c 'cat /data/.gate_persist 2>/dev/null')
+if [ -z "$PREV" ] && [ "__POST_REBOOT__" = "1" ]; then
+  chk data_persists no "the marker written to /data BEFORE the reboot is gone - the volume did not survive it"
+elif [ -z "$PREV" ]; then
+  chk data_persists yes "no earlier marker on /data (first run on this volume) - written now under boot ${BID:0:8}; the post-reboot pass is the measurement"
+elif [ "$PREV" != "$BID" ]; then
+  chk data_persists yes "/data still holds the marker written under boot ${PREV:0:8}, read under boot ${BID:0:8} - the volume survived a reboot"
+elif [ "__POST_REBOOT__" = "1" ]; then
+  chk data_persists no "after the reboot /data holds only a marker from THIS boot (${BID:0:8}) - the pre-reboot one did not survive, or the reboot did not happen"
+else
+  chk data_persists yes "/data holds this boot's own marker (${BID:0:8}) - same boot, nothing to compare yet"
+fi
+$IN sh -c "printf %s '$BID' > /data/.gate_persist" 2>/dev/null
 
 # ---- A REAL JOB, END TO END, AND WE READ THE OUTPUT. "The endpoint returned 200" is not "the job
 # ---- worked": a well-formed nothing parses perfectly and renders an empty document.
@@ -631,9 +651,11 @@ except Exception as e:
 
 files = [f for f in (m.get("files") or []) if isinstance(f, str)]
 out("job_completes", code == "200" and len(files) >= 4,
-    "HTTP %s, %d rendered file(s) %s, elapsed %sms, job_id=%s, warnings=%d, quality=%s"
+    "HTTP %s, %d rendered file(s) %s, elapsed %sms, job_id=%s, warnings=%d %s, quality=%s"
     % (code, len(files), files[:6], m.get("elapsed_ms"), m.get("job_id"),
-       len(m.get("warnings") or []), m.get("quality")))
+       len(m.get("warnings") or []),
+       # WHAT the warning SAYS, not only how many (the panel, 2026-12-09)
+       [str(w)[:160] for w in (m.get("warnings") or [])[:3]], m.get("quality")))
 
 # A FLOOR IS MEASURED AGAINST THE DOCUMENT IT GUARDS. One 6000-byte floor for every artefact
 # called a perfectly good resume TOO SMALL on three releases: a .docx is a zip of XML and lands
@@ -722,9 +744,10 @@ BOOTID = ("echo '#### BOOTID'\ncat /proc/sys/kernel/random/boot_id\nuname -r\n"
           "cut -d. -f1 /proc/uptime\n")
 
 
-def health_script() -> str:
+def health_script(post_reboot: bool = False) -> str:
     """The rendered HEALTH script. Substitution, NOT %-format: the script is full of printf '%s'."""
     return (HEALTH.replace("__CONTAINER__", CONTAINER)
+                  .replace("__POST_REBOOT__", "1" if post_reboot else "0")
                   .replace("__APP_DIR__", APP_DIR)
                   .replace("__JOB_TIMEOUT__", str(JOB_TIMEOUT)))
 
@@ -1015,7 +1038,7 @@ def run(reboot_test=True, quiet=False):
             say_check(say, checks[-1])
             if daemon:
                 daemon["previous_boot"] = daemon_evidence(say, DAEMON_PREV)
-            out2, err2, rc2 = ssh_script(ship_verdict_py() + health_script(),
+            out2, err2, rc2 = ssh_script(ship_verdict_py() + health_script(post_reboot=True),
                                          timeout=JOB_TIMEOUT + 480)
             post = parse_checks(out2)
             if "#### HEALTH_END" not in out2:
