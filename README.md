@@ -527,6 +527,14 @@ jobs of the Israeli companies on its map every day as `jobs/*.csv`, including Co
 GitHub API call lists the files; only changed files are downloaded; rows are stored under `techmap:<company>`.
 `JHW_TECHMAP=0` switches it off. The Data status card lists every CSV file: rows, newest job, last downloaded, last checked.
 
+**Stapply** (`backend/app/stapply.py`) - the free daily CC0 dataset of ~9M postings from 101 sources (Workday,
+SuccessFactors, Phenom, iCIMS, Oracle, EURES, Bundesagentur, Jobs.ch ...), read with DuckDB over HTTP range requests
+from `all.parquet` (only the kept columns and rows - never the 5 GB file), filtered to the EU27 + Israel + Switzerland,
+Norway, Iceland, Liechtenstein and the UK (`JHW_STAPPLY_COUNTRIES` overrides), last 30 days, not stale. Rebuilt every
+2 days only when the manifest's `parquet_sha256` changed, into `DATA_DIR/stapply_index.sqlite` by an atomic swap.
+`JHW_STAPPLY_MAX_ROWS` (3,000,000) caps disk use and is reported when hit. DuckDB's `httpfs` extension is installed at
+image build (`Dockerfile.web`). `JHW_STAPPLY=0` switches it off.
+
 **Credits** (`backend/app/credits.py`, public page `/credits`, `GET /api/credits` public by design): every third-party
 source with its licence and the attribution text that licence asks for; linked from the landing page, the sidebar and
 Job Scout. Adding a source = one entry there (`tests/test_credits.py` fails if a fetching module is not credited).

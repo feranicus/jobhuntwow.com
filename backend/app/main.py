@@ -295,6 +295,16 @@ try:
 except Exception as _e:
     print('{"evt":"techmap_init","result":"error","err":"%s"}' % repr(_e)[:160], flush=True)
 
+# ---- Stapply (stapply.py): the CC0 daily dataset, EU + Israel + CH/NO/IS/LI/GB only, every 2 days.
+try:
+    from . import stapply as _stapply
+
+    @app.on_event("startup")
+    async def _start_stapply():
+        _stapply.start_background()
+except Exception as _e:
+    print('{"evt":"stapply_init","result":"error","err":"%s"}' % repr(_e)[:160], flush=True)
+
 
 # ---- security headers. LAST middleware added == OUTERMOST, and that ordering is the point: it has
 # to decorate the 404s the SPA probe guard returns as well as the pages the app serves, or every

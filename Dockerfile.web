@@ -38,6 +38,12 @@ RUN apt-get update \
 WORKDIR /app
 COPY backend/requirements.txt ./requirements.txt
 RUN pip install --no-cache-dir -r requirements.txt
+# Stapply's 5 GB Parquet is read over HTTP range requests (backend/app/stapply.py): DuckDB's httpfs
+# extension is fetched ONCE here, at build time, into a fixed directory the non-root user can read -
+# the running container normally never downloads code (a build-time miss is retried once, and reported).
+ENV JHW_DUCKDB_EXT=/app/duckdb_ext
+RUN python -c "import duckdb; c=duckdb.connect(); c.execute(\"SET extension_directory='/app/duckdb_ext'\"); c.execute('INSTALL httpfs'); c.execute('LOAD httpfs'); print('duckdb', duckdb.__version__, 'httpfs ok')" \
+ || echo "WARNING: duckdb httpfs NOT preinstalled (extensions.duckdb.org unreachable at build) - stapply.py will try once at runtime and report it on the Data status card; the release is not blocked over an optional source"
 
 COPY backend/app ./app
 COPY --from=fe /fe/dist ./frontend_dist

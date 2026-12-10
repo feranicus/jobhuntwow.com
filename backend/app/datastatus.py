@@ -10,7 +10,7 @@ import os
 import sqlite3
 import time
 
-from . import ats_feed, boards_sweep, ever_jobs, startup_db, techmap
+from . import ats_feed, boards_sweep, ever_jobs, stapply, startup_db, techmap
 
 _HEALTH = {"at": 0.0, "ok": None}
 
@@ -183,6 +183,27 @@ def _techmap(now):
                if st.get("running") else {})}
 
 
+def _stapply(now):
+    st = stapply.status()
+    running = bool(st.get("running"))
+    state = ("off" if not st["enabled"] else "updating" if running else
+             "error" if st.get("error") and st.get("jobs") is None else "ready" if st.get("jobs") is not None else "waiting")
+    pc = st.get("per_country") or {}
+    ps = st.get("per_source") or {}
+    detail = "%d countries: %s" % (len(st["countries"]), ", ".join(st["countries"]))
+    if st.get("capped"):
+        detail += "; ROW CAP HIT - jobs beyond JHW_STAPPLY_MAX_ROWS were not stored"
+    if running:
+        detail += "; %s rows written so far" % format(st.get("rows") or 0, ",")
+    return {"key": "stapply", "name": "Stapply dataset (EU, Israel, CH, NO, IS, LI, UK)", "enabled": st["enabled"],
+            "state": state, "jobs": st.get("jobs"), "updated_at": st.get("built_at"),
+            "feed_date": (st.get("generated_at") or "")[:16] or None, "next_at": st.get("next_at") or None,
+            "pct": None, "eta_s": None, "error": st.get("error") or "", "detail": detail,
+            "why": "one 5 GB Parquet file read over HTTP - only these countries' rows and the columns we keep",
+            "per_country": sorted(({"country": k, "jobs": v} for k, v in pc.items()), key=lambda r: -r["jobs"]),
+            "per_source": sorted(({"source": k, "jobs": v} for k, v in ps.items()), key=lambda r: -r["jobs"])}
+
+
 def _live(now, health=None):
     configured = bool(ever_jobs._key())
     if configured and now - _HEALTH["at"] > 60:
@@ -199,7 +220,7 @@ def snapshot(health=None) -> dict:
     """Never raises: one source failing to report costs that source's row, not the card."""
     now = time.time()
     out = {"now": int(now), "sources": []}
-    for fn in (_index, _boards, _startups, _techmap, lambda t: _live(t, health)):
+    for fn in (_index, _boards, _startups, _techmap, _stapply, lambda t: _live(t, health)):
         try:
             out["sources"].append(fn(now))
         except Exception as e:

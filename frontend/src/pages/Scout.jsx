@@ -51,6 +51,7 @@ function DataStatus() {
   const [err, setErr] = useState("");
   const [open, setOpen] = useState(false);
   const [openFiles, setOpenFiles] = useState(false);
+  const [openStap, setOpenStap] = useState(false);
   useEffect(() => {
     let alive = true, timer = null;
     const tick = async () => {
@@ -71,6 +72,9 @@ function DataStatus() {
   const per = boards && Array.isArray(boards.per_ats) ? boards.per_ats : [];
   const tmap = src.find((s) => s && s.key === "techmap");
   const files = tmap && Array.isArray(tmap.per_file) ? tmap.per_file : [];
+  const stap = src.find((s) => s && s.key === "stapply");
+  const countries = stap && Array.isArray(stap.per_country) ? stap.per_country : [];
+  const sources = stap && Array.isArray(stap.per_source) ? stap.per_source : [];
   const when = (s) => (s.key === "live" ? "asked at search time" : s.updated_at ? ago(s.updated_at, now) : s.state === "updating" ? "first run in progress" : "never");
   return (
     <div className="card" style={{ marginBottom: 14 }}>
@@ -127,6 +131,21 @@ function DataStatus() {
               </tr>))}</tbody>
           </table>)}
       </>)}
+      {countries.length > 0 && (<>
+        <button className="btn sm ghost" style={{ marginTop: 8, marginLeft: 8 }} onClick={() => setOpenStap(!openStap)}>
+          {openStap ? "Hide" : "Show"} Stapply per country and per source</button>
+        {openStap && (
+          <div className="row" style={{ gap: 24, alignItems: "flex-start", marginTop: 6 }}>
+            <table style={{ fontSize: 12, borderCollapse: "collapse" }}>
+              <thead><tr style={{ textAlign: "left" }}><th>Country</th><th>Jobs</th></tr></thead>
+              <tbody>{countries.map((r, i) => (<tr key={i} style={{ borderTop: "1px solid #e2e8f0" }}><td>{txt(r.country)}</td><td>{Number(r.jobs).toLocaleString()}</td></tr>))}</tbody>
+            </table>
+            <table style={{ fontSize: 12, borderCollapse: "collapse" }}>
+              <thead><tr style={{ textAlign: "left" }}><th>Source</th><th>Jobs</th></tr></thead>
+              <tbody>{sources.map((r, i) => (<tr key={i} style={{ borderTop: "1px solid #e2e8f0" }}><td>{txt(r.source)}</td><td>{Number(r.jobs).toLocaleString()}</td></tr>))}</tbody>
+            </table>
+          </div>)}
+      </>)}
     </div>
   );
 }
@@ -174,7 +193,16 @@ function SourcesPanel({ s }) {
           {" "}{Number(s.techmap.jobs) || 0} jobs from {Number(s.techmap.companies) || 0} companies{s.techmap.newest ? `, newest ${txt(s.techmap.newest)}` : ""}.</p>
         <ul>{(s.techmap.limits || []).map((l, i) => <li key={i}>{txt(l)}</li>)}</ul>
       </>)}
-      <h3>5. Live search - {txt(lv.name)}</h3>
+      {s.stapply && (<>
+        <h3>5. {txt(s.stapply.name)}</h3>
+        {repos(s.stapply.repos)}
+        <p>{txt(s.stapply.how)}. {s.stapply.enabled === false ? "OFF on this server." : ""}
+          {" "}{s.stapply.jobs === null || s.stapply.jobs === undefined ? "Not built yet." : `${Number(s.stapply.jobs).toLocaleString()} jobs kept.`}</p>
+        {s.stapply.per_country && typeof s.stapply.per_country === "object" && Object.keys(s.stapply.per_country).length > 0 && (
+          <p><b>Per country:</b> {Object.entries(s.stapply.per_country).sort((a, b) => Number(b[1]) - Number(a[1])).map(([c, n]) => `${txt(c)} ${Number(n) || 0}`).join(" · ")}</p>)}
+        <ul>{(s.stapply.limits || []).map((l, i) => <li key={i}>{txt(l)}</li>)}</ul>
+      </>)}
+      <h3>6. Live search - {txt(lv.name)}</h3>
       {repos(lv.repos)}
       <p>{txt(lv.how)}. {lv.configured ? "Configured on this server." : "NOT configured on this server."}</p>
       <ul>{(lv.limits || []).map((l, i) => <li key={i}>{txt(l)}</li>)}</ul>
@@ -259,7 +287,7 @@ export default function Scout() {
       <h1 className="page-h">Job Scout</h1>
       <p className="page-sub">Open roles from the ATS (Workday, Greenhouse, Lever, Ashby, BambooHR, iCIMS…) and, live, LinkedIn, Indeed, Glassdoor and 150+ more. Last 30 days only.</p>
       <DataStatus />
-      <p className="page-sub" style={{ fontSize: 12 }}>Built on open data and code - see <a href="/credits">sources and licences</a> (storesignalhq CC BY 4.0, Israeli Tech Map ODbL 1.0, Startup DB Apache-2.0, job-board-aggregator and Ever Jobs MIT).</p>
+      <p className="page-sub" style={{ fontSize: 12 }}>Built on open data and code - see <a href="/credits">sources and licences</a> (storesignalhq CC BY 4.0, Israeli Tech Map ODbL 1.0, Stapply CC0, Startup DB Apache-2.0, job-board-aggregator and Ever Jobs MIT).</p>
       <div className="card" style={{ marginBottom: 16 }}>
         <div className="row" style={{ flexWrap: "wrap", gap: 12 }} onKeyDown={onKey}>
           <label style={field}>Job title<input className="input" value={f.query} onChange={set("query")} placeholder="e.g. project manager" /></label>

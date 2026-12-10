@@ -10,6 +10,8 @@ Every licence fact here was read from the source itself on 2026-12-10:
   * tensorspace-ai/startup-db - Apache-2.0; NOTICE: "Copyright 2026 JJ Ben-Joseph and contributors"
   * mluggy/techmap - README: ODbL 1.0, "attribute ... Michael Lugassy and providing a link"
   * ever-co/jobs - LICENSE: MIT, "Copyright (c) 2026 Ever Co. LTD"
+  * Stapply - www.stapply.ai: "released under CC0 1.0 ... Attribution is appreciated, not required";
+    scrapers kalil0321/ats-scrapers MIT
 A test (tests/test_credits.py) asserts every module that fetches from a source names it here."""
 
 LICENCES = {
@@ -18,6 +20,7 @@ LICENCES = {
     "MIT": ("MIT License", "https://opensource.org/license/mit"),
     "Apache-2.0": ("Apache License 2.0", "https://www.apache.org/licenses/LICENSE-2.0"),
     "ODbL-1.0": ("Open Database License 1.0", "https://opendatacommons.org/licenses/odbl/1-0/"),
+    "CC0-1.0": ("Creative Commons Zero 1.0 (public domain)", "https://creativecommons.org/publicdomain/zero/1.0/"),
 }
 
 CREDITS = [
@@ -48,6 +51,12 @@ CREDITS = [
             "searched as they are published; links keep the author's attribution parameters.",
      "notice": "Contains information from Israeli Tech Map by Michael Lugassy (github.com/mluggy/techmap), "
                "which is made available under the Open Database License (ODbL) v1.0."},
+    {"id": "stapply", "name": "Stapply job dataset", "repo": "https://github.com/kalil0321/ats-scrapers",
+     "holder": "Stapply (stapply.ai)", "licence": "CC0-1.0", "kind": "data", "module": "stapply.py",
+     "use": "The daily all.parquet (https://www.stapply.ai), filtered to jobs in the EU, Israel, Switzerland, Norway, "
+            "Iceland, Liechtenstein and the UK from the last 30 days. Its scrapers (kalil0321/ats-scrapers) are MIT.",
+     "notice": "Job data from Stapply (www.stapply.ai), released under CC0 1.0 - attribution appreciated, not required.",
+     "also": ["MIT"]},
     {"id": "everjobs", "name": "Ever Jobs (live search)", "repo": "https://github.com/ever-co/jobs",
      "holder": "Ever Co. LTD", "licence": "MIT", "kind": "code", "module": "ever_jobs.py",
      "use": "Self-hosted beside the site; asked at search time when 'Also search live' is ticked. Nothing is stored.",

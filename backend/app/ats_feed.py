@@ -301,7 +301,8 @@ def search(query: str = "", location: str = "", remote_only: bool = False, ats=N
       hide_recruiters  drop postings the aggregator flagged as from a recruiting agency"""
     st = status()
     bpath = _boards_db()
-    if not st["loaded"] and not bpath:
+    spath = _stapply_db()
+    if not st["loaded"] and not bpath and not spath:
         if st["building"]:
             note = "the ATS index is being built (%s) - try again in a few minutes" % (st["progress"] or "starting")
         elif "older version" in st["error"]:
@@ -338,6 +339,7 @@ def search(query: str = "", location: str = "", remote_only: bool = False, ats=N
     cols = "id, ats, company, title, location, remote, url, posted, level, recruiter"
     try:
         total, rows, b_total, b_all, b_live, b_swept = 0, [], 0, 0, 0, None
+        s_total, s_all, s_built = 0, 0, None
         if st["loaded"]:
             con = sqlite3.connect(db_path())
             try:
@@ -357,6 +359,18 @@ def search(query: str = "", location: str = "", remote_only: bool = False, ats=N
                 b_all = con.execute("SELECT COUNT(*) FROM jobs").fetchone()[0]
                 b_live = con.execute("SELECT COUNT(*) FROM boards WHERE status='live'").fetchone()[0]
                 b_swept = (con.execute("SELECT v FROM meta WHERE k='swept'").fetchone() or [None])[0]
+                rows += [tuple(r) for r in con.execute("SELECT " + cols + ", dated FROM jobs"
+                         + sql_where + " ORDER BY posted DESC LIMIT ?", args + [limit])]
+            finally:
+                con.close()
+        # STAPPLY (stapply.py): EU + Israel + CH/NO/IS/LI/GB, CC0 - same filters, same columns.
+        if spath:
+            con = sqlite3.connect(spath)
+            try:
+                s_total = con.execute("SELECT COUNT(*) FROM jobs" + sql_where, args).fetchone()[0]
+                s_all = int((con.execute("SELECT v FROM meta WHERE k='rows'").fetchone() or [0])[0] or 0)
+                b = (con.execute("SELECT v FROM meta WHERE k='built_at'").fetchone() or [None])[0]
+                s_built = time.strftime("%Y-%m-%d", time.gmtime(int(b))) if b and str(b).isdigit() else None
                 rows += [tuple(r) for r in con.execute("SELECT " + cols + ", dated FROM jobs"
                          + sql_where + " ORDER BY posted DESC LIMIT ?", args + [limit])]
             finally:
@@ -388,7 +402,26 @@ def search(query: str = "", location: str = "", remote_only: bool = False, ats=N
     if bpath:
         notes.append("%d match(es) among ALL %d jobs from %d company boards with open jobs in the ATS boards "
                      "directory (storesignalhq, CC BY 4.0), refreshed %s" % (b_total, b_all, b_live, b_swept or "-"))
-    return {"jobs": jobs, "total": total + b_total, "note": "; ".join(notes), "index": st}
+    if spath:
+        notes.append("%d match(es) among ALL %d jobs (EU, Israel, Switzerland, Norway, Iceland, Liechtenstein, UK) "
+                     "in the Stapply dataset (CC0), built %s" % (s_total, s_all, s_built or "-"))
+    return {"jobs": jobs, "total": total + b_total + s_total, "note": "; ".join(notes), "index": st}
+
+
+def _stapply_db():
+    """Stapply's filtered index (stapply.py) when it exists and is complete, else ''."""
+    p = os.getenv("JHW_STAPPLY_DB", "") or os.path.join(str(DATA_DIR), "stapply_index.sqlite")
+    if not os.path.isfile(p):
+        return ""
+    try:
+        c = sqlite3.connect(p)
+        try:
+            ok = c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='jobs'").fetchone()
+        finally:
+            c.close()
+        return p if ok else ""
+    except sqlite3.Error:
+        return ""
 
 
 def _boards_db():

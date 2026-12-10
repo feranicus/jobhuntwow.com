@@ -27,3 +27,6 @@ pillow==13.*           # validate + embed the CV photo (reportlab pulls it in; p
                        # image is python:3.12-slim, so both hold.
 # geoip country lookup for observability.py (DB-IP Lite, no API key). §6.
 maxminddb==2.*
+# Stapply's job dataset (stapply.py): DuckDB reads the remote Parquet with HTTP range requests
+# and only the columns/rows we keep. httpfs is installed at image build (Dockerfile.web).
+duckdb==1.5.*

@@ -4,7 +4,7 @@
      more, plus the 39 ATS boards when a company is named. Slower (up to ~1 minute), so opt-in.
 Same rules for both: nothing older than a month, only http(s) links, a source that fails is named.
 The {query,count,jobs,note} shape is the contract the Scout page reads."""
-from . import ats_feed, boards_sweep, ever_jobs, scout_run, startup_db, techmap
+from . import ats_feed, boards_sweep, ever_jobs, scout_run, stapply, startup_db, techmap
 
 
 def sources() -> dict:
@@ -67,6 +67,18 @@ def sources() -> dict:
                        "the date is the day the author's scraper last saw the job, not always the posting date",
                        "LinkedIn links open on LinkedIn"],
             **{k: v for k, v in techmap.status().items() if k in ("enabled", "jobs", "companies", "newest")},
+        },
+        "stapply": {
+            "name": "Stapply job dataset (CC0 1.0, public domain)",
+            "repos": [stapply.SITE, stapply.REPO_URL],
+            "how": "a free daily dataset of ~9M postings from 101 sources (Workday, SuccessFactors, Phenom, iCIMS, "
+                   "Oracle, EURES, Bundesagentur, Arbetsförmedlingen, Jobs.ch, ...). We keep ONLY jobs in the EU, "
+                   "Israel, Switzerland, Norway, Iceland, Liechtenstein and the UK, from the last %d days, and "
+                   "re-read it every %d days when the file changed" % (ats_feed.MAX_AGE_DAYS, max(1, stapply.EVERY_S // 86400)),
+            "limits": ["the country is Stapply's own field; a job with no country is not kept",
+                       "a job with no posting date shows the day Stapply first fetched it ('seen since')",
+                       "one file for all sources: a source Stapply stops collecting disappears here too"],
+            **{k: v for k, v in stapply.status().items() if k in ("enabled", "jobs", "countries", "per_country", "built_at")},
         },
         "live": {
             "name": "Ever Jobs (ever-co/jobs), self-hosted beside the site",

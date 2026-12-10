@@ -49,7 +49,7 @@ with a 307 and BambooHR with a 302 instead of a 404 - our readers treat the unpa
 | [USAJOBS API](https://developer.usajobs.gov/guides/terms-of-service) | US federal jobs | - | live | open licence, free key | later |
 | [Himalayas API](https://himalayas.app/jobs/api) | remote jobs | 120,255 | live | keep the apply link; NOT into JobPosting markup | later |
 | [HN "Who is hiring" via Algolia](https://hn.algolia.com/api/v1/search_by_date?tags=story,author_whoishiring) | monthly startup posts | 281 in Dec 2026 | monthly | HN content | later |
-| [Stapply jobhive](https://storage.stapply.ai/jobhive/v1/manifest.json) | 9.2M rows from 60+ sources (Parquet) | 5 GB | code pushed 2026-09-02 | **data licence not stated** - blocked until clarified | no |
+| [Stapply](https://www.stapply.ai) ([manifest](https://storage.stapply.ai/jobhive/v1/manifest.json), scrapers [kalil0321/ats-scrapers](https://github.com/kalil0321/ats-scrapers) MIT) | 9.05M postings, 193,641 companies, 101 sources (Workday 1.08M, EURES 1.87M, Bundesagentur 994k, Phenom 350k, SuccessFactors 466k, ...) | 5 GB Parquet | daily (site: updated Dec 9 14:30 UTC) | **CORRECTED: CC0 1.0** per stapply.ai | **YES** - `stapply.py`, EU+IL+CH/NO/IS/LI/GB, every 2 days |
 
 ### 2b. Company lists, used to find NEW boards via each company's careers page
 | Source | What | Refresh | Licence |
