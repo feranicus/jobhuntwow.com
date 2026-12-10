@@ -4,7 +4,7 @@
      more, plus the 39 ATS boards when a company is named. Slower (up to ~1 minute), so opt-in.
 Same rules for both: nothing older than a month, only http(s) links, a source that fails is named.
 The {query,count,jobs,note} shape is the contract the Scout page reads."""
-from . import ats_feed, boards_sweep, ever_jobs, scout_run
+from . import ats_feed, boards_sweep, ever_jobs, scout_run, startup_db, techmap
 
 
 def sources() -> dict:
@@ -40,6 +40,33 @@ def sources() -> dict:
                        "SmartRecruiters is read up to 1,000 jobs per company"],
             **{k: v for k, v in boards_sweep.status().items() if k in ("jobs", "boards", "live", "swept",
                                                                           "running", "enabled", "per_ats_db")},
+        },
+        "startups": {
+            "name": "Israeli startups (tensorspace-ai/startup-db, Apache-2.0)",
+            "repos": [startup_db.REPO_URL],
+            "how": "a public database of ~1,900 Israeli and Israeli-founded companies; it has no jobs, so "
+                   "we open each company's own website, follow its careers link, and keep a job board "
+                   "only if that ATS's own endpoint answers for it. Found boards join the daily sweep",
+            "limits": ["funds and acquired companies are skipped (an acquired company's website is its buyer's)",
+                       "Comeet, the ATS many Israeli companies use, needs a per-company token only the "
+                       "employer's admin has - those companies are COUNTED, not read",
+                       "a careers page built entirely in JavaScript can hide its board link from us",
+                       "each company is re-checked every %d days; the repo is re-read when it changes"
+                       % startup_db.RECHECK_DAYS],
+            **{k: v for k, v in startup_db.status().items() if k in (
+                "enabled", "companies", "eligible", "checked", "with_board", "boards_per_ats",
+                "seen_not_read", "running")},
+        },
+        "techmap": {
+            "name": "Israeli tech map (mluggy/techmap, ODbL 1.0, by Michael Lugassy)",
+            "repos": [techmap.REPO_URL],
+            "how": "its author publishes the open jobs of the Israeli companies on his map every day, as CSV "
+                   "files - including Comeet boards, which we cannot read ourselves. We re-read only the files "
+                   "that changed, every %d days" % max(1, techmap.EVERY_S // 86400),
+            "limits": ["Israel only; the city is often written in Hebrew",
+                       "the date is the day the author's scraper last saw the job, not always the posting date",
+                       "LinkedIn links open on LinkedIn"],
+            **{k: v for k, v in techmap.status().items() if k in ("enabled", "jobs", "companies", "newest")},
         },
         "live": {
             "name": "Ever Jobs (ever-co/jobs), self-hosted beside the site",

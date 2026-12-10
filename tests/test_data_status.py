@@ -35,7 +35,8 @@ ck(ds.pct(1, 4) == 25.0 and ds.pct(5, 4) == 100.0 and ds.pct(1, 0) is None, "pct
 # --- nothing on disk yet: says so, never zero ---------------------------------------------------
 snap = ds.snapshot(health=lambda: True)
 by = {s["key"]: s for s in snap["sources"]}
-ck(set(by) == {"index", "boards", "live"}, "three sources reported", sorted(by))
+ck(set(by) == {"index", "boards", "startups", "techmap", "live"}, "five sources reported", sorted(by))
+ck(by["startups"]["state"] == "waiting", "Israeli startups not checked yet reads WAITING", by["startups"].get("state"))
 ck(by["index"]["jobs"] is None and by["index"]["why"], "no index on disk: jobs None with a reason", by["index"])
 ck(by["boards"]["jobs"] is None, "no directory store: jobs None, not 0")
 ck(by["live"]["state"] == "off", "live without a key reads OFF", by["live"]["state"])
@@ -61,7 +62,8 @@ ck(rows["lever"]["eta_s"] is None, "an ATS with no rate yet shows UNKNOWN time l
 ck(b["jobs"] == 1 and b["boards"] == 1 and b["live"] == 1, "directory totals measured from the store")
 bs._state.update(running=False, finished=time.time())
 b = {s["key"]: s for s in ds.snapshot(health=lambda: True)["sources"]}["boards"]
-ck(b["state"] == "idle" and b["pct"] is None and b["updated_at"], "finished: idle, no bar, last updated set")
+ck(b["state"] == "ready" and b["pct"] is None and b["updated_at"], "finished: ready, no bar, last updated set")
+ck("every search reads all 1 stored jobs" in b.get("why", ""), "READY says every search reads the whole store", b.get("why"))
 
 # --- the index being rebuilt ---------------------------------------------------------------
 ats_feed._state.update(building=True, checked_at=time.time() - 40, done=2, total=10, progress="3/10 chunks")
@@ -81,7 +83,7 @@ orig = ds._index
 ds._index = lambda now: 1 / 0
 s = ds.snapshot(health=lambda: True)
 ds._index = orig
-ck(len(s["sources"]) == 3 and s["sources"][0]["state"] == "error", "a broken source renders as an error row")
+ck(len(s["sources"]) == 5 and s["sources"][0]["state"] == "error", "a broken source renders as an error row")
 
 # --- wiring: the route exists and the card renders without a click -----------------------------
 main = open(os.path.join(ROOT, "backend", "app", "main.py"), encoding="utf-8").read()

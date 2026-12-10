@@ -26,6 +26,11 @@ on:
         description: "Image tag to deploy (a commit SHA, for rollback). Blank = this commit."
         required: false
         default: ""
+      override_panel:
+        description: "Promote a GREEN staging gate even if the review panel dissents (failed checks still stop it)."
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: read
@@ -171,6 +176,8 @@ jobs:
           GHCR_USER: ${{ github.actor }}
           # Same as the production job: the runner holds no app secrets, so the twin keeps its own .env.
           JHW_ENV_KEEP: "1"
+          # A panel halt of a GREEN gate is overridable from "Run workflow" - empty = not overridden.
+          OVERRIDE_PANEL: ${{ github.event.inputs.override_panel == 'true' && '1' || '' }}
         run: |
           set -o pipefail
           python deploy/stagegate/gate.py 2>&1 | tee stagegate.log

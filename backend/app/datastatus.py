@@ -10,7 +10,7 @@ import os
 import sqlite3
 import time
 
-from . import ats_feed, boards_sweep, ever_jobs
+from . import ats_feed, boards_sweep, ever_jobs, startup_db, techmap
 
 _HEALTH = {"at": 0.0, "ok": None}
 
@@ -76,7 +76,7 @@ def _boards(now):
     st = boards_sweep._state
     running = bool(st.get("running"))
     out = {"key": "boards", "name": "ATS boards directory (storesignal, 12 ATS)", "enabled": boards_sweep.ENABLED,
-           "state": "off" if not boards_sweep.ENABLED else "updating" if running else "idle",
+           "state": "off" if not boards_sweep.ENABLED else "updating" if running else "ready",
            "jobs": None, "boards": None, "live": None, "updated_at": st.get("finished") or None,
            "swept": None, "started_at": st.get("started") or None, "next_at": st.get("next_at") or None,
            "pct": None, "eta_s": None, "error": st.get("error") or "", "per_ats": []}
@@ -87,20 +87,21 @@ def _boards(now):
         try:
             c = sqlite3.connect(p, timeout=5)
             try:
-                out["jobs"] = c.execute("SELECT COUNT(*) FROM jobs").fetchone()[0]
-                out["boards"] = c.execute("SELECT COUNT(*) FROM boards").fetchone()[0]
-                out["live"] = c.execute("SELECT COUNT(*) FROM boards WHERE status='live'").fetchone()[0]
+                # techmap's rows share this file but are their own source (own row below)
+                out["jobs"] = c.execute("SELECT COUNT(*) FROM jobs WHERE slug NOT LIKE 'techmap:%'").fetchone()[0]
+                out["boards"] = c.execute("SELECT COUNT(*) FROM boards WHERE slug NOT LIKE 'techmap:%'").fetchone()[0]
+                out["live"] = c.execute("SELECT COUNT(*) FROM boards WHERE status='live' AND slug NOT LIKE 'techmap:%'").fetchone()[0]
                 r = c.execute("SELECT v FROM meta WHERE k='swept'").fetchone()
                 out["swept"] = r[0] if r else None
                 for a, b, j, lv, ck in c.execute(
                         "SELECT ats, COUNT(*), COALESCE(SUM(jobs),0), SUM(status='live'), MAX(checked) "
-                        "FROM boards GROUP BY ats"):
+                        "FROM boards WHERE slug NOT LIKE 'techmap:%' GROUP BY ats"):
                     db[a] = {"stored_boards": b, "jobs": j, "live": lv or 0, "last_checked": ck}
             finally:
                 c.close()
         except sqlite3.Error as e:
             out["why"] = "could not read the directory store: %s" % type(e).__name__
-    elif out["state"] == "idle":
+    elif out["state"] == "ready":
         out["state"] = "waiting"
         out["why"] = "the first sweep has not started yet"
     elapsed = now - (st.get("started") or now)
@@ -120,11 +121,66 @@ def _boards(now):
             row["eta_s"] = eta_s(done, total, elapsed)
         out["per_ats"].append(row)
     out["per_ats"].sort(key=lambda r: -(r["jobs"] or 0))
+    # "READY" MUST SAY WHAT IT MEANS (2026-12-10: he read "idle" as "not searched"). Every search
+    # reads ALL of these stored jobs; this row is about the once-a-day REFRESH of the store.
+    if out["state"] == "ready" and out["jobs"] is not None:
+        out["why"] = ("every search reads all %s stored jobs; 'live' = boards with at least one open job. "
+                      "The store is refreshed by a daily sweep of every board" % format(out["jobs"], ","))
     if running:
         out["pct"] = pct(D, T)
         out["eta_s"] = eta_s(D, T, elapsed)
         out["done"], out["total"] = D, T
     return out
+
+
+def _startups(now):
+    st = startup_db.status()
+    running = bool(st.get("running"))
+    out = {"key": "startups", "name": "Israeli startups (tensorspace startup-db)", "enabled": st["enabled"],
+           "state": "off" if not st["enabled"] else "updating" if running else
+                    "ready" if st["checked"] else "waiting",
+           "jobs": None, "updated_at": st.get("finished") or st.get("last_checked"),
+           "next_at": st.get("next_at") or None, "pct": None, "eta_s": None, "error": st.get("error") or ""}
+    rows = {(r["ats"], r["slug"]) for r in startup_db.discovered_rows()}
+    p = boards_sweep.db_path()
+    if rows and os.path.isfile(p):
+        try:
+            c = sqlite3.connect(p, timeout=5)
+            try:
+                out["jobs"] = sum(n or 0 for a, s, n in c.execute("SELECT ats, slug, jobs FROM boards")
+                                  if (a, s) in rows)
+            finally:
+                c.close()
+        except sqlite3.Error as e:
+            out["why"] = "could not read the directory store: %s" % type(e).__name__
+    other = st.get("seen_not_read") or {}
+    out["detail"] = ("%d companies, %d checked, %d with a job board we read (%d boards)%s" % (
+        st["eligible"], st["checked"], st["with_board"], len(rows),
+        ("; seen but not readable: " + ", ".join("%s %d" % kv for kv in sorted(other.items(), key=lambda x: -x[1])))
+        if other else ""))
+    if not out.get("why"):
+        out["why"] = "company websites -> their own ATS boards, verified; their jobs are searched with the boards directory"
+    if running:
+        out["pct"] = pct(st["done"], st["total"])
+        out["eta_s"] = eta_s(st["done"], st["total"], now - (st.get("started") or now))
+        out["done"], out["total"] = st["done"], st["total"]
+    return out
+
+
+def _techmap(now):
+    st = techmap.status()
+    return {"key": "techmap", "name": "Israeli tech map (mluggy/techmap)", "enabled": st["enabled"],
+            "state": "off" if not st["enabled"] else "updating" if st.get("running") else
+                     "error" if st.get("error") and not st.get("jobs") else "ready" if st.get("jobs") else "waiting",
+            "jobs": st.get("jobs"), "updated_at": st.get("finished") or None, "next_at": st.get("next_at") or None,
+            "feed_date": st.get("newest"), "pct": None, "eta_s": None, "error": st.get("error") or "",
+            "detail": ("%s companies; Comeet, LinkedIn, Greenhouse, Lever and Breezy jobs, rebuilt daily by its author"
+                       % (st.get("companies") if st.get("companies") is not None else "-")
+                       + "; checked every %d days, only changed files downloaded" % max(1, techmap.EVERY_S // 86400)),
+            "why": st.get("why") or "",
+            "per_file": st.get("per_file") or [],
+            **({"pct": pct(st.get("done"), st.get("total")), "done": st.get("done"), "total": st.get("total")}
+               if st.get("running") else {})}
 
 
 def _live(now, health=None):
@@ -143,7 +199,7 @@ def snapshot(health=None) -> dict:
     """Never raises: one source failing to report costs that source's row, not the card."""
     now = time.time()
     out = {"now": int(now), "sources": []}
-    for fn in (_index, _boards, lambda t: _live(t, health)):
+    for fn in (_index, _boards, _startups, _techmap, lambda t: _live(t, health)):
         try:
             out["sources"].append(fn(now))
         except Exception as e:

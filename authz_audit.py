@@ -38,6 +38,8 @@ PUBLIC_OK = {
     # identity, the body is capped, and it can only ever ADD evidence about the caller's own
     # client. Justified at the call site in main.py and pinned by the wallet test.
     ("POST", "/api/probe"),
+    # The licence attribution page (credits.py): static, no user data - the licences require it public.
+    ("GET", "/api/credits"),
 }
 OK_STATUS = (401, 403)
 # The floor the walk must clear before any verdict is trusted. One home: the same number

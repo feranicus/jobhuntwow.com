@@ -61,6 +61,7 @@ CLIENT_ROUTES = frozenset({
     "/connections",
     "/security",     # the operator's console: a normal SPA route here, admin-only at the API
     "/users",        # the administrator's user view: same rule
+    "/credits",      # the licence attribution page, public in both route trees
 })
 
 # Files a web root serves by convention. Not routes; shapes. None of these is a page a person can

@@ -521,6 +521,15 @@ def decide_from_verdict(verdict):
             "previous run - a shrinking count is missing evidence.\n"
             "To promote anyway: set OVERRIDE_PANEL=1 and re-run.\n\n"
             % (len(dissent), len(answered), who)) + str(verdict.get("digest", ""))
+    # THE RULE'S ARITHMETIC IS THE LAST THING PRINTED, right above "GATE:". The halt reason used to
+    # sit at the TOP of a 350-line log, and the bottom read "NOTE: 1 reviewer said NO-GO" - which
+    # looked like ONE model can veto a release (2026-12-10). It cannot; the line below says why.
+    verdict["digest"] = str(verdict.get("digest", "")) + (
+        "\nPANEL RULE: %d dissent (NO-GO or UNSURE) of %d answered, %d of them NO-GO -> %s. "
+        "(A halt needs >= 2 dissenters including >= 1 NO-GO; one NO-GO alone never halts.)"
+        % (len(dissent), len(answered), len(hard),
+           "HALT" if verdict["panel_dissent"] and not os.environ.get("OVERRIDE_PANEL")
+           else "overridden (OVERRIDE_PANEL=1)" if verdict["panel_dissent"] else "no halt"))
     return gate, str(verdict.get("digest", ""))
 
 
@@ -642,7 +651,8 @@ def build_digest(ev, checks, expected, failed, missing, gate, reviews):
             lines.append("  [%s] %s" % (r.get("model"), r["diagnosis"]))
             if r.get("proposed_fix"):
                 lines.append("        -> fix: %s" % r["proposed_fix"])
-    lines += ["", "REVIEW PANEL (%d of %d answered) - ADVISORY: it does not set the gate above:"
+    lines += ["", "REVIEW PANEL (%d of %d answered) - ADVISORY. It can only HALT a green gate, and only "
+              "when >= 2 reviewers dissent (NO-GO or UNSURE) AND >= 1 of them says NO-GO:"
               % (len(answered), len(reviews))]
     for r in reviews:
         lines.append("  [%-7s] %-18s %s" % (r.get("role", "?")[:7], r.get("model"),
@@ -652,7 +662,8 @@ def build_digest(ev, checks, expected, failed, missing, gate, reviews):
         for x in (r.get("risks") or []):
             lines.append("        ! risk: %s" % x)
     if hard:
-        lines += ["", "NOTE: %d reviewer(s) said NO-GO." % len(hard)]
+        lines += ["", "NOTE: %d reviewer(s) said NO-GO, %d said UNSURE." % (
+            len(hard), len([r for r in answered if str(r.get("verdict", "")).lower() == "unsure"]))]
     if len(answered) < 2:
         lines += ["", "!! PANEL BELOW QUORUM: %d of %d answered (quota, timeout or outage). The "
                   "safeguard that HALTS a green gate on panel dissent needs >= 2 answers, so it "

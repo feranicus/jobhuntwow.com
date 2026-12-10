@@ -510,6 +510,27 @@ read once a day (one request per second per ATS, 12 ATS in parallel, roughly 2 h
 `DATA_DIR/boards_index.sqlite`, and the Scout search reads it beside the daily feed. `JHW_BOARDS_SWEEP=0` switches it
 off (the staging twin does), `JHW_BOARDS_PACE_S` sets the pace. Roadmap for the remaining ATS: `docs/ATS_COMPANY_DISCOVERY.md`.
 
+**Israeli startups** (`backend/app/startup_db.py`) - tensorspace-ai/startup-db (Apache-2.0) is a company
+database (~1,900 profiles), not a job feed. Weekly, and only when the repo changed, its tarball is read for each
+company's `website`; the site and up to 3 career links are scanned for a job-board link; a board is kept only if
+that ATS's own endpoint answers, and its jobs are stored at once and join the daily boards sweep. Funds and acquired
+companies are skipped. Comeet/Workday/iCIMS boards are counted as "seen but not readable". Each company is re-checked
+every 30 days. `JHW_STARTUPDB=0` (or `JHW_BOARDS_SWEEP=0`) switches it off; `JHW_STARTUPDB_WORKERS` (4) sets parallelism.
+
+**Company careers pages** (`backend/app/jsonld.py`, reader `careers` in `boards_sweep.py`) - when a company's site
+links to no ATS we can read, its own careers page is read for schema.org `JobPosting` data (on the list page, or on up
+to 25 single-job pages it links to), plain HTTP, paced like every reader. No JobPosting data = no jobs (never a guessed
+title); a page that builds its list in JavaScript is counted as `js_careers_page` on the Data status card.
+
+**Israeli tech map** (`backend/app/techmap.py`) - mluggy/techmap (ODbL 1.0, by Michael Lugassy) publishes the open
+jobs of the Israeli companies on its map every day as `jobs/*.csv`, including Comeet boards. Every 2 days (`JHW_TECHMAP_EVERY_S`) one
+GitHub API call lists the files; only changed files are downloaded; rows are stored under `techmap:<company>`.
+`JHW_TECHMAP=0` switches it off. The Data status card lists every CSV file: rows, newest job, last downloaded, last checked.
+
+**Credits** (`backend/app/credits.py`, public page `/credits`, `GET /api/credits` public by design): every third-party
+source with its licence and the attribution text that licence asks for; linked from the landing page, the sidebar and
+Job Scout. Adding a source = one entry there (`tests/test_credits.py` fails if a fetching module is not credited).
+
 **Data status (always on the Job Scout page).** A card at the top shows, per source (daily ATS
 index, ATS boards directory, live search) and per ATS inside the directory: when it was last
 updated, whether it is updating now, % done / % left, the time left at the measured rate, and when

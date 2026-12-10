@@ -7,6 +7,7 @@ const items = [
   ["/electronic", "🪽 Electronic"],
   ["/tailor", "📄 Tailor"],
   ["/connections", "🔌 Connections"],
+  ["/credits", "📚 Sources & licences"],
 ];
 // Shown only to an administrator - and that is PRESENTATION. The control is auth.require_admin on
 // the route itself, which runs on the server on every request; anyone can type the URL.

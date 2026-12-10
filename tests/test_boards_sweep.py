@@ -2,6 +2,7 @@
 import io
 import json
 import os
+import re
 import sys
 import tempfile
 import time
@@ -69,15 +70,18 @@ def opener(req, timeout=None):
     raise urllib.error.HTTPError(url, 404, "nope", {}, None)
 
 
-boards = [{"ats": a, "slug": "acme", "company_name": "Acme " + a} for a in bs.READERS]
+ATS12 = [a for a in bs.READERS if a != "careers"]   # `careers` reads a company URL (test_careers_pages.py)
+boards = [{"ats": a, "slug": "acme", "company_name": "Acme " + a} for a in ATS12]
 per = bs.sweep(boards=boards, opener=opener)
-ck(set(per) == set(bs.READERS) and all(v["done"] == 1 for v in per.values()),
+ck(set(per) == set(ATS12) and all(v["done"] == 1 for v in per.values()),
    "all 12 ATS readers ran once", {a: v["done"] for a, v in per.items()})
 ck(all(v["live"] == 1 for v in per.values()), "every fake board reads as live", {a: v["live"] for a, v in per.items() if not v["live"]})
 st = bs.status()
 ck(st["jobs"] == 12 and st["boards"] == 12, "12 jobs stored - the 2020 posting is dropped (older than the window)", (st["jobs"], st["boards"]))
 
 r = ats_feed.search("cloud", limit=100)
+ck(re.search(r"match\(es\) among ALL \d+ jobs from \d+ company boards", r["note"]) is not None,
+   "the search says it read the WHOLE directory, not only how many matched", r["note"])
 ck(len(r["jobs"]) == 12 and "boards directory" in r["note"],
    "Job Scout's search reads the boards directory even with the daily feed not built", (len(r["jobs"]), r["note"]))
 by = {j["ats"]: j for j in r["jobs"]}

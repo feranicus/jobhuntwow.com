@@ -22,31 +22,44 @@ So "search all ATS" (the `*.*` idea) cannot happen at search time. It has to be 
 The good news from the research: most of the registry already exists as open, regularly refreshed GitHub data.
 
 ---------------------------------------------------------------------------------------------------
-## 2. Open sources found (opened 2026-12-09)
+## 2. Open sources found - RE-VERIFIED 2026-12-10 (every link opened; corrections marked)
 
 ### 2a. ATS slug lists (the registry seed)
-| Source | What | Size | Refresh | Licence |
-|---|---|---|---|---|
-| [storesignalhq/ats-job-boards](https://github.com/storesignalhq/ats-job-boards) `boards.csv` | ats, slug, company, open_jobs, board_url, **api_url**; every row was checked against the public endpoint | **31,647 boards** across 12 ATS: greenhouse 5,591 · bamboohr 6,645 · ashby 3,440 · workable 3,375 · personio 2,974 · recruitee 2,133 · teamtailor 2,191 · breezy 1,771 · rippling 1,566 · smartrecruiters 1,513 · lever 301 · pinpoint 147 | about monthly (last checked 2026-12-04) | CC BY 4.0 |
-| [Riley-Dorrington/job-board-aggregator](https://github.com/Riley-Dorrington/job-board-aggregator) `data/*_companies.json` | slug lists for greenhouse, lever, ashby, bamboohr, icims, **workday as `tenant\|wdN\|site`**, paylocity | ~95,000 identifiers in total (its README); workday file 398 KB (approx 13k tenant/site rows) | daily pipeline | CC BY-NC 4.0 (fine for our non-commercial use) |
-| [Perufitlife/workday-jobs-api](https://github.com/Perufitlife/workday-jobs-api) `workday-career-sites.csv` | 880 Workday career sites with open jobs: company, tenant, URL | 880 | snapshot 2026-11-16 | VERIFY licence |
-| [7bshiup/ats-career-boards](https://github.com/7bshiup/ats-career-boards) | 488 verified boards on 8 ATS, incl. workday, personio, recruitee | 488 | snapshot | CC BY 4.0 |
-| [datakit457/ats-company-slugs](https://github.com/datakit457/ats-company-slugs) | greenhouse/lever/ashby/workable boards | 843 | weekly | VERIFY |
-| [Kayvan-Zahiri/state-of-ats-2026](https://github.com/Kayvan-Zahiri/state-of-ats-2026) | 743 Fortune-500 employers and which ATS each uses (AI-compiled, unverified) | 743 | one-off | VERIFY |
-| Our own daily index (job-board-aggregator chunks) | every job URL carries its board slug | 1.15M jobs | daily | as above |
+| Source | What (as opened) | Size | Refresh (evidence) | Licence | Used? |
+|---|---|---|---|---|---|
+| [storesignalhq/ats-job-boards](https://github.com/storesignalhq/ats-job-boards) `boards.csv` | ats, slug, company, board/api url; each row checked against the public endpoint | **31,647 boards** on 12 ATS, 877,152 open jobs (README, verified 2026-12-04) | ~monthly; pushed 2026-12-08 | CC BY 4.0 | **YES** - `boards_sweep.py`, daily |
+| [Riley-Dorrington/job-board-aggregator](https://github.com/Riley-Dorrington/job-board-aggregator) `data/` | company lists for ashby, bamboohr, greenhouse, icims, lever, paylocity, workday | **CORRECTED:** ~2.2 MB of files; the "~95,000" in the first draft is the README's count of slugs its harvester FINDS, not what `data/` holds - not counted yet | pushed 2026-11-02 | code MIT, `data/` CC BY-NC 4.0 | daily JOBS feed yes (`ats_feed.py`); company lists not yet |
+| [Perufitlife/workday-jobs-api](https://github.com/Perufitlife/workday-jobs-api) | 880 Workday career sites (README) | 880 | one snapshot 2026-11-16 | **no licence file** - not reusable by default | no |
+| [7bshiup/ats-career-boards](https://github.com/7bshiup/ats-career-boards) | 488 checked boards on 8 ATS (28 Workday) | 488 | one commit 2026-11-24, never refreshed | CC BY 4.0 | no (tiny) |
+| [datakit457/ats-company-slugs](https://github.com/datakit457/ats-company-slugs) | 843 boards (Ashby 509, Greenhouse 236, Lever 91, Workable 7) | 843 | **CORRECTED:** says weekly, last refresh 2026-11-13 | CC0 (README) | no (tiny) |
+| [Kayvan-Zahiri/state-of-ats-2026](https://github.com/Kayvan-Zahiri/state-of-ats-2026) | **CORRECTED:** 738 rows (704 verified), "a selected employer dataset", NOT the Fortune 500; first pass AI-compiled | 738 | last check 2026-08-13 | MIT | no |
+| [ConorsCode/open-jobs-data](https://github.com/ConorsCode/open-jobs-data) | ~378 companies incl. **Workday tenant/site/shard triples**, ~37k jobs | ~37k jobs | daily Action, pushed 2026-12-09 | MIT | next (Workday seed) |
 
-Reference for every public endpoint: [conorscode.github.io/ats-api-reference](https://conorscode.github.io/ats-api-reference/).
-The storesignal README also lists the endpoint for each of its 12 ATS.
+Reference for the public endpoints (opened 2026-12-10, verified live by its author 2026-08-04):
+[conorscode.github.io/ats-api-reference](https://conorscode.github.io/ats-api-reference/). Personio answers a non-customer
+with a 307 and BambooHR with a 302 instead of a 404 - our readers treat the unparsable marketing page as "not a board".
+
+### 2a+. Ready-made JOB feeds (verified 2026-12-10)
+| Source | What | Size (measured) | Refresh (evidence) | Terms | Used? |
+|---|---|---|---|---|---|
+| [mluggy/techmap](https://github.com/mluggy/techmap) `jobs/*.csv` | Israeli tech jobs, one CSV per field: company, title, level, city, url, updated - incl. **Comeet** boards | 20 files | "new jobs" commit every day (last 2026-12-06) | ODbL 1.0, credit Michael Lugassy | **YES** - `techmap.py`, every 6 h |
+| [JobTech JobSearch/JobStream](https://jobtechdev.se/en/components/jobstream) (Sweden) | all Platsbanken ads, snapshot + change stream | 42,425 today | real time | not verified (docs robots-blocked) | next |
+| [Bundesagentur Jobsuche](https://github.com/bundesAPI/jobsuche-api) (Germany) | all BA ads; public header key | ~976k | live | unofficial documentation | next |
+| [NAV pam-stilling-feed](https://navikt.github.io/pam-stilling-feed/) (Norway) | all shareable Norwegian vacancies | - | continuous | accept NAV API terms; token by email | later |
+| [USAJOBS API](https://developer.usajobs.gov/guides/terms-of-service) | US federal jobs | - | live | open licence, free key | later |
+| [Himalayas API](https://himalayas.app/jobs/api) | remote jobs | 120,255 | live | keep the apply link; NOT into JobPosting markup | later |
+| [HN "Who is hiring" via Algolia](https://hn.algolia.com/api/v1/search_by_date?tags=story,author_whoishiring) | monthly startup posts | 281 in Dec 2026 | monthly | HN content | later |
+| [Stapply jobhive](https://storage.stapply.ai/jobhive/v1/manifest.json) | 9.2M rows from 60+ sources (Parquet) | 5 GB | code pushed 2026-09-02 | **data licence not stated** - blocked until clarified | no |
 
 ### 2b. Company lists, used to find NEW boards via each company's careers page
 | Source | What | Refresh | Licence |
 |---|---|---|---|
-| [yc-oss/api](https://yc-oss.github.io/api/meta.json) `companies/all.json` | every public Y Combinator company with its website | daily (GitHub Actions) | VERIFY |
-| Wikidata (`P856` official website) dumps / SPARQL | 100k+ companies with websites, filterable by country and industry | weekly dumps | CC0 |
-| [herrrickshaw/company-database](https://github.com/herrrickshaw/company-database) | 18M companies, 132 countries, rebuilt from open registers (SIRENE, Companies House, ...) | rebuild script | VERIFY |
+| [yc-oss/api](https://yc-oss.github.io/api/meta.json) `companies/all.json` | 6,415 launched YC companies (meta.json, updated 2026-12-10) | daily | **no licence file** |
+| Wikidata (`P856` official website) dumps / SPARQL | companies with websites - NOT opened this session, size unmeasured | weekly dumps | CC0 |
+| [herrrickshaw/company-database](https://github.com/herrrickshaw/company-database) | **CORRECTED:** build scripts only - the 18.17M rows (FR/UK/NO/EE/IN, no US) are NOT in git, ~2.6 GB to rebuild | rebuild script | Apache-2.0 (code) |
 | [companydatacom/public-datasets](https://github.com/companydatacom/public-datasets) | per-country/per-city company samples | ? | CC0 |
-| [pvalyou/ise-data](https://github.com/pvalyou/ise-data) | Israeli startup ecosystem monitor, JSON with a manifest | ? | VERIFY |
-| [tensorspace-ai/startup-db](https://github.com/tensorspace-ai/startup-db) | Israeli startups, funding, CSV export | ? | VERIFY |
+| [pvalyou/ise-data](https://github.com/pvalyou/ise-data) | Israeli startup monitor (JSON snapshots); the data files could not be opened, contents unverified | frequent commits | CC BY-NC 4.0 |
+| [tensorspace-ai/startup-db](https://github.com/tensorspace-ai/startup-db) | **USED** (`startup_db.py`): ~1,900 Israeli company profiles (README: 1,925 records) - websites -> boards / careers pages | pushed 2026-10-22 | Apache-2.0 |
 | GLEIF LEI golden copy | every legal entity with an LEI, by country (no websites) | daily | CC0 |
 | startup-map.berlin, IVC / Start-Up Nation Finder, Crunchbase | richest, but Dealroom / Crunchbase terms forbid bulk scraping | - | licence only - NOT used |
 

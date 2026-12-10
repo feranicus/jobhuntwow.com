@@ -50,6 +50,7 @@ function DataStatus() {
   const [d, setD] = useState(null);
   const [err, setErr] = useState("");
   const [open, setOpen] = useState(false);
+  const [openFiles, setOpenFiles] = useState(false);
   useEffect(() => {
     let alive = true, timer = null;
     const tick = async () => {
@@ -68,6 +69,8 @@ function DataStatus() {
   const src = Array.isArray(d.sources) ? d.sources : [];
   const boards = src.find((s) => s && s.key === "boards");
   const per = boards && Array.isArray(boards.per_ats) ? boards.per_ats : [];
+  const tmap = src.find((s) => s && s.key === "techmap");
+  const files = tmap && Array.isArray(tmap.per_file) ? tmap.per_file : [];
   const when = (s) => (s.key === "live" ? "asked at search time" : s.updated_at ? ago(s.updated_at, now) : s.state === "updating" ? "first run in progress" : "never");
   return (
     <div className="card" style={{ marginBottom: 14 }}>
@@ -83,10 +86,11 @@ function DataStatus() {
               {s.error ? <div style={{ fontSize: 11, color: "#c0392b" }}>{txt(s.error)}</div> : null}</td>
             <td><Pill s={s.state} /></td>
             <td>{s.jobs === null || s.jobs === undefined ? (s.key === "live" ? `${txt(s.boards)} boards` : "-") : Number(s.jobs).toLocaleString()}
-              {s.key === "boards" && s.boards ? <div style={{ fontSize: 11 }}>{Number(s.live) || 0} live / {Number(s.boards)} boards</div> : null}</td>
+              {s.key === "boards" && s.boards ? <div style={{ fontSize: 11 }}>{Number(s.live) || 0} live / {Number(s.boards)} boards</div> : null}
+              {s.detail ? <div style={{ fontSize: 11 }}>{txt(s.detail)}</div> : null}</td>
             <td>{when(s)}{s.feed_date ? <div style={{ fontSize: 11 }}>feed {txt(s.feed_date)}</div> : null}</td>
             <td>{s.state === "updating" ? (<><Bar p={s.pct} />{s.progress ? <span style={{ fontSize: 11 }}>{txt(s.progress)}</span> : null}
-              {s.total ? <span style={{ fontSize: 11 }}>{Number(s.done)} / {Number(s.total)} boards</span> : null}</>) : "-"}</td>
+              {s.total ? <span style={{ fontSize: 11 }}>{Number(s.done)} / {Number(s.total)} {s.key === "startups" ? "companies" : s.key === "techmap" ? "files" : "boards"}</span> : null}</>) : "-"}</td>
             <td>{s.state === "updating" ? (s.eta_s === null || s.eta_s === undefined ? "measuring…" : dur(s.eta_s)) : "-"}</td>
             <td>{s.next_at && s.state !== "updating" ? (Number(s.next_at) > Number(now) ? `in ${dur(Number(s.next_at) - Number(now))}` : "due") : "-"}</td>
           </tr>))}</tbody>
@@ -106,6 +110,20 @@ function DataStatus() {
                 <td>{r.boards ? (<>{r.state === "updating" ? <Bar p={r.pct} /> : null}<span style={{ fontSize: 11 }}>{Number(r.done) || 0} / {Number(r.boards)}</span></>) : "-"}</td>
                 <td>{r.state === "updating" ? (r.eta_s === null || r.eta_s === undefined ? "measuring…" : dur(r.eta_s)) : "-"}</td>
                 <td>{Number(r.errors) || 0}{Number(r.skipped) ? ` · ${Number(r.skipped)} skipped (rate limited)` : ""}</td>
+              </tr>))}</tbody>
+          </table>)}
+      </>)}
+      {files.length > 0 && (<>
+        <button className="btn sm ghost" style={{ marginTop: 8, marginLeft: 8 }} onClick={() => setOpenFiles(!openFiles)}>
+          {openFiles ? "Hide" : "Show"} the {files.length} Israeli Tech Map files</button>
+        {openFiles && (
+          <table style={{ width: "100%", fontSize: 12, borderCollapse: "collapse", marginTop: 6 }}>
+            <thead><tr style={{ textAlign: "left" }}><th>File</th><th>Rows published</th><th>Newest job</th><th>Last downloaded</th><th>Last checked</th><th>Version</th></tr></thead>
+            <tbody>{files.map((r, i) => (
+              <tr key={i} style={{ borderTop: "1px solid #e2e8f0" }}>
+                <td>{txt(r.file)}</td><td>{Number(r.rows) || 0}</td><td>{r.newest ? txt(r.newest) : "-"}</td>
+                <td>{r.fetched ? ago(r.fetched, now) : "never"}</td><td>{r.checked ? ago(r.checked, now) : "never"}</td>
+                <td><code>{txt(r.sha)}</code></td>
               </tr>))}</tbody>
           </table>)}
       </>)}
@@ -138,7 +156,25 @@ function SourcesPanel({ s }) {
           <p><b>Per ATS (measured):</b> {Object.entries(s.boards.per_ats_db).map(([a, v]) => `${txt(a)} ${Number(v && v.jobs) || 0} jobs / ${Number(v && v.boards) || 0} boards`).join(" · ")}</p>)}
         <ul>{(s.boards.limits || []).map((l, i) => <li key={i}>{txt(l)}</li>)}</ul>
       </>)}
-      <h3>3. Live search - {txt(lv.name)}</h3>
+      {s.startups && (<>
+        <h3>3. {txt(s.startups.name)}</h3>
+        {repos(s.startups.repos)}
+        <p>{txt(s.startups.how)}. {s.startups.enabled === false ? "OFF on this server." : ""}
+          {" "}{Number(s.startups.checked) || 0} of {Number(s.startups.eligible) || 0} companies checked, {Number(s.startups.with_board) || 0} with a job board we read.</p>
+        {s.startups.boards_per_ats && typeof s.startups.boards_per_ats === "object" && Object.keys(s.startups.boards_per_ats).length > 0 && (
+          <p><b>Boards found per ATS:</b> {Object.entries(s.startups.boards_per_ats).map(([a, n]) => `${txt(a)} ${Number(n) || 0}`).join(" · ")}</p>)}
+        {s.startups.seen_not_read && typeof s.startups.seen_not_read === "object" && Object.keys(s.startups.seen_not_read).length > 0 && (
+          <p><b>Seen but not readable:</b> {Object.entries(s.startups.seen_not_read).map(([a, n]) => `${txt(a)} ${Number(n) || 0}`).join(" · ")}</p>)}
+        <ul>{(s.startups.limits || []).map((l, i) => <li key={i}>{txt(l)}</li>)}</ul>
+      </>)}
+      {s.techmap && (<>
+        <h3>4. {txt(s.techmap.name)}</h3>
+        {repos(s.techmap.repos)}
+        <p>{txt(s.techmap.how)}. {s.techmap.enabled === false ? "OFF on this server." : ""}
+          {" "}{Number(s.techmap.jobs) || 0} jobs from {Number(s.techmap.companies) || 0} companies{s.techmap.newest ? `, newest ${txt(s.techmap.newest)}` : ""}.</p>
+        <ul>{(s.techmap.limits || []).map((l, i) => <li key={i}>{txt(l)}</li>)}</ul>
+      </>)}
+      <h3>5. Live search - {txt(lv.name)}</h3>
       {repos(lv.repos)}
       <p>{txt(lv.how)}. {lv.configured ? "Configured on this server." : "NOT configured on this server."}</p>
       <ul>{(lv.limits || []).map((l, i) => <li key={i}>{txt(l)}</li>)}</ul>
@@ -223,6 +259,7 @@ export default function Scout() {
       <h1 className="page-h">Job Scout</h1>
       <p className="page-sub">Open roles from the ATS (Workday, Greenhouse, Lever, Ashby, BambooHR, iCIMS…) and, live, LinkedIn, Indeed, Glassdoor and 150+ more. Last 30 days only.</p>
       <DataStatus />
+      <p className="page-sub" style={{ fontSize: 12 }}>Built on open data and code - see <a href="/credits">sources and licences</a> (storesignalhq CC BY 4.0, Israeli Tech Map ODbL 1.0, Startup DB Apache-2.0, job-board-aggregator and Ever Jobs MIT).</p>
       <div className="card" style={{ marginBottom: 16 }}>
         <div className="row" style={{ flexWrap: "wrap", gap: 12 }} onKeyDown={onKey}>
           <label style={field}>Job title<input className="input" value={f.query} onChange={set("query")} placeholder="e.g. project manager" /></label>

@@ -337,7 +337,7 @@ def search(query: str = "", location: str = "", remote_only: bool = False, ats=N
     limit = max(1, min(int(limit or 50), 1000))   # the page paginates; 1000 rows is ~300 KB
     cols = "id, ats, company, title, location, remote, url, posted, level, recruiter"
     try:
-        total, rows, b_total = 0, [], 0
+        total, rows, b_total, b_all, b_live, b_swept = 0, [], 0, 0, 0, None
         if st["loaded"]:
             con = sqlite3.connect(db_path())
             try:
@@ -352,6 +352,11 @@ def search(query: str = "", location: str = "", remote_only: bool = False, ats=N
             con = sqlite3.connect(bpath)
             try:
                 b_total = con.execute("SELECT COUNT(*) FROM jobs" + sql_where, args).fetchone()[0]
+                # SAY WHAT WAS SEARCHED, not only what matched: "292 matches" alone cannot tell
+                # "searched the whole directory" from "searched a slice of it" (2026-12-10).
+                b_all = con.execute("SELECT COUNT(*) FROM jobs").fetchone()[0]
+                b_live = con.execute("SELECT COUNT(*) FROM boards WHERE status='live'").fetchone()[0]
+                b_swept = (con.execute("SELECT v FROM meta WHERE k='swept'").fetchone() or [None])[0]
                 rows += [tuple(r) for r in con.execute("SELECT " + cols + ", dated FROM jobs"
                          + sql_where + " ORDER BY posted DESC LIMIT ?", args + [limit])]
             finally:
@@ -381,7 +386,8 @@ def search(query: str = "", location: str = "", remote_only: bool = False, ats=N
         notes.append("%d match(es) among %d jobs posted in the last %d days, from %s, feed of %s"
                      % (total, st["jobs"], MAX_AGE_DAYS, SOURCE, st["version"]))
     if bpath:
-        notes.append("%d match(es) from the ATS boards directory (storesignalhq, CC BY 4.0)" % b_total)
+        notes.append("%d match(es) among ALL %d jobs from %d company boards with open jobs in the ATS boards "
+                     "directory (storesignalhq, CC BY 4.0), refreshed %s" % (b_total, b_all, b_live, b_swept or "-"))
     return {"jobs": jobs, "total": total + b_total, "note": "; ".join(notes), "index": st}
 
 

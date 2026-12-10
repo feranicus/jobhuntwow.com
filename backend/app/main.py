@@ -274,6 +274,27 @@ try:
 except Exception as _e:
     print('{"evt":"boards_sweep_init","result":"error","err":"%s"}' % repr(_e)[:160], flush=True)
 
+# ---- Israeli startups (startup_db.py): tensorspace-ai/startup-db's ~1,900 company websites ->
+# the job boards they link to, verified against the ATS endpoint, added to the nightly sweep.
+try:
+    from . import startup_db as _startup_db
+
+    @app.on_event("startup")
+    async def _start_startup_db():
+        _startup_db.start_background()
+except Exception as _e:
+    print('{"evt":"startupdb_init","result":"error","err":"%s"}' % repr(_e)[:160], flush=True)
+
+# ---- Israeli tech jobs (techmap.py): mluggy/techmap's daily jobs/*.csv, incl. Comeet boards.
+try:
+    from . import techmap as _techmap
+
+    @app.on_event("startup")
+    async def _start_techmap():
+        _techmap.start_background()
+except Exception as _e:
+    print('{"evt":"techmap_init","result":"error","err":"%s"}' % repr(_e)[:160], flush=True)
+
 
 # ---- security headers. LAST middleware added == OUTERMOST, and that ordering is the point: it has
 # to decorate the 404s the SPA probe guard returns as well as the pages the app serves, or every
@@ -542,6 +563,14 @@ def scout_run_continue(run_id: str, user: str = Depends(require_user)):
 @app.get("/api/scout/sources")
 def scout_sources(user: str = Depends(require_user)):
     return scout.sources()
+
+# PUBLIC BY DESIGN (2026-12-10): the attribution our sources' licences (CC BY, ODbL, MIT, Apache)
+# require us to show EVERYONE - signed in or not. Static, no user data, no cost. Named in
+# authz_audit.PUBLIC_OK and the wallet test, so adding it was a deliberate act, not a missing guard.
+@app.get("/api/credits")
+def public_credits():
+    from . import credits
+    return credits.public()
 
 @app.get("/api/scout/status")
 def scout_status(user: str = Depends(require_user)):

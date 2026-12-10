@@ -364,7 +364,7 @@ def do_tests() -> bool:
                 # its refusal to render "I could not look" as a zero, and the wiring check that
                 # proves the gate runs BEFORE the spend at every chokepoint.
                 "backend/app/llm_meter.py", "backend/app/hosts.py", "backend/app/security.py",
-                "backend/app/spend_watch.py", "tests/test_security_console.py", "tests/test_admin_users.py", "tests/test_scout_run.py", "tests/test_boards_sweep.py", "tests/test_data_status.py",
+                "backend/app/spend_watch.py", "tests/test_security_console.py", "tests/test_admin_users.py", "tests/test_scout_run.py", "tests/test_boards_sweep.py", "tests/test_data_status.py", "tests/test_startup_db.py", "tests/test_careers_pages.py", "tests/test_techmap.py", "tests/test_credits.py",
                 # The project portfolio (his projects, picked per posting by arithmetic) and the
                 # TOP-5 cover letter he asked for by name: the five must BE five, must survive the
                 # audit round, and must reach the rendered file.
@@ -763,6 +763,8 @@ def main() -> int:
     ap.add_argument("--test", action="store_true", help="stop after the tests")
     ap.add_argument("--no-stage", action="store_true", help="skip the staging gate (say so out loud)")
     ap.add_argument("--no-reboot", action="store_true", help="staging gate without the reboot test")
+    ap.add_argument("--override-panel", action="store_true",
+                    help="promote a GREEN gate even if the review panel dissents (sets OVERRIDE_PANEL=1)")
     ap.add_argument("--rollback", nargs="?", const="last-known-good", default=None,
                     metavar="TAG", help="reset to last-known-good (or TAG) and redeploy it")
     ap.add_argument("-m", "--message", default="", help="commit message")
@@ -832,6 +834,10 @@ def main() -> int:
     fp_before = pack_fingerprint()
     say("  shipped-file fingerprint: %s" % fp_before)
 
+    if getattr(a, "override_panel", False):
+        os.environ["OVERRIDE_PANEL"] = "1"
+        say("\n[!] --override-panel: a panel halt will NOT stop a green gate this run. The deterministic")
+        say("    checks still decide; a failed check still refuses the release.")
     if a.no_stage:
         say("\n[!] STAGING GATE SKIPPED (--no-stage). This change is going to production")
         say("    UNVALIDATED: no health checks ran, it was never rebooted, and no panel read it.")
@@ -841,9 +847,10 @@ def main() -> int:
         say("\nSTAGING GATE: %s" % gate_res)
         if gate_res == "NO-GO":
             say("\n[X] REFUSING TO PROMOTE. Nothing on production was touched.")
-            say("    The panel is advisory; this verdict comes from the deterministic checks above.")
-            say("    If a HALT was panel dissent on a green gate, read their reasons - twice that")
-            say("    has meant a CHECK IS LYING - then re-run with OVERRIDE_PANEL=1 to promote.")
+            say("    Either a deterministic check failed, or every check passed and the panel HALTED it")
+            say("    (>= 2 reviewers dissent incl. >= 1 NO-GO - see PANEL RULE above). For a panel halt,")
+            say("    read their reasons - twice that has meant a CHECK IS LYING - then, to promote anyway:")
+            say("        python ship.py --override-panel")
             return 2
         if gate_res == "SKIP":
             say("\n[!] The staging gate did not run. Continuing to production UNVALIDATED.")

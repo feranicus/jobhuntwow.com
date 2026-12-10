@@ -176,8 +176,40 @@ def rippling(s, o):
         yield j["name"], loc, j["url"], None, _rem(loc)
 
 
+def careers(s, o):
+    """A company's OWN careers page (slug = its URL): schema.org JobPosting data on the page, or on
+    up to jsonld.MAX_JOB_PAGES single-job pages it links to. No ATS, no browser (jsonld.py)."""
+    try:
+        from . import jsonld
+    except ImportError:                   # standalone
+        import jsonld
+    url = urllib.parse.unquote(s)
+    if not url.startswith(("http://", "https://")):
+        raise ValueError("careers slug is not a URL")
+    page = _get_html(url, o)
+    jobs = jsonld.extract_jobs(page, url)
+    if not jobs:
+        for link in jsonld.job_links(page, url):
+            time.sleep(PACE_S)
+            try:
+                jobs += jsonld.extract_jobs(_get_html(link, o), link)
+            except Exception as e:            # one dead job page costs that job
+                _log(evt="careers_page", url=link[:160], err=type(e).__name__)
+    seen = set()
+    for j in jobs:
+        if j[2] not in seen:
+            seen.add(j[2])
+            yield j
+
+
+def _get_html(url, opener):
+    h = dict(UA, Accept="text/html,application/xhtml+xml")
+    with opener(urllib.request.Request(url, headers=h), timeout=TIMEOUT_S) as r:
+        return r.read(2_000_000).decode("utf-8", "replace")
+
+
 READERS = {f.__name__: f for f in (greenhouse, lever, ashby, workable, smartrecruiters, recruitee,
-                                   personio, teamtailor, bamboohr, breezy, pinpoint, rippling)}
+                                   personio, teamtailor, bamboohr, breezy, pinpoint, rippling, careers)}
 UNDATED = {"bamboohr", "pinpoint", "rippling"}
 
 
@@ -269,6 +301,15 @@ def sweep(boards=None, opener=None, fetch=None, only=None) -> dict:
     """One pass over every board. Returns per-ATS counts. Never raises."""
     opener = opener or urllib.request.urlopen
     rows = boards if boards is not None else load_boards(fetch)
+    if boards is None:
+        # THE ISRAELI STARTUPS' OWN BOARDS (startup_db.py) join the nightly sweep; a board in both
+        # lists is swept once. Best-effort: a broken found.json costs those boards, not the sweep.
+        try:
+            from . import startup_db
+            have = {(r["ats"], r["slug"]) for r in rows}
+            rows = rows + [r for r in startup_db.discovered_rows() if (r["ats"], r["slug"]) not in have]
+        except Exception as e:
+            _log(evt="boards_sweep", result="startupdb_rows_error", err="%s: %s" % (type(e).__name__, str(e)[:120]))
     by_ats = {}
     for r in rows:
         if only and r["ats"] not in only:

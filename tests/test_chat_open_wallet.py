@@ -113,7 +113,8 @@ def test_one_allowlist_for_both_doors():
 PUBLIC_OK = {("GET", "/api/health"), ("POST", "/api/auth/signup"), ("POST", "/api/auth/login"),
              ("POST", "/api/probe"),
              ("POST", "/api/auth/logout"),      # clearing a cookie needs no session
-             ("POST", "/api/auth/verify")}
+             ("POST", "/api/auth/verify"),
+             ("GET", "/api/credits")}       # licence attribution, required to be public (credits.py)
 
 
 def test_every_api_route_is_locked_except_the_named_public_ones():
