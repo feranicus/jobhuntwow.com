@@ -504,3 +504,9 @@ Ticking "Also search live" adds the Ever Jobs sidecar (`docker-compose.everjobs.
 company's ATS. The deploy builds and starts it best-effort and mints its API key on the droplet
 (`/opt/jobhuntwow/everjobs.env`). Plan, sources, licences and next iterations: `docs/ATS_SEARCH_PLAN.md`. Ships with `python ship.py`.
 
+The **ATS boards directory** (`backend/app/boards_sweep.py`) adds 31,647 verified company boards on 12 ATS from
+storesignalhq/ats-job-boards (CC BY 4.0): `boards.csv` is re-downloaded by ETag, every board's public endpoint is
+read once a day (one request per second per ATS, 12 ATS in parallel, roughly 2 hours) into
+`DATA_DIR/boards_index.sqlite`, and the Scout search reads it beside the daily feed. `JHW_BOARDS_SWEEP=0` switches it
+off (the staging twin does), `JHW_BOARDS_PACE_S` sets the pace. Roadmap for the remaining ATS: `docs/ATS_COMPANY_DISCOVERY.md`.
+

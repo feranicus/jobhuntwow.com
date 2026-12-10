@@ -298,7 +298,8 @@ def search(query: str = "", location: str = "", remote_only: bool = False, ats=N
       days       posted within N days (capped at MAX_AGE_DAYS - nothing older ever shows)
       hide_recruiters  drop postings the aggregator flagged as from a recruiting agency"""
     st = status()
-    if not st["loaded"]:
+    bpath = _boards_db()
+    if not st["loaded"] and not bpath:
         if st["building"]:
             note = "the ATS index is being built (%s) - try again in a few minutes" % (st["progress"] or "starting")
         elif "older version" in st["error"]:
@@ -332,26 +333,70 @@ def search(query: str = "", location: str = "", remote_only: bool = False, ats=N
         where.append("ats IN (%s)" % ",".join("?" * len(ats))); args += ats
     sql_where = " WHERE " + " AND ".join(where)
     limit = max(1, min(int(limit or 50), 1000))   # the page paginates; 1000 rows is ~300 KB
+    cols = "id, ats, company, title, location, remote, url, posted, level, recruiter"
     try:
-        con = sqlite3.connect(db_path())
-        try:
-            total = con.execute("SELECT COUNT(*) FROM jobs" + sql_where, args).fetchone()[0]
-            rows = con.execute("SELECT id, ats, company, title, location, remote, url, posted, level, recruiter FROM jobs"
-                               + sql_where + " ORDER BY posted DESC LIMIT ?", args + [limit]).fetchall()
-        finally:
-            con.close()
+        total, rows, b_total = 0, [], 0
+        if st["loaded"]:
+            con = sqlite3.connect(db_path())
+            try:
+                total = con.execute("SELECT COUNT(*) FROM jobs" + sql_where, args).fetchone()[0]
+                rows = [tuple(r) + (1,) for r in con.execute("SELECT " + cols + " FROM jobs"
+                        + sql_where + " ORDER BY posted DESC LIMIT ?", args + [limit])]
+            finally:
+                con.close()
+        # THE BOARDS DIRECTORY (boards_sweep.py): same filters, its own file, one more column -
+        # `dated` says whether `posted` is the ATS's date or the day WE first saw the job.
+        if bpath:
+            con = sqlite3.connect(bpath)
+            try:
+                b_total = con.execute("SELECT COUNT(*) FROM jobs" + sql_where, args).fetchone()[0]
+                rows += [tuple(r) for r in con.execute("SELECT " + cols + ", dated FROM jobs"
+                         + sql_where + " ORDER BY posted DESC LIMIT ?", args + [limit])]
+            finally:
+                con.close()
     except sqlite3.Error as e:
         # A SEARCH NEVER 500s ON THE INDEX. The page gets a sentence it can show, and the event
         # log gets the class and message - an HTML "Internal Server Error" helped nobody.
         _log(evt="ats_feed_search_error", err="%s: %s" % (type(e).__name__, str(e)[:200]))
         return {"jobs": [], "total": 0, "index": st,
                 "note": "the ATS index could not be read (%s) - it will be rebuilt" % type(e).__name__}
-    jobs = [{"id": r[0], "ats": r[1], "company": r[2], "role": r[3], "location": r[4], "remote": bool(r[5]),
-             "url": r[6], "posted": r[7], "level": r[8], "recruiter": bool(r[9])} for r in rows]
-    return {"jobs": jobs, "total": total,
-            "note": "%d match(es) among %d jobs posted in the last %d days, from %s, feed of %s"
-                    % (total, st["jobs"], MAX_AGE_DAYS, SOURCE, st["version"]),
-            "index": st}
+    # ONE POSTING, ONE ROW: the two sources overlap (both read Greenhouse, Ashby, ...), and their
+    # URLs differ in host spelling, so dedup on the URL AND on company+title+location.
+    jobs, seen = [], set()
+    for r in sorted(rows, key=lambda r: r[7] or "", reverse=True):
+        k1 = (r[6] or "").lower().split("?")[0].rstrip("/")
+        k2 = ("%s|%s|%s" % (r[2], r[3], r[4])).lower()
+        if k1 in seen or k2 in seen:
+            continue
+        seen.update((k1, k2))
+        jobs.append({"id": r[0], "ats": r[1], "company": r[2], "role": r[3], "location": r[4], "remote": bool(r[5]),
+                     "url": r[6], "posted": r[7], "level": r[8], "recruiter": bool(r[9]),
+                     "dated": bool(r[10]) if len(r) > 10 else True})
+        if len(jobs) >= limit:
+            break
+    notes = []
+    if st["loaded"]:
+        notes.append("%d match(es) among %d jobs posted in the last %d days, from %s, feed of %s"
+                     % (total, st["jobs"], MAX_AGE_DAYS, SOURCE, st["version"]))
+    if bpath:
+        notes.append("%d match(es) from the ATS boards directory (storesignalhq, CC BY 4.0)" % b_total)
+    return {"jobs": jobs, "total": total + b_total, "note": "; ".join(notes), "index": st}
+
+
+def _boards_db():
+    """The boards directory's file when it exists and carries a jobs table, else ''."""
+    p = os.getenv("JHW_BOARDS_DB", "") or os.path.join(str(DATA_DIR), "boards_index.sqlite")
+    if not os.path.isfile(p):
+        return ""
+    try:
+        c = sqlite3.connect(p)
+        try:
+            ok = c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='jobs'").fetchone()
+        finally:
+            c.close()
+        return p if ok else ""
+    except sqlite3.Error:
+        return ""
 
 
 def _loop():

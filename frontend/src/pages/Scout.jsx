@@ -34,7 +34,17 @@ function SourcesPanel({ s }) {
       <p>{txt(ix.how)}. {ix.loaded ? `${txt(ix.jobs)} jobs indexed, feed of ${txt(ix.feed_date)}.` : "The index is not loaded yet."}</p>
       {per.length > 0 && <p><b>Per ATS (measured from our index):</b> {per.map(([a, k]) => `${txt(a)} ${txt(k)}`).join(" · ")}</p>}
       <ul>{(ix.limits || []).map((l, i) => <li key={i}>{txt(l)}</li>)}</ul>
-      <h3>2. Live search - {txt(lv.name)}</h3>
+      {s.boards && (<>
+        <h3>2. ATS boards directory - {txt(s.boards.name)}</h3>
+        {repos(s.boards.repos)}
+        <p>{txt(s.boards.how)}. {s.boards.enabled === false ? "The daily sweep is OFF on this server." : ""}
+          {" "}{Number(s.boards.jobs) || 0} jobs from {Number(s.boards.live) || 0} live of {Number(s.boards.boards) || 0} boards swept
+          {s.boards.swept ? `, last sweep ${txt(s.boards.swept)}` : " - the first sweep has not finished yet"}{s.boards.running ? " (sweeping now)" : ""}.</p>
+        {s.boards.per_ats_db && typeof s.boards.per_ats_db === "object" && (
+          <p><b>Per ATS (measured):</b> {Object.entries(s.boards.per_ats_db).map(([a, v]) => `${txt(a)} ${Number(v && v.jobs) || 0} jobs / ${Number(v && v.boards) || 0} boards`).join(" · ")}</p>)}
+        <ul>{(s.boards.limits || []).map((l, i) => <li key={i}>{txt(l)}</li>)}</ul>
+      </>)}
+      <h3>3. Live search - {txt(lv.name)}</h3>
       {repos(lv.repos)}
       <p>{txt(lv.how)}. {lv.configured ? "Configured on this server." : "NOT configured on this server."}</p>
       <ul>{(lv.limits || []).map((l, i) => <li key={i}>{txt(l)}</li>)}</ul>
@@ -171,7 +181,7 @@ export default function Scout() {
             {j.remote ? <span className="tag">remote</span> : null}
             {j.recruiter ? <span className="tag">recruiter</span> : null}
             {j.source === "live" ? <span className="tag">live</span> : null}<br/>
-            <small style={{ color: "var(--muted)" }}>{txt(j.company)} · {txt(j.location)}{j.posted ? ` · posted ${txt(j.posted)}` : ""}</small>
+            <small style={{ color: "var(--muted)" }}>{txt(j.company)} · {txt(j.location)}{j.posted ? (j.dated === false ? ` · seen since ${txt(j.posted)}` : ` · posted ${txt(j.posted)}`) : ""}</small>
           </div>
           <div className="row">
             {safeUrl(j.url) && <a className="btn sm ghost" href={safeUrl(j.url)} target="_blank" rel="noopener noreferrer">Open posting ↗</a>}

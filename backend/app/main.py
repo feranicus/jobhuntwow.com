@@ -263,6 +263,17 @@ try:
 except Exception as _e:
     print('{"evt":"ats_feed_init","result":"error","err":"%s"}' % repr(_e)[:160], flush=True)
 
+# ---- The ATS boards directory (boards_sweep.py): 31k verified company boards on 12 ATS, swept
+# daily into DATA_DIR/boards_index.sqlite; ats_feed.search() reads it beside the daily feed.
+try:
+    from . import boards_sweep as _boards_sweep
+
+    @app.on_event("startup")
+    async def _start_boards_sweep():
+        _boards_sweep.start_background()
+except Exception as _e:
+    print('{"evt":"boards_sweep_init","result":"error","err":"%s"}' % repr(_e)[:160], flush=True)
+
 
 # ---- security headers. LAST middleware added == OUTERMOST, and that ordering is the point: it has
 # to decorate the 404s the SPA probe guard returns as well as the pages the app serves, or every

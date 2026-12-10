@@ -4,7 +4,7 @@
      more, plus the 39 ATS boards when a company is named. Slower (up to ~1 minute), so opt-in.
 Same rules for both: nothing older than a month, only http(s) links, a source that fails is named.
 The {query,count,jobs,note} shape is the contract the Scout page reads."""
-from . import ats_feed, ever_jobs, scout_run
+from . import ats_feed, boards_sweep, ever_jobs, scout_run
 
 
 def sources() -> dict:
@@ -26,6 +26,20 @@ def sources() -> dict:
                        "the code is MIT; its company lists are CC BY-NC 4.0 (non-commercial)"],
             "loaded": st.get("loaded"), "jobs": st.get("jobs"), "feed_date": st.get("version"),
             "per_ats": ats_feed.ats_counts(),
+        },
+        "boards": {
+            "name": "ATS boards directory (storesignalhq/ats-job-boards, CC BY 4.0)",
+            "repos": ["https://github.com/storesignalhq/ats-job-boards"],
+            "how": "31,647 company job boards on 12 ATS (Greenhouse, Lever, Ashby, Workable, "
+                   "SmartRecruiters, Recruitee, Personio, Teamtailor, BambooHR, Breezy, Pinpoint, "
+                   "Rippling), each verified by them; we read every board's own public endpoint "
+                   "once a day, one request per second per ATS",
+            "limits": ["BambooHR, Pinpoint and Rippling publish no date: their jobs show the day we "
+                       "first saw them ('seen since'), never a made-up posting date",
+                       "the directory is refreshed about monthly upstream; new companies arrive then",
+                       "SmartRecruiters is read up to 1,000 jobs per company"],
+            **{k: v for k, v in boards_sweep.status().items() if k in ("jobs", "boards", "live", "swept",
+                                                                          "running", "enabled", "per_ats_db")},
         },
         "live": {
             "name": "Ever Jobs (ever-co/jobs), self-hosted beside the site",

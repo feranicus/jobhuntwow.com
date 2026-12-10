@@ -916,7 +916,7 @@ def deploy_to_staging(say) -> bool:
     # is exactly what the gate then asserts.
     env = dict(os.environ, DROPLET_HOST=host,
                JHW_EXTRA_ENV=((os.environ.get("JHW_EXTRA_ENV", "") + ",") if
-                              os.environ.get("JHW_EXTRA_ENV") else "") + "ALERT_DELIVERY=0")
+                              os.environ.get("JHW_EXTRA_ENV") else "") + "ALERT_DELIVERY=0,JHW_BOARDS_SWEEP=0")
     # ONE ARTIFACT. With WEB_TAG set, the twin PULLS the image CI built and scanned, so staging
     # rehearses the exact bytes production will run. Without it (the operator at his desk), the
     # twin builds from the packed commit exactly as before. A gate that validates a DIFFERENT
