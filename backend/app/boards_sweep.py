@@ -48,7 +48,8 @@ TIMEOUT_S = 30
 UA = {"User-Agent": "jobhw.org job search (open source; +https://jobhw.org)", "Accept": "application/json"}
 SOURCE = "ATS boards directory (storesignalhq/ats-job-boards, CC BY 4.0)"
 SCHEMA = "1"
-_state = {"running": False, "started": 0.0, "finished": 0.0, "per_ats": {}, "error": "", "boards": 0}
+_state = {"running": False, "started": 0.0, "finished": 0.0, "per_ats": {}, "error": "", "boards": 0,
+          "next_at": 0.0}
 _lock = threading.Lock()
 
 
@@ -328,8 +329,8 @@ def sweep(boards=None, opener=None, fetch=None, only=None) -> dict:
         con.commit()
     finally:
         con.close()
-    with _lock:
-        _state.update(running=False, finished=time.time())
+        with _lock:                  # a crashed sweep must not read as "sweeping" forever
+            _state.update(running=False, finished=time.time())
     _log(evt="boards_sweep", phase="done", per_ats=per, s=int(time.time() - _state["started"]))
     return per
 
@@ -357,12 +358,16 @@ def status() -> dict:
 
 
 def _loop():
-    time.sleep(max(0, int(os.getenv("JHW_BOARDS_DELAY_S", "300"))))
+    delay = max(0, int(os.getenv("JHW_BOARDS_DELAY_S", "300")))
+    _state["next_at"] = time.time() + delay
+    time.sleep(delay)
     while ENABLED:
         try:
             sweep()
         except Exception as e:
-            _log(evt="boards_sweep", result="error", err="%s: %s" % (type(e).__name__, str(e)[:200]))
+            _state["error"] = "%s: %s" % (type(e).__name__, str(e)[:200])
+            _log(evt="boards_sweep", result="error", err=_state["error"])
+        _state["next_at"] = time.time() + max(3600, EVERY_S)
         time.sleep(max(3600, EVERY_S))
 
 

@@ -19,6 +19,100 @@ function Pager({ page, setPage, n }) {
   );
 }
 
+// DATA STATUS - always on screen: per source and per ATS, when it was last updated, whether it is
+// updating NOW, how far along and how long is left. Backend: datastatus.py, GET /api/scout/status.
+const ago = (t, now) => {
+  const s = Math.max(0, Math.round((Number(now) || Date.now() / 1000) - Number(t)));
+  if (!Number(t)) return "never";
+  if (s < 90) return `${s}s ago`;
+  if (s < 5400) return `${Math.round(s / 60)} min ago`;
+  if (s < 172800) return `${Math.round(s / 3600)} h ago`;
+  return `${Math.round(s / 86400)} days ago`;
+};
+const dur = (s) => {
+  const n = Number(s);
+  if (s === null || s === undefined || !Number.isFinite(n)) return "";
+  if (n < 90) return `${Math.round(n)}s`;
+  if (n < 5400) return `${Math.round(n / 60)} min`;
+  return `${(n / 3600).toFixed(1)} h`;
+};
+const STATE_COLOR = { updating: "#2563eb", ready: "#16a34a", idle: "#16a34a", done: "#16a34a",
+  off: "#64748b", waiting: "#b45309", empty: "#b45309", rate_limited: "#b45309", unknown: "#b45309",
+  error: "#c0392b", down: "#c0392b" };
+const Pill = ({ s }) => (
+  <span className="tag" style={{ color: "#fff", background: STATE_COLOR[txt(s)] || "#64748b" }}>{txt(s) || "?"}</span>);
+const Bar = ({ p }) => (Number.isFinite(Number(p)) && p !== null ? (
+  <div style={{ minWidth: 120 }}><div className="bar" style={{ margin: "2px 0" }}>
+    <div className="bar-fill" style={{ width: `${Number(p)}%` }} /></div>
+    <span style={{ fontSize: 11 }}>{Number(p)}% done · {(100 - Number(p)).toFixed(1)}% left</span></div>) : null);
+
+function DataStatus() {
+  const [d, setD] = useState(null);
+  const [err, setErr] = useState("");
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    let alive = true, timer = null;
+    const tick = async () => {
+      let next = 60000;
+      try { const r = await getJSON("/api/scout/status"); if (alive) { setD(r); setErr(""); }
+        if (r && r.updating) next = 10000; }
+      catch (e) { if (alive) setErr(txt(e?.message || e)); }
+      if (alive) timer = setTimeout(tick, next);
+    };
+    tick();
+    return () => { alive = false; if (timer) clearTimeout(timer); };
+  }, []);
+  if (err && !d) return <div className="card" style={{ marginBottom: 14, color: "#c0392b" }}>Data status unavailable: {err}</div>;
+  if (!d) return <div className="card" style={{ marginBottom: 14 }}>Loading data status…</div>;
+  const now = d.now;
+  const src = Array.isArray(d.sources) ? d.sources : [];
+  const boards = src.find((s) => s && s.key === "boards");
+  const per = boards && Array.isArray(boards.per_ats) ? boards.per_ats : [];
+  const when = (s) => (s.key === "live" ? "asked at search time" : s.updated_at ? ago(s.updated_at, now) : s.state === "updating" ? "first run in progress" : "never");
+  return (
+    <div className="card" style={{ marginBottom: 14 }}>
+      <div className="row" style={{ justifyContent: "space-between", alignItems: "center" }}>
+        <h3 style={{ margin: 0 }}>Data status {d.updating ? "· updating now" : ""}</h3>
+        <span style={{ fontSize: 12 }}>refreshes every {d.updating ? "10 s" : "minute"}</span>
+      </div>
+      <table style={{ width: "100%", fontSize: 13, borderCollapse: "collapse", marginTop: 8 }}>
+        <thead><tr style={{ textAlign: "left" }}><th>Source</th><th>State</th><th>Jobs</th><th>Last updated</th><th>Progress</th><th>Time left</th><th>Next update</th></tr></thead>
+        <tbody>{src.map((s, i) => (
+          <tr key={i} style={{ borderTop: "1px solid #e2e8f0", verticalAlign: "top" }}>
+            <td>{txt(s.name || s.key)}{s.why ? <div style={{ fontSize: 11, color: "#64748b" }}>{txt(s.why)}</div> : null}
+              {s.error ? <div style={{ fontSize: 11, color: "#c0392b" }}>{txt(s.error)}</div> : null}</td>
+            <td><Pill s={s.state} /></td>
+            <td>{s.jobs === null || s.jobs === undefined ? (s.key === "live" ? `${txt(s.boards)} boards` : "-") : Number(s.jobs).toLocaleString()}
+              {s.key === "boards" && s.boards ? <div style={{ fontSize: 11 }}>{Number(s.live) || 0} live / {Number(s.boards)} boards</div> : null}</td>
+            <td>{when(s)}{s.feed_date ? <div style={{ fontSize: 11 }}>feed {txt(s.feed_date)}</div> : null}</td>
+            <td>{s.state === "updating" ? (<><Bar p={s.pct} />{s.progress ? <span style={{ fontSize: 11 }}>{txt(s.progress)}</span> : null}
+              {s.total ? <span style={{ fontSize: 11 }}>{Number(s.done)} / {Number(s.total)} boards</span> : null}</>) : "-"}</td>
+            <td>{s.state === "updating" ? (s.eta_s === null || s.eta_s === undefined ? "measuring…" : dur(s.eta_s)) : "-"}</td>
+            <td>{s.next_at && s.state !== "updating" ? (Number(s.next_at) > Number(now) ? `in ${dur(Number(s.next_at) - Number(now))}` : "due") : "-"}</td>
+          </tr>))}</tbody>
+      </table>
+      {per.length > 0 && (<>
+        <button className="btn sm ghost" style={{ marginTop: 8 }} onClick={() => setOpen(!open)}>
+          {open ? "Hide" : "Show"} the {per.length} ATS in the boards directory</button>
+        {open && (
+          <table style={{ width: "100%", fontSize: 12, borderCollapse: "collapse", marginTop: 6 }}>
+            <thead><tr style={{ textAlign: "left" }}><th>ATS</th><th>State</th><th>Jobs</th><th>Live boards</th><th>Last checked</th><th>This sweep</th><th>Time left</th><th>Errors</th></tr></thead>
+            <tbody>{per.map((r, i) => (
+              <tr key={i} style={{ borderTop: "1px solid #e2e8f0" }}>
+                <td>{txt(r.ats)}</td><td><Pill s={r.state} /></td>
+                <td>{r.jobs === null || r.jobs === undefined ? "-" : Number(r.jobs).toLocaleString()}</td>
+                <td>{r.live === null || r.live === undefined ? "-" : `${Number(r.live)} / ${Number(r.stored_boards) || 0}`}</td>
+                <td>{r.last_checked ? txt(r.last_checked) : "never"}</td>
+                <td>{r.boards ? (<>{r.state === "updating" ? <Bar p={r.pct} /> : null}<span style={{ fontSize: 11 }}>{Number(r.done) || 0} / {Number(r.boards)}</span></>) : "-"}</td>
+                <td>{r.state === "updating" ? (r.eta_s === null || r.eta_s === undefined ? "measuring…" : dur(r.eta_s)) : "-"}</td>
+                <td>{Number(r.errors) || 0}{Number(r.skipped) ? ` · ${Number(r.skipped)} skipped (rate limited)` : ""}</td>
+              </tr>))}</tbody>
+          </table>)}
+      </>)}
+    </div>
+  );
+}
+
 function SourcesPanel({ s }) {
   if (!s) return <div className="card">loading sources…</div>;
   if (s.error) return <div className="card" style={{ color: "#c0392b" }}>{txt(s.error)}</div>;
@@ -128,6 +222,7 @@ export default function Scout() {
     <>
       <h1 className="page-h">Job Scout</h1>
       <p className="page-sub">Open roles from the ATS (Workday, Greenhouse, Lever, Ashby, BambooHR, iCIMS…) and, live, LinkedIn, Indeed, Glassdoor and 150+ more. Last 30 days only.</p>
+      <DataStatus />
       <div className="card" style={{ marginBottom: 16 }}>
         <div className="row" style={{ flexWrap: "wrap", gap: 12 }} onKeyDown={onKey}>
           <label style={field}>Job title<input className="input" value={f.query} onChange={set("query")} placeholder="e.g. project manager" /></label>

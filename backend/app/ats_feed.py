@@ -53,7 +53,8 @@ SCHEMA = "2"
 SOURCE = "job-board-aggregator (Riley-Dorrington), daily"
 
 _lock = threading.Lock()
-_state = {"building": False, "progress": "", "error": "", "checked_at": 0.0}
+_state = {"building": False, "progress": "", "error": "", "checked_at": 0.0, "done": 0, "total": 0,
+          "next_at": 0.0}
 
 
 def db_path() -> str:
@@ -183,6 +184,7 @@ def refresh(fetch=None, force: bool = False) -> dict:
         n, nbytes, bad_chunks = 0, 0, []
         for i, name in enumerate(chunks, 1):
             _state["progress"] = "%d/%d chunks" % (i, len(chunks))
+            _state.update(done=i - 1, total=len(chunks))
             try:
                 raw = fetch(FEED_BASE.rstrip("/") + "/" + name)
                 nbytes += len(raw)
@@ -241,7 +243,7 @@ def refresh(fetch=None, force: bool = False) -> dict:
             pass
         return {"result": "error", "why": why}
     finally:
-        _state.update(building=False, progress="")
+        _state.update(building=False, progress="", done=0, total=0)
         _lock.release()
 
 
@@ -402,9 +404,12 @@ def _boards_db():
 def _loop():
     # THE FIRST DOWNLOAD WAITS. A test that imports the app and lives for a few seconds must never
     # pull a 1M-job feed off the internet (tests reach no network); a real container outlives this.
-    time.sleep(max(0, int(os.getenv("JHW_ATS_FEED_DELAY_S", "90"))))
+    delay = max(0, int(os.getenv("JHW_ATS_FEED_DELAY_S", "90")))
+    _state["next_at"] = time.time() + delay
+    time.sleep(delay)
     while ENABLED:
         refresh()
+        _state["next_at"] = time.time() + max(600, CHECK_EVERY_S)
         time.sleep(max(600, CHECK_EVERY_S))
 
 

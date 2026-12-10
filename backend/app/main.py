@@ -543,6 +543,12 @@ def scout_run_continue(run_id: str, user: str = Depends(require_user)):
 def scout_sources(user: str = Depends(require_user)):
     return scout.sources()
 
+@app.get("/api/scout/status")
+def scout_status(user: str = Depends(require_user)):
+    """Per source and per ATS: last updated, updating now, % and ETA (datastatus.py)."""
+    from . import datastatus
+    return datastatus.snapshot()
+
 @app.post("/api/apply")
 def do_apply(req: ApplyReq, user: str = Depends(require_user)):
     if not req.confirm:

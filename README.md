@@ -510,3 +510,10 @@ read once a day (one request per second per ATS, 12 ATS in parallel, roughly 2 h
 `DATA_DIR/boards_index.sqlite`, and the Scout search reads it beside the daily feed. `JHW_BOARDS_SWEEP=0` switches it
 off (the staging twin does), `JHW_BOARDS_PACE_S` sets the pace. Roadmap for the remaining ATS: `docs/ATS_COMPANY_DISCOVERY.md`.
 
+**Data status (always on the Job Scout page).** A card at the top shows, per source (daily ATS
+index, ATS boards directory, live search) and per ATS inside the directory: when it was last
+updated, whether it is updating now, % done / % left, the time left at the measured rate, and when
+the next update runs. Backend: `backend/app/datastatus.py`, `GET /api/scout/status` (signed-in).
+A value that cannot be read is shown as unknown with the reason, never as 0.
+
+
