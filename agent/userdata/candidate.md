@@ -158,10 +158,12 @@
 - us_phone: "+13025157794"
 - us_phone_national: "3025157794"
 - us_salary_expectation_usd: "130000"
-- us_resides_in_us: "No"                 # the Delaware address is the COMPANY's, not where he lives
+- us_resides_in_us: "No"                 # he lives in Europe; the Delaware address is his COMPANY's
+- us_residence_answer: Delaware          # HIS RULE (2026-12-11): a "which US state do you reside in" box gets his
+                                         # company's state; the cover letter says plainly he works from Europe via B2B
 - us_requires_visa_sponsorship: "No"     # ALWAYS No - he will not work FROM the US
 - us_authorized_to_work_in_us: "No"      # as written in work_authorization; he works remotely from Europe
-- us_cover_letter_note: "I am based in Europe and work remotely across US business hours, so no US visa or sponsorship is needed. If you prefer a contractor engagement, I can work B2B through my US company, CyberGod LLC (Delaware), or through my companies in Germany, Portugal or Estonia."
+- us_cover_letter_note: "I work remotely from Europe during EU working hours, so no US visa or sponsorship is needed. I can be engaged on a B2B contract through my US company, CyberGod LLC (Delaware), or through my companies in Germany, Portugal or Estonia."
 
 ## logistics
 - salary_expectation: "150000"

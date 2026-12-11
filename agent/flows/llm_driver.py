@@ -590,7 +590,7 @@ def _looks_like_instruction(reply: str) -> bool:
                                          r"fill |leave |enter |type |it'?s |its |the (answer|value) )", t))
 
 
-_SELF_DECL = re.compile(r"gender|sex\b|pronoun|race|ethnic|hispanic|latin[oa]|veteran|disabilit|"
+_SELF_DECL = re.compile(r"gender|sex\b|pronoun|race|ethnic|hispanic|latin[oa]|veteran|disabilit|reside|"
                         r"sexual|orientation|transgender|religio|salary|compensation|pay expectation", re.I)
 
 
@@ -1139,7 +1139,7 @@ _US_MAP = (
     (r"sponsor", "us_requires_visa_sponsorship"),          # ALWAYS No (his words) - checked FIRST
     (r"authori[sz]ed to work|legally (able|permitted|eligible) to work|work authori[sz]ation",
      "us_authorized_to_work_in_us"),
-    (r"reside|residence|currently (live|located|based)|where do you live", None),   # NOT the company address
+    (r"reside|residence|currently (live|located|based)|where do you live", "us_residence_answer"),  # his rule: the company's state
     (r"e-?mail", None),
     (r"country code|dial|phone.*country", None),
     (r"phone|mobile|telephone|cell", "us_phone_national"),
@@ -1717,16 +1717,10 @@ async def run(facts: str, resume_path: str = "",
                 up = await _upload_files()
                 if up:
                     r["actions"].append(f"upload:{up}")
-                # A US-RESIDENCE REQUIREMENT IS A DOOR, NOT A FIELD (2026-12-11, Rippling/Summit: "Which state
-                # do you currently reside in? We are only able to hire in the following states" - the
-                # model picked Georgia). He lives in Europe; no answer to that is true, so the
-                # application stops here and says why. It is never filled, never guessed.
-                if str(os.getenv("JHW_JOB_REGION", "")).upper() == "US" and _us_presence().get("us_resides_in_us", "").lower() == "no":
-                    door = next((str(e.get("label") or "") for e in els if _RESIDENCE_RX.search(str(e.get("label") or ""))), "")
-                    if door:
-                        print(f"[llm_driver] NOT ELIGIBLE: the form requires US residence ({door[:80]!r}) - he lives in Europe; stopping, nothing submitted", flush=True)
-                        r["note"] = "NOT ELIGIBLE: US residence required"
-                        return r
+                # DOCTRINE REWRITTEN 2026-12-11 (class 15). It was: a "which US state do you reside in"
+                # box STOPS the application as not eligible (he lives in Europe). His decision: answer it
+                # with his US company's state (candidate.md us_residence_answer) - the cover letter tells
+                # the employer plainly that he works from Europe on a B2B contract through that company.
             recent = r["actions"][-8:]
             if emsg:
                 print(f"[llm_driver] page errors: "

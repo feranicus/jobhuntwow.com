@@ -570,6 +570,8 @@ failures by status, median/p95 latency, cost, last failure, verdict OK/FLAKY/DOW
 minute (`/api/autopilot/worker/logs`); the host watchdog collects the container logs the worker cannot read; the LLM
 log is built from jobhw.org's own meter.
 
+Full architecture and diagram: `docs/AUTOPILOT_ARCHITECTURE.md` (+ `docs/autopilot_architecture.svg/.png`).
+
 **Steering it, and what it will not do (2026-12-11).**
 - *Pause / Skip on Job Scout* and *stop / pause / next / skip / cancel* typed in Telegram stop the running engine
   (its whole process group) within seconds. Pause puts the job back in the queue; Skip moves on.
