@@ -158,7 +158,11 @@ def set_campaign_state(owner: str, cid: str, state: str) -> bool:
     return bool(n)
 
 
-def status(owner: str, events: int = 60) -> dict:
+RECENT_PAGE = 50
+FINAL_VIEW = ("applied", "rejected", "hold", "needs_human", "failed")
+
+
+def status(owner: str, events: int = 60, page: int = 0, state: str = "") -> dict:
     owner = str(owner or "").strip().lower()
     out = {"allowed": allowed(owner), "campaigns": [], "workers": [], "events": []}
     if not out["allowed"]:
@@ -182,9 +186,22 @@ def status(owner: str, events: int = 60) -> dict:
             out["events"] = [{"ts": r["ts"], "item": r["item"], "line": r["line"]} for r in c.execute(
                 "SELECT * FROM events WHERE campaign IN (%s) ORDER BY ts DESC LIMIT ?" % ",".join("?" * len(ids)),
                 ids + [int(events)])]
+        # PAGED, 50 A PAGE (2026-12-11, his words: "this list of rejected is eating itself"). A state
+        # filter narrows it (applied / rejected / hold / needs_human / failed); the counts per state
+        # come with it so the page can label the filter buttons.
+        states = [state] if state in FINAL_VIEW else list(FINAL_VIEW)
+        where = "owner=? AND state IN (%s)" % ",".join("?" * len(states))
+        total = c.execute("SELECT COUNT(*) FROM items WHERE " + where, [owner] + states).fetchone()[0]
+        pages = max(1, (total + RECENT_PAGE - 1) // RECENT_PAGE)
+        page = min(max(0, int(page or 0)), pages - 1)
         out["recent"] = [dict(r) for r in c.execute(
-            "SELECT id, title, company, url, state, why, job_id, updated FROM items WHERE owner=? AND state IN "
-            "('applied','rejected','hold','needs_human','failed') ORDER BY updated DESC LIMIT 40", (owner,))]
+            "SELECT id, title, company, url, state, why, job_id, updated FROM items WHERE " + where +
+            " ORDER BY updated DESC LIMIT ? OFFSET ?", [owner] + states + [RECENT_PAGE, page * RECENT_PAGE])]
+        out["recent_total"], out["recent_page"], out["recent_pages"] = total, page, pages
+        out["recent_state"] = state if state in FINAL_VIEW else ""
+        out["recent_counts"] = {st: n for st, n in c.execute(
+            "SELECT state, COUNT(*) FROM items WHERE owner=? AND state IN (%s) GROUP BY state"
+            % ",".join("?" * len(FINAL_VIEW)), [owner] + list(FINAL_VIEW))}
     return out
 
 
@@ -387,7 +404,17 @@ def llm_usage_text(hours: int = 48) -> str:
     return "\n".join(out) + "\n"
 
 
-def read_log(kind: str) -> bytes:
+def read_log(kind: str, tail: int = 0) -> bytes:
+    """`tail` > 0 = only the last N bytes, cut at a line start (the live window polls this)."""
+    data = _read_log(kind)
+    if tail and len(data) > tail:
+        data = data[-tail:]
+        nl = data.find(b"\n")
+        data = data[nl + 1:] if 0 <= nl < 4096 else data
+    return data
+
+
+def _read_log(kind: str) -> bytes:
     if kind == "llm":
         return llm_usage_text().encode("utf-8")
     if kind == "models":

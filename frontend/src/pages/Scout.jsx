@@ -190,13 +190,20 @@ function AutopilotPanel({ runId, count, sourcesButton }) {
   const [s, setS] = useState(null);
   const [msg, setMsg] = useState("");
   const [open, setOpen] = useState(true);
+  const [page, setPage] = useState(0);            // the results table, 50 a page
+  const [filter, setFilter] = useState("");       // "" = every final state
+  const [view, setView] = useState("live");       // what the live window shows ("live" = the event feed)
+  const [viewText, setViewText] = useState("");
+  const pageRef = useRef(0), filterRef = useRef("");
+  pageRef.current = page; filterRef.current = filter;
+  const statusUrl = () => `/api/autopilot/status?page=${pageRef.current}&state=${encodeURIComponent(filterRef.current)}`;
   const logRef = useRef(null);
   const active = !!(s && (s.campaigns || []).some((c) => c.state === "active" && ((c.counts || {}).queued || (c.counts || {}).working)));
   useEffect(() => {
     let alive = true, timer = null;
     const tick = async () => {
       let next = 20000;
-      try { const r = await getJSON("/api/autopilot/status"); if (alive) setS(r);
+      try { const r = await getJSON(statusUrl()); if (alive) setS(r);
         if (r && (r.campaigns || []).some((c) => c.state === "active" && ((c.counts || {}).queued || (c.counts || {}).working))) next = 5000;
       } catch (e) { /* not enabled or offline */ }
       if (alive) timer = setTimeout(tick, next);
@@ -204,7 +211,25 @@ function AutopilotPanel({ runId, count, sourcesButton }) {
     tick();
     return () => { alive = false; if (timer) clearTimeout(timer); };
   }, []);
-  useEffect(() => { if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight; }, [s]);
+  // a new page or filter is fetched at once, not at the next poll
+  useEffect(() => { getJSON(statusUrl()).then(setS).catch(() => {}); }, [page, filter]);
+  // THE LIVE WINDOW SHOWS ANY LOG, NOT ONLY THE EVENT FEED (2026-12-11, his words: "in this window live
+  // we need also all the logs"). The newest ~300 KB of the chosen file, every 5 s while it is open.
+  useEffect(() => {
+    if (view === "live") return undefined;
+    let alive = true, timer = null;
+    const pull = async () => {
+      try {
+        const r = await fetch(`/api/autopilot/logs/${encodeURIComponent(view)}?tail=300000`, { credentials: "include" });
+        const t = await r.text();
+        if (alive) setViewText(r.ok ? t : `(${r.status}) ${t.slice(0, 300)}`);
+      } catch (e) { if (alive) setViewText(`could not load the ${view} log: ${txt(e?.message || e)}`); }
+      if (alive) timer = setTimeout(pull, 5000);
+    };
+    setViewText("loading…"); pull();
+    return () => { alive = false; if (timer) clearTimeout(timer); };
+  }, [view]);
+  useEffect(() => { if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight; }, [s, viewText]);
   // ONE ROW: where the jobs come from, start the autopilot, watch its browser (his order, 2026-12-11)
   if (!s || !s.allowed) return <p className="page-sub">{sourcesButton}</p>;
   const start = async () => {
@@ -212,10 +237,10 @@ function AutopilotPanel({ runId, count, sourcesButton }) {
     if (!confirm(`Hand all ${Number(count) || 0} jobs of this search to the autopilot? It qualifies each one against your profile and APPLIES to the ones that fit, 24/7.`)) return;
     try { const r = await postJSON("/api/autopilot/start", { run_id: runId });
       setMsg(r.ok ? `Queued ${r.queued} job(s)${Number(r.requeued) ? ` (${Number(r.requeued)} retried under the new rules)` : ""}; ${r.duplicate} were already done in an earlier run.` : txt(r.detail || r.why));
-      setS(await getJSON("/api/autopilot/status")); setOpen(true);
+      setS(await getJSON(statusUrl())); setOpen(true);
     } catch (e) { setMsg(txt(e?.message || e)); }
   };
-  const act = async (cid, a) => { try { await postJSON(`/api/autopilot/campaign/${encodeURIComponent(cid)}/${a}`, {}); setS(await getJSON("/api/autopilot/status")); } catch (e) { setMsg(txt(e?.message || e)); } };
+  const act = async (cid, a) => { try { await postJSON(`/api/autopilot/campaign/${encodeURIComponent(cid)}/${a}`, {}); setS(await getJSON(statusUrl())); } catch (e) { setMsg(txt(e?.message || e)); } };
   const worker = (s.workers || [])[0];
   const camp = (s.campaigns || [])[0];
   const cnt = (camp && camp.counts) || {};
@@ -252,9 +277,26 @@ function AutopilotPanel({ runId, count, sourcesButton }) {
             {camp.state !== "stopped" && <button className="btn sm ghost" onClick={() => act(camp.id, "stop")}>Stop</button>}
             {(camp.working || []).map((w) => <span key={txt(w.id)} className="page-sub" style={{ margin: 0 }}>now: {txt(w.title)} - {txt(w.company)} ({txt(w.stage) || "starting"})</span>)}
           </div>
+          <div className="row" style={{ gap: 6, flexWrap: "wrap", margin: "6px 0" }}>
+            <span className="page-sub" style={{ margin: 0 }}>Live window:</span>
+            {[["live", "Live events"], ...AP_LOGS.map(([k, label]) => [k, label])].map(([k, label]) => (
+              <button key={k} className={`btn sm ${view === k ? "" : "ghost"}`} onClick={() => setView(k)}>{label}</button>))}
+          </div>
           <pre ref={logRef} style={{ background: "#0b1020", color: "#d7e3ff", padding: 12, borderRadius: 8, maxHeight: 640, minHeight: 240, resize: "vertical",
             overflow: "auto", fontSize: 12, lineHeight: 1.45, whiteSpace: "pre-wrap", wordBreak: "break-word", margin: 0 }}>
-            {events.map((e) => `${new Date(Number(e.ts) * 1000).toLocaleTimeString()}  ${txt(e.line)}`).join("\n")}</pre>
+            {view === "live"
+              ? events.map((e) => `${new Date(Number(e.ts) * 1000).toLocaleTimeString()}  ${txt(e.line)}`).join("\n")
+              : txt(viewText)}</pre>
+          <div className="row" style={{ gap: 6, flexWrap: "wrap", alignItems: "center", margin: "10px 0 4px" }}>
+            <span className="page-sub" style={{ margin: 0 }}>Results:</span>
+            {[["", "all"], ["applied", "applied"], ["needs_human", "needs you"], ["hold", "on hold"], ["failed", "failed"], ["rejected", "rejected"]].map(([k, label]) => (
+              <button key={k || "all"} className={`btn sm ${filter === k ? "" : "ghost"}`} onClick={() => { setFilter(k); setPage(0); }}>
+                {label}{k ? ` (${Number((s.recent_counts || {})[k]) || 0})` : ""}</button>))}
+            <span style={{ flex: 1 }} />
+            <button className="btn sm ghost" disabled={!(Number(s.recent_page) > 0)} onClick={() => setPage(Math.max(0, page - 1))}>← Prev</button>
+            <span className="page-sub" style={{ margin: 0 }}>page {Number(s.recent_page || 0) + 1} / {Number(s.recent_pages) || 1} · {Number(s.recent_total) || 0} job(s)</span>
+            <button className="btn sm ghost" disabled={!(Number(s.recent_page || 0) + 1 < Number(s.recent_pages || 1))} onClick={() => setPage(page + 1)}>Next →</button>
+          </div>
           {(s.recent || []).length > 0 && (
             <table style={{ width: "100%", fontSize: 12, borderCollapse: "collapse", marginTop: 8 }}>
               <thead><tr style={{ textAlign: "left" }}><th>Job</th><th>Result</th><th>Why</th></tr></thead>

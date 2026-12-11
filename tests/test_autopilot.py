@@ -141,8 +141,9 @@ def call(method, path, body=None, cookie=None, token=None):
     if token:
         hdrs.append((b"authorization", ("Bearer " + token).encode()))
     raw = json.dumps(body).encode() if body is not None else b""
+    path, _, qs = path.partition("?")              # a real request carries the query OUTSIDE the path
     scope = {"type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1", "method": method, "scheme": "https",
-             "path": path, "raw_path": path.encode(), "query_string": b"", "headers": hdrs,
+             "path": path, "raw_path": path.encode(), "query_string": qs.encode(), "headers": hdrs,
              "client": ("203.0.113.9", 1), "server": ("jobhw.org", 443)}
     out = {"status": None, "body": b""}
     sent = [False]
@@ -243,6 +244,28 @@ ck(any(l.startswith("DOWN") and _dead_model in l and "http_404 x3" in l for l in
    "a model whose every call FAILS is marked DOWN, with the status that failed (a failed call is recorded now)", body[-400:])
 ck(any(l.startswith("OK") and "mistral-3-14B" in l for l in body.splitlines()),
    "a model that answers is marked OK - and a call made without user= is still attributed to him", body[-400:])
+# THE RESULTS TABLE IS PAGED, 50 A PAGE (2026-12-11: "this list of rejected is eating itself")
+_pg = ap.start("feranicus@gmail.com", [{"url": "https://pages.example/j/%d" % i, "role": "PM %d" % i, "company": "P"} for i in range(75)], query="paging")
+with ap._con() as _c:
+    _c.execute("UPDATE items SET state='rejected', why='test', updated=? WHERE campaign=?", (int(time.time()), _pg["campaign"]))
+st0 = ap.status("feranicus@gmail.com", page=0)
+st1 = ap.status("feranicus@gmail.com", page=1)
+ck(len(st0["recent"]) == 50 and st0["recent_pages"] >= 2 and st0["recent_total"] >= 75, "page 1 holds exactly 50 results, and the total and page count come with it",
+   (len(st0["recent"]), st0["recent_total"], st0["recent_pages"]))
+ck(st1["recent"] and not ({r_["id"] for r_ in st0["recent"]} & {r_["id"] for r_ in st1["recent"]}), "page 2 continues where page 1 stopped - no row twice")
+stx = ap.status("feranicus@gmail.com", page=999)
+ck(stx["recent_page"] == stx["recent_pages"] - 1 and stx["recent"], "a page past the end shows the LAST page, never an empty table", stx["recent_page"])
+sta = ap.status("feranicus@gmail.com", state="applied")
+ck(all(r_["state"] == "applied" for r_ in sta["recent"]) and sta["recent_state"] == "applied"
+   and st0["recent_counts"].get("rejected", 0) >= 75, "the state filter narrows the table, and the per-state counts label the buttons", (sta["recent_total"], st0["recent_counts"]))
+sr = call("GET", "/api/autopilot/status?page=1&state=rejected", cookie=session("feranicus@gmail.com"))
+ck(sr["status"] == 200 and json.loads(sr["body"])["recent_page"] == 1, "the route passes page and state through", sr["status"])
+# THE LIVE WINDOW: ?tail= returns the newest bytes inline, cut at a line start
+call("POST", "/api/autopilot/worker/logs", {"worker": "tw", "kind": "worker",
+     "b64": _b64.b64encode(("".join("line %05d\n" % i for i in range(5000))).encode()).decode()}, token="t" * 40)
+lt = call("GET", "/api/autopilot/logs/worker?tail=1000", cookie=session("feranicus@gmail.com"))
+ck(lt["status"] == 200 and lt["body"].endswith(b"line 04999\n") and lt["body"].startswith(b"line ") and len(lt["body"]) <= 1000,
+   "the live window gets the NEWEST part of a log, starting on a whole line", lt["body"][:24])
 none_yet = call("GET", "/api/autopilot/logs/stagehand", cookie=session("feranicus@gmail.com"))
 ck(none_yet["status"] == 200 and b"no stagehand log has arrived" in none_yet["body"], "a log that has not arrived SAYS so - never an empty file", none_yet["body"][:80])
 
@@ -402,6 +425,22 @@ ck(w.ats_link_in('<a href="/jobs/2">more</a><a href="https://himalayas.app/x">x<
                  '<a href="https://job-boards.greenhouse.io/acme/jobs/1?gh_src=h">Apply now</a>', "https://himalayas.app/companies/acme/jobs/pm")
    == "https://job-boards.greenhouse.io/acme/jobs/1?gh_src=h", "a job BOARD page yields the employer's ATS link to apply on")
 ck(w.ats_link_in('<a href="https://himalayas.app/x">x</a>', "https://himalayas.app/y") == "", "...and nothing when it has none (never a guess)")
+# MEASURED 2026-12-11: the first picker sent the engine to a favicon, a CSS file, a cookie page and a logo
+for _h, _base, _why in [
+        ('<link href="https://staticfe.bamboohr.com/assets/images/favicon.ico">', "https://teckro.bamboohr.com/careers/185", "a favicon"),
+        ('<a href="https://www.workable.com/cookies">c</a>', "https://jobs.example.org/x", "a cookie page"),
+        ('<a href="https://ats.us1.rippling.com/_next/static/css/5e.css">x</a>', "https://jobs.example.org/x", "a CSS file"),
+        ('<a href="https://app.ashbyhq.com/api/images/org-theme-logo/1/2">l</a>', "https://himalayas.app/x", "a logo"),
+        ('<a href="https://www.pinpointhq.com">Powered by</a>', "https://jobs.lingoda.com/x", "a vendor's home page"),
+        ('<a href="https://jobs.lever.co/acme/1">Apply</a>', "https://ats.rippling.com/summithq/jobs/55", "anything, when the page already IS an ATS")]:
+    ck(w.ats_link_in(_h, _base) == "", "the apply target is never " + _why, w.ats_link_in(_h, _base))
+ck(w.ats_link_in('<a href="https://job-boards.greenhouse.io/canonical/jobs/7154">Apply for this job</a>',
+                 "https://jobicy.com/jobs/161107-public-cloud-project-manager") == "https://job-boards.greenhouse.io/canonical/jobs/7154",
+   "Jobicy's 'Apply for this job' -> Canonical's Greenhouse posting (his Canonical example)")
+_req = [l.strip() for l in open(os.path.join(ROOT, "agent", "requirements.txt"), encoding="utf-8") if l.strip() and not l.strip().startswith("#")]
+ck(_req and all("==" in l and "*" not in l for l in _req),
+   "every agent dependency is an EXACT pin - an unpinned browser-use became 1.0 on the twin and killed every application", [l for l in _req if "==" not in l or "*" in l])
+ck("browser-use==0." in " ".join(_req), "browser-use stays on 0.x until agent.py is migrated (1.0 removed BrowserSession)", _req)
 steps.clear()
 _applied_to = []
 

@@ -1,11 +1,23 @@
 # jhw-agent — LLM browser agent. Needs Python >=3.11 (Ubuntu 24.04 ships 3.12).
-browser-use
-playwright
+#
+# EVERY LINE IS AN EXACT PIN (2026-12-11). `browser-use` was unpinned: the operator's PC image was
+# built months ago with a 0.x release, the twin built today and got browser-use 1.0, which REMOVED
+# BrowserSession / BrowserProfile - agent.py died on its import line on every application, before
+# Playwright, Stagehand or a single recording ran. A package name with no version is a version
+# nobody wrote down. tests/test_autopilot.py fails on any unpinned line, and the twin's gate imports
+# agent.py (ap_engine_imports) before production is touched.
+#
+# 0.13.14 = the last 0.x release. Checked against its source (wheel unpacked): it exports Agent,
+# BrowserSession, BrowserProfile, ChatOpenAI, Tools, and accepts every argument agent.py passes
+# (cdp_url, storage_state, enable_default_extensions, add_schema_to_system_prompt, use_vision,
+# max_actions_per_step). Moving to 1.x means migrating agent.py first (MIGRATING.md upstream).
+browser-use==0.13.14
+playwright==1.66.0
 # flows/test_docker.py parses the compose file to enforce the container rules, and it must be able to
 # run WHERE IT IS INVOKED -- inside jhw-agent. Without this it printed
 # `ModuleNotFoundError: No module named 'yaml'` on every apply, i.e. it never ran there. Sixth
 # instance in this project of a check that could not see its subject. A skip is not a pass.
-pyyaml
+pyyaml==6.0.4
 # the autopilot's 24/7 graph: per-node retries + a checkpoint per job (autopilot_worker.py)
-langgraph==1.2.*
-langgraph-checkpoint-sqlite==3.1.*
+langgraph==1.2.25
+langgraph-checkpoint-sqlite==3.1.3

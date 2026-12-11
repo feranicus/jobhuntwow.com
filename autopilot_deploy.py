@@ -357,7 +357,8 @@ def deploy() -> int:
 # touched. Each check is POSITIVE evidence; an unreadable answer is a NO.
 GATE_NAMES = ["ap_browser_healthy", "ap_stagehand_healthy", "ap_worker_running", "ap_bot_running",
               "ap_no_restarts", "ap_cdp_answers", "ap_stagehand_health", "ap_novnc_local",
-              "ap_novnc_vpc", "ap_novnc_not_public", "ap_worker_has_token", "ap_worker_graph_builds"]
+              "ap_novnc_vpc", "ap_novnc_not_public", "ap_worker_has_token", "ap_worker_graph_builds",
+              "ap_engine_imports"]
 
 GATE_SH = r"""set +e
 chk(){ printf 'CHECK|%s|%s|%s\n' "$1" "$2" "$(printf '%s' "$3" | tr '\n|' '  ' | cut -c1-400)"; }
@@ -395,6 +396,10 @@ BAD=$(echo "$BIND" | tr ' ' '\n' | grep -vE '^(127\.|10\.|$)' | tr '\n' ' ')
 docker exec jhw-ap-worker sh -c 'test ${#AUTOPILOT_TOKEN} -ge 24' 2>/dev/null && chk ap_worker_has_token yes "AUTOPILOT_TOKEN present in the worker (length >= 24; value not printed)" || chk ap_worker_has_token no "the worker has no usable AUTOPILOT_TOKEN"
 G=$(docker exec -e AUTOPILOT_GRAPH_DB=/tmp/gate_graph.sqlite jhw-ap-worker python3 -c "import sys; sys.path.insert(0,'/agent'); import autopilot_worker as w; w.graph(); print('GRAPH_OK')" 2>&1 | tail -3)
 echo "$G" | grep -q GRAPH_OK && chk ap_worker_graph_builds yes "the LangGraph state machine compiles inside the worker image (langgraph + sqlite checkpointer installed)" || chk ap_worker_graph_builds no "$G"
+# THE ENGINE MUST AT LEAST IMPORT (2026-12-11): browser-use 1.0 removed BrowserSession and agent.py died
+# on line 13 for every application - a check this cheap would have stopped that release.
+E=$(docker exec jhw-ap-worker sh -c 'cd /agent && python3 -c "import agent, importlib.metadata as m; print(\"ENGINE_IMPORT_OK browser-use\", m.version(\"browser-use\"), \"playwright\", m.version(\"playwright\"))"' 2>&1 | tail -3)
+echo "$E" | grep -q ENGINE_IMPORT_OK && chk ap_engine_imports yes "$(echo "$E" | grep ENGINE_IMPORT_OK)" || chk ap_engine_imports no "agent.py does not import in the worker: $E"
 echo AP_GATE_END
 """
 

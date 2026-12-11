@@ -125,7 +125,7 @@ def page_text(html_text: str) -> str:
 # Job BOARDS that list a posting but do not take the application themselves. Their page carries
 # an outbound "Apply" link to the employer's ATS - THAT is what the engine must open, or it lands
 # in the generic driver on a page that has no form (2026-12-11: Himalayas / Welcome to the Jungle).
-BOARD_HOSTS = ("himalayas.app", "welcometothejungle.com", "remoteok.com", "weworkremotely.com",
+BOARD_HOSTS = ("himalayas.app", "jobicy.com", "jooble.", "adzuna.", "talent.com", "welcometothejungle.com", "remoteok.com", "weworkremotely.com",
                "remotive.com", "jobgether.com", "builtin.com", "wellfound.com", "otta.com",
                "workingnomads.com", "indeed.com", "glassdoor.", "stepstone.", "xing.com")
 ATS_HOSTS = ("greenhouse.io", "lever.co", "ashbyhq.com", "myworkdayjobs.com", "workable.com",
@@ -135,17 +135,31 @@ ATS_HOSTS = ("greenhouse.io", "lever.co", "ashbyhq.com", "myworkdayjobs.com", "w
 _APPLY_TARGET = {}            # url -> the ATS link found on its page (read by n_fetch)
 
 
+_ASSET = re.compile(r"\.(ico|png|jpe?g|gif|svg|webp|css|js|woff2?|ttf|map|json|xml)(\?|$)|/(_next|static|assets|api/images|"
+                    r"cdn-cgi|images?)/|cookie|privacy|terms|legal|impressum|/favicon", re.I)
+
+
 def ats_link_in(html_text: str, base: str = "") -> str:
-    """The first outbound link on the page that points at a real ATS. '' when there is none."""
-    for m in re.finditer(r'href=["\']([^"\']+)["\']', html_text or "", re.I):
-        href = html.unescape(m.group(1))
+    """The employer's ATS link on a job BOARD page. '' when there is none - never a guess.
+
+    MEASURED 2026-12-11, the first version took ANY href to an ATS host, and the engine was then sent
+    to apply on `staticfe.bamboohr.com/.../favicon.ico`, `workable.com/cookies`, a Rippling CSS file
+    and an Ashby logo. Now: <a> links only, no assets/legal pages, a real path - and NOT on a page that
+    already IS an ATS (there the page itself is where he applies)."""
+    if any(a in urllib.parse.urlparse(base).netloc.lower() for a in ATS_HOSTS):
+        return ""
+    for m in re.finditer(r'<a\b[^>]*?\bhref=["\']([^"\']+)["\']', html_text or "", re.I):
+        href = html.unescape(m.group(1)).strip()
         if href.startswith("//"):
             href = "https:" + href
         if not href.startswith("http"):
             continue
-        h = urllib.parse.urlparse(href).netloc.lower()
-        if any(a in h for a in ATS_HOSTS) and urllib.parse.urlparse(base).netloc.lower() != h:
-            return href
+        u = urllib.parse.urlparse(href)
+        if not any(a in u.netloc.lower() for a in ATS_HOSTS) or _ASSET.search(href):
+            continue
+        if len([seg for seg in u.path.split("/") if seg]) < 2 and "gh_jid" not in u.query:
+            continue                      # a bare company/root page is not a posting
+        return href
     return ""
 
 

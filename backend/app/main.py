@@ -621,9 +621,9 @@ def _ap_item_held(req: "WorkerReq") -> dict:
 
 
 @app.get("/api/autopilot/status")
-def autopilot_status(user: str = Depends(require_user)):
+def autopilot_status(page: int = 0, state: str = "", user: str = Depends(require_user)):
     from . import autopilot as _ap
-    return _ap.status(user, events=400)        # the log window shows the run, not the last minute
+    return _ap.status(user, events=400, page=page, state=state)   # the log window shows the run, not the last minute
 
 
 class WorkerLogReq(BaseModel):
@@ -644,7 +644,7 @@ def autopilot_worker_logs(req: WorkerLogReq, _w: str = Depends(require_worker)):
 
 
 @app.get("/api/autopilot/logs/{kind}")
-def autopilot_log_download(kind: str, user: str = Depends(require_user)):
+def autopilot_log_download(kind: str, tail: int = 0, user: str = Depends(require_user)):
     """One button per log on Job Scout. Only the autopilot's own account may read them."""
     from fastapi.responses import Response as _Resp
     from . import autopilot as _ap
@@ -652,6 +652,9 @@ def autopilot_log_download(kind: str, user: str = Depends(require_user)):
         raise HTTPException(status_code=403, detail="the autopilot is not enabled for this account")
     if kind not in _ap.LOG_KINDS:
         raise HTTPException(status_code=404, detail="unknown log")
+    if tail:      # the LIVE window: inline, the newest bytes only (capped at 1 MB)
+        return _Resp(content=_ap.read_log(kind, tail=min(max(int(tail), 1000), 1_000_000)),
+                     media_type="text/plain; charset=utf-8")
     return _Resp(content=_ap.read_log(kind), media_type="text/plain; charset=utf-8",
                  headers={"Content-Disposition": 'attachment; filename="autopilot-%s-%s.log"'
                           % (kind, time.strftime("%Y%m%d-%H%M"))})
