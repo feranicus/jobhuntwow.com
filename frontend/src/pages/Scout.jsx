@@ -46,7 +46,23 @@ const Bar = ({ p }) => (Number.isFinite(Number(p)) && p !== null ? (
     <div className="bar-fill" style={{ width: `${Number(p)}%` }} /></div>
     <span style={{ fontSize: 11 }}>{Number(p)}% done · {(100 - Number(p)).toFixed(1)}% left</span></div>) : null);
 
+// COLLAPSED BY DEFAULT (2026-12-11): the per-source / per-ATS detail is operator information, too
+// much for a job seeker. One button opens it; it polls ONLY while open, and remembers the choice
+// across navigation (module-level, like the search itself).
+const DS_KEEP = { shown: false };
 function DataStatus() {
+  const [shown, setShown] = useState(DS_KEEP.shown);
+  const toggle = () => { DS_KEEP.shown = !shown; setShown(!shown); };
+  if (!shown) {
+    return (
+      <p className="page-sub" style={{ marginBottom: 14 }}>
+        <button className="btn sm ghost" onClick={toggle}>Show data status</button>
+      </p>);
+  }
+  return <DataStatusPanel onHide={toggle} />;
+}
+
+function DataStatusPanel({ onHide }) {
   const [d, setD] = useState(null);
   const [err, setErr] = useState("");
   const [open, setOpen] = useState(false);
@@ -80,7 +96,8 @@ function DataStatus() {
     <div className="card" style={{ marginBottom: 14 }}>
       <div className="row" style={{ justifyContent: "space-between", alignItems: "center" }}>
         <h3 style={{ margin: 0 }}>Data status {d.updating ? "· updating now" : ""}</h3>
-        <span style={{ fontSize: 12 }}>refreshes every {d.updating ? "10 s" : "minute"}</span>
+        <span style={{ fontSize: 12 }}>refreshes every {d.updating ? "10 s" : "minute"}{" "}
+          <button className="btn sm ghost" style={{ marginLeft: 8 }} onClick={onHide}>Hide data status</button></span>
       </div>
       <table style={{ width: "100%", fontSize: 13, borderCollapse: "collapse", marginTop: 8 }}>
         <thead><tr style={{ textAlign: "left" }}><th>Source</th><th>State</th><th>Jobs</th><th>Last updated</th><th>Progress</th><th>Time left</th><th>Next update</th></tr></thead>

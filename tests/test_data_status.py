@@ -95,6 +95,12 @@ body = jsx.split("export default function Scout()", 1)[1]
 ck(re.search(r"\n\s*<DataStatus />\n", body) and "showSrc && <DataStatus" not in body,
    "the status card is rendered unconditionally on Job Scout")
 ck('getJSON("/api/scout/status")' in jsx, "the card polls the status route")
+ck("const DS_KEEP = { shown: false };" in jsx and ">Show data status</button>" in jsx,
+   "the card is COLLAPSED by default behind 'Show data status' (too much for a job seeker)")
+panel = jsx.split("function DataStatusPanel", 1)[1].split("\nfunction ", 1)[0] if "function DataStatusPanel" in jsx else ""
+gate = jsx.split("function DataStatus()", 1)[1].split("function DataStatusPanel", 1)[0] if "function DataStatusPanel" in jsx else ""
+ck('getJSON("/api/scout/status")' in panel and "getJSON" not in gate,
+   "it polls ONLY while open: the collapsed button fetches nothing")
 print("-" * 78)
 print("%d check(s) failed" % len(FAILS))
 sys.exit(1 if FAILS else 0)

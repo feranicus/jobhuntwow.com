@@ -30,7 +30,7 @@ def ck(c, m, d=""):
 # --- the dictionary -----------------------------------------------------------------------------
 e = titles.expand("Senior Project Manager")
 ck(e["role"] == "project manager" and e["extra"] == ["senior"], "role found, other typed words stay REQUIRED", (e["role"], e["extra"]))
-langs = {"projektleiter": "de", "chef de projet": "fr", "projectleider": "nl", "jefe de proyecto": "es",
+langs = {"проджект менеджер": "ru", "менеджер проектов": "ru", "projektleiter": "de", "chef de projet": "fr", "projectleider": "nl", "jefe de proyecto": "es",
          "responsabile di progetto": "it", "kierownik projektu": "pl", "מנהל פרויקט": "he", "projektledare": "sv",
          "prosjektleder": "no", "projektleder": "da", "projektipäällikkö": "fi", "project lead": "en"}
 forms = {" ".join(a) for a in e["alternatives"]}
@@ -40,6 +40,8 @@ ck(titles.matches(e, "Projektleiter (m/w/d)") == "", "...but not without the 'se
 ck(titles.matches(e, "Senior Product Manager") == "", "Product is still not Project")
 ck(titles.expand("project manager", translate=False)["alternatives"] == [["project", "manager"]], "the checkbox off = the old English-only rule")
 ck(titles.expand("cloud")["role"] is None, "an unknown query is unchanged (every word required)")
+ck(titles.expand("Менеджер проектов")["role"] == "project manager" and titles.expand("Projektleiter Senior")["extra"] == ["senior"],
+   "a query typed IN another language finds its role (and keeps the other words)", titles.expand("Менеджер проектов")["role"])
 ck(all(len(w) >= 4 for ws in titles.ROLES.values() for v in ws for w in [v.replace(" ", "")]),
    "no variant shorter than 4 letters (a 3-letter LIKE matches half the dictionary)")
 ck(ever_jobs.title_matches("project manager", "Chef de projet IT") and not ever_jobs.title_matches("project manager", "Product Owner"),
@@ -48,7 +50,8 @@ ck(ever_jobs.title_matches("project manager", "Chef de projet IT") and not ever_
 # --- through the real search -------------------------------------------------------------------
 con = bs._con()
 today = time.strftime("%Y-%m-%d")
-for i, (t, loc) in enumerate([("Projektleiter Bau (m/w/d)", "München"), ("Chef de projet IT", "Paris"),
+for i, (t, loc) in enumerate([("Менеджер проектов", "Москва"), ("Проджект Менеджер (IT)", "Тель-Авив"),
+                              ("Projektleiter Bau (m/w/d)", "München"), ("Chef de projet IT", "Paris"),
                               ("Senior Project Manager", "London"), ("Product Manager", "Berlin"),
                               ("Kierownik projektu", "Warszawa")]):
     bs._write(con, "personio", "co%d" % i, "Co %d" % i, "live", [(t, loc, "https://x.example/%d" % i, today, False)], today)
@@ -56,8 +59,11 @@ con.commit()
 con.close()
 r = ats_feed.search("project manager", limit=50)
 got = sorted(j["role"] for j in r["jobs"])
-ck(got == ["Chef de projet IT", "Kierownik projektu", "Projektleiter Bau (m/w/d)", "Senior Project Manager"],
-   "one English query finds the German, French, Polish and English titles - and not Product Manager", got)
+ck(got == ["Chef de projet IT", "Kierownik projektu", "Projektleiter Bau (m/w/d)", "Senior Project Manager",
+           "Менеджер проектов", "Проджект Менеджер (IT)"],
+   "one English query finds the German, French, Polish, Russian and English titles - and not Product Manager", got)
+ru = sorted(j["role"] for j in ats_feed.search("менеджер проектов", limit=50)["jobs"])
+ck(ru == got, "...and the Russian query finds exactly the same jobs - CAPITALISED Cyrillic included (SQLite LIKE folds ASCII only)", ru)
 tv = r["title_variants"]
 ck(tv and "projektleiter" in tv["searched"] and dict(tv["matched"]).get("chef de projet") == 1,
    "the note lists every form searched and what each matched", tv["matched"] if tv else None)

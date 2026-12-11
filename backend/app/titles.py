@@ -8,7 +8,12 @@ and how many of the returned jobs each variant matched - nothing is hidden behin
 
 A variant is a list of words that must ALL appear in the title (case-insensitive substrings), so
 "projektmanager" also matches "Projektmanagerin" and "Projektmanager (m/w/d)".
-Languages: English variants, de, fr, nl, es, it, pl, he, sv, da, no, fi.
+Languages: English variants, de, fr, nl, es, it, pl, he, ru, sv, da, no, fi.
+
+A query typed IN another language ("менеджер проектов", "Projektleiter") finds its role too.
+
+SQLite's LIKE ignores case for ASCII letters ONLY, so a word with non-ASCII letters is matched in
+its lower, Capitalised and UPPER forms - "менеджер" must find "Менеджер проектов".
 """
 from __future__ import annotations
 
@@ -21,7 +26,10 @@ ROLES = {
         "gerente de proyecto", "director de proyecto", "responsabile di progetto", "project manager",
         "capo progetto", "kierownik projektu", "menedżer projektu", "מנהל פרויקט", "מנהלת פרויקט",
         "מנהל פרויקטים", "מנהלת פרויקטים", "projektledare", "projektchef", "projektleder", "prosjektleder",
-        "projektipäällikkö"],
+        "projektipäällikkö",
+        # Russian (2026-12-11, his request): the transliteration and the native forms
+        "проджект менеджер", "проджект-менеджер", "менеджер проектов", "менеджер проекта",
+        "руководитель проекта", "руководитель проектов"],
     "program manager": [
         "programme manager", "programmmanager", "programmleiter", "directeur de programme",
         "programmamanager", "director de programa", "responsabile di programma", "kierownik programu",
@@ -106,33 +114,43 @@ def expand(query: str, translate: bool = True) -> dict:
     q = _norm(query)
     words = [w for w in q.replace(",", " ").split() if w]
     if translate:
-        for role in sorted(ROLES, key=len, reverse=True):          # longest role first
-            if re.search(r"(^|\s)" + re.escape(role) + r"(\s|$)", q):
-                extra = [w for w in re.sub(r"(^|\s)" + re.escape(role) + r"(\s|$)", " ", q).split() if w]
-                alts = [role.split()] + [_norm(v).split() for v in ROLES[role]]
-                seen, uniq = set(), []
-                for a in alts:
-                    k = " ".join(a)
-                    if k not in seen:
-                        seen.add(k)
-                        uniq.append(a)
-                return {"role": role, "alternatives": uniq, "extra": extra[:8]}
+        # a typed VARIANT names its role too ("менеджер проектов" -> project manager)
+        forms = [(role, role) for role in ROLES] + [(_norm(v), role) for role, vs in ROLES.items() for v in vs]
+        for form, role in sorted(forms, key=lambda fr: len(fr[0]), reverse=True):   # longest first
+            if not re.search(r"(^|\s)" + re.escape(form) + r"(\s|$)", q):
+                continue
+            extra = [w for w in re.sub(r"(^|\s)" + re.escape(form) + r"(\s|$)", " ", q).split() if w]
+            alts = [role.split()] + [_norm(v).split() for v in ROLES[role]]
+            seen, uniq = set(), []
+            for a in alts:
+                k = " ".join(a)
+                if k not in seen:
+                    seen.add(k)
+                    uniq.append(a)
+            return {"role": role, "alternatives": uniq, "extra": extra[:8]}
     return {"role": None, "alternatives": [words[:8]] if words else [], "extra": []}
 
 
 def sql(expansion: dict, like) -> tuple:
     """-> (where_fragments, args) for a `title` column; `like` turns a word into a LIKE pattern."""
     where, args = [], []
+
+    def one(w):                                   # one word -> (sql, args), case-safe beyond ASCII
+        forms = [w] if w.isascii() else list(dict.fromkeys([w.lower(), w[:1].upper() + w[1:].lower(), w.upper()]))
+        return "(" + " OR ".join(["title LIKE ?"] * len(forms)) + ")", [like(f) for f in forms]
     alts = [a for a in expansion["alternatives"] if a]
     if alts:
         ors = []
         for a in alts:
-            ors.append("(" + " AND ".join(["title LIKE ?"] * len(a)) + ")")
-            args += [like(w) for w in a]
+            parts = [one(w) for w in a]
+            ors.append("(" + " AND ".join(p for p, _ in parts) + ")")
+            for _, aa in parts:
+                args += aa
         where.append("(" + " OR ".join(ors) + ")")
     for w in expansion["extra"]:
-        where.append("title LIKE ?")
-        args.append(like(w))
+        p, aa = one(w)
+        where.append(p)
+        args += aa
     return where, args
 
 

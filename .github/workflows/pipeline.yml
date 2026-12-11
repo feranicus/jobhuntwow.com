@@ -106,11 +106,33 @@ jobs:
           sbom: true
           cache-from: type=gha,scope=web
           cache-to: type=gha,scope=web,mode=max
-      - uses: actions/attest-build-provenance@v1
+      # PROVENANCE IS EVIDENCE, NOT A GATE (2026-12-11). Run #30 stopped here on
+      # "(500) unexpected result from transparency log" - Sigstore's public log was down, the image
+      # was built and pushed, and nothing downstream verifies the attestation (the Trivy scan is the
+      # gate). One retry after 60 s; if Sigstore is still down the release continues and the job
+      # summary says, out loud, that this image has NO provenance attestation.
+      - id: attest1
+        continue-on-error: true
+        uses: actions/attest-build-provenance@v1
         with:
           subject-name: "${{ env.IMAGE_OWNER }}/jhw-web"
           subject-digest: "${{ steps.web.outputs.digest }}"
           push-to-registry: true
+      - if: steps.attest1.outcome == 'failure'
+        run: sleep 60
+      - id: attest2
+        if: steps.attest1.outcome == 'failure'
+        continue-on-error: true
+        uses: actions/attest-build-provenance@v1
+        with:
+          subject-name: "${{ env.IMAGE_OWNER }}/jhw-web"
+          subject-digest: "${{ steps.web.outputs.digest }}"
+          push-to-registry: true
+      - if: steps.attest1.outcome == 'failure' && steps.attest2.outcome == 'failure'
+        run: |
+          echo "::warning::NO PROVENANCE ATTESTATION for jhw-web@${{ steps.web.outputs.digest }} - the Sigstore transparency log refused twice. The image is built, pushed and still goes through the Trivy gate."
+          echo "### No provenance attestation" >> "$GITHUB_STEP_SUMMARY"
+          echo "Sigstore's transparency log failed twice; the image was NOT attested. It still passes through the CRITICAL scan." >> "$GITHUB_STEP_SUMMARY"
 
   scan:
     name: scan the artifact (CRITICAL stops the promotion)
