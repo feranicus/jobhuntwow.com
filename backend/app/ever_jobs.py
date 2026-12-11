@@ -133,10 +133,16 @@ _PLACE_ALIASES = {"germany": ["germany", "deutschland"], "austria": ["austria", 
 _ANYWHERE = ("worldwide", "anywhere", "global", "europe", "emea", "remote")
 
 
-def title_matches(query, title):
-    """Every word of the query is in the title (case-insensitive) - the index's own rule."""
-    t = str(title or "").lower()
-    return all(w in t for w in str(query or "").lower().split() if len(w) >= 2)
+def title_matches(query, title, translate=True):
+    """The index's own rule (titles.py): a known role matches in any listed language, plus every
+    other word typed; an unknown query needs every word (case-insensitive)."""
+    try:
+        from . import titles as _titles
+    except ImportError:                   # standalone selftest
+        import titles as _titles
+    exp = _titles.expand(query, translate)
+    exp["alternatives"] = [[w for w in a if len(w) >= 2] for a in exp["alternatives"]]
+    return bool(_titles.matches(exp, title))
 
 
 def place_matches(location, job_loc, remote):

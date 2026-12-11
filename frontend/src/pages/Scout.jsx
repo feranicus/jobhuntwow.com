@@ -213,15 +213,26 @@ function SourcesPanel({ s }) {
   );
 }
 
+// THE PAGE COMES BACK THE WAY HE LEFT IT (2026-12-11). Leaving Job Scout for Pipeline or Tailor
+// unmounts this component; the search itself keeps running ON THE SERVER (scout_run.py). KEEP is
+// module-level, so it survives navigation inside the app: form, results, page number and run id.
+// After a full reload KEEP is empty and the page asks the server for this user's latest run.
+const DEFAULT_FORM = { query: "project manager", company: "", location: "", ats: "", level: "", days: "", include: "",
+                       exclude: "", remote_only: false, hide_recruiters: false, live: false, translate: true };
+const KEEP = { f: null, res: null, page: 0, runId: "" };
+const formFromParams = (p) => ({ ...DEFAULT_FORM, query: txt(p.query), company: txt(p.company), location: txt(p.location),
+  ats: Array.isArray(p.ats) && p.ats.length ? txt(p.ats[0]) : "", level: Array.isArray(p.levels) && p.levels.length ? txt(p.levels[0]) : "",
+  days: p.days ? txt(p.days) : "", include: txt(p.include), exclude: txt(p.exclude), remote_only: !!p.remote_only,
+  hide_recruiters: !!p.hide_recruiters, live: !!p.live, translate: p.translate !== false });
+
 export default function Scout() {
-  const [f, setF] = useState({ query: "project manager", company: "", location: "Germany", ats: "", level: "",
-                               days: "", include: "", exclude: "", remote_only: false, hide_recruiters: false, live: false });
+  const [f, setF] = useState(KEEP.f || DEFAULT_FORM);
   const set = (k) => (e) => setF({ ...f, [k]: e.target.type === "checkbox" ? e.target.checked : e.target.value });
-  const [res, setRes] = useState(null);
+  const [res, setRes] = useState(KEEP.res);
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
   const [applyLog, setApplyLog] = useState(null);
-  const [page, setPage] = useState(0);
+  const [page, setPage] = useState(KEEP.page || 0);
   const [src, setSrc] = useState(null);
   const [showSrc, setShowSrc] = useState(false);
   const PER = 50;
@@ -232,7 +243,7 @@ export default function Scout() {
 
   // A SEARCH IS A RUN (backend scout_run.py): the log streams while it works, Stop keeps what was
   // found, Continue searches the boards the 3-minute budget left.
-  const [runId, setRunId] = useState("");
+  const [runId, setRunId] = useState(KEEP.runId || "");
   const [lines, setLines] = useState([]);
   const [st, setSt] = useState(null);
   const pollRef = useRef(null);
@@ -240,12 +251,18 @@ export default function Scout() {
   const stopPolling = () => { if (pollRef.current) { clearInterval(pollRef.current); pollRef.current = null; } };
   useEffect(() => () => stopPolling(), []);
   useEffect(() => { if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight; }, [lines]);
-  const loadResults = async (rid) => {
+  useEffect(() => { KEEP.f = f; KEEP.res = res; KEEP.page = page; KEEP.runId = runId; }, [f, res, page, runId]);
+  const loadResults = async (rid, keepPage = false) => {
     try { const r = await getJSON(`/api/scout/run/${encodeURIComponent(rid)}/results`);
-      setPage(0); setRes({ ...r, note: "" }); } catch (e) { setErr(txt(e?.message || e)); }
+      if (r && r.known === false) return;              // the server restarted: keep what is on screen
+      if (!keepPage) setPage(0);
+      setRes({ ...r, note: "" }); } catch (e) { setErr(txt(e?.message || e)); }
   };
-  const poll = (rid) => {
+  // The log is REPLAYED from line 0 on every (re)attach - appending a replay to what is already on
+  // screen is how the whole log used to appear twice after Continue.
+  const poll = (rid, keepPage = false) => {
     stopPolling();
+    setLines([]);
     let after = 0;
     pollRef.current = setInterval(async () => {
       try {
@@ -253,24 +270,38 @@ export default function Scout() {
         if (Array.isArray(r.lines) && r.lines.length) { setLines((old) => old.concat(r.lines.map(txt))); }
         after = Number(r.next) || after;
         setSt(r);
-        if (r.known === false || (r.done && !r.running)) { stopPolling(); setBusy(false); loadResults(rid); }
+        if (r.known === false || (r.done && !r.running)) { stopPolling(); setBusy(false); if (r.known !== false) loadResults(rid, keepPage); }
+        else setBusy(true);
       } catch (e) { setErr(txt(e?.message || e)); }
     }, 1500);
   };
+  // COMING BACK: re-attach to the run he left (same tab), or to his latest run (after a reload).
+  useEffect(() => {
+    let gone = false;
+    (async () => {
+      if (KEEP.runId) { poll(KEEP.runId, true); return; }
+      try {
+        const l = await getJSON("/api/scout/run/latest");
+        if (gone || !l || !l.known) return;
+        setF(formFromParams(l.params || {})); setRunId(txt(l.run_id)); poll(txt(l.run_id));
+      } catch (e) { /* nothing to come back to */ }
+    })();
+    return () => { gone = true; };
+  }, []);
   const run = async () => {
     setBusy(true); setErr(""); setRes(null); setLines([]); setSt(null);
     try {
       const r = await postJSON("/api/scout/run", {
         query: f.query, company: f.company, location: f.location, include: f.include, exclude: f.exclude,
         ats: f.ats ? [f.ats] : [], levels: f.level ? [f.level] : [], days: f.days ? Number(f.days) : null,
-        remote_only: f.remote_only, hide_recruiters: f.hide_recruiters, live: f.live });
+        remote_only: f.remote_only, hide_recruiters: f.hide_recruiters, live: f.live, translate: f.translate });
       setRunId(txt(r.run_id)); poll(txt(r.run_id));
     } catch (e) { setErr(txt(e?.message || e)); setBusy(false); }
   };
   const stopRun = async () => { try { await postJSON(`/api/scout/run/${encodeURIComponent(runId)}/stop`, {}); } catch (e) { setErr(txt(e?.message || e)); } };
   const continueRun = async () => {
     try { await postJSON(`/api/scout/run/${encodeURIComponent(runId)}/continue`, {});
-      setBusy(true); poll(runId); } catch (e) { setErr(txt(e?.message || e)); }
+      setBusy(true); poll(runId, true); } catch (e) { setErr(txt(e?.message || e)); }
   };
   const apply = async (job) => {
     const first = await postJSON("/api/apply", { job_id: job.id, confirm: false });
@@ -305,6 +336,8 @@ export default function Scout() {
         <div className="row" style={{ flexWrap: "wrap", gap: 16, marginTop: 12 }}>
           <label><input type="checkbox" checked={f.remote_only} onChange={set("remote_only")} /> Remote only</label>
           <label><input type="checkbox" checked={f.hide_recruiters} onChange={set("hide_recruiters")} /> Hide recruiter-posted jobs</label>
+          <label title="e.g. project manager also finds Projektleiter, chef de projet, projectleider, kierownik projektu, מנהל פרויקט, projektledare... The search log lists every form searched.">
+            <input type="checkbox" checked={f.translate} onChange={set("translate")} /> Also match the job title in other languages</label>
           <label title="Ever Jobs: LinkedIn, Indeed, Glassdoor, Google Jobs and 150+ more; with a Company, its ATS too. Takes up to a minute.">
             <input type="checkbox" checked={f.live} onChange={set("live")} /> Also search live: LinkedIn, Indeed, Glassdoor + 150 more (up to 3 min, you can stop)</label>
           <button className="btn" onClick={run} disabled={busy}>{busy ? (f.live ? "Searching live sources… up to 3 minutes" : "Searching…") : "Scout jobs"}</button>

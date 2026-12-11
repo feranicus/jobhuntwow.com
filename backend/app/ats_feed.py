@@ -292,7 +292,7 @@ def _like(w):
 
 def search(query: str = "", location: str = "", remote_only: bool = False, ats=None, limit: int = 50,
            company: str = "", include: str = "", exclude: str = "", levels=None, days=None,
-           hide_recruiters: bool = False) -> dict:
+           hide_recruiters: bool = False, translate: bool = True) -> dict:
     """The original site's filters, server-side:
       query      every word must be in the title        include  ANY of these words in the title
       exclude    NONE of these words in the title        company  substring of the company
@@ -313,8 +313,15 @@ def search(query: str = "", location: str = "", remote_only: bool = False, ats=N
             note = "the ATS index has not been built yet"
         return {"jobs": [], "total": 0, "note": note, "index": st}
     where, args = ["posted >= ?"], [_cutoff(days)]
-    for w in _kw(query)[:8]:
-        where.append("title LIKE ?"); args.append(_like(w))
+    # THE TITLE: a known role is searched in every language titles.py lists (2026-12-11).
+    try:
+        from . import titles as _titles
+    except ImportError:                   # standalone selftest
+        import titles as _titles
+    exp = _titles.expand(query, translate)
+    w_t, a_t = _titles.sql(exp, _like)
+    where += w_t
+    args += a_t
     inc = _kw(include)
     if inc:
         where.append("(" + " OR ".join(["title LIKE ?"] * len(inc)) + ")"); args += [_like(w) for w in inc]
@@ -402,10 +409,20 @@ def search(query: str = "", location: str = "", remote_only: bool = False, ats=N
     if bpath:
         notes.append("%d match(es) among ALL %d jobs from %d company boards with open jobs in the ATS boards "
                      "directory (storesignalhq, CC BY 4.0), refreshed %s" % (b_total, b_all, b_live, b_swept or "-"))
+    out_variants = None
+    if exp["role"]:
+        hit = {}
+        for j in jobs:
+            v = _titles.matches(exp, j["role"])
+            if v:
+                hit[v] = hit.get(v, 0) + 1
+        out_variants = {"searched": _titles.describe(exp),
+                        "matched": sorted(hit.items(), key=lambda kv: -kv[1])}
     if spath:
         notes.append("%d match(es) among ALL %d jobs (EU, Israel, Switzerland, Norway, Iceland, Liechtenstein, UK) "
                      "in the Stapply dataset (CC0), built %s" % (s_total, s_all, s_built or "-"))
-    return {"jobs": jobs, "total": total + b_total + s_total, "note": "; ".join(notes), "index": st}
+    return {"jobs": jobs, "total": total + b_total + s_total, "note": "; ".join(notes), "index": st,
+            "title_variants": out_variants}
 
 
 def _stapply_db():

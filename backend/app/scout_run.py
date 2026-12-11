@@ -191,12 +191,17 @@ def _work(run, opener=None):
                                 ats=p.get("ats") or None, limit=1000, company=p.get("company", ""),
                                 include=p.get("include", ""), exclude=p.get("exclude", ""),
                                 levels=p.get("levels"), days=p.get("days"),
-                                hide_recruiters=p.get("hide_recruiters"))
+                                hide_recruiters=p.get("hide_recruiters"), translate=p.get("translate", True))
             with _lock:
                 for j in r.get("jobs") or []:
                     run["jobs"].setdefault(j["url"], j)
             run["index_total"] = r.get("total", 0)
             runlog.line(rid, "[index] " + str(r.get("note")))
+            tv = r.get("title_variants")
+            if tv:
+                runlog.line(rid, "[title] " + tv["searched"])
+                runlog.line(rid, "[title] of the %d job(s) returned, matched by: %s" % (
+                    len(r.get("jobs") or []), ", ".join("%s %d" % kv for kv in tv["matched"]) or "none"))
             run["index_done"] = True
         if not p.get("live"):
             return
@@ -271,6 +276,18 @@ def start(owner: str, params: dict, opener=None, wait=False) -> str:
     if wait:
         th.join()
     return rid
+
+
+def latest(owner: str) -> dict:
+    """This user's most recent search, so the page can come back to it after he navigated away or
+    reloaded: the run keeps going on the server whatever the browser does. Owner-checked."""
+    with _lock:
+        mine = [r for r in _runs.values() if r["owner"] == owner]
+    if not mine:
+        return {"known": False}
+    r = max(mine, key=lambda r: r["started"])
+    return {"known": True, "run_id": r["id"], "params": dict(r["params"]), "running": r["running"],
+            "started": int(r["started"])}
 
 
 def _get(rid, owner):

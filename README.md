@@ -535,6 +535,13 @@ Norway, Iceland, Liechtenstein and the UK (`JHW_STAPPLY_COUNTRIES` overrides), l
 `JHW_STAPPLY_MAX_ROWS` (3,000,000) caps disk use and is reported when hit. DuckDB's `httpfs` extension is installed at
 image build (`Dockerfile.web`). `JHW_STAPPLY=0` switches it off.
 
+**Job title in other languages** (`backend/app/titles.py`) - a known role ("project manager", "software engineer",
+"data engineer", ... 20 roles) is also matched in German, French, Dutch, Spanish, Italian, Polish, Hebrew, Swedish,
+Danish, Norwegian, Finnish and common English variants; other typed words stay required. A fixed list, no model; the
+search log prints every form searched and how many returned jobs each matched. The "Also match the job title in other
+languages" checkbox turns it off. **Leaving Job Scout keeps the search:** it runs on the server; the page keeps its
+form/results across navigation and, after a reload, re-attaches to the user's latest run (`GET /api/scout/run/latest`).
+
 **Credits** (`backend/app/credits.py`, public page `/credits`, `GET /api/credits` public by design): every third-party
 source with its licence and the attribution text that licence asks for; linked from the landing page, the sidebar and
 Job Scout. Adding a source = one entry there (`tests/test_credits.py` fails if a fetching module is not credited).

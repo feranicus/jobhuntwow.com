@@ -367,6 +367,7 @@ class ScoutReq(BaseModel):
     days: int | None = None      # posted within N days; never more than ats_feed.MAX_AGE_DAYS
     hide_recruiters: bool = False
     live: bool = False           # also ask the Ever Jobs sidecar (LinkedIn, Indeed, Glassdoor, ...)
+    translate: bool = True       # also match a known role in other languages (titles.py)
 
 class ApplyReq(BaseModel):
     job_id: str
@@ -542,8 +543,16 @@ def scout_run_start(req: ScoutReq, user: str = Depends(require_user)):
     rid = _sr.start(user, {"query": req.query, "location": req.location, "remote_only": req.remote_only,
                            "ats": req.ats, "company": req.company, "include": req.include,
                            "exclude": req.exclude, "levels": req.levels, "days": req.days,
-                           "hide_recruiters": req.hide_recruiters, "live": req.live})
+                           "hide_recruiters": req.hide_recruiters, "live": req.live,
+                           "translate": req.translate})
     return {"run_id": rid}
+
+
+# DECLARED BEFORE /{run_id}: Starlette matches in order, and "latest" would otherwise be a run id.
+@app.get("/api/scout/run/latest")
+def scout_run_latest(user: str = Depends(require_user)):
+    from . import scout_run as _sr
+    return _sr.latest(user)
 
 
 @app.get("/api/scout/run/{run_id}")
