@@ -583,6 +583,154 @@ def scout_run_continue(run_id: str, user: str = Depends(require_user)):
 def scout_sources(user: str = Depends(require_user)):
     return scout.sources()
 
+# ---- AUTOPILOT (autopilot.py, qualify.py): "Start Qualifying & Applying". His side needs his session
+# AND his account on AUTOPILOT_USERS; the worker's side needs AUTOPILOT_TOKEN (Bearer). Anonymous = 401.
+class AutopilotStartReq(BaseModel):
+    run_id: str
+
+
+class WorkerReq(BaseModel):
+    worker: str = "twin"
+    item: str = ""
+    state: str = "working"
+    stage: str = ""
+    why: str = ""
+    score: dict | None = None
+    job_id: str = ""
+    line: str = ""
+    note: str = ""
+    jd_text: str = ""
+    profile: str = ""
+    cover_format: str = "letter"
+
+
+def require_worker(request: Request) -> str:
+    from . import autopilot as _ap
+    if not _ap.token_ok(request.headers.get("authorization", "")):
+        raise HTTPException(status_code=401, detail="worker token required")
+    return "worker"
+
+
+def _ap_item_held(req: "WorkerReq") -> dict:
+    from . import autopilot as _ap
+    it = _ap.item_owner(req.item)
+    if not it or it.get("state") != "working" or it.get("worker") != req.worker[:60]:
+        raise HTTPException(status_code=409, detail="this worker does not hold that item")
+    return it
+
+
+@app.get("/api/autopilot/status")
+def autopilot_status(user: str = Depends(require_user)):
+    from . import autopilot as _ap
+    return _ap.status(user)
+
+
+@app.post("/api/autopilot/start")
+def autopilot_start(req: AutopilotStartReq, user: str = Depends(require_user)):
+    from . import autopilot as _ap, scout_run as _sr
+    if not _ap.allowed(user):
+        raise HTTPException(status_code=403, detail="the autopilot is not enabled for this account")
+    run = _sr._get(req.run_id, user)
+    res = _sr.results(req.run_id, user)
+    if not run or not res.get("known"):
+        raise HTTPException(status_code=409, detail="that search is no longer in memory (the server restarted) - run it again")
+    return _ap.start(user, res.get("jobs") or [], query=str(run["params"].get("query") or ""), params=run["params"])
+
+
+@app.post("/api/autopilot/campaign/{campaign}/{action}")   # own prefix: "worker/claim" must never match it
+def autopilot_control(campaign: str, action: str, user: str = Depends(require_user)):
+    from . import autopilot as _ap
+    state = {"pause": "paused", "resume": "active", "stop": "stopped"}.get(action)
+    if not state:
+        raise HTTPException(status_code=404, detail="unknown action")
+    return {"ok": _ap.set_campaign_state(user, campaign, state)}
+
+
+@app.post("/api/autopilot/worker/claim")
+def autopilot_claim(req: WorkerReq, _w: str = Depends(require_worker)):
+    from . import autopilot as _ap
+    _ap.heartbeat(req.worker, note="claiming")
+    return _ap.claim(req.worker)
+
+
+@app.post("/api/autopilot/worker/heartbeat")
+def autopilot_heartbeat(req: WorkerReq, _w: str = Depends(require_worker)):
+    from . import autopilot as _ap
+    _ap.heartbeat(req.worker, req.item, req.note)
+    return {"ok": True}
+
+
+@app.post("/api/autopilot/worker/report")
+def autopilot_report(req: WorkerReq, _w: str = Depends(require_worker)):
+    from . import autopilot as _ap
+    return _ap.report(req.worker, req.item, req.state, req.stage, req.why, req.score, req.job_id, req.line)
+
+
+@app.post("/api/autopilot/worker/qualify")
+async def autopilot_qualify(req: WorkerReq, _w: str = Depends(require_worker)):
+    """The DECISION is made here, deterministically, from the models' scores (qualify.py)."""
+    from . import qualify as _q
+    it = _ap_item_held(req)
+    return await _q.qualify(it.get("title", ""), it.get("company", ""), req.jd_text, req.profile)
+
+
+@app.post("/api/autopilot/worker/tailor")
+async def autopilot_tailor(req: WorkerReq, _w: str = Depends(require_worker)):
+    """The SAME Tailor he uses, for the item's owner: the documents and the Pipeline row are his."""
+    from . import electronic as _el
+    it = _ap_item_held(req)
+    g = _el.GenerateReq(jd=req.jd_text, profile=req.profile, cover_format=req.cover_format or "letter")
+    out = await _el.generate(g, _user=it["owner"])
+    files = []
+    try:
+        files = sorted(os.listdir(_el.job_dir(it["owner"], out.get("job_id", ""))))
+    except Exception:
+        files = []
+    return {"job_id": out.get("job_id", ""), "files": files, "warnings": out.get("warnings", [])}
+
+
+class WorkerAttachReq(BaseModel):
+    worker: str = "twin"
+    item: str
+    name: str
+    b64: str
+    label: str = ""
+
+
+@app.post("/api/autopilot/worker/attach")
+def autopilot_attach(req: WorkerAttachReq, _w: str = Depends(require_worker)):
+    """The proof, ON THE CARD: the final screen and the engine's log of what it answered."""
+    import base64 as _b64
+    from . import attach as _att, autopilot as _ap, electronic as _el, tracker as _tr
+    it = _ap.item_owner(req.item)
+    if not it or not it.get("job_id") or it.get("worker") != req.worker[:60]:
+        raise HTTPException(status_code=409, detail="this worker does not hold a tailored item by that id")
+    try:
+        blob = _b64.b64decode(req.b64, validate=True)
+        meta = _att.save(_el.job_dir(it["owner"], it["job_id"]), req.name, blob)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)[:200])
+    return {"ok": bool(_tr.record_attachment(it["job_id"], meta, label=req.label[:120])), "name": meta.get("name")}
+
+
+@app.get("/api/autopilot/worker/artifact/{item}/{filename}")
+def autopilot_artifact(item: str, filename: str, _w: str = Depends(require_worker)):
+    from . import autopilot as _ap, electronic as _el
+    it = _ap.item_owner(item)
+    if not it or not it.get("job_id"):
+        raise HTTPException(status_code=404, detail="no documents for that item")
+    return _el.artifact(it["job_id"], filename, email=it["owner"])
+
+
+# THE LIVE BROWSER (novnc.py): /novnc/* -> the autopilot's Chromium on the twin, over the VPC,
+# for a signed-in autopilot account only. Mounted here, BEFORE serve.py's SPA catch-all.
+try:
+    from .novnc import router as _novnc_router
+    app.include_router(_novnc_router)
+except Exception as _e:
+    print('{"evt":"novnc_init","result":"error","err":"%s"}' % repr(_e)[:160], flush=True)
+
+
 # PUBLIC BY DESIGN (2026-12-10): the attribution our sources' licences (CC BY, ODbL, MIT, Apache)
 # require us to show EVERYONE - signed in or not. Static, no user data, no cost. Named in
 # authz_audit.PUBLIC_OK and the wallet test, so adding it was a deliberate act, not a missing guard.

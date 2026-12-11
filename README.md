@@ -542,6 +542,22 @@ search log prints every form searched and how many returned jobs each matched. T
 languages" checkbox turns it off. **Leaving Job Scout keeps the search:** it runs on the server; the page keeps its
 form/results across navigation and, after a reload, re-attaches to the user's latest run (`GET /api/scout/run/latest`).
 
+**Autopilot - "Start Qualifying & Applying"** (for `AUTOPILOT_USERS`, default feranicus@gmail.com). After a Job
+Scout search the button hands every job to a durable queue on jobhw.org (`backend/app/autopilot.py`,
+`DATA_DIR/autopilot.sqlite`). The worker on the staging twin (`agent/autopilot_worker.py`, deployed by
+`python ship.py --autopilot` via `autopilot_deploy.py`, compose `agent/docker-compose.autopilot.yml`) claims one
+job at a time over a token API (`AUTOPILOT_TOKEN`, Bearer), reads the posting, asks jobhw.org to qualify it
+(`backend/app/qualify.py`: title veto -> domain gate -> 2-of-3 vendor vote, decided in code), tailors with the
+same Tailor (his documents, his Pipeline row), applies with the existing engine (`agent.py apply <url>`, every ATS
+driver unchanged), and reports `applied` (Pipeline -> Applied), `rejected` (with why), `hold`, `needs_human` or
+`failed`. A dead worker's job is resumed after its lease (30 min); 3 attempts, then failed with the reason. New
+form questions go to Telegram first; after 3 minutes of silence the models answer from his resume - never salary
+or self-declarations (`agent/flows/answer_ladder.py`, `JHW_AUTOPILOT=1`). The twin runs the full stack: Chromium + noVNC, Stagehand,
+the worker (a LangGraph graph: per-node retries, a checkpoint per job, a stall watchdog that kills a silent engine
+after 7 minutes, resets the browser and retries) and the Telegram bridge. Watch it live with **NoVNC Live Browser** on
+Job Scout: jobhw.org serves `/novnc/` to his signed-in session and relays it over the DigitalOcean VPC to the twin's
+private address (`backend/app/novnc.py`, `NOVNC_UPSTREAM`, default http://10.114.0.3:9090) - no tunnel, no public port.
+
 **Credits** (`backend/app/credits.py`, public page `/credits`, `GET /api/credits` public by design): every third-party
 source with its licence and the attribution text that licence asks for; linked from the landing page, the sidebar and
 Job Scout. Adding a source = one entry there (`tests/test_credits.py` fails if a fetching module is not credited).

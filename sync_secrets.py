@@ -32,7 +32,9 @@ WANT = ["DO_INFERENCE_KEY", "DO_INFERENCE_BASE_URL", "AGENT_PROXY_TOKEN",
         "GMAIL_SENDER", "GMAIL_SA_B64",
         "OTP_TTL_SECS", "OTP_MAX_TRIES", "AUTH_MAX_FAILS", "AUTH_LOCK_SECS",
         # security + observability, ported 1:1 from cybergod.ai (same bot, same mailbox)
-        "BOT_TOKEN", "ALERT_TG_CHAT", "ALERT_EMAIL", "ABUSEIPDB_KEY", "TELEMETRY_IP_SALT"]
+        "BOT_TOKEN", "ALERT_TG_CHAT", "ALERT_EMAIL", "ABUSEIPDB_KEY", "TELEMETRY_IP_SALT",
+        # the autopilot worker's shared secret with jobhw.org (autopilot_deploy.ensure_token)
+        "AUTOPILOT_TOKEN"]
 
 # sensible production defaults when a key isn't in any source file
 DEFAULTS = {

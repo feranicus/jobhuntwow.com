@@ -167,6 +167,89 @@ function DataStatusPanel({ onHide }) {
   );
 }
 
+// AUTOPILOT (backend autopilot.py): after a search, "Start Qualifying & Applying" hands every job to
+// the browser agent on the staging twin. It qualifies each one against his profile, tailors, applies
+// and writes the Pipeline. Shown only to the accounts the server enables; polls only while visible.
+const AP_STATE = { applied: "#16a34a", rejected: "#64748b", hold: "#b45309", needs_human: "#c0392b",
+  failed: "#c0392b", working: "#2563eb", queued: "#475569" };
+function AutopilotPanel({ runId, count, sourcesButton }) {
+  const [s, setS] = useState(null);
+  const [msg, setMsg] = useState("");
+  const [open, setOpen] = useState(true);
+  const logRef = useRef(null);
+  const active = !!(s && (s.campaigns || []).some((c) => c.state === "active" && ((c.counts || {}).queued || (c.counts || {}).working)));
+  useEffect(() => {
+    let alive = true, timer = null;
+    const tick = async () => {
+      let next = 20000;
+      try { const r = await getJSON("/api/autopilot/status"); if (alive) setS(r);
+        if (r && (r.campaigns || []).some((c) => c.state === "active" && ((c.counts || {}).queued || (c.counts || {}).working))) next = 5000;
+      } catch (e) { /* not enabled or offline */ }
+      if (alive) timer = setTimeout(tick, next);
+    };
+    tick();
+    return () => { alive = false; if (timer) clearTimeout(timer); };
+  }, []);
+  useEffect(() => { if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight; }, [s]);
+  // ONE ROW: where the jobs come from, start the autopilot, watch its browser (his order, 2026-12-11)
+  if (!s || !s.allowed) return <p className="page-sub">{sourcesButton}</p>;
+  const start = async () => {
+    if (!runId) return;
+    if (!confirm(`Hand all ${Number(count) || 0} jobs of this search to the autopilot? It qualifies each one against your profile and APPLIES to the ones that fit, 24/7.`)) return;
+    try { const r = await postJSON("/api/autopilot/start", { run_id: runId });
+      setMsg(r.ok ? `Queued ${r.queued} job(s); ${r.duplicate} were already in an earlier run.` : txt(r.detail || r.why));
+      setS(await getJSON("/api/autopilot/status")); setOpen(true);
+    } catch (e) { setMsg(txt(e?.message || e)); }
+  };
+  const act = async (cid, a) => { try { await postJSON(`/api/autopilot/campaign/${encodeURIComponent(cid)}/${a}`, {}); setS(await getJSON("/api/autopilot/status")); } catch (e) { setMsg(txt(e?.message || e)); } };
+  const worker = (s.workers || [])[0];
+  const camp = (s.campaigns || [])[0];
+  const cnt = (camp && camp.counts) || {};
+  const done = ["applied", "rejected", "hold", "needs_human", "failed"].reduce((a, k) => a + (Number(cnt[k]) || 0), 0);
+  const total = camp ? Number(camp.total) || 0 : 0;
+  const pct = total ? Math.round((100 * done) / total) : 0;
+  const events = [...(s.events || [])].reverse();
+  return (
+    <>
+      <div className="row" style={{ gap: 10, flexWrap: "wrap", alignItems: "center", margin: "8px 0 14px" }}>
+        {sourcesButton}
+        <button className="btn sm" disabled={!runId || !(Number(count) > 0)} onClick={start}
+          title={runId ? "" : "run a search first"}>Start Qualifying &amp; Applying{Number(count) > 0 ? ` (${Number(count)} jobs)` : ""}</button>
+        <a className="btn sm ghost" href="/novnc/live" target="_blank" rel="noopener noreferrer">NoVNC Live Browser</a>
+        {camp && <button className="btn sm ghost" onClick={() => setOpen(!open)}>{open ? "Hide" : "Show"} applying progress</button>}
+        <span className="page-sub" style={{ margin: 0 }}>worker: {worker ? (worker.alive ? `alive (${txt(worker.note) || "idle"})` : `silent for ${Number(worker.seen_s)}s`) : "never seen"}</span>
+      </div>
+      {msg && <p className="page-sub">{msg}</p>}
+      {open && camp && (
+        <div className="card" style={{ marginBottom: 14 }}>
+          <div className="row" style={{ justifyContent: "space-between", flexWrap: "wrap" }}>
+            <b>Applying: {txt(camp.query) || "search"} <span className="tag">{txt(camp.state)}</span>{active ? " · working" : ""}</b>
+            <span className="page-sub" style={{ margin: 0 }}>{pct}% · {done} of {total} processed · applied {Number(cnt.applied) || 0} · rejected {Number(cnt.rejected) || 0} · on hold {Number(cnt.hold) || 0} · needs you {Number(cnt.needs_human) || 0} · failed {Number(cnt.failed) || 0}</span>
+          </div>
+          <div className="bar"><div className="bar-fill" style={{ width: `${pct}%` }} /></div>
+          <div className="row" style={{ gap: 8, margin: "8px 0" }}>
+            {camp.state === "active" ? <button className="btn sm ghost" onClick={() => act(camp.id, "pause")}>Pause</button>
+              : camp.state === "paused" ? <button className="btn sm ghost" onClick={() => act(camp.id, "resume")}>Resume</button> : null}
+            {camp.state !== "stopped" && <button className="btn sm ghost" onClick={() => act(camp.id, "stop")}>Stop</button>}
+            {(camp.working || []).map((w) => <span key={txt(w.id)} className="page-sub" style={{ margin: 0 }}>now: {txt(w.title)} - {txt(w.company)} ({txt(w.stage) || "starting"})</span>)}
+          </div>
+          <pre ref={logRef} style={{ background: "#0b1020", color: "#d7e3ff", padding: 12, borderRadius: 8, maxHeight: 320,
+            overflow: "auto", fontSize: 12, lineHeight: 1.45, whiteSpace: "pre-wrap", wordBreak: "break-word", margin: 0 }}>
+            {events.map((e) => `${new Date(Number(e.ts) * 1000).toLocaleTimeString()}  ${txt(e.line)}`).join("\n")}</pre>
+          {(s.recent || []).length > 0 && (
+            <table style={{ width: "100%", fontSize: 12, borderCollapse: "collapse", marginTop: 8 }}>
+              <thead><tr style={{ textAlign: "left" }}><th>Job</th><th>Result</th><th>Why</th></tr></thead>
+              <tbody>{s.recent.map((r) => (
+                <tr key={txt(r.id)} style={{ borderTop: "1px solid #e2e8f0" }}>
+                  <td><a href={/^https?:\/\//.test(txt(r.url)) ? txt(r.url) : "#"} target="_blank" rel="noopener noreferrer">{txt(r.title)}</a> - {txt(r.company)}</td>
+                  <td><span className="tag" style={{ color: "#fff", background: AP_STATE[txt(r.state)] || "#64748b" }}>{txt(r.state)}</span></td>
+                  <td>{txt(r.why)}</td></tr>))}</tbody>
+            </table>)}
+        </div>)}
+    </>
+  );
+}
+
 function SourcesPanel({ s }) {
   if (!s) return <div className="card">loading sources…</div>;
   if (s.error) return <div className="card" style={{ color: "#c0392b" }}>{txt(s.error)}</div>;
@@ -379,7 +462,8 @@ export default function Scout() {
             wordBreak: "break-word", margin: 0 }}>{lines.join("\n")}</pre>
         </div>
       )}
-      <p className="page-sub"><button className="btn sm ghost" onClick={openSources}>{showSrc ? "Hide" : "Where do these jobs come from?"}</button></p>
+      <AutopilotPanel runId={res && res.jobs && res.jobs.length ? runId : ""} count={res?.jobs?.length || 0}
+        sourcesButton={<button className="btn sm ghost" onClick={openSources}>{showSrc ? "Hide sources" : "Where do these jobs come from?"}</button>} />
       {showSrc && <SourcesPanel s={src} />}
       {res && <p className="page-sub">{txt(res.count)} job(s){Number(res.index_total) > 1000 ? ` (the index had ${txt(res.index_total)} matches; the first 1000 are loaded - narrow the search to see the rest)` : ""} · page {page + 1} of {Math.max(1, Math.ceil((res.jobs?.length || 0) / PER))} · <span className="tag">{txt(res.note)}</span></p>}
       {res && (res.jobs?.length || 0) > PER && <Pager page={page} setPage={setPage} n={Math.ceil(res.jobs.length / PER)} />}

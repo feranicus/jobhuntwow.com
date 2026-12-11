@@ -26,6 +26,13 @@ RUN apt-get update \
 COPY backend/requirements.txt /tmp/requirements.txt
 RUN pip install --no-cache-dir -r /tmp/requirements.txt \
  && pip install --no-cache-dir ruff
+# The autopilot worker's graph runs in the gate too (tests/test_autopilot.py). Its pins live in
+# agent/requirements.txt (ONE HOME); only the langgraph lines are taken - same set as
+# ship.py::GATE_AGENT_DEPS. The gate never drives a browser, so playwright is not installed.
+COPY agent/requirements.txt /tmp/agent-requirements.txt
+RUN grep -E '^langgraph(-checkpoint-sqlite)?==' /tmp/agent-requirements.txt > /tmp/gate-agent.txt \
+ && test "$(wc -l < /tmp/gate-agent.txt)" -eq 2 \
+ && pip install --no-cache-dir -r /tmp/gate-agent.txt
 
 # NON-ROOT, and the gate works on a COPY it owns.
 # `py_compile` writes `__pycache__` beside the source. The checkout is mounted read-only (it is

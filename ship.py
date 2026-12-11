@@ -89,6 +89,36 @@ def _pyfiles():
     return out
 
 
+# THE GATE ALSO RUNS THE AUTOPILOT WORKER'S GRAPH (tests/test_autopilot.py drives a real
+# LangGraph StateGraph), but langgraph is an AGENT dependency, declared in agent/requirements.txt,
+# not a website one. 2026-12-11 the suite died `No module named 'langgraph'` on the operator's PC:
+# the same "declared but never installed where the tests run" defect as the 2026-09-06 httpx one.
+# Only the NAMES live here; the pins are read from agent/requirements.txt (ONE HOME), and
+# Dockerfile.ci installs the same lines. playwright/browser-use are NOT pulled in - the gate never
+# drives a browser.
+GATE_AGENT_DEPS = ("langgraph", "langgraph-checkpoint-sqlite")
+
+
+def gate_requirement_lines():
+    """backend/requirements.txt + the GATE_AGENT_DEPS lines of agent/requirements.txt."""
+    out = []
+    for rel, only in ((("backend", "requirements.txt"), None),
+                      (("agent", "requirements.txt"), GATE_AGENT_DEPS)):
+        path = os.path.join(HERE, *rel)
+        if not os.path.exists(path):
+            continue
+        for raw in open(path, encoding="utf-8"):
+            line = raw.split("#", 1)[0].strip()
+            if not line:
+                continue
+            name = line
+            for sep in ("[", "<", ">", "=", "!", "~", ";", " "):
+                name = name.split(sep, 1)[0]
+            if only is None or name.strip().lower() in only:
+                out.append(line)
+    return out
+
+
 def ensure_app_requirements(py=None):
     """Install any DECLARED runtime dependency the operator's Python is missing, once.
 
@@ -112,14 +142,8 @@ def ensure_app_requirements(py=None):
     build, which installs from a clean base every time.
     """
     py = py or sys.executable
-    req = os.path.join(HERE, "backend", "requirements.txt")
-    if not os.path.exists(req):
-        return
     specs = []
-    for raw in open(req, encoding="utf-8"):
-        line = raw.split("#", 1)[0].strip()
-        if not line:
-            continue
+    for line in gate_requirement_lines():
         # "fastapi==0.141.*" / "starlette>=1.3.1" / "uvicorn[standard]==0.30.*" -> the dist name.
         # No regex: this helper is defined above ship.py's own imports, and depending on `re`
         # being bound at that point is the kind of assumption the F821 gate exists to catch — it
@@ -364,7 +388,7 @@ def do_tests() -> bool:
                 # its refusal to render "I could not look" as a zero, and the wiring check that
                 # proves the gate runs BEFORE the spend at every chokepoint.
                 "backend/app/llm_meter.py", "backend/app/hosts.py", "backend/app/security.py",
-                "backend/app/spend_watch.py", "tests/test_security_console.py", "tests/test_admin_users.py", "tests/test_scout_run.py", "tests/test_boards_sweep.py", "tests/test_data_status.py", "tests/test_startup_db.py", "tests/test_careers_pages.py", "tests/test_techmap.py", "tests/test_credits.py", "tests/test_stapply.py", "tests/test_titles_and_resume.py",
+                "backend/app/spend_watch.py", "tests/test_security_console.py", "tests/test_admin_users.py", "tests/test_scout_run.py", "tests/test_boards_sweep.py", "tests/test_data_status.py", "tests/test_startup_db.py", "tests/test_careers_pages.py", "tests/test_techmap.py", "tests/test_credits.py", "tests/test_stapply.py", "tests/test_titles_and_resume.py", "tests/test_autopilot.py",
                 # The project portfolio (his projects, picked per posting by arithmetic) and the
                 # TOP-5 cover letter he asked for by name: the five must BE five, must survive the
                 # audit round, and must reach the rendered file.
@@ -763,6 +787,8 @@ def main() -> int:
     ap.add_argument("--test", action="store_true", help="stop after the tests")
     ap.add_argument("--no-stage", action="store_true", help="skip the staging gate (say so out loud)")
     ap.add_argument("--no-reboot", action="store_true", help="staging gate without the reboot test")
+    ap.add_argument("--autopilot", action="store_true",
+                    help="after the release, (re)deploy the 24/7 qualify-and-apply worker to the staging twin")
     ap.add_argument("--override-panel", action="store_true",
                     help="promote a GREEN gate even if the review panel dissents (sets OVERRIDE_PANEL=1)")
     ap.add_argument("--rollback", nargs="?", const="last-known-good", default=None,
@@ -834,6 +860,11 @@ def main() -> int:
     fp_before = pack_fingerprint()
     say("  shipped-file fingerprint: %s" % fp_before)
 
+    if getattr(a, "autopilot", False):
+        # THE TOKEN FIRST: jobhw.org must carry AUTOPILOT_TOKEN before the worker presents it, and
+        # the website deploy below reads it from .env (sync_secrets.WANT).
+        import autopilot_deploy as _apd
+        _apd.ensure_token()
     if getattr(a, "override_panel", False):
         os.environ["OVERRIDE_PANEL"] = "1"
         say("\n[!] --override-panel: a panel halt will NOT stop a green gate this run. The deterministic")
@@ -878,6 +909,13 @@ def main() -> int:
     _s3.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "backend"))
     from app import hosts as _h3
     say("\n[OK] RELEASED and VERIFIED: https://%s  (fingerprint %s)" % (_h3.CANONICAL, fp_after))
+    if getattr(a, "autopilot", False):
+        # AFTER the release (the website now knows the token) and after the gate (which reboots the
+        # twin). A worker that fails to deploy does not un-release the website - it is said out loud.
+        hr("AUTOPILOT  (the 24/7 worker on the staging twin)")
+        import autopilot_deploy as _apd
+        if _apd.deploy() != 0:
+            say("\n[!] the website is released, but the autopilot worker did NOT deploy - see above.")
     return 0
 
 

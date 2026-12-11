@@ -1,0 +1,138 @@
+"""IS THIS JOB FOR HIM? - the autopilot's qualifier (2026-12-11).
+
+Models ADVISE, deterministic code DECIDES (CLAUDE.md rule 4 / class 30). Three steps, cheapest first:
+
+  1. TITLE VETO (no model, no money): a title that is plainly outside his field - creative, social
+     media, admissions, nursing, oncology, sales-only, ... - is rejected on the spot. His example:
+     "Project Manager (Creative & Social)" at Maker Lab is not for him.
+  2. DOMAIN GATE (no model): the posting text must mention his field at least twice - cloud,
+     security, network, infrastructure, IT, software, data, SaaS, telecom, ... A PM job with no
+     technology in it is rejected without asking anyone.
+  3. MODEL VOTE: up to three DIFFERENT vendors score 0-10 against his profile. One clear "no"
+     (< SKIP_BELOW) ends it with one call; otherwise a second model; a third only when the two
+     disagree. QUALIFIED = at least 2 models scored >= MIN_SCORE. Fewer than 2 answers (budget,
+     outage) = HOLD - never applied on one model's word, never rejected on none.
+
+Every verdict carries `why` (which rule, which scores), so the autopilot log can say why it skipped
+a job, and his CRM never contains an application nobody can explain."""
+from __future__ import annotations
+
+import json
+import os
+import re
+
+MIN_SCORE = int(os.getenv("AUTOPILOT_MIN_SCORE", "7"))
+SKIP_BELOW = int(os.getenv("AUTOPILOT_SKIP_BELOW", "5"))
+# the three answer roles in llm.py: three DIFFERENT vendors. CHEAPEST FIRST (the architecture
+# doc's routing, adopted 2026-12-11): mistral-3-14B screens - most postings end after its single
+# call - then deepseek, then kimi only on a split.
+ROLES = ("answer2", "answer", "answer3")
+
+# Titles that are not his field however the rest reads. Lowercase substrings; extend in one place.
+TITLE_VETO = [
+    "creative", "social media", "admissions", "nurse", "nursing", "oncology", "clinical",
+    "pharma", "construction site", "civil engineer", "architecture firm", "interior", "fashion",
+    "retail store", "restaurant", "hospitality", "teacher", "tutor", "driver", "warehouse",
+    "copywriter", "graphic design", "event manager", "wedding", "real estate agent",
+    "insurance agent", "accountant", "bookkeeper", "payroll", "recruiter", "talent acquisition",
+    "legal counsel", "paralegal", "medical", "dental", "veterinary", "laboratory",
+]
+# His field. A posting must mention at least DOMAIN_MIN of these (whole-word-ish, lowercase).
+DOMAIN = [
+    "cloud", "aws", "azure", "gcp", "security", "cyber", "network", "sd-wan", "sase", "firewall",
+    "infrastructure", "it ", " it", "information technology", "software", "saas", "data center",
+    "datacenter", "telecom", "devops", "platform", "kubernetes", "migration", "erp", "crm",
+    "digital transformation", "technology", "technical", "systems", "api", "integration",
+    "cisco", "microsoft", "salesforce", "sap", "agile", "scrum", "infra",
+]
+DOMAIN_MIN = int(os.getenv("AUTOPILOT_DOMAIN_MIN", "2"))
+
+
+def title_veto(title: str) -> str:
+    t = " %s " % str(title or "").lower()
+    for w in TITLE_VETO:
+        if w in t:
+            return w
+    return ""
+
+
+def domain_hits(text: str) -> list:
+    t = " %s " % re.sub(r"\s+", " ", str(text or "").lower())
+    return sorted({w.strip() for w in DOMAIN if w in t})
+
+
+def _vote_prompt(title: str, company: str, jd: str, profile: str) -> list:
+    return [
+        {"role": "system", "content":
+         "You screen job postings for ONE candidate. Score how well the job fits his real experience "
+         "and field (IT, cloud, cyber security, networks, technical programme/project management). "
+         "Reply with ONLY a JSON object: {\"score\": <0-10 integer>, \"why\": \"<one sentence>\"}. "
+         "10 = squarely his field and level; 0 = unrelated field. Do not be generous: a project "
+         "manager job in marketing, healthcare or construction is a 1-2 for him."},
+        {"role": "user", "content":
+         "CANDIDATE PROFILE:\n%s\n\nJOB: %s at %s\n\nJOB DESCRIPTION:\n%s"
+         % (str(profile or "")[:6000], title, company, str(jd or "")[:9000])},
+    ]
+
+
+def parse_vote(text: str):
+    """-> (score:int|None, why:str). Tolerates prose around the JSON; never invents a score."""
+    m = re.search(r"\{.*\}", str(text or ""), re.S)
+    if not m:
+        return None, "no JSON in the answer"
+    try:
+        d = json.loads(m.group(0))
+        s = int(round(float(d.get("score"))))
+        if not 0 <= s <= 10:
+            return None, "score out of range"
+        return s, str(d.get("why") or "")[:240]
+    except (ValueError, TypeError):
+        return None, "unparseable score"
+
+
+def decide(votes: list) -> dict:
+    """votes: [(model, score|None, why)] -> the DETERMINISTIC verdict. PURE."""
+    answered = [(m, s, w) for m, s, w in votes if s is not None]
+    yes = [v for v in answered if v[1] >= MIN_SCORE]
+    if len(yes) >= 2:
+        return {"verdict": "qualified", "rule": "quorum: %d of %d models scored >= %d" % (len(yes), len(answered), MIN_SCORE)}
+    if answered and answered[0][1] < SKIP_BELOW and len(answered) == 1:
+        return {"verdict": "rejected", "rule": "first model scored %d (< %d) - one clear no ends it" % (answered[0][1], SKIP_BELOW)}
+    no = [v for v in answered if v[1] < MIN_SCORE]
+    if len(no) >= 2:
+        return {"verdict": "rejected", "rule": "%d of %d models scored below %d" % (len(no), len(answered), MIN_SCORE)}
+    if len(answered) < 2:
+        return {"verdict": "hold", "rule": "only %d model(s) answered - not applied on one model's word" % len(answered)}
+    return {"verdict": "hold", "rule": "no quorum"}
+
+
+async def qualify(title: str, company: str, jd: str, profile: str, ask=None) -> dict:
+    """-> {verdict: qualified|rejected|hold, why, votes:[...], domain:[...]}. Never raises.
+    `ask(role, messages) -> text` is the model seam (tests inject it; default = llm.complete)."""
+    v = title_veto(title)
+    if v:
+        return {"verdict": "rejected", "why": "title is outside his field ('%s')" % v, "votes": [], "domain": []}
+    hits = domain_hits(" ".join([title or "", jd or ""]))
+    if len(hits) < DOMAIN_MIN:
+        return {"verdict": "rejected", "why": "the posting mentions his field %d time(s) (< %d): %s"
+                % (len(hits), DOMAIN_MIN, ", ".join(hits) or "none"), "votes": [], "domain": hits}
+    if ask is None:
+        from . import llm
+
+        async def ask(role, messages):
+            # kimi refuses any temperature but its own (the gateway names 0.6) - asking anyway is a 400
+            t = 0.6 if role == "answer3" else 0.1
+            return await llm.complete(role, messages, temperature=t, max_tokens=300)
+    msgs = _vote_prompt(title, company, jd, profile)
+    votes = []
+    for role in ROLES:
+        try:
+            s, why = parse_vote(await ask(role, msgs))
+        except Exception as e:
+            s, why = None, "%s: %s" % (type(e).__name__, str(e)[:120])
+        votes.append((role, s, why))
+        if decide(votes)["verdict"] in ("qualified", "rejected"):
+            break                                  # the cheapest decisive answer wins
+    d = decide(votes)
+    return {"verdict": d["verdict"], "why": d["rule"], "domain": hits,
+            "votes": [{"model": m, "score": s, "why": w} for m, s, w in votes]}

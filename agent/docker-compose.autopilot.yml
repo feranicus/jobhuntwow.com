@@ -1,0 +1,142 @@
+# THE 24/7 AUTOPILOT on the staging twin (165.245.244.174) - deployed by `python ship.py --autopilot`
+# (engine: ../autopilot_deploy.py). Its own compose project, `jhw-autopilot`: the release gate's
+# `up --force-recreate` of jhw-web never touches it, and it never touches jhw-web.
+#
+# CAPACITY (measured: the twin is 4 GB / 2 vCPU; DigitalOcean shows 21% memory used with jhw-web
+# and ever-jobs up, the gate measured ~2.9 GB available): the FULL stack runs here - Chromium +
+# noVNC, STAGEHAND, the worker and the Telegram bridge. The caps below are ceilings, not
+# reservations (1.5 GB + 768 MB + 768 MB + 256 MB). One live Chromium at a time: one application
+# takes minutes, so this is 100+ applications a day; a second headful Chrome is the next droplet.
+#
+# noVNC is published on 127.0.0.1 AND on the twin's PRIVATE VPC address (AP_PRIVATE_IP, written to
+# .env by autopilot_deploy.py) - never 0.0.0.0. jobhw.org reaches it over the VPC and serves it to
+# his signed-in session at /novnc/ (backend/app/novnc.py): no tunnel, no port on the internet.
+#
+# HARD RULES (CLAUDE.md, containers): no 0.0.0.0 port (noVNC is 127.0.0.1 only - watch it through
+# `ssh -L 9090:127.0.0.1:9090 root@165.245.244.174`), limits on every service, secrets only in
+# autopilot.env (chmod 600, never in the image), healthchecks, restart after the gate's reboot.
+name: jhw-autopilot
+services:
+  jhw-browser:
+    build: .
+    image: jhw-agent:twin
+    container_name: jhw-ap-browser
+    shm_size: 1gb
+    environment:
+    - DISPLAY=:0
+    - CHROME_EXTRA_FLAGS=--disable-dev-shm-usage --disable-gpu --disable-extensions --disable-background-networking
+    ports:
+    - 127.0.0.1:9090:9090
+    - ${AP_PRIVATE_IP:-127.0.0.2}:9090:9090
+    security_opt:
+    - no-new-privileges:true
+    mem_limit: 1536m
+    cpus: 1.0
+    volumes:
+    - ap_browser_profile:/home/chrome-user/chrome-data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:9222/json/version >/dev/null"]
+      interval: 20s
+      timeout: 5s
+      retries: 6
+      start_period: 40s
+    logging: {driver: json-file, options: {max-size: 10m, max-file: "3"}}
+  jhw-stagehand:
+    build: ./stagehand-svc
+    image: jhw-stagehand:twin
+    container_name: jhw-ap-stagehand
+    depends_on:
+      jhw-browser:
+        condition: service_healthy
+    network_mode: service:jhw-browser
+    env_file: autopilot.env
+    environment:
+    - PORT=8081
+    - CDP_URL=http://127.0.0.1:9222
+    - MODEL_NAME=jhw-fast
+    cap_drop: [ALL]
+    security_opt:
+    - no-new-privileges:true
+    mem_limit: 768m
+    cpus: 0.75
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:8081/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    logging: {driver: json-file, options: {max-size: 10m, max-file: "3"}}
+  jhw-autopilot:
+    image: jhw-agent:twin
+    container_name: jhw-ap-worker
+    depends_on:
+      jhw-browser:
+        condition: service_healthy
+    network_mode: service:jhw-browser
+    env_file: autopilot.env
+    environment:
+    - JHW_CDP_URL=http://127.0.0.1:9222
+    - JHW_STAGEHAND_URL=http://127.0.0.1:8081
+    - JHW_OUT=/agent/out
+    - JHW_PROFILE=/agent/userdata/candidate.md
+    - JHW_ASK_CHANNEL=bridge
+    - JHW_ASK_DIR=/agent/out/asks
+    - JHW_ATS_ACCOUNTS=/agent/out/ats_accounts.json
+    - JHW_AUTOPILOT=1
+    - JHW_ASK_TIMEOUT=180
+    - PYTHONUNBUFFERED=1
+    command: ["python3", "/agent/autopilot_worker.py"]
+    volumes:
+    - ./out:/agent/out
+    - ./agent.py:/agent/agent.py:ro
+    - ./autopilot_worker.py:/agent/autopilot_worker.py:ro
+    - ./ask.py:/agent/ask.py:ro
+    - ./obs.py:/agent/obs.py:ro
+    - ./tailor.py:/agent/tailor.py:ro
+    - ./stealth.py:/agent/stealth.py:ro
+    - ./flows:/agent/flows:ro
+    - ./templates:/agent/templates:ro
+    - ./userdata:/agent/userdata:ro
+    cap_drop: [ALL]
+    security_opt:
+    - no-new-privileges:true
+    mem_limit: 768m
+    cpus: 0.75
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "python3 -c 'import sys; sys.path.insert(0,\"/agent/flows\"); import conduct'"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+    logging: {driver: json-file, options: {max-size: 10m, max-file: "5"}}
+  jhw-bot:
+    build:
+      context: .
+      dockerfile: bot/Dockerfile
+    image: jhw-bot:twin
+    container_name: jhw-ap-bot
+    env_file: autopilot.env
+    environment:
+    - JHW_OUT_DIR=/agent/out
+    - JHW_ASK_DIR=/agent/out/asks
+    - JHW_PROFILE=/agent/userdata/candidate.md
+    volumes:
+    - ./out:/agent/out
+    - ./userdata:/agent/userdata:ro
+    cap_drop: [ALL]
+    security_opt:
+    - no-new-privileges:true
+    mem_limit: 256m
+    cpus: 0.25
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "python3 -c 'import httpx'"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+    logging: {driver: json-file, options: {max-size: 10m, max-file: "3"}}
+volumes:
+  ap_browser_profile: {}

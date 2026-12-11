@@ -43,10 +43,28 @@ DB_PATH = (os.environ.get("JHW_METER_DB")
            or os.path.join(os.environ.get("DATA_DIR", "/data"), "llm_meter.sqlite"))
 
 # The four caps. Every one is an env var so the operator can move it without a deploy.
-DAILY_USD = float(os.environ.get("JHW_DAILY_USD", "3.00"))
+# RAISED 2026-12-11, his call: "$10 a day for now, let's see how much we truly burn" - the
+# autopilot qualifies, tailors and drives forms around the clock. The money cap is the guard; the
+# call-rate caps were raised with it, because one application is ~50-100 browser-driver calls and
+# 600 an hour would have refused the autopilot before it spent a dollar.
+DAILY_USD = float(os.environ.get("JHW_DAILY_USD", "10.00"))
 USER_DAILY_USD = float(os.environ.get("JHW_USER_DAILY_USD", "0.75"))
 USER_CALLS_PER_HOUR = int(os.environ.get("JHW_USER_CALLS_PER_HOUR", "120"))
-CALLS_PER_HOUR = int(os.environ.get("JHW_CALLS_PER_HOUR", "600"))
+CALLS_PER_HOUR = int(os.environ.get("JHW_CALLS_PER_HOUR", "2000"))
+# THE AUTOPILOT'S IDENTITIES: his account (the Tailor runs as him) and the twin's calls through the
+# /v1 proxy (Stagehand + the engine arrive as "proxy:<twin public IP>"). Without this the twin was
+# a stranger on the proxy: $0.75 a day and 120 calls an hour, i.e. stopped within the first hour.
+# They may use the WHOLE daily budget, at their own call rate; the global caps still bind them.
+AUTOPILOT_IDENTITIES = {x.strip().lower() for x in os.environ.get(
+    "JHW_AUTOPILOT_IDENTITIES", "feranicus@gmail.com,proxy:165.245.244.174").split(",") if x.strip()}
+AUTOPILOT_CALLS_PER_HOUR = int(os.environ.get("JHW_AUTOPILOT_CALLS_PER_HOUR", "1500"))
+
+
+def caps_for(user):
+    """(daily_usd, calls_per_hour) for ONE identity. One home for 'who may spend how much'."""
+    if str(user or "").strip().lower() in AUTOPILOT_IDENTITIES:
+        return DAILY_USD, AUTOPILOT_CALLS_PER_HOUR
+    return USER_DAILY_USD, USER_CALLS_PER_HOUR
 # What an un-priceable call (a stream with no usage block) costs against the caps.
 UNKNOWN_CALL_USD = float(os.environ.get("JHW_UNKNOWN_CALL_USD", "0.01"))
 # Warn once a day at this fraction of the global cap, and page on any single call this expensive.
@@ -236,12 +254,13 @@ def allow(user=None, estimate_usd=0.0, model="", caller=""):
     if g_usd + est >= DAILY_USD:
         return False, ("the daily AI budget for this service is spent: $%.4f of $%.2f "
                        "(JHW_DAILY_USD)" % (g_usd, DAILY_USD))
-    if user and u_usd + est >= USER_DAILY_USD:
+    u_cap, u_rate = caps_for(user)
+    if user and u_usd + est >= u_cap:
         return False, ("this account has spent its daily share: $%.4f of $%.2f "
-                       "(JHW_USER_DAILY_USD)" % (u_usd, USER_DAILY_USD))
-    if user and u_calls >= USER_CALLS_PER_HOUR:
+                       "(JHW_USER_DAILY_USD)" % (u_usd, u_cap))
+    if user and u_calls >= u_rate:
         return False, ("this account has made %d model calls in the last hour, the limit is %d "
-                       "(JHW_USER_CALLS_PER_HOUR)" % (u_calls, USER_CALLS_PER_HOUR))
+                       "(JHW_USER_CALLS_PER_HOUR)" % (u_calls, u_rate))
     if g_calls >= CALLS_PER_HOUR:
         return False, ("this service has made %d model calls in the last hour, the limit is %d "
                        "(JHW_CALLS_PER_HOUR)" % (g_calls, CALLS_PER_HOUR))

@@ -399,6 +399,30 @@ async def panel_answer(
         return None
 
 
+# AUTOPILOT MODE (2026-12-11, his order): a question nobody has answered before goes to HIM FIRST,
+# on Telegram, for HUMAN_FIRST_S (3 minutes). Silence = he is asleep, and the run must not stop:
+# options go to the 3-vendor panel, free text is written from his resume and cover letter (essay.py).
+# TWO THINGS A MODEL STILL NEVER ANSWERS (CLAUDE.md class 31): self-declarations (gender, race,
+# veteran, disability) and SALARY. Those come from candidate.md (rungs 1-3 above, which already
+# carry them) or nobody - the field is left for him and the run says so.
+AUTOPILOT = os.getenv("JHW_AUTOPILOT", "") == "1"
+HUMAN_FIRST_S = int(os.getenv("JHW_HUMAN_FIRST_S", "180"))
+_SALARY = ("salary", "compensation", "pay expectation", "expected pay", "remuneration", "gehalt",
+           "rate expectation", "desired pay", "ote ")
+
+
+def never_model(question: str, cls: str) -> bool:
+    q = " %s " % str(question or "").lower()
+    return cls == EEO_SENSITIVE or any(w in q for w in _SALARY)
+
+
+async def _ask_with_window(ask_human, prompt: str, seconds: int):
+    try:
+        return await ask_human(prompt, timeout=seconds)
+    except TypeError:                     # a caller's single-argument asker
+        return await ask_human(prompt)
+
+
 async def resolve(
     question: str,
     options: list | None = None,
@@ -431,6 +455,46 @@ async def resolve(
     if ans:
         _log(f"source=learned -> {ans[:50]!r}", log)
         return {"answer": ans, "source": "learned", "class": cls}
+
+    # 3b) AUTOPILOT: him first, for a bounded window; then the models act alone (see above).
+    if AUTOPILOT and required and ask_human:
+        prompt = question + (("\nOptions: " + " | ".join(str(o) for o in options[:12])) if options else "")
+        prompt += "\n(reply within %d min, or I answer from your resume%s)" % (
+            max(1, HUMAN_FIRST_S // 60), "" if not never_model(question, cls) else " - EXCEPT this one, which I leave for you")
+        try:
+            reply = await _ask_with_window(ask_human, prompt, HUMAN_FIRST_S)
+        except Exception as e:
+            reply = ""
+            _log(f"human ask failed {type(e).__name__}", log)
+        if reply and str(reply).strip():
+            ans = str(reply).strip()
+            for o in options:
+                if ans.lower() in str(o).lower() or str(o).lower() in ans.lower():
+                    ans = str(o)
+                    break
+            save_learned(normalize_question(question), ans, {"class": cls, "source": "human"})
+            _log(f"source=human -> {ans[:50]!r}", log)
+            return {"answer": ans, "source": "human", "class": cls}
+        if never_model(question, cls):
+            _log("no reply, and this is a self-declaration/salary question: NOT answered by a model", log)
+            return {"answer": "", "source": "none", "class": cls, "why": "self-declaration or salary: his answer only"}
+        if options:
+            ans = await panel_answer(question, options, facts, log=log)
+            if ans:
+                save_learned(normalize_question(question), ans, {"class": cls, "source": "panel_after_silence"})
+                return {"answer": ans, "source": "panel_after_silence", "class": cls}
+        else:
+            try:
+                try:
+                    import essay as _essay
+                except ImportError:
+                    from flows import essay as _essay  # type: ignore
+                w = await _essay.write(question, facts, log=(log or print))
+                if (w or {}).get("value"):
+                    return {"answer": w["value"], "source": "essay_after_silence", "class": cls}
+            except Exception as e:
+                _log(f"essay after silence failed {type(e).__name__}", log)
+        return {"answer": "", "source": "none", "class": cls}
 
     # 4) Panel (not for EEO)
     if options and cls != EEO_SENSITIVE:

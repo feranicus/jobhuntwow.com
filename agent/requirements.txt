@@ -6,3 +6,6 @@ playwright
 # `ModuleNotFoundError: No module named 'yaml'` on every apply, i.e. it never ran there. Sixth
 # instance in this project of a check that could not see its subject. A skip is not a pass.
 pyyaml
+# the autopilot's 24/7 graph: per-node retries + a checkpoint per job (autopilot_worker.py)
+langgraph==1.2.*
+langgraph-checkpoint-sqlite==3.1.*
