@@ -6,7 +6,7 @@ with Playwright. When it needs a value it doesn't have, it asks the candidate on
 reply back into the model. Never submits.
 """
 from __future__ import annotations
-import asyncio, json, os, re, sys
+import asyncio, json, os, re, sys, time
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from playwright.async_api import async_playwright
 import httpx
@@ -132,9 +132,27 @@ ENUM_JS = r"""
     const cl=(s.clip||'').replace(/\s+/g,' ');
     if(/^rect\(/.test(cl)&&!/[2-9]|\d\d/.test(cl))return false;   // rect(1px,1px,1px,1px)
     return true;};
-  const lab=(el)=>{let t='';if(el.id){const l=document.querySelector(`label[for="${el.id}"]`);if(l)t=l.innerText;}
-    if(!t){const l=el.closest('label');if(l)t=l.innerText;}
-    return (t||el.getAttribute('aria-label')||el.getAttribute('placeholder')||'').replace(/\s+/g,' ').trim().slice(0,70);};
+  // THE QUESTION A FIELD ASKS (2026-12-11, Rippling - measured in a real browser): every field carries
+  // aria-labelledby="field-N-label" while its aria-label is a WIDGET word ("textbox", "Search",
+  // "Select", "Select..."); custom questions have no label at all and their text sits in an ancestor
+  // 8 levels up. The old order (label[for] -> <label> -> aria-label -> placeholder) read "textbox"
+  // for Location and "" for "What are your salary expectations?", and he was asked "Q: textbox".
+  const GENERIC=/^(text ?box|text|input|search|select(\.\.\.|…)?|combobox|choose|please select|--+|)$/i;
+  const clean=(x)=>(x||'').replace(/\s+/g,' ').trim();
+  const lab=(el)=>{let t='';
+    const lb=el.getAttribute('aria-labelledby');
+    if(lb)t=clean(lb.split(/\s+/).map(i=>{const n=document.getElementById(i);return n?n.innerText:'';}).join(' '));
+    if(!t&&el.id){const l=document.querySelector(`label[for="${el.id}"]`);if(l)t=clean(l.innerText);}
+    if(!t){const l=el.closest('label');if(l)t=clean(l.innerText);}
+    const own=clean(el.getAttribute('aria-label')||el.getAttribute('placeholder')||'');
+    if(!t&&own&&!GENERIC.test(own))t=own;
+    if(!t){ // nearest ancestor that SAYS something besides the widget's own words
+      const mine=clean(el.innerText||el.value||'');let up=el;
+      for(let k=0;k<12&&up&&!t;k++){up=up.parentElement;if(!up||up.tagName==='FORM'||up.tagName==='BODY')break;
+        let x=clean(up.innerText);if(mine&&x.startsWith(mine))x=clean(x.slice(mine.length));
+        if(x.length>=3&&x.length<=220&&!GENERIC.test(x))t=x;}
+    }
+    return (t||own).replace(/[*]+\s*$/,'').trim().slice(0,70);};
   const cssOf=(el)=>{const q=(v)=>String(v).replace(/["\\]/g,'\\$&');
     if(el.id) return '#'+CSS.escape(el.id);
     if(el.name) return el.tagName.toLowerCase()+'[name="'+q(el.name)+'"]';
@@ -341,6 +359,9 @@ PICK_JS = r"""
     .map(el => ({el, t: (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim()}))
     .filter(o => o.t && o.t.length > 0 && o.t.length < 70)
     .filter(o => !/^(should be|this field|is required|please enter)/i.test(o.t))
+    // A STATUS LINE IS NOT AN OPTION (2026-12-11, Rippling): 'No results found for "130000"' was
+    // "picked" as his salary, his phone country and his city, four times in one run.
+    .filter(o => !/^(no (results?|options?|matches?|data)\b|nothing found|not found|loading|searching|keine (ergebnisse|treffer)|aucun r)/i.test(o.t))
     .filter(o => !/[:*]$/.test(o.t))
     .filter(o => { const k = o.t.toLowerCase(); if (seen.has(k)) return false; seen.add(k); return true; });
   // Prefer a real listbox if the widget rendered one; only then fall back to open geometry.
@@ -520,6 +541,59 @@ async def _connect(pw):
 
 
 
+_GENERIC_LBL = re.compile(r"^(text ?box|text|input|search|select(\.\.\.|…)?|combobox|choose|please select|-*)$", re.I)
+_RESIDENCE_RX = re.compile(r"state do you (currently )?(reside|live)|(reside|live|located) in (the )?(us|u\.s\.|united states)\b|"
+                           r"only (able|eligible) to hire in|must (reside|live) in", re.I)
+# HE TALKS TO THE AGENT, NOT TO A FORM (2026-12-11, his words: "I need to be able to convey prompts
+# to our LLM that is filling the form ... like a real conversation"). While an application runs,
+# anything he writes in Telegram that is not a command or the answer to an open question is dropped
+# by jhw_bot into out/guidance/. Every step reads what is new and puts it at the TOP of the model's
+# facts as his instruction; the first action after it is reported back to him, so he sees it acted.
+GUIDE_DIR = os.path.join(os.getenv("JHW_OUT", "/agent/out"), "guidance")
+
+
+_GUIDE_SEEN: set = set()
+
+
+def _take_guidance() -> list:
+    """New instructions from him, oldest first; each file is consumed (removed) once read."""
+    out = []
+    try:
+        names = sorted(n for n in os.listdir(GUIDE_DIR) if n.endswith(".json"))
+    except OSError:
+        return out
+    for n in names:
+        p_ = os.path.join(GUIDE_DIR, n)
+        if n in _GUIDE_SEEN:
+            continue
+        try:
+            with open(p_, encoding="utf-8") as fh:
+                d = json.load(fh)
+        except (OSError, ValueError):
+            continue
+        _GUIDE_SEEN.add(n)              # read ONCE, even if this container may not delete the bot's file
+        try:
+            os.remove(p_)
+        except OSError:
+            pass
+        t = str(d.get("text") or "").strip()
+        if t and time.time() - float(d.get("ts") or 0) < 1800:
+            out.append(t[:1500])
+    return out
+
+
+def _looks_like_instruction(reply: str) -> bool:
+    """PURE. A reply to 'Q: <field>' that is a sentence to the agent rather than the value itself."""
+    t = str(reply or "").strip()
+    return len(t) > 80 or bool(re.match(r"(?i)(please |use |pick |choose |select |put |write |answer |"
+                                         r"don'?t |do not |never |always |skip |try |go |click |scroll |"
+                                         r"fill |leave |enter |type |it'?s |its |the (answer|value) )", t))
+
+
+_SELF_DECL = re.compile(r"gender|sex\b|pronoun|race|ethnic|hispanic|latin[oa]|veteran|disabilit|"
+                        r"sexual|orientation|transgender|religio|salary|compensation|pay expectation", re.I)
+
+
 async def _typeahead(page, css: str, want: str, label: str = "") -> dict:
     """Fill a TYPEAHEAD (array-typed) field the only way it can be satisfied: type a prefix,
     wait for the suggestion list, CLICK a row. Typing alone leaves the component holding a
@@ -549,7 +623,10 @@ async def _typeahead(page, css: str, want: str, label: str = "") -> dict:
             last = {"picked": None, "options": [], "why": f"could not type: {str(e)[:70]}"}
             continue
         await page.wait_for_timeout(1100)
-        is_last = (n == len(ladder) - 1)
+        # A SELF-DECLARATION IS NEVER THE "FIRST ROW" (2026-12-11, Rippling): typing "No" into the race
+        # box matched nothing and the fallback picked 'Middle Eastern or North African' for him.
+        # Class 31: these come from what he wrote down or from him - never from list order.
+        is_last = (n == len(ladder) - 1) and not _SELF_DECL.search(label or "")
         res = await page.evaluate(PICK_JS, {"want": want, "anchor": css, "first": is_last}) or {}
         last = res
         if res.get("picked"):
@@ -1031,6 +1108,79 @@ def _profile_value(label: str, prof: dict) -> str:
     return ""
 
 
+# A US JOB (his rule, 2026-12-11): his US company's address and US phone, from candidate.md
+# `## us_presence` - the worker sets JHW_JOB_REGION=US from jobhw.org's decision (backend/app/usjob.py).
+# The Delaware address is the COMPANY's: a "where do you RESIDE" question is NOT answered from it.
+def _us_presence(path: str = "") -> dict:
+    """candidate.md `## us_presence` -> dict. Same rules as backend/app/usjob.presence (a test keeps
+    the two readers equal). Comments and quotes stripped (class 36)."""
+    path = path or os.getenv("JHW_PROFILE", "/agent/userdata/candidate.md")
+    try:
+        with open(path, encoding="utf-8") as fh:
+            txt = fh.read()
+    except OSError:
+        return {}
+    m = re.search(r"^##\s*us_presence\s*$(.*?)(?=^##\s|\Z)", txt, re.M | re.S)
+    out = {}
+    for ln in (m.group(1).splitlines() if m else []):
+        mm = re.match(r"\s*-\s*([a-z_]+):\s*(.*)$", ln)
+        if not mm:
+            continue
+        v = mm.group(2).strip()
+        if v.startswith('"'):
+            v = v[1:v.find('"', 1)] if v.find('"', 1) > 0 else v[1:]
+        else:
+            v = v.split("  #")[0].split(" #")[0].strip()
+        out[mm.group(1)] = v.strip()
+    return out
+
+
+_US_MAP = (
+    (r"sponsor", "us_requires_visa_sponsorship"),          # ALWAYS No (his words) - checked FIRST
+    (r"authori[sz]ed to work|legally (able|permitted|eligible) to work|work authori[sz]ation",
+     "us_authorized_to_work_in_us"),
+    (r"reside|residence|currently (live|located|based)|where do you live", None),   # NOT the company address
+    (r"e-?mail", None),
+    (r"country code|dial|phone.*country", None),
+    (r"phone|mobile|telephone|cell", "us_phone_national"),
+    (r"street|address( line)? ?1?$|^address|mailing address", "us_address_line"),
+    (r"^city|town", "us_city"),
+    (r"zip|postal|post code", "us_postal_code"),
+    (r"^state|province|^region", "us_state"),
+    (r"^country$|^country of|^country\b", "us_country"),
+    (r"salary|compensation|pay expectation|expected pay", "us_salary_expectation_usd"),
+)
+
+
+def _us_answer(label: str, us: dict | None = None) -> str:
+    """PURE. The US value for this label on a US job, or ''."""
+    if str(os.getenv("JHW_JOB_REGION", "")).upper() != "US" and us is None:
+        return ""
+    us = us if us is not None else _us_presence()
+    n = _norm_label(label)
+    for rx, key in _US_MAP:
+        if re.search(rx, n):
+            return str(us.get(key) or "") if key else ""
+    return ""
+
+
+def _us_facts() -> str:
+    if str(os.getenv("JHW_JOB_REGION", "")).upper() != "US":
+        return ""
+    us = _us_presence()
+    if not us:
+        return ""
+    return ("\n(THIS IS A US JOB. Contact details for this form: %s, %s, %s, %s %s, %s; phone %s "
+            "(country code +1 United States). He does NOT reside in the US - that address is his US "
+            "company's (%s); a 'where do you live / reside' question is answered: Europe, not a US state. "
+            "He needs no visa sponsorship (works remotely from Europe across US hours, or B2B via %s). "
+            "Are you authorised to work in the US: %s.)"
+            % (us.get("us_company", ""), us.get("us_address_line", ""), us.get("us_city", ""),
+               us.get("us_state_code", ""), us.get("us_postal_code", ""), us.get("us_country", ""),
+               us.get("us_phone", ""), us.get("us_company", ""), us.get("us_company", ""),
+               _defaults().get("authorized_in_us", "No") if isinstance(_defaults(), dict) else "No"))
+
+
 def _text_answer(label: str, ats: str = "", employer: str = "",
                  prof: dict | None = None, defaults: dict | None = None) -> tuple:
     """Rungs 1-4 for a FREE-TEXT field -> (value, via). PURE: no await, no model, no network.
@@ -1046,6 +1196,9 @@ def _text_answer(label: str, ats: str = "", employer: str = "",
     """
     prof = prof if isinstance(prof, dict) else {}
     defaults = defaults if isinstance(defaults, dict) else {}
+    v = _us_answer(label)
+    if v:
+        return v, "us_presence"                  # a US job: his US company's details win over the EU ones
     if KB is not None and ats:
         try:
             v = KB.known_value(ats, label) or ""
@@ -1185,7 +1338,12 @@ async def _ladder_fill(page, r: dict, els: list, miss: list, *, ats: str = "", e
         is_arr = bool(el.get("arr"))
         value, via = "", ""
         try:
-            if is_select and CH is not None:
+            us_v = _us_answer(lab) if is_select else ""
+            if us_v:
+                # a US job: the closed list gets HIS written US answer (sponsorship No, ...), picked
+                # by the same matcher the ladder uses - never the EU defaults, never a model
+                value, via = us_v, "us_presence"
+            elif is_select and CH is not None:
                 # A CLOSED LIST. `choose.decide` runs the SAME ladder and its answer is GUARANTEED
                 # to be one of the options we showed it (every layer goes through `_pick`), so a
                 # model cannot invent one -- and it takes the panel away from a self-declaration by
@@ -1218,7 +1376,13 @@ async def _ladder_fill(page, r: dict, els: list, miss: list, *, ats: str = "", e
                                          cover=_JOB_CACHE.get("cover") or "",
                                          log=lambda t: print(f"[llm_driver]{t}", flush=True)) or {}
                     value, via = str(got.get("value") or ""), str(got.get("via") or "")
-                if not value and ask_fn is not None:
+                if not value and ask_fn is not None and _GENERIC_LBL.match(lab.strip()):
+                    # NEVER ASK HIM "Q: textbox" (2026-12-11). A label that names the WIDGET, not the
+                    # question, cannot be answered by anyone - his reply "what is the question?" was
+                    # then typed into the form. The model, which sees the page, gets this field.
+                    print(f"[llm_driver] [ladder] {lab!r} names the widget, not a question - not asking him",
+                          flush=True)
+                elif not value and ask_fn is not None:
                     # RUNG 7. NOTHING COULD ANSWER IT -> ASK, rather than stall or invent. For a
                     # self-declaration this is the ONLY rung left, deliberately.
                     why = ("it is a declaration about you, so I will not answer it for you"
@@ -1227,6 +1391,12 @@ async def _ladder_fill(page, r: dict, els: list, miss: list, *, ats: str = "", e
                         f"One answer is needed to finish this application ({why}).\n\n"
                         f"Q: {lab}\n\nReply with the answer in your own words.")
                     value, via = str(rep or "").strip(), "human"
+                    if _looks_like_instruction(value):
+                        # he TOLD the agent something ("use 130k USD and pick the closest band") - that is
+                        # an instruction for the model, never text to paste into the box
+                        r.setdefault("_ladder_guidance", []).append(f"{lab}: {value}")
+                        print(f"[llm_driver] [guidance] for {lab[:40]!r}: {value[:120]!r} - the model acts on it", flush=True)
+                        value, via = "", ""
         except Exception as e:
             print(f"[llm_driver] [ladder] {lab[:40]!r}: rung failed ({type(e).__name__}: "
                   f"{str(e)[:70]}) — leaving this field to the model", flush=True)
@@ -1324,7 +1494,7 @@ async def run(facts: str, resume_path: str = "",
     r = {"ok": False, "steps": 0, "note": "", "actions": [], "unresolved": [],
          "_tried": {}, "_array_fixed": {}, "_seen": {}, "_picked_at": {}, "_swept": False,
          "_page": None, "_ladder": [], "_ladder_rounds": 0, "_asked": 0}
-    facts = (facts or "") + _login_rule()
+    facts = (facts or "") + _login_rule() + _us_facts()
     pw = await async_playwright().start(); browser = None
     try:
         browser, ctx, page = await _connect(pw)
@@ -1344,14 +1514,38 @@ async def run(facts: str, resume_path: str = "",
             if not wanted:
                 return 0
             done = 0
+            # WHICH DOCUMENT GOES IN WHICH BOX is read from the box's own question ("Résumé" /
+            # "Cover letter"), not from DOM order: once one is attached some ATS replace that input
+            # with a file chip, and "the first input" becomes the cover-letter box.
+            by_kind = {"resume": next((p_ for p_ in wanted if "resume" in _os.path.basename(p_)), ""),
+                       "cover": next((p_ for p_ in wanted if "cover" in _os.path.basename(p_)), "")}
+            att = r.setdefault("_attached", {})
             try:
                 inputs = page.locator('input[type="file"]')
                 n = await inputs.count()
-                for k in range(min(n, len(wanted))):
+                for k in range(n):
                     try:
-                        await inputs.nth(k).set_input_files(wanted[k])
-                        print(f"[llm_driver] attached {_os.path.basename(wanted[k])} "
-                              f"to file input #{k}", flush=True)
+                        inp = inputs.nth(k)
+                        if await inp.evaluate("e => (e.files && e.files.length) || 0"):
+                            continue
+                        ctx = (await inp.evaluate(
+                            # the nearest ancestor that NAMES a document (measured on Rippling: the
+                            # first texts up are "Drop or select (.doc / .docx / .pdf)" for both boxes)
+                            "e => { let u = e; for (let i = 0; i < 10 && u; i++) { u = u.parentElement;"
+                            " const t = (u && u.innerText || '').trim();"
+                            " if (/r[\u00e9e]sum[\u00e9e]|\\bcv\\b|cover|letter|anschreiben|lebenslauf|motivation/i.test(t))"
+                            " return t.slice(0, 80); } return ''; }") or "").lower()
+                        # the FIRST line that names a document decides ("Cover letter\nTotal 0 file..."
+                        # vs "...The résumé will be parsed")
+                        kind = "cover" if re.match(r"\s*(cover|anschreiben|motivation|lettre)", ctx) else "resume"
+                        if kind == "resume" and not by_kind["resume"] and by_kind["cover"]:
+                            continue
+                        path_ = by_kind.get(kind) or ""
+                        if not path_ or att.get(page.url + "|" + kind):
+                            continue
+                        await inp.set_input_files(path_)
+                        att[page.url + "|" + kind] = True
+                        print(f"[llm_driver] attached {_os.path.basename(path_)} to the {kind} box", flush=True)
                         done += 1
                         await page.wait_for_timeout(1500)
                     except Exception as e:
@@ -1390,6 +1584,12 @@ async def run(facts: str, resume_path: str = "",
                 return r
         for step in range(max_steps):
             r["steps"] = step + 1
+            for g_ in _take_guidance():
+                facts += ("\n(INSTRUCTION FROM THE CANDIDATE, sent just now in Telegram - it OVERRIDES "
+                          "anything above that conflicts with it, except that you never invent a password "
+                          "or a self-declaration: %s)" % g_)
+                r["_guided"] = g_
+                print(f"[llm_driver] [guidance] from him: {g_[:160]!r}", flush=True)
             await page.wait_for_timeout(1200)
             # A click that navigates destroys the JS execution context, so the NEXT evaluate
             # throws "Execution context was destroyed". That is expected Playwright behaviour on
@@ -1511,6 +1711,22 @@ async def run(facts: str, resume_path: str = "",
                 r["_page"] = pkey
                 r["_seen"] = {}
                 r["_swept"] = False
+                # THE FORM IS OFTEN BEHIND "Apply" (2026-12-11, Rippling): the documents were only
+                # attached right after the first navigation, when the job page had no file input yet,
+                # so the application went out without his tailored resume and cover letter.
+                up = await _upload_files()
+                if up:
+                    r["actions"].append(f"upload:{up}")
+                # A US-RESIDENCE REQUIREMENT IS A DOOR, NOT A FIELD (2026-12-11, Rippling/Summit: "Which state
+                # do you currently reside in? We are only able to hire in the following states" - the
+                # model picked Georgia). He lives in Europe; no answer to that is true, so the
+                # application stops here and says why. It is never filled, never guessed.
+                if str(os.getenv("JHW_JOB_REGION", "")).upper() == "US" and _us_presence().get("us_resides_in_us", "").lower() == "no":
+                    door = next((str(e.get("label") or "") for e in els if _RESIDENCE_RX.search(str(e.get("label") or ""))), "")
+                    if door:
+                        print(f"[llm_driver] NOT ELIGIBLE: the form requires US residence ({door[:80]!r}) - he lives in Europe; stopping, nothing submitted", flush=True)
+                        r["note"] = "NOT ELIGIBLE: US residence required"
+                        return r
             recent = r["actions"][-8:]
             if emsg:
                 print(f"[llm_driver] page errors: "
@@ -1599,6 +1815,9 @@ async def run(facts: str, resume_path: str = "",
             if miss:
                 _got = await _ladder_fill(page, r, els, miss, ats=_ats, employer=_emp,
                                           facts=facts, asker=asker, step=step, data=data)
+                for g_ in r.pop("_ladder_guidance", []) or []:
+                    facts += "\n(INSTRUCTION FROM THE CANDIDATE about the field %s)" % g_
+                    r["_guided"] = g_
                 if _got:
                     # RE-READ THE PAGE RATHER THAN SPEND A MODEL CALL. Answering a field can reveal
                     # a new required one, and the fresh snapshot is what the next pass needs anyway.
@@ -1651,6 +1870,15 @@ async def run(facts: str, resume_path: str = "",
                 print(json.dumps(obs_evt), flush=True)     # structured -> promtail -> Loki
             except Exception:
                 pass
+            if r.get("_guided") and ask is not None:
+                # tell him what it did with what he said - a conversation, not a black hole
+                try:
+                    await ask.notify("🤖 Following your instruction (%s): %s %s%s" % (
+                        r["_guided"][:80], a or "-", repr(_lbl)[:60],
+                        (" - " + str(act.get("why"))[:160]) if act.get("why") else ""))
+                except Exception as e:
+                    print(f"[llm_driver] [guidance] could not report back: {type(e).__name__}", flush=True)
+                r["_guided"] = ""
             # REPEAT-BREAKER. On NTT the model executed the IDENTICAL action
             # (select Country/Region Code = Germany) six times, and clicked Next seven times,
             # while the error set never changed once. An action that does not change the page is

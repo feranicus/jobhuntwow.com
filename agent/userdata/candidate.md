@@ -143,6 +143,26 @@
 - immediate_family_in_government: "No"
 - security_clearance: "None"
 
+## us_presence
+# HIS RULE, 2026-12-11: for every job with a US employer / US location. He owns CyberGod LLC (Delaware;
+# address = its registered office, per the Certificate of Formation). He does NOT live in the US and
+# needs no US visa: he works remotely from Europe/Israel during US hours, or B2B through the LLC.
+# He also has companies in Germany, Portugal and Estonia.
+- us_company: CyberGod LLC
+- us_address_line: 16192 Coastal Highway
+- us_city: Lewes
+- us_state: Delaware
+- us_state_code: DE
+- us_postal_code: "19958"
+- us_country: United States
+- us_phone: "+13025157794"
+- us_phone_national: "3025157794"
+- us_salary_expectation_usd: "130000"
+- us_resides_in_us: "No"                 # the Delaware address is the COMPANY's, not where he lives
+- us_requires_visa_sponsorship: "No"     # ALWAYS No - he will not work FROM the US
+- us_authorized_to_work_in_us: "No"      # as written in work_authorization; he works remotely from Europe
+- us_cover_letter_note: "I am based in Europe and work remotely across US business hours, so no US visa or sponsorship is needed. If you prefer a contractor engagement, I can work B2B through my US company, CyberGod LLC (Delaware), or through my companies in Germany, Portugal or Estonia."
+
 ## logistics
 - salary_expectation: "150000"
 - salary_currency: EUR
@@ -157,7 +177,7 @@
 - gender: Male
 - veteran_status: "I am not a protected veteran"
 - disability_status: "I do not wish to answer"
-- race_ethnicity: "I do not wish to answer"
+- race_ethnicity: White                # his own declaration, 2026-12-11
 - hispanic_latino: "No"
 - eeo_note: "Voluntary self-identification; declining is always acceptable."
 
@@ -194,7 +214,10 @@
 - years_experience: "20+"
 - legal gender: Male
 - gender: Male
-- pronoun: He/Him
+- pronoun: He/Him/His
+- pronouns: He/Him/His
+- race: White
+- ethnicity: White
 - protected veteran: I am not a protected veteran
 - veteran status: I am not a protected veteran
 - disability: No, I do not have a disability

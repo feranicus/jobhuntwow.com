@@ -320,6 +320,9 @@ def verdict_of(output: str) -> tuple:
     o = output or ""
     if "Application SUBMITTED" in o or "APPLICATION SUBMITTED" in o:
         return "applied", "the site confirmed the submission"
+    if "NOT ELIGIBLE:" in o:
+        line = next((l for l in o.splitlines() if "NOT ELIGIBLE:" in l), "")
+        return "not_eligible", "Not eligible: " + line.split("NOT ELIGIBLE:", 1)[1].strip()[:200]
     if "Filled to Review" in o or "stage=review" in o:
         return "needs_human", "filled to the Review page; the site did not confirm a submission"
     tail = " | ".join(l.strip() for l in o.strip().splitlines()[-3:])[:300]
@@ -344,8 +347,29 @@ CAPTCHA = re.compile(r"(\bask\b|ask_human|BLOCKED|blocked|disabled).*(captcha|hu
 _PW = re.compile(r"((?:pass(?:word|wort|e)?|mot de passe|kennwort|contrase\w+|pin|secret)[^'\n]{0,40}'\s*=\s*')[^']*(')", re.I)
 CHECK_WAIT_S = int(os.getenv("AUTOPILOT_CHECK_WAIT_S", "300"))
 LIVE_URL = os.getenv("JHW_LIVE_URL", "https://jobhw.org/novnc/live")
-CONTROL = os.path.join(OUT, "autopilot.control")
-BEAT_S = int(os.getenv("AUTOPILOT_BEAT_S", "20"))     # how often the page hears from it, and it from the page      # written by jhw_bot when he types next / stop
+CONTROL = os.path.join(OUT, "autopilot.control")      # written by jhw_bot when he types next / stop
+BEAT_S = int(os.getenv("AUTOPILOT_BEAT_S", "20"))     # how often the page hears from it, and it from the page
+CURRENT = os.path.join(OUT, "autopilot.current.json")  # what is being applied to NOW - jhw_bot reads it
+
+
+def publish_current(item: dict, lines: list) -> None:
+    """The job on screen and its last engine lines, so jhw_bot can answer his questions about it and
+    route his instructions to it. Best-effort; never raises (a bookkeeping write never stops a run)."""
+    try:
+        tmp = CURRENT + ".part"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump({"ts": time.time(), "title": item.get("title", ""), "company": item.get("company", ""),
+                       "url": item.get("url", ""), "lines": [redact(x)[:300] for x in lines[-40:]]}, fh)
+        os.replace(tmp, CURRENT)
+    except Exception as e:
+        log("[warn] publish_current:", type(e).__name__)
+
+
+def clear_current() -> None:
+    try:
+        os.remove(CURRENT)
+    except OSError:
+        pass
 
 
 def redact(text: str) -> str:
@@ -384,6 +408,7 @@ def apply(item: dict) -> tuple:
       * NO_PROGRESS_S without a field filled or a page advanced                     -> stuck
       * STALL_S of total silence, or the APPLY_TIMEOUT_S wall                       -> failed_attempt"""
     env = dict(os.environ, JHW_AUTOPILOT="1", JHW_ASK_TIMEOUT=os.getenv("JHW_ASK_TIMEOUT", "90"),
+               JHW_JOB_REGION=str(item.get("region") or ""),       # "US" -> his US company's contact details
                JHW_ELECTRONIC_EMAIL="", PYTHONUNBUFFERED="1")   # the website records the application
     lines, last, prog = [], [time.time()], [time.time()]
     host = urllib.parse.urlparse(item["url"]).netloc or item["url"][:60]
@@ -407,6 +432,7 @@ def apply(item: dict) -> tuple:
     while p.poll() is None:
         time.sleep(2)
         now = time.time()
+        publish_current(item, lines)
         c = control()
         if c in ("skip", "pause"):
             out_state, why_killed = ("skipped", "Skipped by you (Telegram)") if c == "skip" else ("paused", "Paused by you (Telegram)")
@@ -441,6 +467,7 @@ def apply(item: dict) -> tuple:
         p.wait(timeout=30)
     except Exception:
         pass
+    clear_current()
     out = "\n".join(lines)
     try:
         with open(os.path.join(OUT, "autopilot-%s.log" % item["id"]), "a", encoding="utf-8") as fh:
@@ -545,7 +572,7 @@ def n_tailor(s):
     report(it["id"], "working", "tailoring", job_id=t["job_id"], line="tailored: %s" % ", ".join(t.get("files") or []))
     if not place_documents(it, t.get("files") or []):
         return {"outcome": "hold", "outcome_why": "the tailored PDFs were not found", "job_id": t["job_id"]}
-    return {"job_id": t["job_id"]}
+    return {"job_id": t["job_id"], "region": t.get("region", "")}
 
 
 def n_browser_ok(s):
@@ -578,7 +605,7 @@ def n_apply(s):
                     "outcome_why": "Skipped: only listed on %s - the employer's own posting was not found (%s)" % (host, how)}
         report(it["id"], "working", "applying", line="employer's own posting (%s): %s" % (how, u[:160]))
         target = u
-    state, why = apply(dict(it, url=target))
+    state, why = apply(dict(it, url=target, region=s.get("region", "")))
     return {"outcome": state, "outcome_why": why, "apply_tries": s.get("apply_tries", 0) + 1}
 
 
@@ -597,7 +624,7 @@ def n_finish(s):
         return {}
     if out == "lost":
         return {}
-    if out == "skipped":
+    if out in ("skipped", "not_eligible"):
         report(it["id"], "rejected", "applying", why, score=s.get("score"), job_id=s.get("job_id", ""))
         return {}
     if out in ("stuck", "board_only", "captcha"):
@@ -677,6 +704,7 @@ def graph():
         profile: str
         jd: str
         apply_url: str
+        region: str          # 'US' -> his US company's contact details (usjob.py decides, on jobhw.org)
         why: str
         score: dict
         job_id: str

@@ -748,14 +748,21 @@ async def autopilot_tailor(req: WorkerReq, _w: str = Depends(require_worker)):
         text = ("Job title: %s\nEmployer: %s\nPosting: %s\n\n%s"
                 % (it.get("title", ""), it.get("company", ""), it.get("url", ""), text)).strip()
     jd = _ji.from_text(text, title=it.get("title", ""), company=it.get("company", ""), url=it.get("url", ""))
-    g = _el.GenerateReq(jd=jd, profile=req.profile, cover_format=req.cover_format or "letter")
+    # A US JOB (his rule, 2026-12-11): the cover letter states where he works from and how he can be
+    # engaged - his own words from candidate.md `## us_presence`, handed over as a confirmed fact.
+    from . import usjob as _us
+    us = _us.is_us(it.get("location", ""), text)
+    note = _us.presence(req.profile if isinstance(req.profile, str) else "").get("us_cover_letter_note", "") if us else ""
+    answers = {"US employer - the cover letter MUST include this, in substance, as its own short paragraph": note} if note else None
+    g = _el.GenerateReq(jd=jd, profile=req.profile, cover_format=req.cover_format or "letter", answers=answers)
     out = await _el.generate(g, _user=it["owner"])
     files = []
     try:
         files = sorted(os.listdir(_el.job_dir(it["owner"], out.get("job_id", ""))))
     except Exception:
         files = []
-    return {"job_id": out.get("job_id", ""), "files": files, "warnings": out.get("warnings", [])}
+    return {"job_id": out.get("job_id", ""), "files": files, "warnings": out.get("warnings", []),
+            "region": "US" if us else ""}
 
 
 class WorkerAttachReq(BaseModel):

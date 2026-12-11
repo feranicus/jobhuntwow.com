@@ -683,7 +683,11 @@ out("job_completes", code == "200" and len(files) >= 4,
        # WHAT the warning SAYS, not only how many (the panel, 2026-12-09) - QUOTED in << >> so the
        # demoter reads it as the app's words, not as this check's verdict
        " ".join("<<%s>>" % str(w)[:160].replace(">>", "> >") for w in (m.get("warnings") or [])[:3])
-       + _audit_said(m),
+       + _audit_said(m)
+       # WHAT THE RUN ITSELF REPORTED (the panel, 2026-12-11: "the run log could hold a 'generation
+       # failed' note nobody reads"). The manifest's own errors list, quoted like the warnings.
+       + (" errors=%d %s" % (len(m.get("errors") or []), " ".join(
+           "<<%s>>" % str(e)[:160].replace(">>", "> >") for e in (m.get("errors") or [])[:3]))),
        m.get("quality")))
 
 # A FLOOR IS MEASURED AGAINST THE DOCUMENT IT GUARDS. One 6000-byte floor for every artefact

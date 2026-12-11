@@ -305,10 +305,28 @@ for _ in range(30):
         break
     ap.report("tw", got["id"], "rejected", "qualifying", "test drain")
 tr = call("POST", "/api/autopilot/worker/tailor", {"worker": "tw", "item": (held or {}).get("id", ""), "jd_text": "Apply now.", "profile": "cv"}, token="t" * 40)
+# A US JOB (his rule, 2026-12-11): the cover letter gets his own US paragraph, and the worker is told "US"
+_CAND = open(os.path.join(ROOT, "agent", "userdata", "candidate.md"), encoding="utf-8").read()
+ap.start("feranicus@gmail.com", [{"url": "https://job-boards.greenhouse.io/acme/jobs/78", "role": "Cloud PM", "company": "Acme Cloud",
+                                  "location": "Austin, TX"}], query="us")
+held_us = None
+for _ in range(30):
+    got = ap.claim("tw").get("item")
+    if not got:
+        break
+    if got["url"].endswith("/acme/jobs/78"):
+        held_us = got
+        break
+    ap.report("tw", got["id"], "rejected", "qualifying", "test drain")
+tr_us = call("POST", "/api/autopilot/worker/tailor", {"worker": "tw", "item": (held_us or {}).get("id", ""), "jd_text": "Apply now.", "profile": _CAND}, token="t" * 40)
+_g_us = _seen_g[-1] if _seen_g else None
 _el.generate = _real_gen
 jd0 = _seen_g[0].jd if _seen_g else {}
 ck(held and tr["status"] == 200 and isinstance(jd0, dict) and jd0.get("company") == "Acme Cloud" and jd0.get("title") == "Technical Project Manager"
    and "acme/jobs/77" in str(jd0.get("url")), "the Tailor is handed the employer, the role and the URL - not bare scraped text", (tr["status"], {k: jd0.get(k) for k in ("title", "company", "url")} if isinstance(jd0, dict) else jd0))
+ck(json.loads(tr["body"] or b"{}").get("region") == "" and json.loads(tr_us["body"] or b"{}").get("region") == "US" and _g_us is not None
+   and "CyberGod LLC" in str(_g_us.answers) and "B2B" in str(_g_us.answers),
+   "a US job (Austin, TX): the Tailor gets his US paragraph as a confirmed fact, and the worker is told US", (tr_us["body"], getattr(_g_us, "answers", None)))
 import yaml  # noqa: E402
 comp = yaml.safe_load(open(os.path.join(ROOT, "agent", "docker-compose.autopilot.yml"), encoding="utf-8"))
 svc = comp["services"]
@@ -679,6 +697,84 @@ ck(_ld._is_pw({"type": "password"}) and _ld._is_pw({}, "Secure Password") and no
 _src = open(os.path.join(ROOT, "agent", "flows", "llm_driver.py"), encoding="utf-8").read()
 ck('act["value"] = _pw_for(' in _src and 'elif _is_pw(el, lab):' in _src,
    "the model's password is REPLACED by atscreds' in the model path, and the ladder fills it without asking him")
+
+# --- 7. Rippling, 2026-12-11 night: labels, "No results", self-declarations, US, documents -------
+_ldsrc = open(os.path.join(ROOT, "agent", "flows", "llm_driver.py"), encoding="utf-8").read()
+ck("getAttribute('aria-labelledby')" in _ldsrc[_ldsrc.index("ENUM_JS ="):_ldsrc.index("PICK_JS =")],   # the CALL, not the comment (class 10)
+   "a field's label is read from aria-labelledby first (Rippling: aria-label is the widget word 'textbox')")
+ck(all(bool(_ld._GENERIC_LBL.match(x)) for x in ("textbox", "Select", "Select...", "", "Search"))
+   and not _ld._GENERIC_LBL.match("What are your salary expectations?"),
+   "a widget word is never a question - he is never asked 'Q: textbox'")
+ck(".filter(o => !/^(no (results?|options?|matches?|data)" in _ldsrc[_ldsrc.index("PICK_JS ="):_ldsrc.index("SWEEP_JS =")],   # the live filter, not a comment
+   "'No results found for \"130000\"' is a status line, never an option to pick")
+ck(_ld._SELF_DECL.search("Please identify your race") and _ld._SELF_DECL.search("Veteran Status") and not _ld._SELF_DECL.search("Location")
+   and "and not _SELF_DECL.search(label" in _ldsrc,
+   "a self-declaration never takes the 'first row' fallback (it picked 'Middle Eastern or North African' for him)")
+_os_env = dict(os.environ)
+os.environ["JHW_PROFILE"] = os.path.join(ROOT, "agent", "userdata", "candidate.md")
+os.environ["JHW_JOB_REGION"] = "US"
+_usv = {lbl: _ld._us_answer(lbl) for lbl in ("Phone number", "Street address", "ZIP code", "Email address",
+                                             "What are your salary expectations?",
+                                             "Will you now or in the future require employment visa sponsorship to work in the United States?",
+                                             "Which state do you currently reside in?")}
+ck(_usv["Phone number"] == "3025157794" and _usv["Street address"] == "16192 Coastal Highway" and _usv["ZIP code"] == "19958"
+   and _usv["Email address"] == "" and _usv["What are your salary expectations?"] == "130000"
+   and _usv["Will you now or in the future require employment visa sponsorship to work in the United States?"] == "No"
+   and _usv["Which state do you currently reside in?"] == "",
+   "a US job: CyberGod LLC address, US phone, $130k, sponsorship No - and the COMPANY address never answers 'where do you reside'", _usv)
+ck(_ld._RESIDENCE_RX.search("Which state do you currently reside in? Please note: we are only able to hire in the following states")
+   and "NOT ELIGIBLE: the form requires US residence" in _ldsrc,
+   "a US-residence requirement stops the application (he lives in Europe) instead of picking a state")
+os.environ["JHW_JOB_REGION"] = ""
+ck(_ld._us_answer("Phone number") == "", "a European job never gets the US details")
+os.environ.clear(); os.environ.update(_os_env)
+sys.path.insert(0, os.path.join(ROOT, "backend"))
+from app import usjob as _usj  # noqa: E402
+ck(_usj.presence(_CAND) == _ld._us_presence(os.path.join(ROOT, "agent", "userdata", "candidate.md")),
+   "the website and the engine read candidate.md us_presence IDENTICALLY (two readers, one answer)")
+ck(w.verdict_of("[llm_driver] NOT ELIGIBLE: US residence required - nothing submitted")[0] == "not_eligible",
+   "the worker files a not-eligible job as such - it is not retried")
+_up = _ldsrc[_ldsrc.index("THE FORM IS OFTEN BEHIND"):][:400]
+ck("await _upload_files()" in _up and 'cover|anschreiben' in _ldsrc,
+   "the documents are attached on EVERY new page (the Rippling form is behind 'Apply'), each to the box that names it")
+ck(_bot._is_question_back("what is the question?") and not _bot._is_question_back("130000")
+   and "did NOT put it into the form" in open(os.path.join(ROOT, "agent", "jhw_bot.py"), encoding="utf-8").read(),
+   "'what is the question?' is a question back to us - never typed into the form")
+
+# --- 8. he TALKS to the agent from Telegram (2026-12-11) -----------------------------------------
+_cv = tempfile.mkdtemp()
+_bot.OUT, _bot.GUIDE_DIR, _bot.ASK_DIR = _cv, os.path.join(_cv, "guidance"), os.path.join(_cv, "asks")
+os.makedirs(_bot.ASK_DIR)
+_ld.GUIDE_DIR = _bot.GUIDE_DIR
+_sent, _prompts = [], []
+_bot._send = lambda t: _sent.append(t)
+_bot._llm = lambda msgs, max_tokens=0: (_prompts.append(msgs[-1]["content"]) or
+                                        "The field asks for your salary expectation in USD; I'll use 130000.")
+w.OUT, w.CURRENT = _cv, os.path.join(_cv, "autopilot.current.json")
+w.publish_current({"title": "Technical Project Manager", "company": "summithq", "url": "https://ats.rippling.com/x"},
+                  ["[llm_driver] step 3/45 ask i=11 'What are your salary expectations?'"])
+ck(_bot._current().get("company") == "summithq", "the worker publishes the job on screen and its last steps for the bot")
+with open(os.path.join(_bot.ASK_DIR, "q1.json"), "w") as fh:
+    json.dump({"q": "One answer is needed: What are your salary expectations?", "ts": int(time.time()), "sent": True, "answered": False}, fh)
+ck(_bot._answer_ask("what is the question?") is True and not json.load(open(os.path.join(_bot.ASK_DIR, "q1.json")))["answered"]
+   and _sent and _sent[-1].startswith("🤖") and "salary" in _prompts[-1] and "summithq" in _prompts[-1],
+   "'what is the question?' gets a real answer from the agent, with the job and its open question - and the question stays open",
+   (_sent[-1:], _prompts[-1][:120] if _prompts else ""))
+os.remove(os.path.join(_bot.ASK_DIR, "q1.json"))
+_bot._to_agent("the salary is 130k USD, pick the closest band and use LinkedIn as the source")
+_g = _ld._take_guidance()
+ck(_g == ["the salary is 130k USD, pick the closest band and use LinkedIn as the source"] and _ld._take_guidance() == [],
+   "an instruction he types reaches the agent filling the form - read once, at its next step", _g)
+ck(_ld._looks_like_instruction("use the US salary of 130k and pick the closest option") and not _ld._looks_like_instruction("130000")
+   and 'if _looks_like_instruction(value):' in _ldsrc,
+   "a sentence he sends in reply to a field question is an INSTRUCTION for the model, never pasted into the box")
+_bsrc = open(os.path.join(ROOT, "agent", "jhw_bot.py"), encoding="utf-8").read()
+ck(_bsrc.index("_answer_ask(t)") < _bsrc.index("if not t.startswith(\"/\") and _current() and not _looks_secret(t):")
+   < _bsrc.index("time.time() - _LAST_ANSWER[0] < _FOLLOWUP_S"),
+   "while an application runs, his free messages go to the AGENT (after an open question, before the generic chat)")
+ck('await ask.notify("🤖 Following your instruction' in _ldsrc, "the agent tells him what it did with his instruction")
+w.clear_current()
+ck(_bot._current() == {}, "when the run ends, Telegram goes back to the normal chat")
 print("-" * 78)
 print("%d check(s) failed" % len(FAILS))
 sys.exit(1 if FAILS else 0)

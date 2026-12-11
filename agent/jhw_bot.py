@@ -379,6 +379,56 @@ def _vol_take(question: str):
     return None
 
 
+LIVE_URL = os.getenv("JHW_LIVE_URL", "https://jobhw.org/novnc/live")
+GUIDE_DIR = os.path.join(OUT, "guidance")
+
+
+def _current() -> dict:
+    """The application the worker is running right now (autopilot_worker.publish_current), or {}."""
+    try:
+        with open(os.path.join(OUT, "autopilot.current.json"), encoding="utf-8") as fh:
+            d = json.load(fh)
+        return d if time.time() - float(d.get("ts") or 0) < 120 else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _to_agent(text: str) -> None:
+    """His instruction -> the agent filling the form (llm_driver reads out/guidance/ every step)."""
+    os.makedirs(GUIDE_DIR, exist_ok=True)
+    tmp = os.path.join(GUIDE_DIR, "%d.part" % int(time.time() * 1000))
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump({"text": text, "ts": time.time()}, fh)
+    os.replace(tmp, tmp[:-5] + ".json")
+
+
+def _converse(text: str, open_q: str = "") -> None:
+    """HE TALKS TO THE AGENT (2026-12-11, his words: "convey prompts to our LLM that is filling the form
+    ... like a real conversation, not a stupid bot that knows only specific answers"). A model answers
+    him from what the agent sees: the job, the open question, the last lines of the run."""
+    cur = _current()
+    ctx = ("JOB: %s - %s\n%s\n" % (cur.get("title", ""), cur.get("company", ""), cur.get("url", ""))) if cur else "No application is running right now.\n"
+    if open_q:
+        ctx += "THE QUESTION YOU ASKED HIM: %s\n" % open_q[:800]
+    if cur.get("lines"):
+        ctx += "LAST STEPS OF THE RUN:\n" + "\n".join(str(x) for x in cur["lines"][-25:])[:3500]
+    reply = _llm([
+        {"role": "system", "content":
+         "You are the AI agent that is filling a job application form in a browser for Evgeny, right now. "
+         "He is talking to you in Telegram. Answer him like a capable colleague: short, concrete, in his "
+         "language. Explain what you see on the form and what you need from him, in plain words (never "
+         "widget names like 'textbox' or field ids). If he gave you data or an instruction, say in one line "
+         "what you will do with it. Never ask for or repeat a password. Live browser: " + LIVE_URL},
+        {"role": "user", "content": ctx + "\n\nHIS MESSAGE: " + text}], max_tokens=350)
+    _send("🤖 " + reply[:3500])
+
+
+def _is_question_back(t: str) -> bool:
+    """PURE. A short message ending in '?' is him asking us, not an answer to put in a form."""
+    t = str(t or "").strip()
+    return t.endswith("?") and len(t) <= 120
+
+
 def _answer_ask(text: str) -> bool:
     """True if this message was consumed as the answer to a pending apply question."""
     pend = [(p, d) for p, d in _asks() if d.get("sent")]
@@ -388,6 +438,12 @@ def _answer_ask(text: str) -> bool:
     # answering the OLDEST sent your reply to that ghost instead of the question on screen.
     pend.sort(key=lambda x: int(x[1].get("ts") or 0), reverse=True)
     path, d = pend[0]
+    if _is_question_back(text):
+        # HE ASKED THE AGENT SOMETHING - that is a conversation, not a value for the form (2026-12-11:
+        # "what is the question?" was typed into a Rippling field). The agent answers him from what it
+        # sees, and the question stays open for his real answer. (The bot did NOT put it into the form.)
+        _converse(text, str(d.get("question") or d.get("q") or ""))
+        return True
     d["answer"], d["answered"] = text, True
     try:
         json.dump(d, open(path, "w", encoding="utf-8"))
@@ -511,6 +567,13 @@ def main() -> None:
                     continue
                 # An open apply question owns the next reply — no magic word needed.
                 if not t.startswith("/") and _answer_ask(t):
+                    continue
+                # AN APPLICATION IS RUNNING: what he writes is FOR THE AGENT - an instruction it acts on
+                # at its next step, and a question it answers - never the generic chat model.
+                if not t.startswith("/") and _current() and not _looks_secret(t):
+                    if not t.rstrip().endswith("?"):
+                        _to_agent(t)
+                    _converse(t)
                     continue
                 # THE FOLLOW-UP WINDOW. An answer that arrives in pieces is still an answer: it
                 # belongs to the apply engine, never to the chat model.
