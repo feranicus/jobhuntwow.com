@@ -125,6 +125,48 @@ def payload() -> bytes:
     return buf.getvalue()
 
 
+# THE BUILD RUNS DETACHED (systemd-run), NOT INSIDE THE SSH SESSION. 2026-12-11 the first real
+# deploy died "Connection to 165.245.244.174 closed by remote host" in the middle of
+# `docker compose up --build`: with the build as the session's child, a dropped connection
+# killed the build AND took the evidence with it. Now the build writes build.log + build.rc on
+# the twin, and the PC follows the log - reconnecting from its offset if the link drops - and
+# says what happened to the box (rebooted? OOM?) instead of printing one line and exit -1.
+BUILD_SH = """#!/bin/bash
+cd %s
+{
+  echo "[build] start $(date -u +%%H:%%M:%%S) mem: $(free -m | awk '/Mem:/{print $7}')MB available, swap: $(free -m | awk '/Swap:/{print $2}')MB"
+  docker compose -f docker-compose.autopilot.yml --progress plain up -d --build 2>&1
+  rc=$?
+  echo "[build] compose exit $rc at $(date -u +%%H:%%M:%%S)"
+  sleep 20
+  docker ps --filter name=jhw-ap- --format '{{.Names}} {{.Status}}'
+  echo '== worker log (last 15) =='
+  docker logs --tail 15 jhw-ap-worker 2>&1 || true
+  echo $rc > build.rc
+} >> build.log 2>&1
+""" % REMOTE
+
+
+def follow_cmd(offset: int) -> str:
+    """One ssh session: stream build.log from OFFSET until build.rc appears or the unit is gone."""
+    return ("cd %s; echo AP_BOOT=$(cat /proc/sys/kernel/random/boot_id); "
+            "tail -c +%d -f build.log & TP=$!; "
+            "while [ ! -f build.rc ] && systemctl is-active --quiet jhw-ap-build; do sleep 5; done; "
+            "sleep 2; kill $TP 2>/dev/null; echo; "
+            "echo AP_RC=$(cat build.rc 2>/dev/null || echo none)" % (REMOTE, offset + 1))
+
+
+# What a dead build leaves behind: was the box rebooted, did the kernel kill something, how much
+# memory is there NOW. Read-only.
+EVIDENCE_CMD = ("echo \"uptime: $(uptime -p) since $(uptime -s)\"; free -m | sed 's/^/  /'; "
+                "echo '-- kernel OOM / killed processes, this boot and the previous one --'; "
+                "(journalctl -k -b 0 --no-pager 2>/dev/null; journalctl -k -b -1 --no-pager 2>/dev/null) "
+                "| grep -iE 'out of memory|oom-kill|killed process' | tail -8 || true; "
+                "echo '-- last reboots --'; last -x reboot 2>/dev/null | head -3; "
+                "echo '-- build unit --'; systemctl status jhw-ap-build --no-pager 2>&1 | head -5; "
+                "echo '-- build.log tail --'; tail -15 %s/build.log 2>/dev/null" % REMOTE)
+
+
 def script(b64: str, env: str) -> str:
     """The whole remote job. Secrets arrive inside the script on STDIN - never in argv."""
     return "\n".join([
@@ -154,13 +196,15 @@ def script(b64: str, env: str) -> str:
         "printf '[Unit]\\nDescription=jhw autopilot browser watchdog\\n[Service]\\nType=oneshot\\nExecStart=/usr/local/bin/jhw-ap-watchdog.sh\\n' > /etc/systemd/system/jhw-ap-watchdog.service",
         "printf '[Unit]\\nDescription=run the jhw autopilot watchdog every minute\\n[Timer]\\nOnBootSec=3min\\nOnUnitActiveSec=60s\\n[Install]\\nWantedBy=timers.target\\n' > /etc/systemd/system/jhw-ap-watchdog.timer",
         "systemctl daemon-reload && systemctl enable --now jhw-ap-watchdog.timer >/dev/null 2>&1 && echo '  watchdog timer armed (every 60 s)'",
-        "echo '== build + start (own project: jhw-autopilot) =='",
-        "docker compose -f docker-compose.autopilot.yml up -d --build 2>&1 | tail -25",
-        "sleep 20",
-        "docker ps --filter name=jhw-ap- --format '{{.Names}} {{.Status}}'",
-        "echo '== worker log (last 15) =='",
-        "docker logs --tail 15 jhw-ap-worker 2>&1 || true",
-        "echo AUTOPILOT_DEPLOY_DONE",
+        "echo '== build + start (own project: jhw-autopilot) - DETACHED, so a dropped ssh cannot kill it =='",
+        "cat > build.sh <<'BUILD'",
+        BUILD_SH.rstrip("\n"),
+        "BUILD",
+        "chmod 700 build.sh && rm -f build.rc build.log && : > build.log",
+        "systemctl stop jhw-ap-build 2>/dev/null || true; systemctl reset-failed jhw-ap-build 2>/dev/null || true",
+        "systemd-run --unit=jhw-ap-build --collect --quiet --working-directory=%s /bin/bash %s/build.sh" % (REMOTE, REMOTE),
+        "echo AP_BOOT=$(cat /proc/sys/kernel/random/boot_id)",
+        "echo AP_LAUNCHED",
     ]) + "\n"
 
 
@@ -170,23 +214,225 @@ def deploy() -> int:
     if not host or estate.twin_is_production():
         print("[X] no staging twin (or it points at production) - the autopilot only runs on the twin", flush=True)
         return 2
-    os.environ["DROPLET_HOST"] = host
+    # NO os.environ["DROPLET_HOST"] = host here. deploy_direct reads it at import and every child
+    # process inherits it; this now runs BEFORE the production deploy, so setting it could aim
+    # production at the twin. The twin is addressed explicitly below.
     import deploy_direct as dd                     # its ssh options / key, ONE definition
     tok = ensure_token()
     body = payload()
     print("  shipping %d KB of agent code + profile to %s:%s" % (len(body) // 1024, host, REMOTE), flush=True)
     s = script(base64.b64encode(body).decode(), env_body(tok))
-    r = subprocess.run(dd.SSH + ["%s@%s" % (dd.USER, host), "bash -s"], input=s.encode(),
-                       capture_output=True, timeout=1800)
-    out = r.stdout.decode("utf-8", "replace") + r.stderr.decode("utf-8", "replace")
-    print(out[-6000:], flush=True)
-    if r.returncode or "AUTOPILOT_DEPLOY_DONE" not in out:
-        print("[X] the autopilot deploy did not finish (exit %d) - see above" % r.returncode, flush=True)
+    import time as _t
+    t0 = _t.time()
+    target = ["%s@%s" % (dd.USER, host)]
+
+    def ssh_lines(remote_cmd, stdin_bytes=None, limit=None):
+        """Run one ssh session, yield its lines as they arrive; the exit code lands in rc[0]."""
+        # stderr is SSH's own voice ("closed by remote host") - kept OUT of stdout, or its bytes
+        # are counted as log bytes and the reconnect resumes mid-line (measured in the drop test)
+        p = subprocess.Popen(dd.SSH + target + [remote_cmd], stdin=subprocess.PIPE,
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        p.stdin.write(stdin_bytes or b"")
+        p.stdin.close()
+        for raw in iter(p.stdout.readline, b""):
+            yield raw
+            if limit and _t.time() - t0 > limit:
+                p.kill()
+                break
+        ssh_lines.rc = p.wait(timeout=60)
+        for raw in (p.stderr.read() or b"").splitlines():
+            if raw.strip():
+                print("         ssh: %s" % raw.decode("utf-8", "replace"), flush=True)
+
+    def say(line):
+        print("  [%4ds] %s" % (_t.time() - t0, line), flush=True)
+
+    # phase A - unpack, env, swap, watchdog, LAUNCH the build detached (seconds, not minutes)
+    boot0, launched = "", False
+    for raw in ssh_lines("bash -s", s.encode(), limit=300):
+        line = raw.decode("utf-8", "replace").rstrip()
+        if line.startswith("AP_BOOT="):
+            boot0 = line[8:]
+            continue
+        launched = launched or line == "AP_LAUNCHED"
+        say(line)
+    if not launched:
+        say("[X] the setup step did not reach the build launch (ssh exit %s)" % ssh_lines.rc)
         return 1
-    print("[OK] autopilot worker running on %s. Watch the browser:  ssh -L 9090:127.0.0.1:9090 %s@%s  ->  http://localhost:9090/vnc.html"
-          % (host, dd.USER, host), flush=True)
+    say("build launched on the twin as a detached unit (first build ~10-20 min) - following its log")
+
+    # phase B - follow build.log; a dropped connection reconnects from the same offset
+    offset, rc_txt, drops = 0, "", 0
+    while _t.time() - t0 < 2400 and not rc_txt:
+        boot = ""
+        last = _t.time()
+        for raw in ssh_lines(follow_cmd(offset), limit=2400):
+            line = raw.decode("utf-8", "replace").rstrip()
+            if line.startswith("AP_BOOT="):
+                boot = line[8:]
+                continue
+            if line.startswith("AP_RC="):
+                rc_txt = line[6:]
+                continue
+            offset += len(raw)
+            if line:
+                say(line)
+            last = _t.time()
+        if boot and boot0 and boot != boot0:
+            say("[X] THE TWIN REBOOTED during the build (boot_id %s -> %s). Evidence:" % (boot0[:8], boot[:8]))
+            break
+        if rc_txt:
+            break
+        drops += 1
+        say("[!] connection dropped (ssh exit %s, %ds since last line) - reconnect %d/5"
+            % (ssh_lines.rc, _t.time() - last, drops))
+        if drops >= 5:
+            break
+        _t.sleep(10)
+
+    if rc_txt != "0":
+        say("[X] the autopilot build did not finish (result: %s). What the twin says:" % (rc_txt or "no result"))
+        for raw in ssh_lines(EVIDENCE_CMD, limit=2500):
+            say("    " + raw.decode("utf-8", "replace").rstrip())
+        return 1
+    print("[OK] autopilot worker running on %s (%ds). Watch it: Job Scout -> 'NoVNC Live Browser'"
+          % (host, _t.time() - t0), flush=True)
     return 0
 
+
+
+# ===================================================================== the autopilot's own GATE
+# 2026-12-11 the operator: "why do we deploy anything AFTER all our tests and checks?" He was right:
+# the worker was shipped after production was released, so nothing that went live had validated
+# it. Now, with --autopilot, ship.py runs stage() INSIDE the staging phase: deploy the worker to
+# the twin, check it, REBOOT the twin, check it again - and only a green result lets production be
+# touched. Each check is POSITIVE evidence; an unreadable answer is a NO.
+GATE_NAMES = ["ap_browser_healthy", "ap_stagehand_healthy", "ap_worker_running", "ap_bot_running",
+              "ap_no_restarts", "ap_cdp_answers", "ap_stagehand_health", "ap_novnc_local",
+              "ap_novnc_vpc", "ap_novnc_not_public", "ap_worker_has_token", "ap_worker_graph_builds"]
+
+GATE_SH = r"""set +e
+chk(){ printf 'CHECK|%s|%s|%s\n' "$1" "$2" "$(printf '%s' "$3" | tr '\n|' '  ' | cut -c1-400)"; }
+st(){ docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$1" 2>/dev/null || echo missing; }
+# containers start in 'starting'; starting is NOT a verdict - wait for one (up to 4 min)
+for i in $(seq 1 24); do
+  [ "$(st jhw-ap-browser)" = healthy ] && [ "$(st jhw-ap-stagehand)" = healthy ] && break
+  sleep 10
+done
+for c in browser stagehand; do
+  s=$(st jhw-ap-$c); [ "$s" = healthy ] && chk ap_${c}_healthy yes "jhw-ap-$c: $s" || chk ap_${c}_healthy no "jhw-ap-$c: $s"
+done
+for c in worker bot; do
+  s=$(docker inspect -f '{{.State.Status}}' jhw-ap-$c 2>/dev/null || echo missing)
+  [ "$s" = running ] && chk ap_${c}_running yes "jhw-ap-$c: $s" || chk ap_${c}_running no "jhw-ap-$c: $s; log: $(docker logs --tail 5 jhw-ap-$c 2>&1)"
+done
+RC=$(for c in browser stagehand worker bot; do printf '%s=%s ' $c "$(docker inspect -f '{{.RestartCount}}' jhw-ap-$c 2>/dev/null || echo '?')"; done)
+echo "$RC" | grep -qE '=([1-9]|\?)' && chk ap_no_restarts no "restart counts: $RC" || chk ap_no_restarts yes "restart counts: $RC"
+V=$(docker exec jhw-ap-browser curl -fsS -m 10 http://127.0.0.1:9222/json/version 2>&1)
+echo "$V" | grep -q '"Browser"' && chk ap_cdp_answers yes "$(echo "$V" | grep '"Browser"')" || chk ap_cdp_answers no "CDP: $V"
+H=$(docker exec jhw-ap-stagehand node -e "fetch('http://127.0.0.1:8081/health').then(async r=>{console.log(r.status, (await r.text()).slice(0,120))}).catch(e=>console.log('ERR',e.message))" 2>&1)
+echo "$H" | grep -q '^200' && chk ap_stagehand_health yes "/health -> $H" || chk ap_stagehand_health no "/health -> $H"
+curl -fsS -m 10 http://127.0.0.1:9090/vnc.html 2>/dev/null | grep -qi novnc && chk ap_novnc_local yes "127.0.0.1:9090/vnc.html serves noVNC" || chk ap_novnc_local no "127.0.0.1:9090 does not serve noVNC"
+PRIV=$(sed -n 's/^AP_PRIVATE_IP=//p' /opt/jhw-autopilot/.env 2>/dev/null)
+if [ -n "$PRIV" ]; then
+  curl -fsS -m 10 "http://$PRIV:9090/vnc.html" 2>/dev/null | grep -qi novnc && chk ap_novnc_vpc yes "$PRIV:9090 serves noVNC (what jobhw.org /novnc/ proxies to)" || chk ap_novnc_vpc no "$PRIV:9090 does not answer - the NoVNC Live Browser button would show its 502 page"
+else
+  chk ap_novnc_vpc no "no AP_PRIVATE_IP in .env - the twin has no VPC address bound, so jobhw.org cannot reach noVNC"
+fi
+# docker's OWN record of what it published (iptables mode publishes without a listening socket,
+# so `ss` can show nothing on a correct box). Every binding must be loopback or the private VPC.
+BIND=$(for c in jhw-ap-browser jhw-ap-stagehand jhw-ap-worker jhw-ap-bot; do docker port $c 2>/dev/null; done | awk '{print $3}' | tr '\n' ' ')
+BAD=$(echo "$BIND" | tr ' ' '\n' | grep -vE '^(127\.|10\.|$)' | tr '\n' ' ')
+[ -n "$BIND" ] && [ -z "$BAD" ] && chk ap_novnc_not_public yes "published: $BIND- loopback / VPC only" || chk ap_novnc_not_public no "published: [$BIND] NOT private: [$BAD]"
+docker exec jhw-ap-worker sh -c 'test ${#AUTOPILOT_TOKEN} -ge 24' 2>/dev/null && chk ap_worker_has_token yes "AUTOPILOT_TOKEN present in the worker (length >= 24; value not printed)" || chk ap_worker_has_token no "the worker has no usable AUTOPILOT_TOKEN"
+G=$(docker exec -e AUTOPILOT_GRAPH_DB=/tmp/gate_graph.sqlite jhw-ap-worker python3 -c "import sys; sys.path.insert(0,'/agent'); import autopilot_worker as w; w.graph(); print('GRAPH_OK')" 2>&1 | tail -3)
+echo "$G" | grep -q GRAPH_OK && chk ap_worker_graph_builds yes "the LangGraph state machine compiles inside the worker image (langgraph + sqlite checkpointer installed)" || chk ap_worker_graph_builds no "$G"
+echo AP_GATE_END
+"""
+
+
+def gate_checks(say, label=""):
+    """Run GATE_SH on the twin in ONE ssh session. -> (ok, checks). Missing evidence = failure."""
+    import estate
+    sys.path.insert(0, os.path.join(HERE, "deploy", "stagegate"))
+    import gate as g
+    out, err, rc = g.ssh_script(GATE_SH, host=estate.staging_host(), timeout=600)
+    checks = {}
+    for ln in out.splitlines():
+        if ln.startswith("CHECK|"):
+            parts = ln.split("|", 3)
+            if len(parts) == 4 and parts[1] in GATE_NAMES:
+                checks[parts[1]] = (parts[2] == "yes", parts[3])
+    ok = "AP_GATE_END" in out
+    for n in GATE_NAMES:
+        good, detail = checks.get(n, (False, "NO EVIDENCE - the check never reported (ssh rc=%s %s)" % (rc, err.strip()[:160])))
+        ok = ok and good
+        say("    %-34s %s  %s" % (label + n, "OK  " if good else "FAIL", detail))
+    return ok, checks
+
+
+def stage(say, reboot_test=True) -> bool:
+    """The autopilot's part of the STAGING GATE. True only on positive evidence, before AND after a reboot."""
+    say("  -- autopilot: deploy the worker stack to the twin (detached build, followed live) --")
+    if deploy() != 0:
+        say("  [X] the autopilot did not deploy to the twin")
+        return False
+    say("  -- autopilot: checks on the twin --")
+    ok, _ = gate_checks(say)
+    if not ok:
+        return False
+    if not reboot_test:
+        say("  [!] autopilot reboot test SKIPPED (--no-reboot)")
+        return True
+    import estate
+    sys.path.insert(0, os.path.join(HERE, "deploy", "stagegate"))
+    import gate as g
+    host = estate.staging_host()
+    say("  -- autopilot: REBOOT the twin - the worker must come back on its own --")
+    was = g.boot_id(host)
+    g.ssh_script(g.REBOOT, host=host, timeout=60, retries=0)
+    waited, now = g.wait_for_reboot(host, was, timeout=420)
+    if waited is None:
+        say("    ap_reboot_recovery                 FAIL  no NEW boot_id within 420s")
+        return False
+    say("    ap_reboot_recovery                 OK    boot_id %s -> %s after %ds" % ((was or ["?"])[0][:8], now[0][:8], waited))
+    ok, _ = gate_checks(say, label="post_reboot_")
+    return ok
+
+
+def worker_reached_production(say, wait_s=240) -> bool:
+    """AFTER the production deploy: the twin's worker must reach jobhw.org with its token.
+
+    Positive evidence only - the heartbeat row the WORKER wrote into production's autopilot.sqlite,
+    younger than this check. Before the release jobhw.org did not have the worker routes, so the
+    worker may be in a long back-off; it is restarted first so the answer comes in seconds.
+    """
+    import estate
+    sys.path.insert(0, os.path.join(HERE, "deploy", "stagegate"))
+    import gate as g
+    import deploy_direct as dd
+    import time as _t
+    t0 = _t.time()
+    g.ssh_script("docker restart jhw-ap-worker >/dev/null 2>&1; echo restarted", host=estate.staging_host(), timeout=120)
+    probe = ("docker exec jhw-web python -c \"import sqlite3,time,os; "
+             "p=os.path.join(os.getenv('DATA_DIR','/data'),'autopilot.sqlite'); "
+             "c=sqlite3.connect(p); r=c.execute('SELECT name, seen, note FROM workers ORDER BY seen DESC LIMIT 1').fetchone(); "
+             "print('AP_SEEN', (round(time.time()-r[1]) if r else 'none'), (r[0] if r else ''), (r[2] if r else ''))\" 2>&1")
+    last = ""
+    while _t.time() - t0 < wait_s:
+        _t.sleep(20)
+        r = subprocess.run(dd.SSH + [dd.TGT, probe], capture_output=True, timeout=60)
+        last = (r.stdout or b"").decode("utf-8", "replace").strip()
+        for ln in last.splitlines():
+            if ln.startswith("AP_SEEN "):
+                age = ln.split()[1]
+                if age.isdigit() and int(age) <= int(_t.time() - t0):
+                    say("    ap_worker_reaches_jobhw_org        OK    production saw worker %s %ss ago (%s)"
+                        % (ln.split()[2] if len(ln.split()) > 2 else "?", age, " ".join(ln.split()[3:])))
+                    return True
+    say("    ap_worker_reaches_jobhw_org        FAIL  no heartbeat newer than this check after %ds - last read: %s"
+        % (wait_s, last[:200] or "nothing"))
+    return False
 
 if __name__ == "__main__":
     sys.exit(deploy())

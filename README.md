@@ -558,6 +558,16 @@ after 7 minutes, resets the browser and retries) and the Telegram bridge. Watch 
 Job Scout: jobhw.org serves `/novnc/` to his signed-in session and relays it over the DigitalOcean VPC to the twin's
 private address (`backend/app/novnc.py`, `NOVNC_UPSTREAM`, default http://10.114.0.3:9090) - no tunnel, no public port.
 
+**How `python ship.py --autopilot` releases it - nothing is deployed after the checks.** tests -> commit ->
+staging gate (website on the twin, 27 checks, reboot, 27 again, panel) -> **3b: autopilot gate** - the worker stack is
+built on the twin as a detached unit (a dropped ssh cannot kill it; the log is followed live and resumed from its
+offset) and checked: containers healthy, no restarts, Chrome's CDP answers, Stagehand /health, noVNC on loopback AND
+the VPC address, every published port loopback/VPC only, the token present, the LangGraph graph compiles in the image;
+then the twin is REBOOTED and every check runs again. Any red = NO-GO, production untouched. -> production deploy ->
+verify -> **the worker must reach the released jobhw.org** (a heartbeat row newer than the check, read from
+production's own `autopilot.sqlite`) -> only then the safe-point tag. On failure the twin's own evidence is printed
+(uptime, memory, kernel OOM lines, recent reboots, build log).
+
 **Credits** (`backend/app/credits.py`, public page `/credits`, `GET /api/credits` public by design): every third-party
 source with its licence and the attribution text that licence asks for; linked from the landing page, the sidebar and
 Job Scout. Adding a source = one entry there (`tests/test_credits.py` fails if a fetching module is not credited).

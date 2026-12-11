@@ -788,7 +788,7 @@ def main() -> int:
     ap.add_argument("--no-stage", action="store_true", help="skip the staging gate (say so out loud)")
     ap.add_argument("--no-reboot", action="store_true", help="staging gate without the reboot test")
     ap.add_argument("--autopilot", action="store_true",
-                    help="after the release, (re)deploy the 24/7 qualify-and-apply worker to the staging twin")
+                    help="deploy + gate the 24/7 qualify-and-apply worker on the staging twin BEFORE production; the release is confirmed only when the worker reaches jobhw.org")
     ap.add_argument("--override-panel", action="store_true",
                     help="promote a GREEN gate even if the review panel dissents (sets OVERRIDE_PANEL=1)")
     ap.add_argument("--rollback", nargs="?", const="last-known-good", default=None,
@@ -885,6 +885,22 @@ def main() -> int:
             return 2
         if gate_res == "SKIP":
             say("\n[!] The staging gate did not run. Continuing to production UNVALIDATED.")
+    if getattr(a, "autopilot", False):
+        # THE WORKER IS PART OF THE RELEASE, SO IT IS GATED LIKE THE REST OF IT (2026-12-11). It used
+        # to be deployed AFTER production was released - the operator: "why do we deploy anything
+        # after all our tests and checks?" Now it is deployed to the twin, checked, rebooted and
+        # checked again HERE, and a red result means production is never touched.
+        hr("3b/6  STAGING GATE - AUTOPILOT   (deploy worker -> checks -> REBOOT -> checks)")
+        import autopilot_deploy as _apd
+        if a.no_stage:
+            say("\n[X] --autopilot needs the staging gate: the worker LIVES on the twin. Nothing was deployed.")
+            return 2
+        if not _apd.stage(say, reboot_test=not a.no_reboot):
+            say("\nAUTOPILOT GATE: NO-GO")
+            say("\n[X] REFUSING TO PROMOTE. Nothing on production was touched. The failing check is")
+            say("    named above with the twin's own evidence.")
+            return 2
+        say("\nAUTOPILOT GATE: GO")
 
     fp_after = pack_fingerprint()
     if fp_after != fp_before:
@@ -901,6 +917,13 @@ def main() -> int:
         say("\n[X] VERIFY FAILED - the deploy is NOT confirmed and no safe point was tagged.")
         say("    Next:  python jhw.py diagnose")
         return 1
+    if getattr(a, "autopilot", False):
+        say("  -- autopilot: the twin's worker must now reach the released jobhw.org --")
+        import autopilot_deploy as _apd
+        if not _apd.worker_reached_production(say):
+            say("\n[X] VERIFY FAILED - jobhw.org is deployed but the autopilot worker never reached it, so")
+            say("    this release is NOT confirmed and no safe point was tagged.")
+            return 1
     tag_known_good()
     # THE BANNER NAMES THE HOST THAT WAS ACTUALLY VERIFIED. It said jobhuntwow.com while
     # _public_ok() probed jobhw.org - the one line the operator reads, naming a domain the
@@ -909,13 +932,6 @@ def main() -> int:
     _s3.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "backend"))
     from app import hosts as _h3
     say("\n[OK] RELEASED and VERIFIED: https://%s  (fingerprint %s)" % (_h3.CANONICAL, fp_after))
-    if getattr(a, "autopilot", False):
-        # AFTER the release (the website now knows the token) and after the gate (which reboots the
-        # twin). A worker that fails to deploy does not un-release the website - it is said out loud.
-        hr("AUTOPILOT  (the 24/7 worker on the staging twin)")
-        import autopilot_deploy as _apd
-        if _apd.deploy() != 0:
-            say("\n[!] the website is released, but the autopilot worker did NOT deploy - see above.")
     return 0
 
 

@@ -528,6 +528,40 @@ try:
     check(rc == 2 and "deploy" not in calls,
           "the source changing MID-FLIGHT stops the promotion: staging validated one artefact and "
           "production would receive another (calls=%r)" % calls)
+
+    # --autopilot: THE WORKER IS GATED BEFORE PRODUCTION (2026-12-11). It used to be deployed after
+    # the release, so nothing that went live had validated it.
+    import autopilot_deploy as _apd
+    _ap_saved = (_apd.ensure_token, _apd.stage, _apd.worker_reached_production)
+    try:
+        _apd.ensure_token = lambda: "t" * 32
+        ship.pack_fingerprint = lambda: "fp"
+        ship.do_stage = lambda reboot_test=True: ("GO", "clean")
+        sys.argv = ["ship.py", "--autopilot"]
+        calls.clear()
+        _apd.stage = lambda say, reboot_test=True: calls.append("ap_stage") or False
+        _apd.worker_reached_production = lambda say: calls.append("ap_reach") or True
+        rc = ship.main()
+        check(rc == 2 and calls == ["ap_stage"],
+              "a RED autopilot gate stops the release BEFORE production: nothing deployed, verified or tagged (calls=%r)" % calls)
+        calls.clear()
+        _apd.stage = lambda say, reboot_test=True: calls.append("ap_stage") or True
+        _apd.worker_reached_production = lambda say: calls.append("ap_reach") or False
+        rc = ship.main()
+        check(rc == 1 and calls == ["ap_stage", "deploy", "verify", "ap_reach"],
+              "a worker that never reaches the released site means NO safe point (calls=%r)" % calls)
+        calls.clear()
+        _apd.worker_reached_production = lambda say: calls.append("ap_reach") or True
+        rc = ship.main()
+        check(rc == 0 and calls == ["ap_stage", "deploy", "verify", "ap_reach", "tag"],
+              "green: the worker is gated FIRST, production after it, the tag LAST - nothing is deployed after the checks (calls=%r)" % calls)
+        calls.clear()
+        sys.argv = ["ship.py", "--autopilot", "--no-stage"]
+        rc = ship.main()
+        check(rc == 2 and "deploy" not in calls,
+              "--autopilot with --no-stage is refused: the worker lives on the twin (calls=%r)" % calls)
+    finally:
+        (_apd.ensure_token, _apd.stage, _apd.worker_reached_production) = _ap_saved
 finally:
     (ship.do_tests, ship.do_git, ship.do_stage, ship.do_deploy, ship.do_verify,
      ship.pack_fingerprint, ship.tag_known_good, sys.argv) = _saved

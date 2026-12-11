@@ -202,6 +202,13 @@ ck(call("POST", "/api/autopilot/worker/attach", {"worker": "x", "item": "nope", 
 dep = open(os.path.join(ROOT, "autopilot_deploy.py"), encoding="utf-8").read()
 ck("docker restart jhw-ap-browser" in dep and "OnUnitActiveSec=60s" in dep and "fallocate -l 4G /swapfile" in dep,
    "the twin gets swap and a host watchdog that restarts a HUNG browser")
+sys.path.insert(0, ROOT)
+import autopilot_deploy as _apd  # noqa: E402
+_sess = _apd.script("QQ==", "X=1\n")
+_sess = _sess[:_sess.index("<<'BUILD'")] + _sess[_sess.index("\nBUILD\n"):]   # what runs IN the ssh session, not build.sh
+ck("systemd-run --unit=jhw-ap-build" in _sess and "docker compose" not in _sess and "docker compose" in _apd.BUILD_SH
+   and "tail -c +101 -f build.log" in _apd.follow_cmd(100),
+   "the image build runs DETACHED on the twin and is followed from an offset - a dropped ssh cannot kill it (2026-12-11)")
 
 # --- 4. the worker's flow (agent/autopilot_worker.py) -----------------------------------------
 sys.path.insert(0, os.path.join(ROOT, "agent"))
