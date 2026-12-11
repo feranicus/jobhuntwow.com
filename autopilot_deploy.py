@@ -156,6 +156,13 @@ def follow_cmd(offset: int) -> str:
             "echo AP_RC=$(cat build.rc 2>/dev/null || echo none)" % (REMOTE, offset + 1))
 
 
+# After a reboot the detached unit is gone. ONE relaunch: layers that finished are cached, so it
+# resumes at the step that was cut. A second reboot at the same step is itself the finding.
+RELAUNCH_CMD = ("cd %s && rm -f build.rc && : > build.log && "
+                "(systemctl reset-failed jhw-ap-build 2>/dev/null || true) && "
+                "systemd-run --unit=jhw-ap-build --collect --quiet --working-directory=%s /bin/bash %s/build.sh && "
+                "echo AP_BOOT=$(cat /proc/sys/kernel/random/boot_id) && echo AP_LAUNCHED" % (REMOTE, REMOTE, REMOTE))
+
 # What a dead build leaves behind: was the box rebooted, did the kernel kill something, how much
 # memory is there NOW. Read-only.
 EVIDENCE_CMD = ("echo \"uptime: $(uptime -p) since $(uptime -s)\"; free -m | sed 's/^/  /'; "
@@ -163,6 +170,16 @@ EVIDENCE_CMD = ("echo \"uptime: $(uptime -p) since $(uptime -s)\"; free -m | sed
                 "(journalctl -k -b 0 --no-pager 2>/dev/null; journalctl -k -b -1 --no-pager 2>/dev/null) "
                 "| grep -iE 'out of memory|oom-kill|killed process' | tail -8 || true; "
                 "echo '-- last reboots --'; last -x reboot 2>/dev/null | head -3; "
+                # WHO ASKED FOR THE REBOOT (2026-12-11: twice the twin rebooted mid-build with no OOM
+                # and a CLEAN shutdown record, so something requested it). The previous boot's own
+                # journal names the initiator in its first shutdown lines.
+                "echo '-- what started the shutdown (previous boot journal) --'; "
+                "journalctl -b -1 --no-pager -o short-iso 2>/dev/null | grep -iE "
+                "'reboot|shutdown|power.?off|logind|unattended|needrestart|watchdog|panic|SIGTERM' "
+                "| grep -v jhw-ap-watchdog | head -12 || echo '  (no previous-boot journal - journald is not persistent)'; "
+                "echo '-- automatic reboot settings --'; "
+                "grep -rhs 'Automatic-Reboot' /etc/apt/apt.conf.d/ | grep -v '^//' || echo '  (none set)'; "
+                "systemctl list-timers --all --no-pager 2>/dev/null | grep -iE 'apt|upgrade|reboot' | head -4; "
                 "echo '-- build unit --'; systemctl status jhw-ap-build --no-pager 2>&1 | head -5; "
                 "echo '-- build.log tail --'; tail -15 %s/build.log 2>/dev/null" % REMOTE)
 
@@ -262,8 +279,8 @@ def deploy() -> int:
     say("build launched on the twin as a detached unit (first build ~10-20 min) - following its log")
 
     # phase B - follow build.log; a dropped connection reconnects from the same offset
-    offset, rc_txt, drops = 0, "", 0
-    while _t.time() - t0 < 2400 and not rc_txt:
+    offset, rc_txt, drops, reboots = 0, "", 0, 0
+    while _t.time() - t0 < 3600 and not rc_txt:
         boot = ""
         last = _t.time()
         for raw in ssh_lines(follow_cmd(offset), limit=2400):
@@ -279,16 +296,35 @@ def deploy() -> int:
                 say(line)
             last = _t.time()
         if boot and boot0 and boot != boot0:
-            say("[X] THE TWIN REBOOTED during the build (boot_id %s -> %s). Evidence:" % (boot0[:8], boot[:8]))
-            break
+            say("[!] THE TWIN REBOOTED during the build (boot_id %s -> %s). What it says about why:" % (boot0[:8], boot[:8]))
+            for raw in ssh_lines(EVIDENCE_CMD, limit=2500):
+                say("    " + raw.decode("utf-8", "replace").rstrip())
+            reboots += 1
+            if reboots > 1:
+                say("[X] it rebooted AGAIN during the relaunched build - that is a pattern, not chance; see the evidence above")
+                break
+            say("    re-launching the build once (finished layers are cached, it resumes where it was cut)")
+            relaunched = False
+            for raw in ssh_lines(RELAUNCH_CMD, limit=2500):
+                line = raw.decode("utf-8", "replace").rstrip()
+                if line.startswith("AP_BOOT="):
+                    boot0 = line[8:]
+                relaunched = relaunched or line == "AP_LAUNCHED"
+            if not relaunched:
+                say("[X] the relaunch did not start (ssh exit %s)" % ssh_lines.rc)
+                break
+            # the post-reboot follow session reported AP_RC=none (the unit died WITH the boot); that is
+            # not the relaunched build's result, so it must not end the loop
+            offset, drops, rc_txt = 0, 0, ""
+            continue
         if rc_txt:
             break
         drops += 1
-        say("[!] connection dropped (ssh exit %s, %ds since last line) - reconnect %d/5"
+        say("[!] connection dropped (ssh exit %s, %ds since last line) - reconnect %d/8"
             % (ssh_lines.rc, _t.time() - last, drops))
-        if drops >= 5:
+        if drops >= 8:
             break
-        _t.sleep(10)
+        _t.sleep(20)     # a rebooting droplet needs ~30 s before ssh answers again
 
     if rc_txt != "0":
         say("[X] the autopilot build did not finish (result: %s). What the twin says:" % (rc_txt or "no result"))
