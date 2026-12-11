@@ -558,6 +558,18 @@ after 7 minutes, resets the browser and retries) and the Telegram bridge. Watch 
 Job Scout: jobhw.org serves `/novnc/` to his signed-in session and relays it over the DigitalOcean VPC to the twin's
 private address (`backend/app/novnc.py`, `NOVNC_UPSTREAM`, default http://10.114.0.3:9090) - no tunnel, no public port.
 
+**What the worker does with a posting (2026-12-11).** It reads the page in the twin's real browser, waiting up to
+20 s for it to render, and on a job BOARD (Himalayas, Welcome to the Jungle, ...) it finds the employer's ATS link and
+applies THERE. A page it cannot read is NOT sent to you: the models judge it on its title and employer, and the engine
+opens the page itself. Form questions are answered by the models at once from your resume; you are asked only for
+salary or a self-declaration that `candidate.md` does not already hold. Telegram carries only "APPLIED". The Tailor is
+given the posting's title, employer and URL. **Logs**: Job Scout -> "Download logs: Everything | Worker | LangGraph |
+Playwright engine | Engine events | 4 models: health | LLM calls | Stagehand | Chromium | Telegram" ("Everything" =
+`docker compose logs` of all four containers, what `jhw.py logs` showed locally; "4 models: health" = per model calls,
+failures by status, median/p95 latency, cost, last failure, verdict OK/FLAKY/DOWN) (`GET /api/autopilot/logs/<kind>`, his account only). The twin uploads its files every
+minute (`/api/autopilot/worker/logs`); the host watchdog collects the container logs the worker cannot read; the LLM
+log is built from jobhw.org's own meter.
+
 **How `python ship.py --autopilot` releases it - nothing is deployed after the checks.** tests -> commit ->
 staging gate (website on the twin, 27 checks, reboot, 27 again, panel) -> **3b: autopilot gate** - the worker stack is
 built on the twin as a detached unit (a dropped ssh cannot kill it; the log is followed live and resumed from its

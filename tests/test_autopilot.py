@@ -35,8 +35,20 @@ JD = ("We are migrating our cloud infrastructure to AWS and Azure. The project m
 # --- 1. the qualifier -------------------------------------------------------------------------
 r = run(q.qualify("Project Manager (Creative & Social)", "Maker Lab", JD, "cv", ask=None))
 ck(r["verdict"] == "rejected" and "creative" in r["why"], "his example: Creative & Social is rejected on the TITLE, no model asked", r["why"])
-r = run(q.qualify("Project Manager", "Bakery", "We bake bread and manage stores daily.", "cv", ask=None))
-ck(r["verdict"] == "rejected" and "mentions his field" in r["why"], "a posting with no technology in it is rejected without a model", r["why"])
+BAKERY = "We bake bread and manage stores daily. " * 50          # a posting the scraper READ (>= 1500 chars)
+r = run(q.qualify("Project Manager", "Bakery", BAKERY, "cv", ask=None))
+ck(r["verdict"] == "rejected" and "mentions his field" in r["why"], "a READ posting with no technology in it is rejected without a model", r["why"])
+# DOCTRINE REWRITTEN 2026-12-11 (class 15). It used to be: "fewer than 2 field words = rejected, no
+# model". On the twin that rejected dozens of jobs whose scrape was 300 chars of page chrome - the
+# gate was judging text it never read. Now a THIN posting goes to the models on its title.
+_seen = []
+
+
+async def _thin_ask(role, messages):
+    _seen.append(role)
+    return '{"score": 8, "why": "technical PM"}'
+r = run(q.qualify("Technical Project Manager", "Acme", "Apply now. Cookies.", "cv", ask=_thin_ask))
+ck(r["verdict"] == "qualified" and _seen, "a posting the scraper could NOT read is judged by the models on its title - never rejected by the keyword gate", (r["verdict"], r["why"], _seen))
 
 
 def asker(scores):
@@ -53,7 +65,7 @@ def asker(scores):
 
 a, c = asker([3])
 r = run(q.qualify("Senior IT Project Manager", "Planet", JD, "cv", ask=a))
-ck(r["verdict"] == "rejected" and c == ["answer2"], "one clear no (< 5) ends it after ONE call - to the CHEAPEST model (mistral)", (r["verdict"], c))
+ck(r["verdict"] == "rejected" and c == ["answer2"], "one clear no (< 4) ends it after ONE call - to the CHEAPEST model (mistral)", (r["verdict"], c))
 a, c = asker([8, 9])
 r = run(q.qualify("Senior IT Project Manager", "Planet", JD, "cv", ask=a))
 ck(r["verdict"] == "qualified" and c == ["answer2", "answer"], "two of three vendors agree -> qualified, the third is not paid for", (r["verdict"], c))
@@ -110,6 +122,12 @@ os.environ["AUTOPILOT_TOKEN"] = ""
 ck(not ap.token_ok("Bearer "), "an UNSET token refuses everything")
 os.environ["AUTOPILOT_TOKEN"] = "t" * 40
 
+ck(ap.retryable("needs_human", "could not read the posting (0 chars)") and ap.retryable("rejected", "the posting mentions his field 1 time(s) (< 2): cloud")
+   and ap.retryable("hold", "no quorum") and ap.retryable("failed", "x"),
+   "jobs the OLD rules never really read (unreadable, keyword gate, hold, failed) are retried on a new Start")
+ck(not ap.retryable("rejected", "first model scored 1 (< 5) - one clear no ends it") and not ap.retryable("applied", "")
+   and not ap.retryable("rejected", "title is outside his field ('creative')"),
+   "...but a job the models rejected, or one already APPLIED, never is")
 # --- 3. the routes ----------------------------------------------------------------------------
 sys.path.insert(0, os.path.join(ROOT, "tests"))
 from app.main import app  # noqa: E402
@@ -177,6 +195,82 @@ ck(r["status"] == 307, "his account is sent straight to the connecting noVNC pag
 r = call("GET", "/novnc/vnc.html", cookie=session("feranicus@gmail.com"))
 ck(r["status"] == 502 and b"not reachable" in r["body"], "a twin that is down is a page that SAYS so, not a blank tab", r["status"])
 ck(call("GET", "/novnc/../etc/passwd", cookie=session("feranicus@gmail.com"))["status"] in (400, 404), "no path escapes the noVNC root")
+
+# THE LOG BUTTONS (2026-12-11): the twin uploads, Job Scout downloads - his account only.
+import base64 as _b64  # noqa: E402
+up = call("POST", "/api/autopilot/worker/logs", {"worker": "tw", "kind": "engine",
+          "b64": _b64.b64encode(b"[i] greenhouse -> ok=True stage=submitted").decode()}, token="t" * 40)
+ck(up["status"] == 200 and json.loads(up["body"]).get("ok"), "the twin can upload the engine log", up["status"])
+ck(call("POST", "/api/autopilot/worker/logs", {"worker": "tw", "kind": "engine", "b64": ""})["status"] == 401,
+   "...but only with the worker token")
+ck(not json.loads(call("POST", "/api/autopilot/worker/logs", {"worker": "tw", "kind": "../../etc/passwd", "b64": ""}, token="t" * 40)["body"]).get("ok"),
+   "an unknown log name is refused (no path can be written)")
+dl = call("GET", "/api/autopilot/logs/engine", cookie=session("feranicus@gmail.com"))
+ck(dl["status"] == 200 and b"stage=submitted" in dl["body"], "his Engine button downloads exactly what the twin uploaded", dl["status"])
+ck(call("GET", "/api/autopilot/logs/engine", cookie=session("other@example.com"))["status"] == 403, "another account cannot read the autopilot logs")
+ck(call("GET", "/api/autopilot/logs/engine")["status"] == 401, "...and nor can an anonymous visitor")
+ck(call("GET", "/api/autopilot/logs/nope", cookie=session("feranicus@gmail.com"))["status"] == 404, "an unknown log is 404")
+llm = call("GET", "/api/autopilot/logs/llm", cookie=session("feranicus@gmail.com"))
+ck(llm["status"] == 200 and b"LLM calls by the autopilot" in llm["body"], "the LLM usage log is built from the meter", llm["body"][:120])
+# ARE THE 4 MODELS WORKING? (2026-12-11) - built from the meter, failures included, attributed to him
+from app import llm_meter as _lm, llm as _llm  # noqa: E402
+import httpx as _httpx  # noqa: E402
+_lm.set_current_user("feranicus@gmail.com")
+_lm.record("llm.complete", "mistral-3-14B", {"prompt_tokens": 100, "completion_tokens": 20}, ms=800)   # no user= passed
+_lm.record("llm.complete", "mistral-3-14B", {"prompt_tokens": 100, "completion_tokens": 20}, ms=900)
+_real_client = _httpx.AsyncClient
+
+
+class _Dead(_real_client):
+    def __init__(self, *a, **k):
+        k["transport"] = _httpx.MockTransport(lambda req: _httpx.Response(404, json={"error": "model retired"}))
+        super().__init__(*a, **k)
+_httpx.AsyncClient = _Dead
+_llm.DO_KEY = _llm.DO_KEY or "test-key"
+_raised = []
+for _ in range(3):
+    try:
+        run(_llm.complete("answer", [{"role": "user", "content": "x"}]))
+    except Exception as e:
+        _raised.append(type(e).__name__)
+_httpx.AsyncClient = _real_client
+_lm.set_current_user("")
+mh = call("GET", "/api/autopilot/logs/models", cookie=session("feranicus@gmail.com"))
+body = mh["body"].decode()
+_dead_model = _llm.model_for("answer")
+ck(len(_raised) == 3, "a failing model call still raises to its caller", _raised)
+ck(any(l.startswith("DOWN") and _dead_model in l and "http_404 x3" in l for l in body.splitlines()),
+   "a model whose every call FAILS is marked DOWN, with the status that failed (a failed call is recorded now)", body[-400:])
+ck(any(l.startswith("OK") and "mistral-3-14B" in l for l in body.splitlines()),
+   "a model that answers is marked OK - and a call made without user= is still attributed to him", body[-400:])
+none_yet = call("GET", "/api/autopilot/logs/stagehand", cookie=session("feranicus@gmail.com"))
+ck(none_yet["status"] == 200 and b"no stagehand log has arrived" in none_yet["body"], "a log that has not arrived SAYS so - never an empty file", none_yet["body"][:80])
+
+# THE TAILOR GETS THE POSTING'S IDENTITY (2026-12-11: "Employer: (not named) Role: -" from a 511-char scrape)
+from app import electronic as _el  # noqa: E402
+_seen_g = []
+
+
+async def _fake_generate(g, _user=None):
+    _seen_g.append(g)
+    return {"job_id": ""}
+_real_gen = _el.generate
+_el.generate = _fake_generate
+ap.start("feranicus@gmail.com", [{"url": "https://job-boards.greenhouse.io/acme/jobs/77", "role": "Technical Project Manager", "company": "Acme Cloud"}], query="t")
+held = None
+for _ in range(30):
+    got = ap.claim("tw").get("item")
+    if not got:
+        break
+    if got["url"].endswith("/acme/jobs/77"):
+        held = got
+        break
+    ap.report("tw", got["id"], "rejected", "qualifying", "test drain")
+tr = call("POST", "/api/autopilot/worker/tailor", {"worker": "tw", "item": (held or {}).get("id", ""), "jd_text": "Apply now.", "profile": "cv"}, token="t" * 40)
+_el.generate = _real_gen
+jd0 = _seen_g[0].jd if _seen_g else {}
+ck(held and tr["status"] == 200 and isinstance(jd0, dict) and jd0.get("company") == "Acme Cloud" and jd0.get("title") == "Technical Project Manager"
+   and "acme/jobs/77" in str(jd0.get("url")), "the Tailor is handed the employer, the role and the URL - not bare scraped text", (tr["status"], {k: jd0.get(k) for k in ("title", "company", "url")} if isinstance(jd0, dict) else jd0))
 import yaml  # noqa: E402
 comp = yaml.safe_load(open(os.path.join(ROOT, "agent", "docker-compose.autopilot.yml"), encoding="utf-8"))
 svc = comp["services"]
@@ -206,7 +300,7 @@ sys.path.insert(0, ROOT)
 import autopilot_deploy as _apd  # noqa: E402
 _sess = _apd.script("QQ==", "X=1\n")
 _sess = _sess[:_sess.index("<<'BUILD'")] + _sess[_sess.index("\nBUILD\n"):]   # what runs IN the ssh session, not build.sh
-ck("systemd-run --unit=jhw-ap-build" in _sess and "docker compose" not in _sess and "docker compose" in _apd.BUILD_SH
+ck("systemd-run --unit=jhw-ap-build" in _sess and "up -d --build" not in _sess and "up -d --build" in _apd.BUILD_SH
    and "tail -c +101 -f build.log" in _apd.follow_cmd(100),
    "the image build runs DETACHED on the twin and is followed from an offset - a dropped ssh cannot kill it (2026-12-11)")
 
@@ -257,7 +351,7 @@ fake_call.verdict = "qualified"
 w.one({"id": "it-2", "url": "https://x", "title": "PM", "company": "C"}, "cv")
 order = [s for s in steps if s[0] in ("working", "applied", "call", "tell")]
 ck("final-screen.png" in attached, "an applied job carries the screenshot of its final screen to the Pipeline card", attached)
-ck(order[:2] == [("working", "fetching"), ("working", "qualifying")] and ("call", "tailor") in order
+ck(order[0] == ("working", "fetching") and order.index(("working", "qualifying")) < order.index(("call", "tailor")) and ("call", "tailor") in order
    and ("applied", "applying") in order and order[-1] == ("tell", "APPLIED: "),
    "qualified: fetch -> qualify -> tailor -> apply -> applied -> Telegram", order)
 
@@ -303,6 +397,42 @@ st_, why_ = w.__dict__["_apply_real"](({"id": "it-5", "url": "https://x", "title
 ck(st_ == "failed_attempt" and "STALLED" in why_ and time.time() - t0 < 30,
    "a SILENT engine is killed by the watchdog within seconds, not left to hang", (st_, why_[:60], round(time.time() - t0, 1)))
 
+# --- 4b. the 2026-12-11 evening: an unreadable page is NOT his problem, a board is not the ATS --
+ck(w.ats_link_in('<a href="/jobs/2">more</a><a href="https://himalayas.app/x">x</a>'
+                 '<a href="https://job-boards.greenhouse.io/acme/jobs/1?gh_src=h">Apply now</a>', "https://himalayas.app/companies/acme/jobs/pm")
+   == "https://job-boards.greenhouse.io/acme/jobs/1?gh_src=h", "a job BOARD page yields the employer's ATS link to apply on")
+ck(w.ats_link_in('<a href="https://himalayas.app/x">x</a>', "https://himalayas.app/y") == "", "...and nothing when it has none (never a guess)")
+steps.clear()
+_applied_to = []
+
+
+def _fj(url):
+    w._APPLY_TARGET[url] = "https://job-boards.greenhouse.io/acme/jobs/1"
+    return "Apply now. Cookies."                  # the page could NOT be read
+
+
+w.fetch_jd = _fj
+fake_call.verdict = "qualified"
+w.apply = lambda item: _applied_to.append(item["url"]) or ("needs_human", "filled to the Review page")
+w.one({"id": "it-eve", "url": "https://himalayas.app/companies/acme/jobs/tpm", "title": "Technical PM", "company": "Acme"}, "cv")
+ck(("call", "qualify") in steps and ("needs_human", "fetching") not in steps,
+   "an UNREADABLE posting goes on to the qualifier - it is never handed to him", steps[:4])
+ck(_applied_to == ["https://job-boards.greenhouse.io/acme/jobs/1"], "the engine applies on the ATS the board points at, not on the board page", _applied_to)
+ck(not any(s_[0] == "tell" for s_ in steps), "a NEEDS-YOU outcome sends NO Telegram message (his order: not a parrot)", [s_ for s_ in steps if s_[0] == "tell"])
+_gl = open(os.path.join(w.LOGS, "graph.log"), encoding="utf-8").read()
+ck(all(("%-13s ENTER" % n) in _gl and ("%-13s LEFT" % n) in _gl for n in ("fetch", "qualify", "tailor", "apply", "finish"))
+   and "it-eve" in _gl and "outcome=needs_human" in _gl,
+   "the LangGraph log shows every node entered and left, with the job and what it decided", _gl[-300:])
+try:
+    w.traced("qualify", lambda s_: (_ for _ in ()).throw(ConnectionError("jobhw.org 502")))({"item": {"id": "it-raise", "title": "T"}})
+except ConnectionError:
+    pass
+_gl = open(os.path.join(w.LOGS, "graph.log"), encoding="utf-8").read()
+ck("RAISED it-raise  ConnectionError: jobhw.org 502" in _gl, "...and a node that RAISED (what the retry policy retries) is in it, with the error", _gl[-200:])
+ck(set(w.UPLOAD_KINDS) == {"worker", "graph", "engine", "events", "chromium", "stagehand", "telegram", "all"}
+   and all(k in ap.LOG_KINDS for k in w.UPLOAD_KINDS) and all(k in ap.LOG_KINDS for k in ap.COMPUTED_LOGS),
+   "every log the twin uploads has a download button's kind on the server, and vice versa", (w.UPLOAD_KINDS, sorted(ap.LOG_KINDS)))
+
 # --- 5. the human-first answer ladder (agent/flows/answer_ladder.py) --------------------------
 sys.path.insert(0, os.path.join(ROOT, "agent", "flows"))
 import answer_ladder as L  # noqa: E402
@@ -323,11 +453,16 @@ L.panel_answer = panel
 L.load_profile_facts = lambda data=None: {}
 L.learned_answer = lambda q_, o: None
 L.save_learned = lambda *a, **k: None
+# DOCTRINE REWRITTEN 2026-12-11 (class 15). Was: "a new question goes to HIM first, with a
+# 3-minute window - and his answer wins". After one evening he said: "I don't want to be bothered
+# ... use the 4 LLMs, not stupidly send it to me". Now the models answer at once; he is never asked.
+asked.clear()
 r = run(L.resolve("Which of our three offices would you prefer to visit first?", ["Berlin", "Haifa", "Lisbon"], {}, ask_human=asker_h("Haifa")))
-ck(r["source"] == "human" and r["answer"] == "Haifa" and asked[-1] == L.HUMAN_FIRST_S == 180,
-   "a new question goes to HIM first, with a 3-minute window - and his answer wins", (r, asked[-1:]))
-r = run(L.resolve("Which of our three offices would you prefer to visit first?", ["Berlin", "Haifa", "Lisbon"], {}, ask_human=asker_h("")))
-ck(r["source"] == "panel_after_silence" and r["answer"] == "Yes", "silence -> the models answer and the run continues", r)
+ck(r["source"] == "panel_autopilot" and r["answer"] == "Yes" and asked == [],
+   "an ordinary new question is answered by the MODELS at once - he is not messaged", (r, asked))
+r = run(L.resolve("What is your expected annual salary?", [], {}, ask_human=asker_h("95000")))
+ck(r["answer"] == "95000" and r["source"] == "human" and len(asked) == 1,
+   "salary is the one thing he IS asked (when candidate.md does not hold it) - a model never invents it", (r, asked))
 r = run(L.resolve("What is your expected annual salary?", [], {}, ask_human=asker_h("")))
 ck(r["answer"] == "" and "salary" in r.get("why", ""), "SALARY is never answered by a model, even after silence", r)
 r = run(L.resolve("Do you identify as a protected veteran?", ["Yes", "No", "Decline"], {}, ask_human=asker_h("")))

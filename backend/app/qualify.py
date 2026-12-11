@@ -21,8 +21,8 @@ import json
 import os
 import re
 
-MIN_SCORE = int(os.getenv("AUTOPILOT_MIN_SCORE", "7"))
-SKIP_BELOW = int(os.getenv("AUTOPILOT_SKIP_BELOW", "5"))
+MIN_SCORE = int(os.getenv("AUTOPILOT_MIN_SCORE", "6"))
+SKIP_BELOW = int(os.getenv("AUTOPILOT_SKIP_BELOW", "4"))
 # the three answer roles in llm.py: three DIFFERENT vendors. CHEAPEST FIRST (the architecture
 # doc's routing, adopted 2026-12-11): mistral-3-14B screens - most postings end after its single
 # call - then deepseek, then kimi only on a split.
@@ -45,7 +45,12 @@ DOMAIN = [
     "digital transformation", "technology", "technical", "systems", "api", "integration",
     "cisco", "microsoft", "salesforce", "sap", "agile", "scrum", "infra",
 ]
-DOMAIN_MIN = int(os.getenv("AUTOPILOT_DOMAIN_MIN", "2"))
+DOMAIN_MIN = int(os.getenv("AUTOPILOT_DOMAIN_MIN", "1"))
+# THE GATE ONLY JUDGES A POSTING IT COULD READ (2026-12-11). "mentions his field 1 time(s) (< 2)"
+# rejected dozens of jobs whose scraped text was a few hundred characters of page chrome - absence
+# of evidence is never a finding. Below this many characters the gate abstains and the models judge
+# the title, the employer and whatever text there is.
+DOMAIN_READ_MIN = int(os.getenv("AUTOPILOT_DOMAIN_READ_MIN", "1500"))
 
 
 def title_veto(title: str) -> str:
@@ -67,8 +72,11 @@ def _vote_prompt(title: str, company: str, jd: str, profile: str) -> list:
          "You screen job postings for ONE candidate. Score how well the job fits his real experience "
          "and field (IT, cloud, cyber security, networks, technical programme/project management). "
          "Reply with ONLY a JSON object: {\"score\": <0-10 integer>, \"why\": \"<one sentence>\"}. "
-         "10 = squarely his field and level; 0 = unrelated field. Do not be generous: a project "
-         "manager job in marketing, healthcare or construction is a 1-2 for him."},
+         "10 = squarely his field and level; 0 = unrelated field. A technical, IT, digital, cloud, "
+         "security, network, telecom, data or software project/programme role is HIS field in ANY "
+         "industry (bank, energy, retail, public sector) and scores 6+. A project manager job whose "
+         "work is marketing, events, clinical trials, construction sites or creative production is "
+         "a 1-3. If the description is short or missing, judge the title and employer."},
         {"role": "user", "content":
          "CANDIDATE PROFILE:\n%s\n\nJOB: %s at %s\n\nJOB DESCRIPTION:\n%s"
          % (str(profile or "")[:6000], title, company, str(jd or "")[:9000])},
@@ -113,7 +121,7 @@ async def qualify(title: str, company: str, jd: str, profile: str, ask=None) -> 
     if v:
         return {"verdict": "rejected", "why": "title is outside his field ('%s')" % v, "votes": [], "domain": []}
     hits = domain_hits(" ".join([title or "", jd or ""]))
-    if len(hits) < DOMAIN_MIN:
+    if len(str(jd or "")) >= DOMAIN_READ_MIN and len(hits) < DOMAIN_MIN:
         return {"verdict": "rejected", "why": "the posting mentions his field %d time(s) (< %d): %s"
                 % (len(hits), DOMAIN_MIN, ", ".join(hits) or "none"), "votes": [], "domain": hits}
     if ask is None:

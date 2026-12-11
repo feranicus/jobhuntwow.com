@@ -456,8 +456,33 @@ async def resolve(
         _log(f"source=learned -> {ans[:50]!r}", log)
         return {"answer": ans, "source": "learned", "class": cls}
 
-    # 3b) AUTOPILOT: him first, for a bounded window; then the models act alone (see above).
-    if AUTOPILOT and required and ask_human:
+    # 3b) AUTOPILOT. DOCTRINE REWRITTEN 2026-12-11 (class 15). It was: every new question goes to
+    # him first on Telegram for 3 minutes, then the models. His words after one evening of it: "I
+    # don't want to be bothered ... like a parrot all the time ... use the 4 LLMs, not stupidly send
+    # it to me". Now the MODELS answer at once (panel for options, essay for free text, both from
+    # his resume); he is asked ONLY what a model may never answer - salary and self-declarations
+    # that candidate.md did not already settle in rungs 1-3 (CLAUDE.md class 31).
+    if AUTOPILOT and required and not never_model(question, cls):
+        if options:
+            ans = await panel_answer(question, options, facts, log=log)
+            if ans:
+                save_learned(normalize_question(question), ans, {"class": cls, "source": "panel_autopilot"})
+                _log(f"source=panel_autopilot -> {ans[:50]!r}", log)
+                return {"answer": ans, "source": "panel_autopilot", "class": cls}
+        else:
+            try:
+                try:
+                    import essay as _essay
+                except ImportError:
+                    from flows import essay as _essay  # type: ignore
+                w = await _essay.write(question, facts, log=(log or print))
+                if (w or {}).get("value"):
+                    _log("source=essay_autopilot", log)
+                    return {"answer": w["value"], "source": "essay_autopilot", "class": cls}
+            except Exception as e:
+                _log(f"essay failed {type(e).__name__}", log)
+        # the models could not answer: fall through to the rest of the ladder, never to him
+    if AUTOPILOT and required and ask_human and never_model(question, cls):
         prompt = question + (("\nOptions: " + " | ".join(str(o) for o in options[:12])) if options else "")
         prompt += "\n(reply within %d min, or I answer from your resume%s)" % (
             max(1, HUMAN_FIRST_S // 60), "" if not never_model(question, cls) else " - EXCEPT this one, which I leave for you")

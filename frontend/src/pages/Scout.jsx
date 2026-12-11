@@ -172,6 +172,20 @@ function DataStatusPanel({ onHide }) {
 // and writes the Pipeline. Shown only to the accounts the server enables; polls only while visible.
 const AP_STATE = { applied: "#16a34a", rejected: "#64748b", hold: "#b45309", needs_human: "#c0392b",
   failed: "#c0392b", working: "#2563eb", queued: "#475569" };
+// ONE BUTTON PER LOG (2026-12-11, his order): the server keeps each file; nothing here is parsed.
+const AP_LOGS = [
+  ["all", "Everything", "docker compose logs of all four containers, interleaved - what `jhw.py logs` showed on your PC"],
+  ["worker", "Worker", "every qualify / tailor / apply decision, with the reason"],
+  ["graph", "LangGraph", "every node entered, left, retried or failed, with timings"],
+  ["engine", "Playwright engine", "every form field the ATS driver filled, per application"],
+  ["events", "Engine events", "events.jsonl - every structured step of every driver"],
+  ["models", "4 models: health", "per model: calls, failures by status, latency, last error - working or not"],
+  ["llm", "LLM calls", "every model call: model, tokens, cost, status"],
+  ["stagehand", "Stagehand", "the AI browser service"],
+  ["chromium", "Chromium", "the browser container: supervisord, Chrome, noVNC"],
+  ["telegram", "Telegram", "the bridge: questions sent, answers received"],
+];
+
 function AutopilotPanel({ runId, count, sourcesButton }) {
   const [s, setS] = useState(null);
   const [msg, setMsg] = useState("");
@@ -197,7 +211,7 @@ function AutopilotPanel({ runId, count, sourcesButton }) {
     if (!runId) return;
     if (!confirm(`Hand all ${Number(count) || 0} jobs of this search to the autopilot? It qualifies each one against your profile and APPLIES to the ones that fit, 24/7.`)) return;
     try { const r = await postJSON("/api/autopilot/start", { run_id: runId });
-      setMsg(r.ok ? `Queued ${r.queued} job(s); ${r.duplicate} were already in an earlier run.` : txt(r.detail || r.why));
+      setMsg(r.ok ? `Queued ${r.queued} job(s)${Number(r.requeued) ? ` (${Number(r.requeued)} retried under the new rules)` : ""}; ${r.duplicate} were already done in an earlier run.` : txt(r.detail || r.why));
       setS(await getJSON("/api/autopilot/status")); setOpen(true);
     } catch (e) { setMsg(txt(e?.message || e)); }
   };
@@ -219,6 +233,11 @@ function AutopilotPanel({ runId, count, sourcesButton }) {
         {camp && <button className="btn sm ghost" onClick={() => setOpen(!open)}>{open ? "Hide" : "Show"} applying progress</button>}
         <span className="page-sub" style={{ margin: 0 }}>worker: {worker ? (worker.alive ? `alive (${txt(worker.note) || "idle"})` : `silent for ${Number(worker.seen_s)}s`) : "never seen"}</span>
       </div>
+      <div className="row" style={{ gap: 8, flexWrap: "wrap", alignItems: "center", margin: "0 0 14px" }}>
+        <span className="page-sub" style={{ margin: 0 }}>Download logs:</span>
+        {AP_LOGS.map(([k, label, hint]) => (
+          <a key={k} className="btn sm ghost" href={`/api/autopilot/logs/${k}`} download title={hint}>{label}</a>))}
+      </div>
       {msg && <p className="page-sub">{msg}</p>}
       {open && camp && (
         <div className="card" style={{ marginBottom: 14 }}>
@@ -233,7 +252,7 @@ function AutopilotPanel({ runId, count, sourcesButton }) {
             {camp.state !== "stopped" && <button className="btn sm ghost" onClick={() => act(camp.id, "stop")}>Stop</button>}
             {(camp.working || []).map((w) => <span key={txt(w.id)} className="page-sub" style={{ margin: 0 }}>now: {txt(w.title)} - {txt(w.company)} ({txt(w.stage) || "starting"})</span>)}
           </div>
-          <pre ref={logRef} style={{ background: "#0b1020", color: "#d7e3ff", padding: 12, borderRadius: 8, maxHeight: 320,
+          <pre ref={logRef} style={{ background: "#0b1020", color: "#d7e3ff", padding: 12, borderRadius: 8, maxHeight: 640, minHeight: 240, resize: "vertical",
             overflow: "auto", fontSize: 12, lineHeight: 1.45, whiteSpace: "pre-wrap", wordBreak: "break-word", margin: 0 }}>
             {events.map((e) => `${new Date(Number(e.ts) * 1000).toLocaleTimeString()}  ${txt(e.line)}`).join("\n")}</pre>
           {(s.recent || []).length > 0 && (

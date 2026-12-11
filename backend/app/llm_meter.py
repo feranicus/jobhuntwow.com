@@ -292,6 +292,10 @@ def record(caller, model, usage_dict, *, ms=0, status="ok", user=""):
     `usage_dict` is the vendor's own dict. Anything else means the tokens are UNKNOWN, which is
     charged at UNKNOWN_CALL_USD and marked `estimated` -- never recorded as a free call.
     """
+    # THE CALL IS ATTRIBUTED EVEN WHEN THE CALLER FORGOT (2026-12-11): rows were written with user=""
+    # unless passed explicitly, so the autopilot's qualifier and Tailor calls were invisible to its
+    # own LLM log. The gate already read current_user(); the ledger now does the same.
+    user = user or current_user()
     try:
         llm_events = _sib("llm_events")
         u = usage_dict if isinstance(usage_dict, dict) else {}

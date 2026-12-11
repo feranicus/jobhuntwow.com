@@ -91,6 +91,18 @@ def env_body(token: str) -> str:
 WATCHDOG = r"""#!/bin/sh
 STATE=/run/jhw-ap-watchdog.fails
 docker inspect jhw-ap-browser >/dev/null 2>&1 || exit 0
+# THE LOGS THE WORKER CANNOT READ ITSELF (it has no docker socket): Chromium (supervisord + its child
+# logs), Stagehand and the worker container. Written beside the worker's own logs; it uploads them to
+# jobhw.org every minute for the download buttons on Job Scout.
+L=/opt/jhw-autopilot/out/logs; mkdir -p "$L"
+{ echo "== docker logs jhw-ap-browser"; docker logs --tail 1500 --timestamps jhw-ap-browser 2>&1
+  docker exec jhw-ap-browser sh -c 'for f in /var/log/supervisord.log /tmp/*supervisor*.log; do [ -f "$f" ] && { echo "== $f"; tail -n 400 "$f"; }; done' 2>&1
+} > "$L/chromium.log.part" && mv -f "$L/chromium.log.part" "$L/chromium.log"
+docker logs --tail 3000 --timestamps jhw-ap-stagehand > "$L/stagehand.log.part" 2>&1 && mv -f "$L/stagehand.log.part" "$L/stagehand.log"
+docker logs --tail 3000 --timestamps jhw-ap-bot > "$L/telegram.log.part" 2>&1 && mv -f "$L/telegram.log.part" "$L/telegram.log"
+# THE ONE THAT WAS "SUPER EXTENSIVE" ON HIS PC: `jhw.py logs` = docker compose logs of every service,
+# interleaved by time. Same command, same project, on the twin.
+( cd /opt/jhw-autopilot && docker compose -f docker-compose.autopilot.yml logs --no-color --timestamps --tail 4000 ) > "$L/all.log.part" 2>&1 && mv -f "$L/all.log.part" "$L/all.log"
 if docker exec jhw-ap-browser curl -fsS -m 10 http://127.0.0.1:9222/json/version >/dev/null 2>&1; then
   echo 0 > "$STATE"; exit 0
 fi

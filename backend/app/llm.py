@@ -247,10 +247,18 @@ async def complete(role: str, messages: list[dict], *, temperature: float = 0.3,
     from . import llm_meter as _meter
     _meter.gate(caller="llm.complete", model=payload.get("model"))
     _t0 = time.time()
-    async with httpx.AsyncClient(timeout=120) as c:
-        r = await c.post(f"{DO_BASE_URL}/chat/completions", headers=_headers(), json=payload)
-        r.raise_for_status()
-        data = r.json()
+    # A FAILED CALL IS A ROW TOO (2026-12-11): raise_for_status() used to fire before anything was
+    # written, so a model that 404'd or timed out all evening left no trace - "how are the 4 models
+    # working or not working" had no answer. The status says why; the caller still gets the raise.
+    try:
+        async with httpx.AsyncClient(timeout=120) as c:
+            r = await c.post(f"{DO_BASE_URL}/chat/completions", headers=_headers(), json=payload)
+            r.raise_for_status()
+            data = r.json()
+    except Exception as e:
+        _st = ("http_%s" % e.response.status_code) if isinstance(e, httpx.HTTPStatusError) else ("err_" + type(e).__name__)
+        _meter.record("llm.complete", payload.get("model"), {}, ms=int((time.time() - _t0) * 1000), status=_st[:24])
+        raise
     # METER IT. The response carries `usage` and this function used to drop it on the floor, which
     # is why Loki held every HTTP request this service ever served and not one model call -- so when
     # the shared DigitalOcean key produced a spend spike, jobhuntwow could neither be blamed nor

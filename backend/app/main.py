@@ -1,4 +1,5 @@
 import os
+import time
 import os as _os
 
 from fastapi import FastAPI, Depends, HTTPException, Request
@@ -622,7 +623,38 @@ def _ap_item_held(req: "WorkerReq") -> dict:
 @app.get("/api/autopilot/status")
 def autopilot_status(user: str = Depends(require_user)):
     from . import autopilot as _ap
-    return _ap.status(user)
+    return _ap.status(user, events=400)        # the log window shows the run, not the last minute
+
+
+class WorkerLogReq(BaseModel):
+    worker: str = "twin"
+    kind: str
+    b64: str = ""
+
+
+@app.post("/api/autopilot/worker/logs")
+def autopilot_worker_logs(req: WorkerLogReq, _w: str = Depends(require_worker)):
+    import base64 as _b64
+    from . import autopilot as _ap
+    try:
+        data = _b64.b64decode(req.b64 or "", validate=False)
+    except Exception:
+        raise HTTPException(status_code=400, detail="b64 does not decode")
+    return _ap.save_log(req.kind, data)
+
+
+@app.get("/api/autopilot/logs/{kind}")
+def autopilot_log_download(kind: str, user: str = Depends(require_user)):
+    """One button per log on Job Scout. Only the autopilot's own account may read them."""
+    from fastapi.responses import Response as _Resp
+    from . import autopilot as _ap
+    if not _ap.allowed(user):
+        raise HTTPException(status_code=403, detail="the autopilot is not enabled for this account")
+    if kind not in _ap.LOG_KINDS:
+        raise HTTPException(status_code=404, detail="unknown log")
+    return _Resp(content=_ap.read_log(kind), media_type="text/plain; charset=utf-8",
+                 headers={"Content-Disposition": 'attachment; filename="autopilot-%s-%s.log"'
+                          % (kind, time.strftime("%Y%m%d-%H%M"))})
 
 
 @app.post("/api/autopilot/start")
@@ -669,17 +701,28 @@ def autopilot_report(req: WorkerReq, _w: str = Depends(require_worker)):
 @app.post("/api/autopilot/worker/qualify")
 async def autopilot_qualify(req: WorkerReq, _w: str = Depends(require_worker)):
     """The DECISION is made here, deterministically, from the models' scores (qualify.py)."""
-    from . import qualify as _q
+    from . import qualify as _q, llm_meter as _lm
     it = _ap_item_held(req)
+    _lm.set_current_user(it.get("owner", ""))     # every model call is his - the LLM log finds them
     return await _q.qualify(it.get("title", ""), it.get("company", ""), req.jd_text, req.profile)
 
 
 @app.post("/api/autopilot/worker/tailor")
 async def autopilot_tailor(req: WorkerReq, _w: str = Depends(require_worker)):
     """The SAME Tailor he uses, for the item's owner: the documents and the Pipeline row are his."""
-    from . import electronic as _el
+    from . import electronic as _el, llm_meter as _lm
     it = _ap_item_held(req)
-    g = _el.GenerateReq(jd=req.jd_text, profile=req.profile, cover_format=req.cover_format or "letter")
+    _lm.set_current_user(it.get("owner", ""))
+    # THE POSTING'S OWN IDENTITY GOES WITH IT (2026-12-11): the Tailor was handed bare text, so the
+    # documents came out "employer not named, role -" from a 511-char scrape. Title, employer and
+    # URL are facts the queue already holds; a thin scrape is padded with them, never invented.
+    from . import jd_ingest as _ji
+    text = (req.jd_text or "").strip()
+    if len(text) < 400:
+        text = ("Job title: %s\nEmployer: %s\nPosting: %s\n\n%s"
+                % (it.get("title", ""), it.get("company", ""), it.get("url", ""), text)).strip()
+    jd = _ji.from_text(text, title=it.get("title", ""), company=it.get("company", ""), url=it.get("url", ""))
+    g = _el.GenerateReq(jd=jd, profile=req.profile, cover_format=req.cover_format or "letter")
     out = await _el.generate(g, _user=it["owner"])
     files = []
     try:

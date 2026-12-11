@@ -44,6 +44,7 @@ import sys
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 API = os.getenv("JHW_AUTOPILOT_API", "https://jobhw.org").rstrip("/")
@@ -66,8 +67,25 @@ IDLE_S = int(os.getenv("AUTOPILOT_IDLE_S", "60"))
 UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36"
 
 
+LOGS = os.path.join(OUT, "logs")
+
+
+def _append(name: str, text: str) -> None:
+    """A bookkeeping write never stops a job (class 39) - but it says so once."""
+    try:
+        os.makedirs(LOGS, exist_ok=True)
+        with open(os.path.join(LOGS, name), "a", encoding="utf-8") as fh:
+            fh.write(text if text.endswith("\n") else text + "\n")
+    except OSError as e:
+        if not _append.__dict__.get("warned"):
+            _append.warned = True
+            print("[warn] log file %s not writable: %s" % (name, e), flush=True)
+
+
 def log(*a):
-    print(time.strftime("%H:%M:%S"), *a, flush=True)
+    line = " ".join(str(x) for x in a)
+    print(time.strftime("%H:%M:%S"), line, flush=True)
+    _append("worker.log", time.strftime("%Y-%m-%d %H:%M:%S ") + line)
 
 
 def call(path: str, body: dict | None = None, timeout: int = 60, raw: bool = False, opener=None):
@@ -104,32 +122,85 @@ def page_text(html_text: str) -> str:
     return re.sub(r"\s+", " ", html.unescape(t)).strip()
 
 
+# Job BOARDS that list a posting but do not take the application themselves. Their page carries
+# an outbound "Apply" link to the employer's ATS - THAT is what the engine must open, or it lands
+# in the generic driver on a page that has no form (2026-12-11: Himalayas / Welcome to the Jungle).
+BOARD_HOSTS = ("himalayas.app", "welcometothejungle.com", "remoteok.com", "weworkremotely.com",
+               "remotive.com", "jobgether.com", "builtin.com", "wellfound.com", "otta.com",
+               "workingnomads.com", "indeed.com", "glassdoor.", "stepstone.", "xing.com")
+ATS_HOSTS = ("greenhouse.io", "lever.co", "ashbyhq.com", "myworkdayjobs.com", "workable.com",
+             "smartrecruiters.com", "personio.", "recruitee.com", "teamtailor.com", "bamboohr.com",
+             "breezy.hr", "icims.com", "successfactors", "jobvite.com", "pinpointhq.com",
+             "rippling.com", "comeet.com", "phenom", "taleo.net", "oraclecloud.com")
+_APPLY_TARGET = {}            # url -> the ATS link found on its page (read by n_fetch)
+
+
+def ats_link_in(html_text: str, base: str = "") -> str:
+    """The first outbound link on the page that points at a real ATS. '' when there is none."""
+    for m in re.finditer(r'href=["\']([^"\']+)["\']', html_text or "", re.I):
+        href = html.unescape(m.group(1))
+        if href.startswith("//"):
+            href = "https:" + href
+        if not href.startswith("http"):
+            continue
+        h = urllib.parse.urlparse(href).netloc.lower()
+        if any(a in h for a in ATS_HOSTS) and urllib.parse.urlparse(base).netloc.lower() != h:
+            return href
+    return ""
+
+
+def render_posting(url: str, wait_s: int = 20) -> tuple:
+    """The real browser (CDP), waiting until the page has actually rendered its text - a fixed 3 s
+    after DOMContentLoaded returned 0 characters for Workday, Workable, Ashby and Welcome to the
+    Jungle. -> (text, html)."""
+    from playwright.sync_api import sync_playwright
+    with sync_playwright() as p:
+        b = p.chromium.connect_over_cdp(CDP)
+        ctx = b.contexts[0] if b.contexts else b.new_context()
+        pg = ctx.new_page()
+        try:
+            pg.goto(url, timeout=45000, wait_until="domcontentloaded")
+            text, t0 = "", time.time()
+            while time.time() - t0 < wait_s:
+                try:
+                    text = re.sub(r"\s+", " ", pg.inner_text("body") or "")
+                except Exception:
+                    text = ""
+                if len(text) >= 1200:
+                    break
+                pg.wait_for_timeout(1500)
+            return text, pg.content()
+        finally:
+            pg.close()
+
+
 def fetch_jd(url: str, opener=None) -> str:
-    """The posting's text. Plain HTTP first (fast, no browser); a page that is empty without
-    JavaScript is rendered in the real browser (CDP), which every ATS driver here already uses."""
-    text = ""
+    """The posting's text (never raises; '' when nothing could be read). Plain HTTP first, then the
+    real browser. Also records the ATS link a job BOARD page points at, in _APPLY_TARGET[url]."""
+    text, raw, how = "", "", []
     try:
         req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": "text/html"})
         with (opener or urllib.request.urlopen)(req, timeout=30) as r:
-            text = page_text(r.read(3_000_000).decode("utf-8", "replace"))
+            raw = r.read(3_000_000).decode("utf-8", "replace")
+            text = page_text(raw)
+        how.append("http %d chars" % len(text))
     except Exception as e:
-        log("[i] plain fetch failed:", type(e).__name__)
-    if len(text) >= 600:
-        return text[:20000]
-    try:
-        from playwright.sync_api import sync_playwright
-        with sync_playwright() as p:
-            b = p.chromium.connect_over_cdp(os.getenv("JHW_CDP_URL", "http://127.0.0.1:9222"))
-            ctx = b.contexts[0] if b.contexts else b.new_context()
-            pg = ctx.new_page()
-            try:
-                pg.goto(url, timeout=45000, wait_until="domcontentloaded")
-                pg.wait_for_timeout(3000)
-                text = re.sub(r"\s+", " ", pg.inner_text("body") or "")
-            finally:
-                pg.close()
-    except Exception as e:
-        log("[i] browser fetch failed:", type(e).__name__, str(e)[:100])
+        how.append("http failed (%s)" % type(e).__name__)
+    host = urllib.parse.urlparse(url).netloc.lower()
+    board = any(b in host for b in BOARD_HOSTS)
+    target = ats_link_in(raw, url)
+    if len(text) < 1200 or (board and not target):
+        try:
+            t2, raw2 = render_posting(url)
+            how.append("browser %d chars" % len(t2))
+            if len(t2) > len(text):
+                text = t2
+            target = target or ats_link_in(raw2, url)
+        except Exception as e:
+            how.append("browser failed (%s: %s)" % (type(e).__name__, str(e)[:80]))
+    if target:
+        _APPLY_TARGET[url] = target
+    log("[fetch]", url[:110], "->", ", ".join(how), "| apply target:", target or "this page")
     return text[:20000]
 
 
@@ -192,10 +263,13 @@ def apply(item: dict) -> tuple:
             p.kill()
             break
         if now - beat >= 20:                     # stream + keep the lease alive
-            new = [ln for ln in lines[sent:] if _INTERESTING.match(ln)][-6:]
+            # EVERY engine line, not a filtered few (2026-12-11: the web log showed "applying (try 1
+            # of 2)" and then nothing for seven minutes, so nobody could see where it stood)
+            new = [ln for ln in lines[sent:] if ln.strip()][-12:]
             sent, beat = len(lines), now
             report(item["id"], "working", "applying",
-                   line=("engine: " + " | ".join(x.strip()[:150] for x in new)) if new else "engine: working (%ds)" % int(now - t0))
+                   line=("engine:\n  " + "\n  ".join(x.strip()[:200] for x in new)) if new
+                   else "engine: no output for %ds (it is killed at %ds of silence)" % (int(now - last[0]), STALL_S))
     p.wait(timeout=30)
     out = "\n".join(lines)
     try:
@@ -203,6 +277,9 @@ def apply(item: dict) -> tuple:
             fh.write(out + "\n")
     except OSError:
         pass
+    _append("engine.log", "\n===== %s  %s - %s\n===== %s\n%s\n===== exit %s%s\n" % (
+        time.strftime("%Y-%m-%d %H:%M:%S"), item.get("title", ""), item.get("company", ""), item["url"],
+        out, p.returncode, ("  KILLED: " + why_killed) if why_killed else ""))
     if why_killed:
         return "failed_attempt", why_killed
     return verdict_of(out)
@@ -270,9 +347,13 @@ def n_fetch(s):
     it = s["item"]
     report(it["id"], "working", "fetching")
     jd = fetch_jd(it["url"])
-    if len(jd) < 200:
-        return {"outcome": "needs_human", "outcome_why": "could not read the posting (%d chars) - open it yourself" % len(jd)}
-    return {"jd": jd}
+    target = _APPLY_TARGET.get(it["url"], "")
+    # AN UNREADABLE PAGE IS NOT A JOB FOR HIM (2026-12-11, his words: "I don't want to be bothered").
+    # It goes on with whatever text there is: the qualifier judges a thin posting on its title, and
+    # the ENGINE opens the page itself - it never needed our scrape to fill the form.
+    report(it["id"], "working", "fetching",
+           line="read %d chars%s" % (len(jd), ("; apply target " + target[:120]) if target else ""))
+    return {"jd": jd, "apply_url": target}
 
 
 def n_qualify(s):
@@ -310,7 +391,7 @@ def n_browser_ok(s):
 def n_apply(s):
     it = s["item"]
     report(it["id"], "working", "applying", line="applying (try %d of %d)" % (s.get("apply_tries", 0) + 1, APPLY_TRIES))
-    state, why = apply(it)
+    state, why = apply(dict(it, url=s.get("apply_url") or it["url"]))
     return {"outcome": state, "outcome_why": why, "apply_tries": s.get("apply_tries", 0) + 1}
 
 
@@ -339,8 +420,8 @@ def n_finish(s):
             pass
     if out == "applied":
         tell("APPLIED: %s - %s\n%s\nIt is in your Pipeline as Applied." % (it["title"], it["company"], it["url"]))
-    elif out == "needs_human":
-        tell("NEEDS YOU: %s - %s\n%s\n%s" % (it["title"], it["company"], it["url"], why))
+    # NO "NEEDS YOU" MESSAGES (2026-12-11, his words: "bothered like a parrot"). Those land on the
+    # card and in the log; Telegram carries only what he asked for - a submitted application.
     return {}
 
 
@@ -357,6 +438,31 @@ def _after_apply(s):
 _GRAPH = {}
 
 
+def traced(name, fn):
+    """THE LANGGRAPH LOG (2026-12-11, his ask: "LangGraph logs how it's working or not working").
+    Every node: entered (with the job), left (with what it decided and how long it took), or RAISED -
+    a raise is what the RetryPolicy retries, so each retry shows up as one more 'enter' line."""
+    def run(s):
+        it = (s or {}).get("item") or {}
+        t0 = time.time()
+        _append("graph.log", "%s  %-13s ENTER  %s  %s - %s" % (time.strftime("%Y-%m-%d %H:%M:%S"), name,
+                it.get("id", "?"), str(it.get("title", ""))[:60], str(it.get("company", ""))[:40]))
+        try:
+            out = fn(s) or {}
+        except Exception as e:
+            _append("graph.log", "%s  %-13s RAISED %s  %s: %s  (%dms) - the retry policy decides what happens next"
+                    % (time.strftime("%Y-%m-%d %H:%M:%S"), name, it.get("id", "?"), type(e).__name__, str(e)[:200],
+                       int((time.time() - t0) * 1000)))
+            raise
+        _append("graph.log", "%s  %-13s LEFT   %s  %s  (%dms)" % (
+            time.strftime("%Y-%m-%d %H:%M:%S"), name, it.get("id", "?"),
+            ("outcome=%s why=%s" % (out.get("outcome"), str(out.get("outcome_why", ""))[:160])) if out.get("outcome")
+            else "-> next (%s)" % ",".join(sorted(k for k in out if k not in ("jd", "profile"))) or "-",
+            int((time.time() - t0) * 1000)))
+        return out
+    return run
+
+
 def graph():
     """Built once per process; the checkpointer is a file on the OUT volume, so it outlives the container."""
     if "app" in _GRAPH:
@@ -371,6 +477,7 @@ def graph():
         item: dict
         profile: str
         jd: str
+        apply_url: str
         why: str
         score: dict
         job_id: str
@@ -381,13 +488,13 @@ def graph():
     net = RetryPolicy(max_attempts=3, initial_interval=5.0, backoff_factor=3.0, max_interval=120.0,
                       retry_on=(urllib.error.URLError, ConnectionError, TimeoutError, OSError))
     g = StateGraph(S)
-    g.add_node("fetch", n_fetch, retry_policy=net)
-    g.add_node("qualify", n_qualify, retry_policy=net)
-    g.add_node("tailor", n_tailor, retry_policy=net)
-    g.add_node("browser_ok", n_browser_ok)
-    g.add_node("apply", n_apply)
-    g.add_node("reset_browser", n_reset)
-    g.add_node("finish", n_finish, retry_policy=net)
+    g.add_node("fetch", traced("fetch", n_fetch), retry_policy=net)
+    g.add_node("qualify", traced("qualify", n_qualify), retry_policy=net)
+    g.add_node("tailor", traced("tailor", n_tailor), retry_policy=net)
+    g.add_node("browser_ok", traced("browser_ok", n_browser_ok))
+    g.add_node("apply", traced("apply", n_apply))
+    g.add_node("reset_browser", traced("reset_browser", n_reset))
+    g.add_node("finish", traced("finish", n_finish), retry_policy=net)
     g.set_entry_point("fetch")
     g.add_conditional_edges("fetch", _route("qualify"), {"qualify": "qualify", "finish": "finish"})
     g.add_conditional_edges("qualify", _route("tailor"), {"tailor": "tailor", "finish": "finish"})
@@ -415,9 +522,50 @@ def one(item: dict, profile: str) -> None:
         app.invoke({"item": item, "profile": profile, "apply_tries": 0, "outcome": ""}, cfg)
 
 
+UPLOAD_KINDS = ("worker", "graph", "engine", "events", "chromium", "stagehand", "telegram", "all")
+# where each one lives inside this container (the host watchdog writes chromium/stagehand/telegram/all)
+_LOG_PATH = {"events": lambda: os.getenv("EVENTS_LOG", os.path.join(OUT, "events.jsonl"))}
+UPLOAD_EVERY_S = int(os.getenv("AUTOPILOT_LOG_UPLOAD_S", "60"))
+UPLOAD_TAIL = 2 * 1024 * 1024
+
+
+def upload_logs(opener=None) -> dict:
+    """The tail of each log file -> jobhw.org, where Job Scout's buttons serve it. chromium.log and
+    stagehand.log are written by the HOST watchdog (it can read docker logs; this container cannot)."""
+    import base64
+    sent = {}
+    for kind in UPLOAD_KINDS:
+        path = _LOG_PATH[kind]() if kind in _LOG_PATH else os.path.join(LOGS, kind + ".log")
+        try:
+            with open(path, "rb") as fh:
+                fh.seek(0, 2)
+                size = fh.tell()
+                fh.seek(max(0, size - UPLOAD_TAIL))
+                data = fh.read()
+        except OSError:
+            continue
+        try:
+            call("/api/autopilot/worker/logs", {"worker": NAME, "kind": kind,
+                                                "b64": base64.b64encode(data).decode()}, timeout=60, opener=opener)
+            sent[kind] = len(data)
+        except Exception as e:
+            print("[warn] log upload %s failed: %s" % (kind, type(e).__name__), flush=True)
+    return sent
+
+
+def _uploader():
+    while True:
+        time.sleep(UPLOAD_EVERY_S)
+        try:
+            upload_logs()
+        except Exception as e:
+            print("[warn] log uploader: %s" % type(e).__name__, flush=True)
+
+
 def loop() -> None:
     if not TOKEN:
         sys.exit("[ERR] AUTOPILOT_TOKEN is not set - the worker cannot talk to jobhw.org")
+    threading.Thread(target=_uploader, daemon=True).start()
     backoff = IDLE_S
     while True:
         try:

@@ -103,7 +103,7 @@ def start(owner: str, jobs: list, query: str = "", params: dict | None = None) -
         return {"ok": False, "why": "the autopilot is not enabled for this account"}
     cid = "ap-" + uuid.uuid4().hex[:10]
     now = int(time.time())
-    added, dup, bad = 0, 0, 0
+    added, dup, bad, requeued = 0, 0, 0, 0
     with _lock, _con() as c:
         c.execute("INSERT INTO campaigns VALUES (?,?,?,?,?,?)",
                   (cid, owner, now, str(query or "")[:200], json.dumps(params or {})[:4000], "active"))
@@ -113,7 +113,16 @@ def start(owner: str, jobs: list, query: str = "", params: dict | None = None) -
                 bad += 1
                 continue
             k = url_key(url)
-            if c.execute("SELECT 1 FROM items WHERE owner=? AND url_key=?", (owner, k)).fetchone():
+            old = c.execute("SELECT id, state, why FROM items WHERE owner=? AND url_key=?", (owner, k)).fetchone()
+            if old and retryable(old["state"], old["why"]):
+                # A JOB THE OLD RULES NEVER REALLY LOOKED AT GETS ANOTHER GO (2026-12-11): unreadable
+                # pages (needs_human), holds, failed attempts and keyword-gate rejections on a thin
+                # scrape. A job the MODELS rejected, or one that was APPLIED, is never re-queued.
+                c.execute("UPDATE items SET campaign=?, state='queued', stage='', attempts=0, lease_until=0, "
+                          "worker='', why='', updated=? WHERE id=?", (cid, now, old["id"]))
+                requeued += 1
+                continue
+            if old:
                 dup += 1
                 continue
             iid = "it-" + uuid.uuid4().hex[:12]
@@ -123,10 +132,20 @@ def start(owner: str, jobs: list, query: str = "", params: dict | None = None) -
                        str(j.get("company") or "")[:200], str(j.get("location") or "")[:200],
                        str(j.get("ats") or "")[:40], "queued", "", now, now))
             added += 1
-        _event(c, "", cid, "campaign started from the search %r: %d queued, %d already in a campaign, %d without a link"
-               % (query, added, dup, bad))
-    _log(evt="autopilot_start", campaign=cid, owner=owner, queued=added, duplicate=dup, no_link=bad)
-    return {"ok": True, "campaign": cid, "queued": added, "duplicate": dup, "no_link": bad}
+        _event(c, "", cid, "campaign started from the search %r: %d queued, %d re-queued (the old rules never "
+               "really read them), %d already done, %d without a link" % (query, added, requeued, dup, bad))
+    _log(evt="autopilot_start", campaign=cid, owner=owner, queued=added, requeued=requeued, duplicate=dup, no_link=bad)
+    return {"ok": True, "campaign": cid, "queued": added + requeued, "requeued": requeued, "duplicate": dup, "no_link": bad}
+
+
+RETRY_WHY = ("could not read the posting", "the posting mentions his field")
+
+
+def retryable(state: str, why: str) -> bool:
+    """PURE. Only outcomes that were about OUR blindness, never about the job or a model's judgement."""
+    if state in ("needs_human", "hold", "failed"):
+        return True
+    return state == "rejected" and any(str(why or "").startswith(w) for w in RETRY_WHY)
 
 
 def set_campaign_state(owner: str, cid: str, state: str) -> bool:
@@ -239,3 +258,144 @@ def item_owner(item_id: str) -> dict:
     with _con() as c:
         r = c.execute("SELECT * FROM items WHERE id=?", (item_id,)).fetchone()
     return dict(r) if r else {}
+
+
+# ============================================================== THE LOGS, ONE FILE PER SOURCE
+# 2026-12-11, his words: "there are no clear logs for anything ... we need separate logs for
+# chromium, for the usage of the LLMs, for Stagehand, for Playwright, collected and presented for
+# download on Job Scout". The twin's worker uploads the tail of each file every minute; the LLM
+# usage log is built HERE from the meter (llm_meter.calls) - the website is where those calls are
+# counted, so it is the one home for that log.
+LOG_KINDS = {
+    "worker": "Autopilot worker (qualify / tailor / apply decisions)",
+    "engine": "Playwright / ATS engine (every form field it filled)",
+    "chromium": "Chromium + noVNC (browser container)",
+    "stagehand": "Stagehand (AI browser service)",
+    "llm": "LLM usage (every model call, cost, status)",
+    "models": "The 4 models: working or not (per-model calls, failures, latency, last error)",
+    "graph": "LangGraph (every node entered, left, retried, failed)",
+    "events": "Engine events (events.jsonl - every structured step of every driver)",
+    "telegram": "Telegram bridge (questions sent, answers received)",
+    "all": "Everything (docker compose logs of all four containers, interleaved)",
+}
+COMPUTED_LOGS = ("llm", "models")
+_OK_STATUS = ("ok", "stop", "length", "tool_calls", "200")
+
+
+def _ok(status) -> bool:
+    s = str(status or "").lower()
+    return s in _OK_STATUS or s.startswith("2")
+LOG_MAX = int(os.getenv("AUTOPILOT_LOG_MAX", str(3 * 1024 * 1024)))
+
+
+def logs_dir() -> str:
+    d = os.path.join(os.path.dirname(db_path()) or ".", "autopilot_logs")
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
+def save_log(kind: str, data: bytes) -> dict:
+    """The worker sends the TAIL of a file; we keep the newest LOG_MAX bytes. Unknown kinds refused."""
+    if kind not in LOG_KINDS or kind in COMPUTED_LOGS:
+        return {"ok": False, "why": "unknown log kind"}
+    data = bytes(data or b"")[-LOG_MAX:]
+    path = os.path.join(logs_dir(), kind + ".log")
+    tmp = path + ".part"
+    with open(tmp, "wb") as fh:
+        fh.write(data)
+    os.replace(tmp, path)
+    return {"ok": True, "bytes": len(data)}
+
+
+def _meter_rows(hours: int) -> tuple:
+    from . import llm_meter as _m
+    ids = sorted(getattr(_m, "AUTOPILOT_IDENTITIES", set()) or set())
+    if not ids:
+        return ids, []
+    con = _m._connect()
+    try:
+        return ids, con.execute(
+            "SELECT ts, caller, model, tin, tout, usd, charged, estimated, ms, status, user FROM calls "
+            "WHERE ts >= ? AND user IN (%s) ORDER BY ts" % ",".join("?" * len(ids)),
+            [time.time() - hours * 3600] + ids).fetchall()
+    finally:
+        con.close()
+
+
+def models_health_text(hours: int = 24) -> str:
+    """ARE THE MODELS WORKING? One line per model: calls, failures (by status), latency, cost, the last
+    failure. Built from the same meter rows as the usage log, so the two can never disagree."""
+    try:
+        ids, rows = _meter_rows(hours)
+    except Exception as e:
+        return "the meter could not be read: %s: %s\n" % (type(e).__name__, str(e)[:200])
+    per = {}
+    for ts, caller, model, tin, tout, usd, charged, est, ms, st, user in rows:
+        d = per.setdefault(str(model), {"n": 0, "bad": 0, "ms": [], "usd": 0.0, "why": {}, "last_bad": None, "last": 0, "callers": set()})
+        d["n"] += 1
+        d["usd"] += float(charged or 0)
+        d["last"] = max(d["last"], ts)
+        d["callers"].add(str(caller))
+        if _ok(st):
+            d["ms"].append(int(ms or 0))
+        else:
+            d["bad"] += 1
+            d["why"][str(st)] = d["why"].get(str(st), 0) + 1
+            d["last_bad"] = (ts, str(st), str(caller))
+    out = ["# The models used by the autopilot, last %dh (identities: %s)" % (hours, ", ".join(ids) or "none"),
+           "# verdict  model                          calls  failed  fail%   median_ms  p95_ms   usd       last call (UTC)       failures by status / last failure"]
+    if not per:
+        out.append("# NO model calls recorded in this window - either nothing ran, or the calls are not attributed (check the worker log)")
+    for model, d in sorted(per.items(), key=lambda kv: -kv[1]["n"]):
+        ms = sorted(d["ms"])
+        med = ms[len(ms) // 2] if ms else 0
+        p95 = ms[min(len(ms) - 1, int(len(ms) * 0.95))] if ms else 0
+        rate = 100.0 * d["bad"] / d["n"]
+        verdict = "DOWN   " if d["bad"] == d["n"] else ("FLAKY  " if rate >= 20 else "OK     ")
+        lb = d["last_bad"]
+        out.append("%s  %-30s %5d  %6d  %5.1f%%  %9d  %6d  %.4f   %s   %s%s" % (
+            verdict, model[:30], d["n"], d["bad"], rate, med, p95, d["usd"],
+            time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(d["last"])),
+            ", ".join("%s x%d" % kv for kv in sorted(d["why"].items(), key=lambda kv: -kv[1])) or "-",
+            ("; last %s at %s from %s" % (lb[1], time.strftime("%H:%M:%S", time.gmtime(lb[0])), lb[2])) if lb else ""))
+    return "\n".join(out) + "\n"
+
+
+def llm_usage_text(hours: int = 48) -> str:
+    """Every model call the autopilot made (his account and the twin's proxy identity), newest last."""
+    try:
+        from . import llm_meter as _m
+        ids = sorted(getattr(_m, "AUTOPILOT_IDENTITIES", set()) or set())
+        con = _m._connect()                       # the meter's own connection: schema guaranteed
+        try:
+            q = ("SELECT ts, caller, model, tin, tout, usd, charged, estimated, ms, status, user FROM calls "
+                 "WHERE ts >= ? AND user IN (%s) ORDER BY ts" % ",".join("?" * len(ids))) if ids else None
+            rows = con.execute(q, [time.time() - hours * 3600] + ids).fetchall() if q else []
+        finally:
+            con.close()
+    except Exception as e:
+        return "LLM usage could not be read: %s: %s\n" % (type(e).__name__, str(e)[:200])
+    out = ["# LLM calls by the autopilot (identities: %s), last %dh" % (", ".join(ids) or "none", hours),
+           "# time(UTC)            model                         caller                    in    out   usd       ms     status  user"]
+    tot = 0.0
+    for ts, caller, model, tin, tout, usd, charged, est, ms, st, user in rows:
+        tot += float(charged or 0)
+        out.append("%s  %-28s  %-24s %5d %5d  %.5f%s %6d  %-6s  %s" % (
+            time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(ts)), str(model)[:28], str(caller)[:24],
+            int(tin or 0), int(tout or 0), float(charged or 0), "~" if est else " ", int(ms or 0), str(st)[:6], user))
+    out.append("# %d call(s), $%.4f charged (~ = tokens estimated)" % (len(rows), tot))
+    return "\n".join(out) + "\n"
+
+
+def read_log(kind: str) -> bytes:
+    if kind == "llm":
+        return llm_usage_text().encode("utf-8")
+    if kind == "models":
+        return models_health_text().encode("utf-8")
+    if kind not in LOG_KINDS:
+        return b""
+    try:
+        with open(os.path.join(logs_dir(), kind + ".log"), "rb") as fh:
+            return fh.read()
+    except OSError:
+        return ("(no %s log has arrived from the twin yet - the worker uploads it every minute)\n" % kind).encode()
