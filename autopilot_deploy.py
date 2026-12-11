@@ -85,11 +85,26 @@ def env_body(token: str) -> str:
     return "".join("%s=%s\n" % (k, env[k]) for k in sorted(env))
 
 
+# AN INTERRUPTED RECREATE LEAVES RENAMED CONTAINERS (2026-12-11). `docker compose up` recreates a
+# service by renaming the old container to <12-hex-id>_<name>, creating the new one, then removing the
+# old. The twin rebooted in the middle of that: after the boot compose STARTED THE RENAMED OLD
+# CONTAINERS ("a99ab199ce1b_jhw-ap-worker Started"), so jhw-ap-worker / jhw-ap-stagehand did not exist,
+# the old image ran, and 6 gate checks failed with "No such container". Remove them, then `up` again.
+ORPHANS = "docker ps -a --format '{{.Names}}' | grep -E '^[0-9a-f]{12}_jhw-ap-'"
+SERVICES = ("jhw-ap-browser", "jhw-ap-stagehand", "jhw-ap-worker", "jhw-ap-bot")
+
+
 # Runs on the TWIN every 60 s (systemd timer). Three consecutive minutes of a browser that does not
 # answer CDP = `docker restart` it - the case the in-worker watchdog cannot fix, because a hung
 # Chrome also ignores the CDP Browser.close the worker sends. Every action is logged to journald.
 WATCHDOG = r"""#!/bin/sh
 STATE=/run/jhw-ap-watchdog.fails
+O=$(__ORPHANS__)
+if [ -n "$O" ]; then
+  logger -t jhw-ap-watchdog "renamed leftovers of an interrupted recreate: $O - removing and re-creating the services"
+  for c in $O; do docker rm -f "$c" >/dev/null 2>&1; done
+  ( cd /opt/jhw-autopilot && docker compose -f docker-compose.autopilot.yml up -d >/dev/null 2>&1 )
+fi
 docker inspect jhw-ap-browser >/dev/null 2>&1 || exit 0
 # THE LOGS THE WORKER CANNOT READ ITSELF (it has no docker socket): Chromium (supervisord + its child
 # logs), Stagehand and the worker container. Written beside the worker's own logs; it uploads them to
@@ -113,7 +128,7 @@ if [ "$N" -ge 3 ]; then
   docker restart jhw-ap-browser jhw-ap-stagehand >/dev/null 2>&1
   echo 0 > "$STATE"
 fi
-"""
+""".replace("__ORPHANS__", ORPHANS)
 
 
 def _keep(name: str) -> bool:
@@ -144,19 +159,29 @@ def payload() -> bytes:
 # the twin, and the PC follows the log - reconnecting from its offset if the link drops - and
 # says what happened to the box (rebooted? OOM?) instead of printing one line and exit -1.
 BUILD_SH = """#!/bin/bash
-cd %s
+cd %(remote)s
 {
   echo "[build] start $(date -u +%%H:%%M:%%S) mem: $(free -m | awk '/Mem:/{print $7}')MB available, swap: $(free -m | awk '/Swap:/{print $2}')MB"
+  for c in $(%(orph)s); do echo "[build] removing leftover of an interrupted recreate: $c"; docker rm -f "$c" >/dev/null 2>&1; done
   docker compose -f docker-compose.autopilot.yml --progress plain up -d --build 2>&1
   rc=$?
   echo "[build] compose exit $rc at $(date -u +%%H:%%M:%%S)"
+  # POSTCONDITION: compose exit 0 is not "the stack is up" - every service must exist UNDER ITS OWN NAME
+  missing=""; for n in %(svc)s; do docker inspect "$n" >/dev/null 2>&1 || missing="$missing $n"; done
+  if [ -n "$missing" ]; then
+    echo "[build] MISSING after up:$missing - removing leftovers and bringing the stack up once more"
+    for c in $(%(orph)s); do docker rm -f "$c" >/dev/null 2>&1; done
+    docker compose -f docker-compose.autopilot.yml up -d 2>&1
+    missing=""; for n in %(svc)s; do docker inspect "$n" >/dev/null 2>&1 || missing="$missing $n"; done
+  fi
+  if [ -n "$missing" ]; then echo "[build] STILL MISSING:$missing"; [ "$rc" = 0 ] && rc=3; else echo "[build] all services present: %(svc)s"; fi
   sleep 20
   docker ps --filter name=jhw-ap- --format '{{.Names}} {{.Status}}'
   echo '== worker log (last 15) =='
   docker logs --tail 15 jhw-ap-worker 2>&1 || true
   echo $rc > build.rc
 } >> build.log 2>&1
-""" % REMOTE
+""" % {"remote": REMOTE, "orph": ORPHANS.replace("%", "%%"), "svc": " ".join(SERVICES)}
 
 
 def follow_cmd(offset: int) -> str:
@@ -185,10 +210,12 @@ EVIDENCE_CMD = ("echo \"uptime: $(uptime -p) since $(uptime -s)\"; free -m | sed
                 # WHO ASKED FOR THE REBOOT (2026-12-11: twice the twin rebooted mid-build with no OOM
                 # and a CLEAN shutdown record, so something requested it). The previous boot's own
                 # journal names the initiator in its first shutdown lines.
-                "echo '-- what started the shutdown (previous boot journal) --'; "
-                "journalctl -b -1 --no-pager -o short-iso 2>/dev/null | grep -iE "
-                "'reboot|shutdown|power.?off|logind|unattended|needrestart|watchdog|panic|SIGTERM' "
-                "| grep -v jhw-ap-watchdog | head -12 || echo '  (no previous-boot journal - journald is not persistent)'; "
+                "echo '-- shutdown vs crash: a requested reboot writes a shutdown record, a crash/hard reset does not --'; "
+                "last -x shutdown reboot 2>/dev/null | head -6; "
+                "echo '-- the LAST 30 lines of the previous boot (what it was doing when it went down) --'; "
+                "journalctl -b -1 -n 30 --no-pager -o short-iso 2>/dev/null || echo '  (no previous-boot journal)'; "
+                "echo '-- previous boot: errors and worse --'; "
+                "journalctl -b -1 -p 0..3 --no-pager -o short-iso 2>/dev/null | tail -12; "
                 "echo '-- automatic reboot settings --'; "
                 "grep -rhs 'Automatic-Reboot' /etc/apt/apt.conf.d/ | grep -v '^//' || echo '  (none set)'; "
                 "systemctl list-timers --all --no-pager 2>/dev/null | grep -iE 'apt|upgrade|reboot' | head -4; "

@@ -327,6 +327,27 @@ ck("systemd-run --unit=jhw-ap-build" in _sess and "up -d --build" not in _sess a
    and "tail -c +101 -f build.log" in _apd.follow_cmd(100),
    "the image build runs DETACHED on the twin and is followed from an offset - a dropped ssh cannot kill it (2026-12-11)")
 
+
+def _orphan_safe(build_sh, watchdog):
+    """The 2026-12-11 state: a reboot mid-recreate left a99ab199ce1b_jhw-ap-worker, compose STARTED it,
+    jhw-ap-worker did not exist, and the build still said exit 0."""
+    up = build_sh.find("up -d --build")
+    rm = build_sh.find(_apd.ORPHANS)
+    return (0 <= rm < up                                             # leftovers removed BEFORE up
+            and all(n in build_sh for n in _apd.SERVICES)            # every service checked by its own name
+            and "rc=3" in build_sh and "STILL MISSING" in build_sh   # a missing service is a failed build
+            and _apd.ORPHANS in watchdog and "__ORPHANS__" not in watchdog)  # and the 60 s watchdog heals it after ANY reboot
+
+
+ck(_orphan_safe(_apd.BUILD_SH, _apd.WATCHDOG),
+   "a reboot in the middle of a recreate cannot leave the stack running renamed old containers: removed before up, "
+   "a missing service fails the build, the watchdog repairs it after any reboot (2026-12-11)")
+ck(not _orphan_safe(_apd.BUILD_SH.replace("rc=3", "rc=$rc"), _apd.WATCHDOG)
+   and not _orphan_safe(_apd.BUILD_SH, _apd.WATCHDOG.replace(_apd.ORPHANS, "true")),
+   "NEGATIVE: without the postcondition, or without the watchdog repair, the check above fails")
+ck("last -x shutdown reboot" in _apd.EVIDENCE_CMD and "journalctl -b -1 -n 30" in _apd.EVIDENCE_CMD,
+   "a reboot during the build is explained by shutdown-record-or-not and the LAST lines of that boot, not its first")
+
 # --- 4. the worker's flow (agent/autopilot_worker.py) -----------------------------------------
 sys.path.insert(0, os.path.join(ROOT, "agent"))
 os.environ["AUTOPILOT_TOKEN"] = "t" * 40
