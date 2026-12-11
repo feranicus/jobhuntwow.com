@@ -55,6 +55,10 @@ services:
     - PORT=8081
     - CDP_URL=http://127.0.0.1:9222
     - MODEL_NAME=jhw-fast
+    # its /upload attaches the tailored resume.pdf the worker places in out/ - without this mount
+    # every upload died "ENOENT /agent/out/resume.pdf" (2026-12-11). Read-only: it never writes there.
+    volumes:
+    - ./out:/agent/out:ro
     cap_drop: [ALL]
     security_opt:
     - no-new-privileges:true

@@ -399,6 +399,50 @@ def _answer_ask(text: str) -> bool:
     return True
 
 
+SKIP_WORDS = ("next", "next job", "skip", "skip it", "skip this", "move on", "cancel", "/skip", "/next")
+PAUSE_WORDS = ("stop", "pause", "stop it", "/stop", "/pause")
+
+
+def _set_password(pw: str, message_id=None) -> None:
+    """`/password <value>` - his one password for every NEW ATS account. Dropped for atscreds (mode
+    600, out/ only, never git, never a model, never a log line) and his message is DELETED from the
+    chat so the value does not sit in the history."""
+    if message_id is not None:
+        try:
+            httpx.post(f"{API}/deleteMessage", data={"chat_id": CHAT, "message_id": message_id}, timeout=10)
+        except Exception:
+            pass
+    if len(pw) < 6:
+        _send("Send it as: /password <your password> (at least 6 characters). Nothing was saved.")
+        return
+    path = os.path.join(OUT, ".set_password")
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        fh.write(pw)
+    _send("🔑 Saved. Every NEW account on an ATS uses it from now on (I deleted your message). "
+          "Accounts that already exist keep the password they were made with.")
+
+
+def _control_word(t: str) -> str:
+    """PURE. 'skip' / 'pause' for a bare command word (case, punctuation and an emoji ignored), else ''."""
+    w = re.sub(r"[^\w/ ]", "", str(t or "").lower()).strip()
+    return "skip" if w in SKIP_WORDS else "pause" if w in PAUSE_WORDS else ""
+
+
+def _control(action: str) -> None:
+    """Tell the worker (a file on the shared OUT volume - it checks every 2 s) and unblock the engine:
+    every open question is answered empty so nothing waits for a reply that will never come."""
+    tmp = os.path.join(OUT, "autopilot.control.part")
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump({"action": action, "ts": time.time()}, fh)
+    os.replace(tmp, os.path.join(OUT, "autopilot.control"))
+    for p_, d_ in _asks():
+        d_["answered"], d_["answer"] = True, ""
+        json.dump(d_, open(p_, "w", encoding="utf-8"))
+    _send("⏭ Skipping this job - the autopilot moves to the next one now." if action == "skip" else
+          "⏸ Paused. The current job stops now; press Resume on Job Scout to continue.")
+
+
 def main() -> None:
     if not TOKEN or not CHAT:
         print("[bot] TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID not set — idle.", flush=True); return
@@ -454,6 +498,16 @@ def main() -> None:
                         d_["answered"], d_["answer"] = True, ""
                         json.dump(d_, open(p_, "w", encoding="utf-8"))
                     _send("Dropped any pending apply questions.")
+                    continue
+                # HE CAN STEER THE AUTOPILOT FROM THE CHAT (2026-12-11: "Next job" was handed to the engine
+                # as an ANSWER, and the model went browsing Jobicy for other jobs). These words are
+                # COMMANDS, checked before any open question can swallow them.
+                if t.lower().startswith("/password"):
+                    _set_password(t[len("/password"):].strip(), m.get("message_id"))
+                    continue
+                cmd = _control_word(t)
+                if cmd:
+                    _control(cmd)
                     continue
                 # An open apply question owns the next reply — no magic word needed.
                 if not t.startswith("/") and _answer_ask(t):

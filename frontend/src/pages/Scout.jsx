@@ -240,6 +240,7 @@ function AutopilotPanel({ runId, count, sourcesButton }) {
       setS(await getJSON(statusUrl())); setOpen(true);
     } catch (e) { setMsg(txt(e?.message || e)); }
   };
+  const skip = async (id) => { try { await postJSON(`/api/autopilot/item/${encodeURIComponent(txt(id))}/skip`, {}); setMsg("skipping - the worker moves to the next job within ~20 s"); setS(await getJSON(statusUrl())); } catch (e) { setMsg(txt(e?.message || e)); } };
   const act = async (cid, a) => { try { await postJSON(`/api/autopilot/campaign/${encodeURIComponent(cid)}/${a}`, {}); setS(await getJSON(statusUrl())); } catch (e) { setMsg(txt(e?.message || e)); } };
   const worker = (s.workers || [])[0];
   const camp = (s.campaigns || [])[0];
@@ -275,7 +276,7 @@ function AutopilotPanel({ runId, count, sourcesButton }) {
             {camp.state === "active" ? <button className="btn sm ghost" onClick={() => act(camp.id, "pause")}>Pause</button>
               : camp.state === "paused" ? <button className="btn sm ghost" onClick={() => act(camp.id, "resume")}>Resume</button> : null}
             {camp.state !== "stopped" && <button className="btn sm ghost" onClick={() => act(camp.id, "stop")}>Stop</button>}
-            {(camp.working || []).map((w) => <span key={txt(w.id)} className="page-sub" style={{ margin: 0 }}>now: {txt(w.title)} - {txt(w.company)} ({txt(w.stage) || "starting"})</span>)}
+            {(camp.working || []).map((w) => <span key={txt(w.id)} className="page-sub" style={{ margin: 0 }}>now: {txt(w.title)} - {txt(w.company)} ({txt(w.stage) || "starting"}) <button className="btn sm ghost" title="stop this job now and move to the next one" onClick={() => skip(w.id)}>Skip</button></span>)}
           </div>
           <div className="row" style={{ gap: 6, flexWrap: "wrap", margin: "6px 0" }}>
             <span className="page-sub" style={{ margin: 0 }}>Live window:</span>

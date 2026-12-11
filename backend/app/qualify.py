@@ -71,7 +71,10 @@ def _vote_prompt(title: str, company: str, jd: str, profile: str) -> list:
         {"role": "system", "content":
          "You screen job postings for ONE candidate. Score how well the job fits his real experience "
          "and field (IT, cloud, cyber security, networks, technical programme/project management). "
-         "Reply with ONLY a JSON object: {\"score\": <0-10 integer>, \"why\": \"<one sentence>\"}. "
+         "Reply with ONLY a JSON object: {\"score\": <0-10 integer>, \"why\": \"<at most 8 words>\"}. "
+         "`why` names what the role REALLY is, in plain words a busy person reads in one second, e.g. "
+         "\"Construction site PM, not tech\", \"Clinical trials PM, not tech\", \"Marketing campaign PM, "
+         "not tech\", \"Cloud migration PM - his field\". No scores, no hedging. "
          "10 = squarely his field and level; 0 = unrelated field. A technical, IT, digital, cloud, "
          "security, network, telecom, data or software project/programme role is HIS field in ANY "
          "industry (bank, energy, retail, public sector) and scores 6+. A project manager job whose "
@@ -114,15 +117,43 @@ def decide(votes: list) -> dict:
     return {"verdict": "hold", "rule": "no quorum"}
 
 
+# THE "WHY" HE READS (2026-12-11, his words: "the why parameter is super bad - I need a small KISS
+# explanation, e.g. 'This is a role of Construction Project Manager and not Tech'"). `why` is that one
+# short line; the RULE that decided it (scores, thresholds) moves to `rule`, for the log.
+def short_why(verdict: str, rule: str, votes: list, veto: str = "", no_tech: bool = False) -> str:
+    """PURE. One plain sentence per verdict - the model's own <= 8 words when it gave them."""
+    def clean(w):
+        w = re.sub(r"\s+", " ", str(w or "")).strip().strip(".")
+        return w[:80] if w and len(w.split()) <= 14 and not w.lower().startswith(("http", "unparse", "no json", "score out")) else ""
+    if veto:
+        return "%s role, not tech" % veto.capitalize()
+    if no_tech:
+        return "No tech in the posting - not his field"
+    answered = [(m, s, w) for m, s, w in votes if s is not None]
+    if verdict == "rejected":
+        lows = sorted([v for v in answered if v[1] < MIN_SCORE], key=lambda v: v[1])
+        w = next((clean(v[2]) for v in lows if clean(v[2])), "")
+        return w or "Not his field (scored %s/10)" % "/".join(str(v[1]) for v in lows[:2])
+    if verdict == "qualified":
+        highs = sorted([v for v in answered if v[1] >= MIN_SCORE], key=lambda v: -v[1])
+        w = next((clean(v[2]) for v in highs if clean(v[2])), "")
+        return "Fits: " + (w or "his field (scored %s/10)" % "/".join(str(v[1]) for v in highs[:2]))
+    if len(answered) < 2:
+        return "Models unavailable - will retry"
+    return "Models disagree - kept on hold"
+
+
 async def qualify(title: str, company: str, jd: str, profile: str, ask=None) -> dict:
     """-> {verdict: qualified|rejected|hold, why, votes:[...], domain:[...]}. Never raises.
     `ask(role, messages) -> text` is the model seam (tests inject it; default = llm.complete)."""
     v = title_veto(title)
     if v:
-        return {"verdict": "rejected", "why": "title is outside his field ('%s')" % v, "votes": [], "domain": []}
+        return {"verdict": "rejected", "why": short_why("rejected", "", [], veto=v),
+                "rule": "title is outside his field ('%s')" % v, "votes": [], "domain": []}
     hits = domain_hits(" ".join([title or "", jd or ""]))
     if len(str(jd or "")) >= DOMAIN_READ_MIN and len(hits) < DOMAIN_MIN:
-        return {"verdict": "rejected", "why": "the posting mentions his field %d time(s) (< %d): %s"
+        return {"verdict": "rejected", "why": short_why("rejected", "", [], no_tech=True),
+                "rule": "the posting mentions his field %d time(s) (< %d): %s"
                 % (len(hits), DOMAIN_MIN, ", ".join(hits) or "none"), "votes": [], "domain": hits}
     if ask is None:
         from . import llm
@@ -142,5 +173,5 @@ async def qualify(title: str, company: str, jd: str, profile: str, ask=None) -> 
         if decide(votes)["verdict"] in ("qualified", "rejected"):
             break                                  # the cheapest decisive answer wins
     d = decide(votes)
-    return {"verdict": d["verdict"], "why": d["rule"], "domain": hits,
+    return {"verdict": d["verdict"], "why": short_why(d["verdict"], d["rule"], votes), "rule": d["rule"], "domain": hits,
             "votes": [{"model": m, "score": s, "why": w} for m, s, w in votes]}

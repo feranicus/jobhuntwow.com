@@ -154,7 +154,19 @@ http.createServer((req, res) => {
     const t0 = Date.now();
     const path = (req.url ?? "").split("?")[0];
     try {
-      const out = await fn(body ? JSON.parse(body) : {});
+      let out: any;
+      try {
+        out = await fn(body ? JSON.parse(body) : {});
+      } catch (e1: any) {
+        // A CHROME RESTART KILLS THE CACHED SESSION (2026-12-11): the worker resets the browser after a
+        // stuck application, and every later call answered "no page" / "CDP transport closed" until
+        // this container restarted. A dead connection is dropped and the call is tried ONCE more.
+        if (!/no page|CDP transport closed|Target (page, context or browser )?(has been )?closed|socket|ECONNREFUSED|disconnected/i.test(String(e1?.message ?? e1))) throw e1;
+        console.warn("[stagehand-svc] the browser connection is gone (" + String(e1?.message ?? e1).slice(0, 120) + ") - reconnecting once");
+        try { await sh?.close?.(); } catch { /* already dead */ }
+        sh = null;
+        out = await fn(body ? JSON.parse(body) : {});
+      }
       console.log(JSON.stringify({ evt: "stagehand_call", route: path, ok: true,
                                    ms: Date.now() - t0, service: "jhw-stagehand" }));
       res.end(JSON.stringify(out));

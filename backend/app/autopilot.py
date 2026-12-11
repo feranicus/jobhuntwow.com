@@ -68,7 +68,8 @@ CREATE TABLE IF NOT EXISTS items(id TEXT PRIMARY KEY, campaign TEXT, owner TEXT,
 CREATE INDEX IF NOT EXISTS items_state ON items(state, created);
 CREATE INDEX IF NOT EXISTS items_key ON items(owner, url_key);
 CREATE TABLE IF NOT EXISTS events(item TEXT, campaign TEXT, ts REAL, line TEXT);
-CREATE TABLE IF NOT EXISTS workers(name TEXT PRIMARY KEY, seen REAL, item TEXT, note TEXT);""")
+CREATE TABLE IF NOT EXISTS workers(name TEXT PRIMARY KEY, seen REAL, item TEXT, note TEXT);
+CREATE TABLE IF NOT EXISTS skips(item TEXT PRIMARY KEY, ts REAL);""")
     return c
 
 
@@ -259,6 +260,11 @@ def report(worker: str, item_id: str, state: str = "working", stage: str = "", w
                                               (" (%s)" % why) if why else ""))
         _event(c, item_id, r["campaign"], msg)
         owner, url, title, company, ats = r["owner"], r["url"], r["title"], r["company"], r["ats"]
+        # PAUSE AND SKIP MUST REACH THE ENGINE (2026-12-11: he pressed Pause and the agent kept
+        # browsing Jobicy for 15 minutes). Every report the worker sends gets the answer "keep going?"
+        cp = c.execute("SELECT state FROM campaigns WHERE id=?", (r["campaign"],)).fetchone()
+        skipped = c.execute("SELECT 1 FROM skips WHERE item=?", (item_id,)).fetchone()
+        stop = "skipped" if skipped else ("" if (cp and cp["state"] == "active") else "paused")
         jid = job_id or r["job_id"] or ""
     if state == "applied":
         try:
@@ -268,7 +274,34 @@ def report(worker: str, item_id: str, state: str = "working", stage: str = "", w
         except Exception as e:
             _log(evt="autopilot_tracker_error", item=item_id, err="%s: %s" % (type(e).__name__, str(e)[:160]))
     _log(evt="autopilot_step", item=item_id, state=state, stage=stage, why=str(why)[:160])
-    return {"ok": True}
+    return {"ok": True, "go": not stop, "stop": stop}
+
+
+def request_skip(owner: str, item_id: str) -> bool:
+    """His Skip button: the worker kills the engine at its next report (<= 20 s) and moves on."""
+    with _lock, _con() as c:
+        r = c.execute("SELECT campaign FROM items WHERE id=? AND owner=? AND state='working'",
+                      (item_id, str(owner or "").lower())).fetchone()
+        if not r:
+            return False
+        c.execute("INSERT OR REPLACE INTO skips VALUES (?,?)", (item_id, time.time()))
+        _event(c, item_id, r["campaign"], "skip requested by him")
+    return True
+
+
+def worker_pause(worker: str, item_id: str, why: str = "") -> bool:
+    """A pause that came from TELEGRAM ("stop"/"pause" in the chat): pause the item's campaign, so the
+    page shows Resume, and put the item back in the queue so Resume continues with it."""
+    now = int(time.time())
+    with _lock, _con() as c:
+        r = c.execute("SELECT * FROM items WHERE id=?", (item_id,)).fetchone()
+        if not r or r["worker"] != str(worker)[:60]:
+            return False
+        c.execute("UPDATE campaigns SET state='paused' WHERE id=?", (r["campaign"],))
+        if r["state"] == "working":
+            c.execute("UPDATE items SET state='queued', lease_until=0, updated=? WHERE id=?", (now, item_id))
+        _event(c, item_id, r["campaign"], "campaign paused by him (%s)" % (why or "Telegram"))
+    return True
 
 
 def item_owner(item_id: str) -> dict:

@@ -570,6 +570,23 @@ failures by status, median/p95 latency, cost, last failure, verdict OK/FLAKY/DOW
 minute (`/api/autopilot/worker/logs`); the host watchdog collects the container logs the worker cannot read; the LLM
 log is built from jobhw.org's own meter.
 
+**Steering it, and what it will not do (2026-12-11).**
+- *Pause / Skip on Job Scout* and *stop / pause / next / skip / cancel* typed in Telegram stop the running engine
+  (its whole process group) within seconds. Pause puts the job back in the queue; Skip moves on.
+- His ATS-account password: `JHW_ATS_PASSWORD` in `agent/.env` (gitignored), shipped to the twin's `autopilot.env`;
+  `/password <value>` in Telegram overrides it. `agent/flows/atscreds.py` uses it for every NEW account. A model never
+  types a password; logs show `***`.
+- Sign-in emails, in order: `login_emails:` in `agent/userdata/candidate.md`; the driver moves to the next one when a site rejects it.
+- **It never applies on a job board** (Jobicy, Himalayas, ...): it applies on the employer's own posting, found in our ATS index
+  (`backend/app/resolve.py`) or by a web X-ray search restricted to ATS hosts. If neither finds it, the job goes On hold, with the reason.
+- A human check (Cloudflare tick box, CAPTCHA) is ticked by him, never by code: ONE Telegram line with the live-browser
+  link, the page is held `AUTOPILOT_CHECK_WAIT_S` (300 s); untouched, the job is parked On hold ("waiting for your tick")
+  and the next Start resumes it. An engine with no field filled and no page advanced for `AUTOPILOT_NO_PROGRESS_S` (240 s)
+  is stopped and the job is put On hold.
+- The Why column is one plain line ("Construction site PM, not tech"). The scores and the rule that decided it are kept in the log.
+- Raw Playwright recordings (`playrecord/`, `agent/recordings/`) are gitignored. `tests/test_no_recorded_passwords.py` fails
+  the build if any tracked file types a literal into a password box.
+
 **How `python ship.py --autopilot` releases it - nothing is deployed after the checks.** tests -> commit ->
 staging gate (website on the twin, 27 checks, reboot, 27 again, panel) -> **3b: autopilot gate** - the worker stack is
 built on the twin as a detached unit (a dropped ssh cannot kill it; the log is followed live and resumed from its

@@ -233,3 +233,6 @@
 - adp:            {email: evgeny@s4biz.io, password_env: HERMES_ATS_ADP_PASSWORD}
 - ukg:            {email: evgeny@s4biz.io, password_env: HERMES_ATS_UKG_PASSWORD}
 - note: "Passwords live ONLY in env/secret store, never in this file."
+# HIS RULE, 2026-12-11: sign in / sign up with these, in THIS order; when a site rejects one, the next.
+# The password is NOT here: he sets it once in Telegram with /password (kept by atscreds, out/ only).
+- login_emails: feranicus@s4biz.io, feranicus@gmail.com, evgeny@s4biz.io

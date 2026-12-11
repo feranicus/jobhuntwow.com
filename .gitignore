@@ -48,3 +48,7 @@ dist/
 
 # Written by deploy_direct at ship time; the image carries it, git never should.
 backend/app/BUILD_STAMP
+
+# THE RAW PLAYWRIGHT RECORDINGS hold every value he typed - including his password (2026-12-11: two of
+# them were PUBLIC on GitHub). They are compiled locally into agent/flows/knowledge/; never committed.
+playrecord/

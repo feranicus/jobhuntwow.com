@@ -106,6 +106,14 @@ def report(item: str, state: str = "working", stage: str = "", why: str = "", **
         return {}
 
 
+def call_quiet(path: str, body: dict) -> dict:
+    try:
+        return call(path, body)
+    except Exception as e:
+        log("[warn]", path, "failed:", type(e).__name__, str(e)[:120])
+        return {}
+
+
 def tell(text: str) -> None:
     """One Telegram line per finished job (applied / needs you). Best-effort: never stops the run."""
     try:
@@ -161,6 +169,76 @@ def ats_link_in(html_text: str, base: str = "") -> str:
             continue                      # a bare company/root page is not a posting
         return href
     return ""
+
+
+def is_board(url: str) -> bool:
+    return any(b in urllib.parse.urlparse(url or "").netloc.lower() for b in BOARD_HOSTS)
+
+
+def _words(t: str) -> list:
+    t = re.sub(r"\((?:m/w/d|w/m/d|f/h|h/f|h/f/x|m/f/d|all genders)\)", " ", str(t or "").lower())
+    return re.findall(r"[a-z0-9\u00c0-\u024f]{2,}", t)
+
+
+def xray_candidates(html_text: str) -> list:
+    """PURE. DuckDuckGo's HTML results -> the ATS posting URLs they point at, in order."""
+    out = []
+    for m in re.finditer(r'href="([^"]+)"', html_text or ""):
+        href = html.unescape(m.group(1))
+        q = urllib.parse.parse_qs(urllib.parse.urlparse(href).query)
+        u = (q.get("uddg") or [href])[0]
+        if u.startswith("//"):
+            u = "https:" + u
+        if (u.startswith("http") and any(a in urllib.parse.urlparse(u).netloc.lower() for a in ATS_HOSTS)
+                and not _ASSET.search(u) and len([x for x in urllib.parse.urlparse(u).path.split("/") if x]) >= 2
+                and u not in out):
+            out.append(u)
+    return out[:6]
+
+
+def confirms(page_text: str, title: str, company: str) -> bool:
+    """PURE. The page names the company and EVERY word of the title - evidence, not a hunch."""
+    t = " ".join(_words(page_text))
+    co = [w for w in _words(company) if w not in ("inc", "ltd", "llc", "gmbh", "ag", "sa", "plc", "co", "corp", "group")]
+    return bool(co) and all(w in t for w in co[:2]) and all(w in t.split() for w in _words(title))
+
+
+def xray(title: str, company: str, opener=None) -> str:
+    """HIS IDEA (2026-12-11): an X-ray search for the employer's own posting - restricted to the ATS
+    hosts, every candidate OPENED and checked to name the company and the whole title. '' = none."""
+    sites = " OR ".join("site:" + h.strip(".") for h in ATS_HOSTS[:14])
+    q = '"%s" "%s" (%s)' % (company, title, sites)
+    try:
+        req = urllib.request.Request("https://html.duckduckgo.com/html/?" + urllib.parse.urlencode({"q": q}),
+                                     headers={"User-Agent": UA})
+        with (opener or urllib.request.urlopen)(req, timeout=20) as r:
+            body = r.read(1_500_000).decode("utf-8", "replace")
+    except Exception as e:
+        log("[xray] search failed:", type(e).__name__)
+        return ""
+    for u in xray_candidates(body):
+        try:
+            req = urllib.request.Request(u, headers={"User-Agent": UA})
+            with (opener or urllib.request.urlopen)(req, timeout=20) as r:
+                txt = page_text(r.read(2_000_000).decode("utf-8", "replace"))
+        except Exception:
+            continue
+        if confirms(txt, title, company):
+            return u
+    return ""
+
+
+def employer_posting(item: dict) -> tuple:
+    """-> (url, how). Our own ATS index first (jobhw.org), then the web X-ray. ('', why) = none."""
+    try:
+        r = call("/api/autopilot/worker/resolve", {"worker": NAME, "item": item["id"]}, timeout=60)
+        if r.get("url"):
+            return r["url"], "our ATS index"
+        why = r.get("why", "")
+    except Exception as e:
+        why = "index lookup failed (%s)" % type(e).__name__
+    u = xray(item.get("title", ""), item.get("company", ""))
+    return (u, "web X-ray search") if u else ("", why or "not found")
 
 
 def render_posting(url: str, wait_s: int = 20) -> tuple:
@@ -250,41 +328,119 @@ def verdict_of(output: str) -> tuple:
 
 _INTERESTING = re.compile(r"^\s*(\[(i|OK|ok|warn|WARN|ERR|ACTION|ask_human[^\]]*)\]|PROGRESS|==)")
 
+# WHAT COUNTS AS PROGRESS (2026-12-11). The engine spent 17 minutes on Jobicy - a sign-up form, a
+# CAPTCHA, then searching the site for "Solutions Architect" - and every line it printed reset the
+# silence watchdog. Output is not progress. A field filled, a page advanced, a file attached is.
+PROGRESS = re.compile(r"-> ok\b|--- new page|\[ladder\] '|attached |uploaded|\[OK\]|SUBMITTED|navigated to", re.I)
+NO_PROGRESS_S = int(os.getenv("AUTOPILOT_NO_PROGRESS_S", "240"))
+# A HUMAN CHECK (Cloudflare's tick box, a CAPTCHA) is ticked by HIM, never by code (2026-12-11, his ask:
+# "at night we need not skip but a solve mechanism"). The run does not stop for it: one Telegram line
+# with the live-browser link, the engine HOLDS the page for CHECK_WAIT_S, and if nobody ticked it the
+# job is PARKED On hold ("waiting for your tick") - the next Start resumes it - and the run moves on.
+# Only the engine's own ask/blocked lines count: "protected by reCAPTCHA" in a footer is not a wall.
+CAPTCHA = re.compile(r"(\bask\b|ask_human|BLOCKED|blocked|disabled).*(captcha|human check|human verification|turnstile|are you a robot)"
+                     r"|(captcha|human check|turnstile).*(cannot solve|can't solve|not solv|blocked|disabled)", re.I)
+# Things a model must NEVER see or keep in a log: what was typed into a password box.
+_PW = re.compile(r"((?:pass(?:word|wort|e)?|mot de passe|kennwort|contrase\w+|pin|secret)[^'\n]{0,40}'\s*=\s*')[^']*(')", re.I)
+CHECK_WAIT_S = int(os.getenv("AUTOPILOT_CHECK_WAIT_S", "300"))
+LIVE_URL = os.getenv("JHW_LIVE_URL", "https://jobhw.org/novnc/live")
+CONTROL = os.path.join(OUT, "autopilot.control")
+BEAT_S = int(os.getenv("AUTOPILOT_BEAT_S", "20"))     # how often the page hears from it, and it from the page      # written by jhw_bot when he types next / stop
+
+
+def redact(text: str) -> str:
+    """Every value typed into a password-like field becomes ***, in every line we stream or store."""
+    return _PW.sub(r"\1***\2", text or "")
+
+
+def control() -> str:
+    """'skip' / 'pause' when he typed it in Telegram in the last 15 minutes, else ''. Read, then removed."""
+    try:
+        with open(CONTROL, encoding="utf-8") as fh:
+            d = json.load(fh)
+        os.remove(CONTROL)
+    except (OSError, ValueError):
+        return ""
+    return d.get("action", "") if time.time() - float(d.get("ts", 0)) < 900 else ""
+
+
+def _kill(p) -> None:
+    """The engine AND everything it started (node, playwright drivers) - a bare kill left children."""
+    import signal
+    try:
+        os.killpg(p.pid, signal.SIGKILL)
+    except Exception:
+        try:
+            p.kill()
+        except Exception:
+            pass
+
 
 def apply(item: dict) -> tuple:
     """The engine, under a WATCHDOG. Its output is streamed to the website's log as it happens
-    (the CLI window on Job Scout) and doubles as a heartbeat: silence for STALL_S = stuck = killed."""
-    env = dict(os.environ, JHW_AUTOPILOT="1", JHW_ASK_TIMEOUT=os.getenv("JHW_ASK_TIMEOUT", "180"),
+    (the CLI window on Job Scout). It is stopped - the whole process group - when:
+      * he presses Pause or Skip on the page, or types next/skip/stop in Telegram   -> paused / skipped
+      * the site wants a human check (CAPTCHA)                                      -> captcha
+      * NO_PROGRESS_S without a field filled or a page advanced                     -> stuck
+      * STALL_S of total silence, or the APPLY_TIMEOUT_S wall                       -> failed_attempt"""
+    env = dict(os.environ, JHW_AUTOPILOT="1", JHW_ASK_TIMEOUT=os.getenv("JHW_ASK_TIMEOUT", "90"),
                JHW_ELECTRONIC_EMAIL="", PYTHONUNBUFFERED="1")   # the website records the application
-    lines, last = [], [time.time()]
+    lines, last, prog = [], [time.time()], [time.time()]
+    host = urllib.parse.urlparse(item["url"]).netloc or item["url"][:60]
     p = subprocess.Popen([sys.executable, AGENT, "apply", item["url"]], stdout=subprocess.PIPE,
-                         stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace", env=env)
+                         stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace", env=env,
+                         start_new_session=True)
+    flags = {}
 
     def reader():
         for ln in p.stdout:
-            lines.append(ln.rstrip("\n"))
+            ln = redact(ln.rstrip("\n"))
+            lines.append(ln)
             last[0] = time.time()
+            if PROGRESS.search(ln):
+                prog[0] = last[0]
+                flags.pop("captcha_at", None)           # he ticked it: the form moved on
+            if CAPTCHA.search(ln):
+                flags.setdefault("captcha_at", last[0])
     threading.Thread(target=reader, daemon=True).start()
-    t0, sent, beat, why_killed = time.time(), 0, time.time(), ""
+    t0, sent, beat, out_state, why_killed = time.time(), 0, time.time(), "", ""
     while p.poll() is None:
         time.sleep(2)
         now = time.time()
-        if now - last[0] > STALL_S:
-            why_killed = "STALLED: no output for %ds (last: %s)" % (STALL_S, (lines[-1] if lines else "-")[:140])
+        c = control()
+        if c in ("skip", "pause"):
+            out_state, why_killed = ("skipped", "Skipped by you (Telegram)") if c == "skip" else ("paused", "Paused by you (Telegram)")
+        elif flags.get("captcha_at"):
+            if not flags.get("told"):
+                flags["told"] = True
+                tell("TICK NEEDED: %s - %s\n%s shows a human check. Tick it in the live browser:\n%s\n"
+                     "I hold the page for %d min, then park this job and go on with the next one."
+                     % (item.get("title", ""), item.get("company", ""), host, LIVE_URL, CHECK_WAIT_S // 60))
+            if now - max(flags["captcha_at"], prog[0]) > CHECK_WAIT_S:
+                out_state, why_killed = "captcha", "Waiting for your tick: %s shows a human check - press Start to resume it" % host
+        elif now - prog[0] > NO_PROGRESS_S:
+            out_state, why_killed = "stuck", "Stuck: no progress for %d min on %s - moved on" % (NO_PROGRESS_S // 60, host)
+        elif now - last[0] > STALL_S:
+            out_state, why_killed = "failed_attempt", "STALLED: no output for %ds (last: %s)" % (STALL_S, (lines[-1] if lines else "-")[:140])
         elif now - t0 > APPLY_TIMEOUT_S:
-            why_killed = "ran past the %ds wall" % APPLY_TIMEOUT_S
-        if why_killed:
-            p.kill()
-            break
-        if now - beat >= 20:                     # stream + keep the lease alive
-            # EVERY engine line, not a filtered few (2026-12-11: the web log showed "applying (try 1
-            # of 2)" and then nothing for seven minutes, so nobody could see where it stood)
+            out_state, why_killed = "failed_attempt", "ran past the %ds wall" % APPLY_TIMEOUT_S
+        if not why_killed and now - beat >= BEAT_S:   # stream + keep the lease alive + "keep going?"
             new = [ln for ln in lines[sent:] if ln.strip()][-12:]
             sent, beat = len(lines), now
-            report(item["id"], "working", "applying",
-                   line=("engine:\n  " + "\n  ".join(x.strip()[:200] for x in new)) if new
-                   else "engine: no output for %ds (it is killed at %ds of silence)" % (int(now - last[0]), STALL_S))
-    p.wait(timeout=30)
+            r = report(item["id"], "working", "applying",
+                       line=("engine:\n  " + "\n  ".join(x.strip()[:200] for x in new)) if new
+                       else "engine: no output for %ds (it is killed at %ds of silence)" % (int(now - last[0]), STALL_S))
+            if r and (r.get("go") is False or r.get("ok") is False):
+                stop = r.get("stop") or "lease"
+                out_state, why_killed = ("skipped", "Skipped by you") if stop == "skipped" else \
+                    ("paused", "Paused by you") if stop == "paused" else ("lost", "the item is no longer ours (%s)" % r.get("why", stop))
+        if why_killed:
+            _kill(p)
+            break
+    try:
+        p.wait(timeout=30)
+    except Exception:
+        pass
     out = "\n".join(lines)
     try:
         with open(os.path.join(OUT, "autopilot-%s.log" % item["id"]), "a", encoding="utf-8") as fh:
@@ -293,9 +449,9 @@ def apply(item: dict) -> tuple:
         pass
     _append("engine.log", "\n===== %s  %s - %s\n===== %s\n%s\n===== exit %s%s\n" % (
         time.strftime("%Y-%m-%d %H:%M:%S"), item.get("title", ""), item.get("company", ""), item["url"],
-        out, p.returncode, ("  KILLED: " + why_killed) if why_killed else ""))
+        out, p.returncode, ("  STOPPED: " + why_killed) if why_killed else ""))
     if why_killed:
-        return "failed_attempt", why_killed
+        return out_state, why_killed
     return verdict_of(out)
 
 
@@ -374,7 +530,7 @@ def n_qualify(s):
     it = s["item"]
     report(it["id"], "working", "qualifying")
     q = call("/api/autopilot/worker/qualify", dict(worker=NAME, item=it["id"], jd_text=s["jd"], profile=s["profile"]), timeout=240)
-    score = {"votes": q.get("votes"), "domain": q.get("domain")}
+    score = {"votes": q.get("votes"), "domain": q.get("domain"), "rule": q.get("rule", "")}
     if q.get("verdict") != "qualified":
         return {"outcome": "rejected" if q.get("verdict") == "rejected" else "hold", "outcome_why": q.get("why", ""), "score": score}
     report(it["id"], "working", "tailoring", q.get("why", ""), score=score)
@@ -404,8 +560,25 @@ def n_browser_ok(s):
 
 def n_apply(s):
     it = s["item"]
-    report(it["id"], "working", "applying", line="applying (try %d of %d)" % (s.get("apply_tries", 0) + 1, APPLY_TRIES))
-    state, why = apply(dict(it, url=s.get("apply_url") or it["url"]))
+    r = report(it["id"], "working", "applying", line="applying (try %d of %d)" % (s.get("apply_tries", 0) + 1, APPLY_TRIES))
+    c = control()
+    if c in ("skip", "pause") or (r and r.get("go") is False):
+        stop = {"skip": "skipped", "pause": "paused"}.get(c) or r.get("stop") or "paused"
+        return {"outcome": stop if stop in ("skipped", "paused") else "paused",
+                "outcome_why": "Skipped by you" if stop == "skipped" else "Paused by you"}
+    target = s.get("apply_url") or it["url"]
+    # NEVER APPLY ON A JOB BOARD (2026-12-11, his rule after 17 minutes on Jobicy's sign-up wall):
+    # a board page is where the job was LISTED. The engine goes to the employer's own posting, or
+    # the job is skipped - it never registers an account on an aggregator.
+    if is_board(target):
+        u, how = employer_posting(it)
+        if not u:
+            host = urllib.parse.urlparse(target).netloc
+            return {"outcome": "board_only", "apply_tries": s.get("apply_tries", 0) + 1,
+                    "outcome_why": "Skipped: only listed on %s - the employer's own posting was not found (%s)" % (host, how)}
+        report(it["id"], "working", "applying", line="employer's own posting (%s): %s" % (how, u[:160]))
+        target = u
+    state, why = apply(dict(it, url=target))
     return {"outcome": state, "outcome_why": why, "apply_tries": s.get("apply_tries", 0) + 1}
 
 
@@ -418,6 +591,18 @@ def n_reset(s):
 
 def n_finish(s):
     it, out, why = s["item"], s.get("outcome") or "failed_attempt", s.get("outcome_why", "")
+    # WHAT HE (OR THE SITE) DECIDED - never retried in a fresh browser, never a Telegram message
+    if out == "paused":
+        call_quiet("/api/autopilot/worker/pause", {"worker": NAME, "item": it["id"], "why": why})
+        return {}
+    if out == "lost":
+        return {}
+    if out == "skipped":
+        report(it["id"], "rejected", "applying", why, score=s.get("score"), job_id=s.get("job_id", ""))
+        return {}
+    if out in ("stuck", "board_only", "captcha"):
+        report(it["id"], "hold", "applying", why, score=s.get("score"), job_id=s.get("job_id", ""))
+        return {}
     if out == "failed_attempt":
         # NOT final: the website hands it out again after the lease, up to MAX_ATTEMPTS.
         report(it["id"], "working", "applying", why, line="attempt failed: %s" % why)
@@ -576,9 +761,29 @@ def _uploader():
             print("[warn] log uploader: %s" % type(e).__name__, flush=True)
 
 
+def scrub_logs() -> int:
+    """Passwords typed before redact() existed are still in the logs on this disk - and each upload
+    sends them to jobhw.org again. Rewrite them once, in place, at start. -> files changed."""
+    import glob
+    n = 0
+    for f in glob.glob(os.path.join(LOGS, "*.log")) + glob.glob(os.path.join(OUT, "autopilot-*.log")):
+        try:
+            with open(f, encoding="utf-8", errors="replace") as fh:
+                old = fh.read()
+            new = redact(old)
+            if new != old:
+                with open(f, "w", encoding="utf-8") as fh:
+                    fh.write(new)
+                n += 1
+        except OSError:
+            continue
+    return n
+
+
 def loop() -> None:
     if not TOKEN:
         sys.exit("[ERR] AUTOPILOT_TOKEN is not set - the worker cannot talk to jobhw.org")
+    log("[i] scrubbed passwords out of %d existing log file(s)" % scrub_logs())
     threading.Thread(target=_uploader, daemon=True).start()
     backoff = IDLE_S
     while True:

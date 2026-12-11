@@ -32,7 +32,8 @@ SHIP = ["agent.py", "autopilot_worker.py", "ask.py", "obs.py", "tailor.py", "ste
 OUT_FILES = ["ats_accounts.json", "learned_answers.json"]
 SKIP_EXT = (".old", ".bak", ".rar", ".pyc", ".zip")
 ENV_FROM_AGENT = ["TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID", "JHW_WORKDAY_EMAIL", "JHW_WORKDAY_PASSWORD",
-                  "JHW_MAIL_USER", "JHW_MAIL_PASS"]
+                  "JHW_MAIL_USER", "JHW_MAIL_PASS",
+                  "JHW_ATS_PASSWORD"]    # his one ATS-account password -> atscreds' default (never in git)
 
 
 def read_env(path: str) -> dict:

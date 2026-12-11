@@ -681,6 +681,29 @@ def autopilot_control(campaign: str, action: str, user: str = Depends(require_us
     return {"ok": _ap.set_campaign_state(user, campaign, state)}
 
 
+@app.post("/api/autopilot/item/{item_id}/skip")
+def autopilot_skip(item_id: str, user: str = Depends(require_user)):
+    """His Skip on a job the worker is on right now - it moves to the next one within ~20 s."""
+    from . import autopilot as _ap
+    if not _ap.allowed(user):
+        raise HTTPException(status_code=403, detail="the autopilot is not enabled for this account")
+    return {"ok": _ap.request_skip(user, item_id)}
+
+
+@app.post("/api/autopilot/worker/resolve")
+def autopilot_resolve(req: WorkerReq, _w: str = Depends(require_worker)):
+    """The employer's OWN posting for a job a board listed - from our ATS index (resolve.py)."""
+    from . import resolve as _rs
+    it = _ap_item_held(req)
+    return _rs.employer_posting(it.get("title", ""), it.get("company", ""))
+
+
+@app.post("/api/autopilot/worker/pause")
+def autopilot_worker_pause(req: WorkerReq, _w: str = Depends(require_worker)):
+    from . import autopilot as _ap
+    return {"ok": _ap.worker_pause(req.worker, req.item, req.why)}
+
+
 @app.post("/api/autopilot/worker/claim")
 def autopilot_claim(req: WorkerReq, _w: str = Depends(require_worker)):
     from . import autopilot as _ap

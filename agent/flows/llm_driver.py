@@ -48,6 +48,50 @@ try:
     import workday_wd as WD          # candidate.md has ONE parser (presubmit.py's rule)
 except Exception:                                                            # pragma: no cover
     WD = None
+try:
+    import atscreds as AC            # the ONE owner of ATS passwords
+except Exception:                                                            # pragma: no cover
+    AC = None
+
+# A PASSWORD IS NEVER A MODEL'S CHOICE AND NEVER A LOG LINE (2026-12-11). On Jobicy the model typed a
+# password it invented ('S4Biz!Evgeny#2027...'), the ladder asked him for one on Telegram three times,
+# and both values were printed into the engine log that is uploaded to jobhw.org. Now every
+# password-like box gets atscreds' value - his own default when he set one (/password in Telegram),
+# else the per-vendor one atscreds remembers - and the log shows ***.
+_PW_RX = re.compile(r"\bpass(?:word|wort|e)?\b|mot de passe|kennwort|contrase|\bpin\b", re.I)
+
+
+def _is_pw(el, label: str = "") -> bool:
+    t = str((el or {}).get("type") or "").lower()
+    return t == "password" or bool(_PW_RX.search(str(label or "") + " " + str((el or {}).get("label") or "")))
+
+
+def _pw_for(url: str) -> str:
+    if AC is None:
+        return ""
+    try:
+        return str(AC.account(url, "").get("password") or "")
+    except Exception as e:
+        print(f"[llm_driver] atscreds unavailable ({type(e).__name__}) - password left empty", flush=True)
+        return ""
+
+
+def _login_rule() -> str:
+    """His login emails, in his order, from candidate.md (`login_emails:`). '' when not written down."""
+    path = os.getenv("JHW_PROFILE", "/agent/userdata/candidate.md")
+    try:
+        with open(path, encoding="utf-8") as fh:
+            m = re.search(r"^\s*-\s*login_emails:\s*(.+)$", fh.read(), re.M)
+    except OSError:
+        return ""
+    if not m:
+        return ""
+    emails = [e.strip().strip("\"'") for e in m.group(1).split("#")[0].split(",") if "@" in e]
+    if not emails:
+        return ""
+    return ("\n(SIGN-IN / SIGN-UP: use the email %s. If the site rejects it - invalid, not allowed, "
+            "already registered with no way in - use the next one, in this order: %s. A password box "
+            "is filled by the system: never type a password yourself.)" % (emails[0], ", ".join(emails)))
 
 CDP_URL = os.getenv("JHW_CDP_URL", "http://127.0.0.1:9222").replace("localhost", "127.0.0.1")
 # DEFAULT = the SHARED DOCKER NETWORK name, not host.docker.internal. Windows refused to bind
@@ -1153,6 +1197,8 @@ async def _ladder_fill(page, r: dict, els: list, miss: list, *, ats: str = "", e
                                       defaults=defaults, asker=ask_fn,
                                       log=lambda t: print(f"[llm_driver]{t}", flush=True)) or {}
                 value, via = str(got.get("value") or ""), str(got.get("via") or "")
+            elif _is_pw(el, lab):
+                value, via = _pw_for(getattr(page, "url", "") or ""), "atscreds"
             else:
                 value, via = _text_answer(lab, ats, employer, prof, defaults)
                 if not value and ES is not None and _model_may_answer(lab):
@@ -1253,7 +1299,7 @@ async def _ladder_fill(page, r: dict, els: list, miss: list, *, ats: str = "", e
         # actions starting with "fill" as EVIDENCE that the form was really filled.
         r["actions"].append(f"fill:{lab[:20]}")
         r.setdefault("_ladder", []).append(f"{lab[:26]}={via or 'ladder'}")
-        print(f"[llm_driver] [ladder] {lab[:44]!r} = {str(shown or value)[:40]!r}   "
+        print(f"[llm_driver] [ladder] {lab[:44]!r} = {('***' if _is_pw(el, lab) else str(shown or value)[:40])!r}   "
               f"(via {via or 'ladder'}, NO model call)", flush=True)
         # LEARN ONLY WHAT A PERSON OR A MODEL PRODUCED, and only through learned.py's own guard
         # (`is_secret` refuses a credential by SHAPE, and it is the one definition of that rule). A
@@ -1278,6 +1324,7 @@ async def run(facts: str, resume_path: str = "",
     r = {"ok": False, "steps": 0, "note": "", "actions": [], "unresolved": [],
          "_tried": {}, "_array_fixed": {}, "_seen": {}, "_picked_at": {}, "_swept": False,
          "_page": None, "_ladder": [], "_ladder_rounds": 0, "_asked": 0}
+    facts = (facts or "") + _login_rule()
     pw = await async_playwright().start(); browser = None
     try:
         browser, ctx, page = await _connect(pw)
@@ -1580,14 +1627,19 @@ async def run(facts: str, resume_path: str = "",
             r["actions"].append(a + (f":{act.get('i')}" if "i" in act else ""))
             # OBSERVABILITY: 25 steps used to run in total silence. One line per step, with the
             # element's own label, so the run can be followed live and diffed afterwards.
-            _lbl = ""
+            _lbl, _e = "", None
             try:
                 _e = next((e for e in els if e.get("i") == act.get("i")), None)
                 if _e:
                     _lbl = (_e.get("label") or _e.get("text") or _e.get("type") or "")[:44]
             except Exception:
                 pass
-            _val = str(act.get("value", ""))[:40]
+            if a == "fill" and _is_pw(_e, _lbl):
+                # the model asked to type a password: the value is REPLACED by atscreds' own
+                act["value"] = _pw_for(getattr(page, "url", "") or "") or act.get("value", "")
+                _val = "***"
+            else:
+                _val = str(act.get("value", ""))[:40]
             print(f"[llm_driver] step {step + 1:>2}/{max_steps} {a:<6} "
                   f"i={act.get('i')} {_lbl!r}"
                   + (f" = {_val!r}" if _val else "")

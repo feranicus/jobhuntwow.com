@@ -110,9 +110,47 @@ def load() -> dict:
     try:
         with open(STORE, encoding="utf-8") as fh:
             d = json.load(fh)
-        return d if isinstance(d, dict) else {}
+        d = d if isinstance(d, dict) else {}
     except Exception:
-        return {}
+        d = {}
+    return _take_drop(d)
+
+
+# HIS ONE PASSWORD (2026-12-11, his words: "in all new forms always use password ..."). He sends it
+# ONCE in Telegram as `/password <value>`; jhw_bot (which cannot import this module - it lives in its
+# own image) drops it in out/.set_password with mode 600 and deletes his message. The next load()
+# moves it into this store, under ONE key, and removes the drop file. From then on every NEW account
+# uses it; an account already recorded keeps the password it was created with.
+_DEFAULT_KEY = "_default_password"
+DROP = os.path.join(os.path.dirname(STORE) or ".", ".set_password")
+
+
+def _take_drop(d: dict) -> dict:
+    try:
+        with open(DROP, encoding="utf-8") as fh:
+            pw = fh.read().strip()
+    except OSError:
+        return d
+    try:
+        os.remove(DROP)
+    except OSError:
+        pass
+    if pw:
+        d[_DEFAULT_KEY] = pw
+        save(d)
+    return d
+
+
+def default_password() -> str:
+    """/password in Telegram wins; else JHW_ATS_PASSWORD from the env (agent/.env -> autopilot.env)."""
+    pw = load().get(_DEFAULT_KEY)
+    return pw if isinstance(pw, str) and pw.strip() else os.getenv("JHW_ATS_PASSWORD", "").strip()
+
+
+def set_default_password(pw: str) -> None:
+    d = load()
+    d[_DEFAULT_KEY] = str(pw or "").strip()
+    save(d)
 
 
 def save(d: dict) -> None:
@@ -131,6 +169,9 @@ def password_for(vendor: str) -> str:
     """Mint ONCE per vendor, then remember forever. Idempotent: calling this a hundred
     times returns the same string, which is the whole point of the fix."""
     d = load()
+    mine = default_password()
+    if mine:
+        return mine                              # his own, for every new account
     bag = d.get(_VENDOR_KEY)
     if not isinstance(bag, dict):
         bag = {}
@@ -239,8 +280,9 @@ def redact(s: str) -> str:
         return ""
     d = load()
     secretsl = [v for v in (d.get(_VENDOR_KEY) or {}).values() if isinstance(v, str) and v]
+    secretsl += [x for x in (d.get(_DEFAULT_KEY), os.getenv("JHW_ATS_PASSWORD", "")) if isinstance(x, str) and x.strip()]
     secretsl += [r.get("password") for k, r in d.items()
-                 if k != _VENDOR_KEY and isinstance(r, dict) and r.get("password")]
+                 if not str(k).startswith("_") and isinstance(r, dict) and r.get("password")]
     out = s
     for p in sorted({p for p in secretsl if p}, key=len, reverse=True):
         out = out.replace(p, "***")

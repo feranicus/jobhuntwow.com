@@ -34,10 +34,12 @@ JD = ("We are migrating our cloud infrastructure to AWS and Azure. The project m
 
 # --- 1. the qualifier -------------------------------------------------------------------------
 r = run(q.qualify("Project Manager (Creative & Social)", "Maker Lab", JD, "cv", ask=None))
-ck(r["verdict"] == "rejected" and "creative" in r["why"], "his example: Creative & Social is rejected on the TITLE, no model asked", r["why"])
+ck(r["verdict"] == "rejected" and r["why"] == "Creative role, not tech" and "creative" in r["rule"],
+   "his example: Creative & Social is rejected on the TITLE, no model asked - and the WHY is one plain line", r["why"])
 BAKERY = "We bake bread and manage stores daily. " * 50          # a posting the scraper READ (>= 1500 chars)
 r = run(q.qualify("Project Manager", "Bakery", BAKERY, "cv", ask=None))
-ck(r["verdict"] == "rejected" and "mentions his field" in r["why"], "a READ posting with no technology in it is rejected without a model", r["why"])
+ck(r["verdict"] == "rejected" and r["why"] == "No tech in the posting - not his field" and "mentions his field" in r["rule"],
+   "a READ posting with no technology in it is rejected without a model", r["why"])
 # DOCTRINE REWRITTEN 2026-12-11 (class 15). It used to be: "fewer than 2 field words = rejected, no
 # model". On the twin that rejected dozens of jobs whose scrape was 300 chars of page chrome - the
 # gate was judging text it never read. Now a THIN posting goes to the models on its title.
@@ -66,6 +68,16 @@ def asker(scores):
 a, c = asker([3])
 r = run(q.qualify("Senior IT Project Manager", "Planet", JD, "cv", ask=a))
 ck(r["verdict"] == "rejected" and c == ["answer2"], "one clear no (< 4) ends it after ONE call - to the CHEAPEST model (mistral)", (r["verdict"], c))
+# THE WHY HE READS (2026-12-11): "first model scored 3 (< 4) - one clear no ends it" told him nothing.
+# The model's own few words say what the role IS; the rule that decided goes to `rule` for the log.
+async def _construction(role, messages):
+    return '{"score": 1, "why": "Construction site PM, not tech"}'
+r = run(q.qualify("Senior Project Manager", "Krill Co", JD, "cv", ask=_construction))
+ck(r["why"] == "Construction site PM, not tech" and "one clear no" in r["rule"],
+   "a rejection reads like his example - 'Construction site PM, not tech' - and the scores stay in the rule", r)
+ck("8 words" in q._vote_prompt("t", "c", "j", "p")[0]["content"], "the models are asked for that short line, not a sentence")
+ck(q.short_why("rejected", "", [("m", 2, "no JSON in the answer")]) == "Not his field (scored 2/10)",
+   "a model that gave no usable words still yields a plain line, never a parser error")
 a, c = asker([8, 9])
 r = run(q.qualify("Senior IT Project Manager", "Planet", JD, "cv", ask=a))
 ck(r["verdict"] == "qualified" and c == ["answer2", "answer"], "two of three vendors agree -> qualified, the third is not paid for", (r["verdict"], c))
@@ -125,7 +137,10 @@ os.environ["AUTOPILOT_TOKEN"] = "t" * 40
 ck(ap.retryable("needs_human", "could not read the posting (0 chars)") and ap.retryable("rejected", "the posting mentions his field 1 time(s) (< 2): cloud")
    and ap.retryable("hold", "no quorum") and ap.retryable("failed", "x"),
    "jobs the OLD rules never really read (unreadable, keyword gate, hold, failed) are retried on a new Start")
-ck(not ap.retryable("rejected", "first model scored 1 (< 5) - one clear no ends it") and not ap.retryable("applied", "")
+ck(not ap.retryable("rejected", "No tech in the posting - not his field")
+   and not ap.retryable("rejected", "Skipped by you")
+   and not ap.retryable("rejected", "Construction site PM, not tech")
+   and not ap.retryable("rejected", "first model scored 1 (< 5) - one clear no ends it") and not ap.retryable("applied", "")
    and not ap.retryable("rejected", "title is outside his field ('creative')"),
    "...but a job the models rejected, or one already APPLIED, never is")
 # --- 3. the routes ----------------------------------------------------------------------------
@@ -527,6 +542,143 @@ r = run(L.resolve("What is your expected annual salary?", [], {}, ask_human=aske
 ck(r["answer"] == "" and "salary" in r.get("why", ""), "SALARY is never answered by a model, even after silence", r)
 r = run(L.resolve("Do you identify as a protected veteran?", ["Yes", "No", "Decline"], {}, ask_human=asker_h("")))
 ck(r["answer"] == "", "a self-declaration is never answered by a model either", r)
+
+# --- 6. 2026-12-11 night: he pressed Pause and the agent browsed Jobicy for 17 minutes --------------
+# 6a. the website answers "keep going?" on every report
+_jobs = [{"url": "https://boards.greenhouse.io/acme/jobs/601", "role": "Cloud PM", "company": "Acme", "ats": "greenhouse"},
+         {"url": "https://boards.greenhouse.io/acme/jobs/602", "role": "Network PM", "company": "Acme", "ats": "greenhouse"}]
+_c = ap.start("feranicus@gmail.com", _jobs, query="pause test")
+_held = ap.claim("w9")["item"]
+while _held and _held["campaign"] != _c["campaign"]:
+    ap.report("w9", _held["id"], "rejected", "qualifying", "not this test")
+    _held = ap.claim("w9")["item"]
+_r = ap.report("w9", _held["id"], "working", "applying")
+ck(_r.get("go") is True, "an active campaign says: keep going", _r)
+ap.set_campaign_state("feranicus@gmail.com", _c["campaign"], "paused")
+_r = ap.report("w9", _held["id"], "working", "applying")
+ck(_r.get("go") is False and _r.get("stop") == "paused", "PAUSE on the page reaches the worker at its next report", _r)
+ap.set_campaign_state("feranicus@gmail.com", _c["campaign"], "active")
+ck(not ap.request_skip("other@example.com", _held["id"]), "nobody else can skip his job")
+ck(ap.request_skip("feranicus@gmail.com", _held["id"]) and ap.report("w9", _held["id"], "working", "applying").get("stop") == "skipped",
+   "his SKIP button reaches the worker at its next report")
+ck(ap.worker_pause("w9", _held["id"], "Telegram"), "a stop typed in Telegram pauses the campaign")
+with ap._con() as _cc:
+    _st = _cc.execute("SELECT state FROM items WHERE id=?", (_held["id"],)).fetchone()[0]
+    _cs = _cc.execute("SELECT state FROM campaigns WHERE id=?", (_c["campaign"],)).fetchone()[0]
+ck(_st == "queued" and _cs == "paused", "...the page shows Resume, and the job goes back in the queue to continue later", (_st, _cs))
+
+# 6b. the engine is STOPPED - the whole process group - not left running
+w.BEAT_S, w.NO_PROGRESS_S, w.STALL_S, w.APPLY_TIMEOUT_S = 1, 3, 60, 20   # a regression FAILS, it does not hang
+
+
+def _engine(body):
+    f = os.path.join(_TMP, "eng_%d.py" % abs(hash(body)))
+    with open(f, "w") as fh:
+        fh.write("import time, sys\n" + body)
+    return f
+
+
+_streamed = []
+w.report = lambda item, state="working", stage="", why="", **k: _streamed.append(k.get("line", "")) or _go[0]
+_go = [{"ok": True, "go": True}]
+_IT = {"id": "it-n", "url": "https://jobicy.com/jobs/1", "title": "PM", "company": "C"}
+w.AGENT = _engine("while True:\n    print('[ask_human] still waiting', flush=True); time.sleep(0.3)\n")
+t0 = time.time()
+st_, why_ = w._apply_real(_IT)
+ck(st_ == "stuck" and "Stuck: no progress" in why_ and time.time() - t0 < 30,
+   "printing is not progress: an engine that only waits is stopped after NO_PROGRESS_S and the job moves on", (st_, why_))
+w.AGENT = _engine("for i in range(12):\n    print('[llm_driver]      -> ok', flush=True); time.sleep(0.4)\nprint('[OK] APPLICATION SUBMITTED', flush=True)\n")
+st_, why_ = w._apply_real(_IT)
+ck(st_ == "applied", "an engine that keeps filling fields is NOT stopped, however long it takes", (st_, why_))
+w.AGENT = _engine("print(\"[llm_driver] step  7/45 ask    i=35 'Human check...'  why='Submit button is disabled pending a CAPTCHA'\", flush=True)\ntime.sleep(30)\n")
+_told = []
+w.tell = lambda text: _told.append(text)
+w.CHECK_WAIT_S = 2
+st_, why_ = w._apply_real(_IT)
+ck(st_ == "captcha" and "Waiting for your tick" in why_ and len(_told) == 1 and w.LIVE_URL in _told[0],
+   "a human check: ONE Telegram line with the live-browser link, the page is held, then the job is PARKED (not skipped)", (st_, why_, _told))
+w.AGENT = _engine("print(\"[llm_driver] step  7/45 ask    i=35 'Human check...'  why='disabled pending a CAPTCHA'\", flush=True)\n"
+                  "time.sleep(1.5)\nprint('[llm_driver]      -> ok', flush=True)\nprint('[OK] APPLICATION SUBMITTED', flush=True)\n")
+st_, why_ = w._apply_real(_IT)
+ck(st_ == "applied", "...and when he ticks it, the same run carries on and applies", (st_, why_))
+w.CHECK_WAIT_S = 300
+w.AGENT = _engine("print('-> ok', flush=True)\ntime.sleep(30)\n")
+import threading as _th  # noqa: E402
+_th.Timer(1.0, lambda: open(w.CONTROL, "w").write(json.dumps({"action": "skip", "ts": time.time()}))).start()
+t0 = time.time()
+st_, why_ = w._apply_real(_IT)
+ck(st_ == "skipped" and time.time() - t0 < 10, "'next' in Telegram stops THIS engine within seconds and moves on", (st_, why_, round(time.time() - t0, 1)))
+_go[0] = {"ok": True, "go": False, "stop": "paused"}
+st_, why_ = w._apply_real(_IT)
+ck(st_ == "paused", "Pause on the page stops the running engine (it used to keep going)", (st_, why_))
+_go[0] = {"ok": True, "go": True}
+w.AGENT = _engine("print(\"[llm_driver] [ladder] 'Secure Password' = 'Hunter2zz!'   (via human, NO model call)\", flush=True)\n"
+                  "print(\"[llm_driver] step 11/45 fill   i=31 'Secure Password' = 'Hunter2zz!'  why='x'\", flush=True)\n"
+                  "time.sleep(2.5)\nprint('[OK] APPLICATION SUBMITTED', flush=True)\n")
+_streamed.clear()
+st_, why_ = w._apply_real(_IT)
+_eng_log = open(os.path.join(w.LOGS, "engine.log"), encoding="utf-8").read()
+ck("Hunter2zz!" not in "\n".join(_streamed) and "Hunter2zz!" not in _eng_log and "'Secure Password' = '***'" in _eng_log,
+   "a password never reaches the web log or engine.log - it is *** before it is stored", [x for x in _streamed if "Password" in x][:1])
+with open(os.path.join(w.LOGS, "old.log"), "w") as fh:
+    fh.write("x 'Secure Password' = 'Hunter2zz!' y\n")
+ck(w.scrub_logs() >= 1 and "Hunter2zz!" not in open(os.path.join(w.LOGS, "old.log")).read(),
+   "passwords already sitting in old logs are scrubbed when the worker starts")
+
+# 6c. never apply on a job board: the employer's own posting, or skip
+_applied_on = []
+w.apply = lambda item: _applied_on.append(item["url"]) or ("applied", "ok")
+w.employer_posting = lambda item: ("https://job-boards.greenhouse.io/canonical/jobs/7", "our ATS index")
+_o = w.n_apply({"item": dict(_IT, url="https://jobicy.com/jobs/161107-public-cloud-project-manager"), "apply_url": "", "apply_tries": 0})
+ck(_applied_on == ["https://job-boards.greenhouse.io/canonical/jobs/7"], "his Canonical case: Jobicy -> Canonical's own Greenhouse posting", _applied_on)
+w.employer_posting = lambda item: ("", "not in our ATS index")
+_applied_on.clear()
+_o = w.n_apply({"item": dict(_IT, url="https://jobicy.com/jobs/1"), "apply_url": "", "apply_tries": 0})
+ck(_o["outcome"] == "board_only" and not _applied_on and "jobicy.com" in _o["outcome_why"],
+   "no employer posting found = the job is skipped; the engine NEVER signs up on the board", _o)
+_ddg = ('<a class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fjob-boards.greenhouse.io%2Fcanonical%2Fjobs%2F7&amp;rut=x">x</a>'
+        '<a href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fboards.greenhouse.io%2Ffavicon.ico">f</a>'
+        '<a href="https://jobicy.com/jobs/1">board</a>')
+ck(w.xray_candidates(_ddg) == ["https://job-boards.greenhouse.io/canonical/jobs/7"], "the X-ray search keeps only real ATS postings", w.xray_candidates(_ddg))
+ck(w.confirms("Canonical is hiring a Public Cloud Project Manager in the Americas", "Public Cloud Project Manager", "Canonical Ltd")
+   and not w.confirms("Canonical is hiring a Project Manager", "Public Cloud Project Manager", "Canonical"),
+   "an X-ray hit counts only when the page names the company AND every word of the title")
+
+# 6d. Telegram: 'Next job' is a COMMAND, not an answer the engine goes browsing with
+sys.path.insert(0, os.path.join(ROOT, "agent"))
+import jhw_bot as _bot  # noqa: E402
+ck([_bot._control_word(x) for x in ("Next job", "next", "Skip!", "Cancel", "stop", "/pause", "Ang0la")] ==
+   ["skip", "skip", "skip", "skip", "pause", "pause", ""], "next / skip / cancel / stop / pause are commands; anything else is still an answer")
+
+# 6e. a password is never a model's choice
+sys.path.insert(0, os.path.join(ROOT, "agent", "flows"))
+import atscreds as _ac  # noqa: E402
+_ac.STORE = os.path.join(_TMP, "ats_accounts.json")
+_ac.DROP = os.path.join(_TMP, ".set_password")
+_first = _ac.password_for("workday")
+with open(_ac.DROP, "w") as fh:
+    fh.write("His-Own-Pw-77")
+ck(_ac.password_for("greenhouse") == "His-Own-Pw-77" and _ac.account("https://x.wd3.myworkdayjobs.com/a", "")["password"] == "His-Own-Pw-77"
+   and not os.path.exists(_ac.DROP), "/password in Telegram becomes the password of every NEW account (the drop file is consumed)")
+ck(_ac.redact("pw His-Own-Pw-77 here") == "pw *** here", "...and atscreds redacts it from any line")
+# llm_driver imports playwright at module level; the release gate (his PC, CI) does not install it.
+# SIMULATE it rather than skip (class 20): a stub module is enough to read the pure helpers.
+try:
+    import playwright.async_api  # noqa: F401
+except ImportError:
+    import types as _types
+    _pw = _types.ModuleType("playwright")
+    _pwa = _types.ModuleType("playwright.async_api")
+    _pwa.async_playwright = lambda: None
+    _pw.async_api = _pwa
+    sys.modules.setdefault("playwright", _pw)
+    sys.modules.setdefault("playwright.async_api", _pwa)
+import llm_driver as _ld  # noqa: E402
+ck(_ld._is_pw({"type": "password"}) and _ld._is_pw({}, "Secure Password") and not _ld._is_pw({}, "Passport number"),
+   "a password box is recognised by type or label (a passport is not a password)")
+_src = open(os.path.join(ROOT, "agent", "flows", "llm_driver.py"), encoding="utf-8").read()
+ck('act["value"] = _pw_for(' in _src and 'elif _is_pw(el, lab):' in _src,
+   "the model's password is REPLACED by atscreds' in the model path, and the ladder fills it without asking him")
 print("-" * 78)
 print("%d check(s) failed" % len(FAILS))
 sys.exit(1 if FAILS else 0)
