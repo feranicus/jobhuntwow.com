@@ -2,6 +2,8 @@
 linkedin_cookies.json
 *.json
 !package.json
+# test fixtures are SOURCE: public ATS form schemas the gate reads (CI checkout must have them)
+!flows/fixtures/**/*.json
 .env
 __pycache__/
 credentials.json

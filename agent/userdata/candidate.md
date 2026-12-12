@@ -283,3 +283,10 @@
 # FILLED BY THE AUTOPILOT, NOT BY HAND: every answer you gave on Telegram and every answer a site
 # accepted, merged in by `python ship.py` (learned_sync.py). Format: - question :: answer
 # Edit or delete a line here and the next ship carries your correction to the autopilot.
+- textbox :: what is the question?
+- Select :: 130000
+- What are your salary expectations per annum? * Required :: EUR 150.000 gross per annum
+- Type your response :: what about filling my salary
+- Location :: My consultancy group operates across Estonia, Germany, Portugal and the USA, and I run engagements across DACH, EMEA and globally. I am set up to work on-site with clients and remotely across those regions, and I travel as the engagement requires.
+- Headline :: Principal Technical Architect and Presales Director with 20+ years delivering multi-million cloud, security and AI transformations across AWS, Azure, GCP, telecom, defence and enterprise. Founder of an independent consultancy group engaged at director level by NetApp, AWS, Enea, Tosca, Intellexa, ZEDEDA, Luxair, Infineon and Colt, and designer and builder of the production multi-LLM cyber-risk platform cybergod.ai. Expert in Zero Trust / SASE / SD-WAN, DevSecOps, Kubernetes and offensive-cyber p
+- Do you have experience in financial services, investment ban :: I have not worked directly inside financial services or investment banking. My sector depth is in telecom, defence and large enterprise, delivered through clients such as NetApp, AWS, Enea, Colt, Luxair and Infineon. What I do bring is regulatory fluency that matters in that sector — DORA, NIS2, CRA, the EU AI Act and GDPR — plus Zero Trust, SASE and DevSecOps architecture work that maps closely onto financial services security and resilience requirements.
