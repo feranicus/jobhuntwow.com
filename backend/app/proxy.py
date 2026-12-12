@@ -251,3 +251,32 @@ async def chat_completions(request: Request, authorization: str | None = Header(
                       ms=int((time.time() - _t0) * 1000), status="stream",
                       user="proxy:" + (ip or "unknown"))
     return StreamingResponse(gen(), media_type="text/event-stream")
+
+
+# JEV FOR THE APPLY ENGINE (2026-12-12, his idea: "Jev answers yes, then playwright immediately sends
+# 130000"). The engine on the twin asks Jev which of HIS stored answers a form question is asking for.
+# Jev is not OpenAI-compatible, so it gets its own door - same token, same identity ("proxy:<ip>"),
+# and the call itself is gated and recorded inside jev.system_one (one wallet, one ledger). The engine
+# sends only typed questions over his answer KEYS; it never receives his key or another model.
+@router.post("/systemone")
+async def systemone(request: Request, authorization: str | None = Header(default=None)):
+    _check_auth(authorization)
+    import asyncio
+    from . import jev as _jev, llm_meter as _meter
+    if not _jev.enabled():
+        raise HTTPException(503, "jev is not configured on the server (JEV_API_KEY)")
+    body = await request.json()
+    questions = body.get("questions")
+    if not isinstance(questions, dict) or not questions or len(questions) > 64:
+        raise HTTPException(400, "questions: 1-64 typed questions")
+    ip = _client_ip(request)
+    _meter.set_current_user("proxy:" + (ip or "unknown"))
+    try:
+        answers = await asyncio.to_thread(_jev.system_one, body.get("state") or "", questions, "proxy.systemone")
+    except _meter.BudgetExceeded as e:
+        return JSONResponse({"error": str(e)}, status_code=429, headers={"Retry-After": "3600"})
+    except Exception as e:
+        raise HTTPException(502, "jev failed: %s: %s" % (type(e).__name__, str(e)[:160]))
+    # PlayJev's client (src/jev/client.ts) accepts a result only when `model` is a string AND `answers`
+    # an object - the documented TypeSafe response shape - so the model id goes back with the answers
+    return {"model": _jev.MODEL, "answers": answers}

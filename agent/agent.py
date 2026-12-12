@@ -723,6 +723,12 @@ async def run_apply(jid):
         # only the driver's proxied context reaches it
         print("[i] this site only answers through the home bridge - the driver opens a proxied browser context, no Stagehand")
         _schema_first = True
+    # STAGEHAND IS OFF BY DEFAULT (2026-12-12, MEASURED: every run on the twin answered "stagehand upload
+    # 500" and "Failed to execute task: Method Not Allowed" - its agent endpoint does not work through our
+    # proxy - and cost ~20 s before the fallback). JHW_STAGEHAND=1 brings it back when that is fixed.
+    if os.getenv("JHW_STAGEHAND", "0") != "1" and target and not _schema_first:
+        print("[i] Stagehand skipped (JHW_STAGEHAND=0: its agent fails on every run) - straight to the driver")
+        _schema_first = True
     if target and not _schema_first:
         try:
             h = await stagehand.health()

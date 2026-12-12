@@ -267,8 +267,10 @@ def humanize_ask(raw: str, llm=None, cur: dict | None = None) -> str:
     cur = _current() if cur is None else cur
     job = ("%s at %s" % (cur.get("title", ""), cur.get("company", ""))).strip(" at") if cur else ""
     plain = "🤖 %s%s%s" % (("Applying to %s.\n" % job) if job else "", raw[:3000], _ASK_TAIL)
+    import concurrent.futures as _cf
     try:
-        out = (llm or _llm)([
+        _pool = _cf.ThreadPoolExecutor(max_workers=1)
+        _fut = _pool.submit(lambda: (llm or _llm)([
             {"role": "system", "content":
              "You are the AI agent filling a job application for Evgeny right now. Rewrite the engine's raw "
              "question below as ONE short Telegram message to him, the way a helpful colleague would write it: "
@@ -280,8 +282,10 @@ def humanize_ask(raw: str, llm=None, cur: dict | None = None) -> str:
             {"role": "user", "content": "JOB: %s\nURL: %s\nLAST STEPS:\n%s\n\nRAW QUESTION:\n%s" % (
                 job or "(unknown)", (cur or {}).get("url", ""),
                 "\n".join(str(x) for x in (cur or {}).get("lines", [])[-8:])[:1500], raw[:2500])}],
-            max_tokens=300)
-        out = str(out or "").strip()
+            max_tokens=300))
+        _pool.shutdown(wait=False)
+        # NEVER HOLD HIS QUESTION FOR A REWRITE: past HUMANIZE_S the plain question goes out
+        out = str(_fut.result(timeout=float(os.getenv("JHW_HUMANIZE_S", "8"))) or "").strip()
     except Exception as e:
         print("[bot] humanize failed: %s: %s - sending the plain question" % (type(e).__name__, str(e)[:80]), flush=True)
         out = ""
@@ -300,13 +304,16 @@ def _pump_asks() -> None:
     """
     for path, d in _asks():
         if not d.get("sent"):
-            _send(humanize_ask(str(d.get("q", ""))))
-            print(f"[bot] relayed apply question {os.path.basename(path)} to Telegram", flush=True)
+            # CLAIM IT FIRST (2026-12-12): the engine waits 10 s for `sent`, then sends the raw question
+            # itself. Rewriting it in human words takes a model call, so the file is marked before the
+            # rewrite - one message, not two.
             d["sent"] = True
             try:
                 json.dump(d, open(path, "w", encoding="utf-8"))
             except Exception:
                 pass
+            _send(humanize_ask(str(d.get("q", ""))))
+            print(f"[bot] relayed apply question {os.path.basename(path)} to Telegram", flush=True)
             # He may have ALREADY sent this (an answer arriving in pieces). Use it rather than
             # making him type it twice -- the whole point of a 24/7 agent.
             vol = _vol_take(str(d.get("q") or ""))

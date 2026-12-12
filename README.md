@@ -516,6 +516,24 @@ alone: deepseek judges first, and a rejection needs two models.
 
 The plan for the next ten sprints is in `docs/AUTOPILOT_10_SPRINTS.md`.
 
+**Jev + Playwright form filling (every form).** On each page, the required fields go through
+`agent/flows/intents.py`:
+
+1. **Tier 1** is a signature cache: the same field on the same site is filled instantly.
+2. **Tier 2** is ONE Jev call that maps each question to one of YOUR stored answers (candidate.md,
+   plus everything you answered before). Jev never writes a value.
+3. **Tier 3** is the old ladder, and you on Telegram. Your answer becomes a new reusable intent.
+
+Lever forms are read from their own embedded definition and filled by input name, then read back.
+Stagehand is off (`JHW_STAGEHAND=1` turns it on).
+
+**Jev picks each step.** Each step of the form ("Apply", "Next", a dropdown option) is chosen by one
+Jev call over the page's numbered elements (`agent/flows/jevstep.py`, the policy of browser-use's
+MIT jev-ultrafast). When Jev chooses a text field, the value is your stored answer. If you have none, jev-ultrafast's
+text helper writes that one field from your facts (never a salary, a self-declaration or a
+password), and Playwright types it. When Jev is unsure, the old text-model step runs.
+`JHW_JEVSTEP=0` turns it off.
+
 **Screen first.** Every job of a run is scored before any is tailored or applied to. Qualified jobs
 wait as `qualified` and are applied best score first.
 

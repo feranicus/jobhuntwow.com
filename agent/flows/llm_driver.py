@@ -6,7 +6,7 @@ with Playwright. When it needs a value it doesn't have, it asks the candidate on
 reply back into the model. Never submits.
 """
 from __future__ import annotations
-import asyncio, json, os, re, sys, time
+import asyncio, json, os, re, sys, time, urllib.parse
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from playwright.async_api import async_playwright
 import httpx
@@ -52,6 +52,14 @@ try:
     import formschema as FSC         # 0. the form the ATS PUBLISHES (Greenhouse API / Ashby GraphQL / Rippling page data)
 except Exception:                                                            # pragma: no cover
     FSC = None
+try:
+    import intents as INT            # 0b. Jev routes a question to ONE of HIS stored answers (no text model)
+except Exception:                                                            # pragma: no cover
+    INT = None
+try:
+    import jevstep as JS             # the NEXT STEP: jev-ultrafast's operation+target policy (one Jev call)
+except Exception:                                                            # pragma: no cover
+    JS = None
 try:
     import atscreds as AC            # the ONE owner of ATS passwords
 except Exception:                                                            # pragma: no cover
@@ -141,7 +149,7 @@ ENUM_JS = r"""
   // "Select", "Select..."); custom questions have no label at all and their text sits in an ancestor
   // 8 levels up. The old order (label[for] -> <label> -> aria-label -> placeholder) read "textbox"
   // for Location and "" for "What are your salary expectations?", and he was asked "Q: textbox".
-  const GENERIC=/^(text ?box|text|input|search|select(\.\.\.|…)?|combobox|choose|please select|--+|)$/i;
+  const GENERIC=/^(text ?box|text|input|search|select(\.\.\.|…)?|combobox|choose|please select|--+|type your (response|answer)|your (answer|response)|enter (your )?(answer|response|text)|type here|start typing\.*|write here|)$/i;
   const clean=(x)=>(x||'').replace(/\s+/g,' ').trim();
   const lab=(el)=>{let t='';
     const lb=el.getAttribute('aria-labelledby');
@@ -558,7 +566,11 @@ async def _connect(pw):
 
 
 
-_GENERIC_LBL = re.compile(r"^(text ?box|text|input|search|select(\.\.\.|…)?|combobox|choose|please select|-*)$", re.I)
+# + the PLACEHOLDERS a form puts in the box (2026-12-12, Lever: every custom question's input says "Type
+# your response" - read as the label, so his salary question reached him as "Q: Type your response")
+_GENERIC_LBL = re.compile(r"^(text ?box|text|input|search|select(\.\.\.|…)?|combobox|choose|please select|-*|"
+                          r"type your (response|answer)|your (answer|response)|enter (your )?(answer|response|text)|"
+                          r"type here|start typing\.*|write here)$", re.I)
 _RESIDENCE_RX = re.compile(r"state do you (currently )?(reside|live)|(reside|live|located) in (the )?(us|u\.s\.|united states)\b|"
                            r"only (able|eligible) to hire in|must (reside|live) in", re.I)
 # HE TALKS TO THE AGENT, NOT TO A FORM (2026-12-11, his words: "I need to be able to convey prompts
@@ -600,8 +612,13 @@ def _take_guidance() -> list:
 
 
 def _looks_like_instruction(reply: str) -> bool:
-    """PURE. A reply to 'Q: <field>' that is a sentence to the agent rather than the value itself."""
+    """PURE. A reply to 'Q: <field>' that is a sentence to the agent rather than the value itself.
+    A QUESTION BACK is never a value (2026-12-12: his "what about filling my salary" was typed into
+    Lever's Salary box)."""
     t = str(reply or "").strip()
+    if t.endswith("?") or re.match(r"(?i)(what|why|how|where|when|who|which|can|could|should|would|do|does|"
+                                  r"did|is|are|will|shall)\b", t):
+        return True
     return len(t) > 80 or bool(re.match(r"(?i)(please |use |pick |choose |select |put |write |answer |"
                                          r"don'?t |do not |never |always |skip |try |go |click |scroll |"
                                          r"fill |leave |enter |type |it'?s |its |the (answer|value) )", t))
@@ -1234,12 +1251,152 @@ async def _schema_prefill(page, r: dict, url: str, ats: str, employer: str, fact
             return sd, "candidate.md"
         return _text_answer(label, ats, employer, prof, defaults)
     t0 = time.time()
-    table = await FSC.answer_all(fields, det, _llm, facts=facts, job=url)
+    router = None
+    if INT is not None and os.getenv("JHW_INTENTS", "1") == "1":
+        _ask = INT.proxy_ask(PROXY, TOKEN)
+        router = lambda flds: INT.route(flds, defaults, _ask, region=os.getenv("JHW_JOB_REGION", ""),  # noqa: E731
+                                        pick=FSC.pick_option, log=lambda t: print("[llm_driver] " + t, flush=True),
+                                        domain=urllib.parse.urlparse(url or "").netloc.lower())
+    table = await FSC.answer_all(fields, det, _llm, facts=facts, job=url, router=router)
     r.setdefault("_schema_answers", {}).update(table)
+    if any(f.get("selector") for f in fields):
+        # THE FORM'S OWN STABLE NAMES (Lever): Playwright writes every answer directly and reads it back -
+        # seconds, no model, no DOM guessing. What did not take is left to the ladder below.
+        _host = urllib.parse.urlparse(url or "").netloc.lower()
+        took = await FSC.fill_direct(page, fields, table, log=lambda t: print("[llm_driver] " + t, flush=True),
+                                     on_refused=(lambda f: INT.demote(_host, f)) if INT is not None else None)
+        print(f"[llm_driver] [schema] {took} field(s) written directly by name", flush=True)
     n_model = sum(1 for v in table.values() if v[1] == "schema-model")
     print(f"[llm_driver] [schema] {fields[0]['source']}: {len(fields)} field(s) published, {len(table) - n_model} answered "
           f"from his facts, {n_model} by ONE model call, {len([f for f in fields if f['type'] != 'file']) - len(table)} left "
           f"({time.time() - t0:.1f}s)", flush=True)
+
+
+async def _intent_prefill(r: dict, els: list, miss: list, url: str) -> int:
+    """EVERY FORM, NOT ONLY THE FOUR THAT PUBLISH A SCHEMA (his blueprint, 2026-12-12): the required+empty
+    fields of this page go through intents.route - tier 1 signature cache (0 ms), then ONE Jev call -
+    and land in the same table the ladder reads first. Each label is routed once per run; the ladder's
+    own widget code (typeahead, react-select, date spinners, read-back) does the typing."""
+    if os.getenv("JHW_INTENTS", "1") != "1":
+        return 0
+    done = r.setdefault("_intent_done", set())
+    table = r.setdefault("_schema_answers", {})
+    fields = []
+    for m, el in _ladder_targets(els, miss):
+        lab = (m.get("label") or "").strip()
+        if not lab or lab in done or _GENERIC_LBL.match(lab) or _is_pw(el, lab) or FSC.lookup(table, lab)[0]:
+            continue
+        done.add(lab)
+        fields.append({"label": lab, "type": "select" if el.get("opts") else "text",
+                       "options": [str(o) for o in (el.get("opts") or []) if str(o).strip()]})
+    if not fields:
+        return 0
+    host = urllib.parse.urlparse(url or "").netloc.lower()
+    t0 = time.time()
+    got = await asyncio.to_thread(INT.route, fields, _defaults(), INT.proxy_ask(PROXY, TOKEN),
+                                  None, os.getenv("JHW_JOB_REGION", ""), FSC.pick_option,
+                                  lambda t: print("[llm_driver] " + t, flush=True), host)
+    for lab, hit in (got or {}).items():
+        table[FSC.norm(lab)] = hit
+        r.setdefault("_jev_fields", {})[lab] = hit[0]        # the page's OWN label -> HIS value (PlayJev)
+    print(f"[llm_driver] [intents] {len(got or {})} of {len(fields)} field(s) answered from HIS stored answers "
+          f"by tier 1 / Jev ({time.time() - t0:.1f}s)", flush=True)
+    return len(got or {})
+
+
+async def _playjev_fill(r: dict, url: str) -> int:
+    """PLAYJEV (github.com/filedcom/playjev, MIT, npm @filed/playjev 0.1.0) in the stagehand sidecar:
+    Jev picks WHICH control each label is (shadow DOM, iframes, styled radios, custom dropdowns are in its
+    evals), Playwright fills it - one round trip for the whole page. The VALUES are ours (his answers).
+    Self-declarations never go: their values would travel in PlayJev's request, and the ladder's own
+    select code handles them deterministically. All-or-nothing on PlayJev's side, so a label it cannot
+    place is dropped and the rest retried ONCE. -> fields PlayJev reports filled (0 on any failure)."""
+    # EEO self-declarations stay out (FSC.SELF_DECL - gender, race, veteran, disability ...). A salary is HIS
+    # written figure: Jev only places it in the right box, it decides nothing about it.
+    _sd = FSC.SELF_DECL if FSC is not None else _SELF_DECL
+    pend = {k: v for k, v in (r.get("_jev_fields") or {}).items() if v and not _sd.search(k)}
+    r["_jev_fields"] = {}
+    if not pend or os.getenv("JHW_PLAYJEV", "1") != "1":
+        return 0
+    base = os.getenv("JHW_STAGEHAND_URL", "http://127.0.0.1:8081").rstrip("/")
+    for attempt in range(2):
+        t0 = time.time()
+        try:
+            async with httpx.AsyncClient(timeout=float(os.getenv("JHW_PLAYJEV_TIMEOUT", "45"))) as c:
+                resp = await c.post(base + "/jev/fill", json={"url": url, "fields": pend})
+            d = resp.json() if resp.headers.get("content-type", "").startswith("application/json") else {}
+        except Exception as e:
+            print(f"[llm_driver] [playjev] unavailable ({type(e).__name__}) - the ladder fills these", flush=True)
+            return 0
+        if d.get("success"):
+            print(f"[llm_driver] [playjev] {d.get('actions')} field(s) placed by Jev, filled by Playwright, "
+                  f"verified p={d.get('verification')} ({time.time() - t0:.1f}s, NO text model)", flush=True)
+            return int(d.get("actions") or 0)
+        err = str(d.get("error") or d)[:300]
+        m = re.search(r"(?:for field: |confidence for )(.+?)(?: \(| is below|$)", err)
+        drop = m.group(1).strip() if m else ""
+        print(f"[llm_driver] [playjev] not done: {err[:160]}", flush=True)
+        if attempt == 0 and drop and drop in pend and len(pend) > 1:
+            pend.pop(drop)                       # the one label it could not place; the ladder gets it
+            continue
+        return 0
+    return 0
+
+
+async def _jev_next(r: dict, els: list, snap: dict, url: str, ats: str, employer: str, data, step: int,
+                    facts: str = ""):
+    """-> one action chosen by Jev (jevstep.choose) or None. Values only from HIS answers."""
+    if JS is None or INT is None or os.getenv("JHW_JEVSTEP", "1") != "1":
+        return None
+    prof, defaults, table = _profile(data), _defaults(), r.get("_schema_answers") or {}
+
+    def value_for(el):
+        lab = str(el.get("label") or el.get("placeholder") or "").strip()
+        if _is_pw(el, lab):
+            return _pw_for(snap.get("url") or url) or ""
+        if FSC is not None:
+            v = FSC.lookup(table, lab)[0]
+            if v:
+                return v
+        try:
+            return _text_answer(lab, ats, employer, prof, defaults)[0] or ""
+        except Exception:
+            return ""
+    def write_text(el):
+        """jev-ultrafast's text helper for ONE field, through our metered proxy. Never a declaration about
+        him, a salary or a password (_model_may_answer is the one owner of that list)."""
+        lab = str(el.get("label") or el.get("placeholder") or "").strip()
+        if not lab or _is_pw(el, lab) or not _model_may_answer(lab) or _GENERIC_LBL.match(lab):
+            return ""
+        try:
+            with httpx.Client(timeout=float(os.getenv("JHW_TEXT_HELPER_TIMEOUT", "30"))) as c:
+                resp = c.post(f"{PROXY}/chat/completions",
+                              headers={"Authorization": f"Bearer {TOKEN}", "Content-Type": "application/json"},
+                              json={"model": os.getenv("JHW_TEXT_HELPER_MODEL", MODEL), "temperature": 0.1,
+                                    "messages": [{"role": "system", "content": JS.TEXT_VALUE},
+                                                 {"role": "user", "content": json.dumps(JS.field_context(
+                                                     goal, el, {"url": snap.get("url") or url, "title": snap.get("title", "")},
+                                                     r.get("actions") or [], facts))}]})
+                resp.raise_for_status()
+                v = JS.parse_text(resp.json()["choices"][0]["message"]["content"])
+        except Exception as e:
+            print(f"[llm_driver] [jev-step] text helper failed: {type(e).__name__}", flush=True)
+            return ""
+        if v:
+            print(f"[llm_driver] [jev-step] text helper wrote {lab[:40]!r} = {v[:40]!r} (from his facts)", flush=True)
+        return v
+    goal = ("Complete this job application for the candidate%s: open the application form, fill every "
+            "required field, advance page by page, and stop at the review page." % (
+                (" (" + str(r.get("_site")) + ")") if r.get("_site") else ""))
+    t0 = time.time()
+    act = await asyncio.to_thread(JS.choose, goal, {"url": snap.get("url") or url, "title": snap.get("title", "")},
+                                  els, r.get("actions") or [], INT.proxy_ask(PROXY, TOKEN), value_for,
+                                  lambda t: print("[llm_driver] " + t, flush=True), write_text)
+    if act:
+        r["_jev_steps"] = r.get("_jev_steps", 0) + 1
+        print(f"[llm_driver] [jev-step] {act['action']} i={act.get('i')} ({time.time() - t0:.2f}s, "
+              f"{act.get('why')}, NO text model)", flush=True)
+    return act
 
 
 def _text_answer(label: str, ats: str = "", employer: str = "",
@@ -1875,6 +2032,11 @@ async def run(facts: str, resume_path: str = "",
             if FSC is not None and r.get("_schema_url") != _surl:
                 r["_schema_url"] = _surl
                 await _schema_prefill(page, r, _surl, _ats, _emp, facts, data)
+            if miss and INT is not None and FSC is not None:
+                await _intent_prefill(r, els, miss, _surl)
+                if await _playjev_fill(r, _surl):
+                    await page.wait_for_timeout(500)
+                    continue                     # re-read: what PlayJev filled is no longer required+empty
             if miss:
                 _got = await _ladder_fill(page, r, els, miss, ats=_ats, employer=_emp,
                                           facts=facts, asker=asker, step=step, data=data)
@@ -1899,8 +2061,12 @@ async def run(facts: str, resume_path: str = "",
                     f"ACTIONS YOU ALREADY TOOK (do NOT repeat one that did not change anything):\n"
                     f"{json.dumps(recent)}\n\n"
                     f"ELEMENTS:\n{json.dumps(els)[:7000]}\n\nNext action?"}]
+            # JEV PICKS THE STEP FIRST (jevstep.py, jev-ultrafast's policy): one ~0.1-0.5 s call over the same
+            # numbered elements; it abstains when unsure or when a value would have to be WRITTEN, and
+            # only then is the text model asked. Everything below (repeat-breaker, guards) is unchanged.
+            act = await _jev_next(r, els, snap, url, _ats, _emp, data, step, facts)
             try:
-                act = _parse(await _llm(msg))
+                act = act or _parse(await _llm(msg))
             except Exception as e:
                 r["note"] = f"llm error: {e}"
                 print(f"[llm_driver] EXIT step {step + 1}: LLM call failed: {str(e)[:140]}", flush=True)

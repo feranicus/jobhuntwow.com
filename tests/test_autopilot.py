@@ -14,7 +14,8 @@ _TMP = tempfile.mkdtemp()
 os.environ.update({"DATA_DIR": _TMP, "AUTOPILOT_DB": os.path.join(_TMP, "autopilot.sqlite"),
                    "JHW_TRACKER_DB": os.path.join(_TMP, "tracker.sqlite"), "ALERTS_ENABLED": "0",
                    "SESSION_SECRET": "test-secret-not-used-in-prod", "AUTOPILOT_TOKEN": "t" * 40,
-                   "AUTOPILOT_USERS": "feranicus@gmail.com"})
+                   "AUTOPILOT_USERS": "feranicus@gmail.com",
+                   "JHW_INTENTS": "0", "JHW_JEVSTEP": "0"})          # tests never reach jobhw.org's Jev door (section 20 stubs it)
 
 from app import autopilot as ap  # noqa: E402
 from app import qualify as q  # noqa: E402
@@ -1132,6 +1133,223 @@ _main = _ship.split("def main()", 1)[1]
 ck(_main.index("if a.test:") < _main.index("keyprompt.ask_all(") < _main.index("if not do_git(")
    and "if keyprompt.interactive():" in _main and '"keyprompt.py"), "--selftest"]' in _ship,
    "ship.py asks for his Jev / Tailscale keys AFTER the tests (never under --test or CI) and BEFORE the deploy that carries them")
+# --- 20. LEVER IN SECONDS + JEV ROUTES QUESTIONS TO HIS ANSWERS (his design, 2026-12-12) ----------
+# The Planet Technologies form took 7 minutes and typed "what about filling my salary" into Salary.
+_lv = _FS.parse_lever(json.load(open(os.path.join(ROOT, "agent", "flows", "fixtures", "formschema", "lever_planettechnologies.json"), encoding="utf-8")))
+ck(len(_lv) == 18 and all(f["selector"].startswith('[name="') for f in _lv)
+   and any(f["label"] == "Salary" and f["required"] for f in _lv)
+   and any(f["type"] == "radio" and f["options"] == ["Yes", "No"] for f in _lv)
+   and _FS.publishes_schema("https://jobs.lever.co/planettechnologies/91cc1a74-2c3a-47b5-9b9e-52c770a770db"),
+   "Lever's form is read from its own baseTemplate JSON (captured live): every question, with the stable NAME of its input")
+
+
+class _FakeLeverPage:
+    def __init__(self):
+        self.v, self.checked = {}, set()
+    def locator(self, sel):
+        page = self
+        class L:
+            @property
+            def first(self):
+                return self
+            async def check(self, timeout=0):
+                page.checked.add(sel)
+            async def is_checked(self):
+                return sel in page.checked
+        return L()
+    async def select_option(self, sel, label=None, timeout=0):
+        self.v[sel] = label
+    async def eval_on_selector(self, sel, js):
+        return self.v.get(sel)
+    async def fill(self, sel, val, timeout=0):
+        self.v[sel] = val
+    async def input_value(self, sel):
+        return self.v.get(sel, "")
+
+
+_fp = _FakeLeverPage()
+_tbl = {_FS.norm("Salary"): ("130000", "us_presence"), _FS.norm("Full name"): ("Evgeny Vainshtein", "profile"),
+        _FS.norm("Are you legally authorized to work in the US for any employer without sponsorship?"): ("No", "us_presence"),
+        _FS.norm("Gender"): ("Male", "candidate.md")}
+_took = run(_FS.fill_direct(_fp, _lv, _tbl, log=lambda t: None))
+ck(_took == 4 and _fp.v['[name="cards[c47be6a0-dc49-446b-9d20-d35de2fb5ce5][field0]"]'] == "130000"
+   and '[name="cards[774c23c3-ccff-44ec-9437-814a55e596c0][field0]"][value="No"]' in _fp.checked
+   and _fp.v['[name="eeo[gender]"]'] == "Male",
+   "Playwright writes each answer BY NAME and reads it back - text, radio and select - no model, no DOM guessing", (_took, _fp.v))
+_sent_q = []
+async def _llm_rest(messages):
+    _sent_q.append(messages[-1]["content"])
+    return '{"answers": {}}'
+_tbl2 = run(_FS.answer_all([f for f in _lv if f["label"].startswith("Applicants selected")], lambda lab, f: ("", ""), _llm_rest,
+                           router=lambda flds: {flds[0]["label"]: ("Yes", "intent:mem:0 p=0.93")}))
+ck(any(v == ("Yes", "intent:mem:0 p=0.93") for v in _tbl2.values()) and not _sent_q,
+   "a question Jev routes to HIS earlier answer is filled from it - the text model is never asked", (_tbl2, _sent_q))
+ck(_ld._looks_like_instruction("what about filling my salary") and _ld._looks_like_instruction("should I put 130k?")
+   and not _ld._looks_like_instruction("130000") and _ld._GENERIC_LBL.match("Type your response"),
+   "his question back is NEVER typed into a box, and a placeholder ('Type your response') is never a question label")
+_ag2 = open(os.path.join(ROOT, "agent", "agent.py"), encoding="utf-8").read()
+ck('if os.getenv("JHW_STAGEHAND", "0") != "1" and target and not _schema_first:' in _ag2,
+   "Stagehand is OFF by default (its agent failed on every run, ~20 s each)")
+from app import proxy as _px, jev as _jv2  # noqa: E402
+_px.AGENT_PROXY_TOKEN = "proxy-test-token"
+_r401 = call("POST", "/v1/systemone", {"state": "x", "questions": {"q0": {"type": "noul", "instructions": "x"}}})
+os.environ.pop("JEV_API_KEY", None)
+_r503 = call("POST", "/v1/systemone", {"state": "x", "questions": {"q0": {"type": "noul", "instructions": "x"}}}, token="proxy-test-token")
+os.environ["JEV_API_KEY"] = "jev-test"
+_save_s1 = _jv2.system_one
+_jv2.system_one = lambda state, qs, caller="", post=None: {"q0": {"choice": "salary_expectation", "confidence": 0.97}}
+_r200 = call("POST", "/v1/systemone", {"state": "x", "questions": {"q0": {"type": "choice", "instructions": "x", "criteria": {"a": "b"}}}}, token="proxy-test-token")
+_jv2.system_one = _save_s1
+os.environ.pop("JEV_API_KEY", None)
+ck(_r401["status"] == 401 and _r503["status"] == 503 and _r200["status"] == 200
+   and json.loads(_r200["body"])["answers"]["q0"]["choice"] == "salary_expectation",
+   "the engine reaches Jev through jobhw.org/v1/systemone: token required, off without his key, answers passed through",
+   (_r401["status"], _r503["status"], _r200["status"]))
+os.environ["JHW_HUMANIZE_S"] = "0.5"
+_t0 = time.time()
+_slow = _bot.humanize_ask("Q: Salary", llm=lambda m, max_tokens=0: (time.sleep(3), "late")[1], cur=_cur_h)
+ck(time.time() - _t0 < 2 and "Q: Salary" in _slow, "a slow rewrite never holds his question: past the deadline the plain one goes out", round(time.time() - _t0, 2))
+os.environ.pop("JHW_HUMANIZE_S")
+_bsrc2 = open(os.path.join(ROOT, "agent", "jhw_bot.py"), encoding="utf-8").read()
+_pa = _bsrc2.split("def _pump_asks", 1)[1]
+ck(_pa.index('d["sent"] = True') < _pa.index("_send(humanize_ask("),
+   "the bot CLAIMS a question before rewriting it, so the engine never sends a duplicate raw one")
+# --- 21. JEV + PLAYWRIGHT, EVERY FORM (his blueprint, 2026-12-12) ---------------------------------
+class _EvalPage:
+    async def evaluate(self, js, *a):
+        return json.load(open(os.path.join(ROOT, "agent", "flows", "fixtures", "formschema", "lever_planettechnologies.json"), encoding="utf-8"))
+ck(len(run(_FS.read(_EvalPage(), "https://jobs.lever.co/planettechnologies/91cc1a74-2c3a-47b5-9b9e-52c770a770db/apply"))) == 18,
+   "read() dispatches a Lever URL to the baseTemplate reader")
+class _DropPage(_FakeLeverPage):
+    async def fill(self, sel, val, timeout=0):
+        self.v[sel] = "" if "c47be6a0" in sel else val          # the site drops the salary write
+_refused = []
+_dp = _DropPage()
+_took2 = run(_FS.fill_direct(_dp, _lv, {_FS.norm("Salary"): ("130000", "tier1:salary_expectation"),
+                                        _FS.norm("Full name"): ("Evgeny Vainshtein", "profile")},
+                             log=lambda t: None, on_refused=lambda f: _refused.append(f["label"])))
+ck(_took2 == 1 and _refused == ["Salary"],
+   "a write that does not READ BACK is not counted - and a tier-1 signature the site refused is demoted", (_took2, _refused))
+_route_calls = []
+_save_int = _ld.INT
+class _IntStub:
+    @staticmethod
+    def route(fields, defaults, ask, learned, region, pick, log, domain):
+        _route_calls.append((sorted(f["label"] for f in fields), domain))
+        return {fields[0]["label"]: ("130000", "intent:salary_expectation p=0.95")}
+    @staticmethod
+    def proxy_ask(base, token):
+        return None
+_ld.INT = _IntStub
+os.environ["JHW_INTENTS"] = "1"
+_rr = {}
+_els = [{"i": 1, "tag": "input", "type": "text"}, {"i": 2, "tag": "input", "type": "password"}, {"i": 3, "tag": "input", "type": "text"}]
+_miss = [{"label": "What is your target total cash comp?", "i": 1}, {"label": "Password", "i": 2}, {"label": "Type your response", "i": 3}]
+_n1 = run(_ld._intent_prefill(_rr, _els, _miss, "https://careers.example.com/apply"))
+_n2 = run(_ld._intent_prefill(_rr, _els, _miss, "https://careers.example.com/apply"))
+os.environ["JHW_INTENTS"] = "0"
+_ld.INT = _save_int
+ck(_n1 == 1 and _n2 == 0 and _route_calls == [(["What is your target total cash comp?"], "careers.example.com")]
+   and _FS.lookup(_rr["_schema_answers"], "What is your target total cash comp?")[0] == "130000",
+   "ANY form: its required fields go through tier 1 / Jev ONCE per run (never a password, never a placeholder) "
+   "and the ladder reads the answer first", (_n1, _n2, _route_calls))
+_ldsrc2 = open(os.path.join(ROOT, "agent", "flows", "llm_driver.py"), encoding="utf-8").read()
+_runsrc = _ldsrc2.split("\nasync def run(", 1)[1]
+ck("await _intent_prefill(r, els, miss, _surl)" in _runsrc
+   and _runsrc.index("await _intent_prefill(r, els, miss, _surl)") < _runsrc.index("await _ladder_fill(page, r, els, miss"),
+   "WIRED: on every page of every form, tier 1 / Jev runs BEFORE the ladder")
+# --- 22. PLAYJEV (github.com/filedcom/playjev, npm @filed/playjev 0.1.0, MIT) in the sidecar -------
+_pj_posts = []
+class _PJResp:
+    def __init__(self, d):
+        self._d, self.headers = d, {"content-type": "application/json"}
+    def json(self):
+        return self._d
+class _PJClient:
+    replies = []
+    def __init__(self, timeout=0):
+        pass
+    async def __aenter__(self):
+        return self
+    async def __aexit__(self, *a):
+        return False
+    async def post(self, url, json=None):
+        _pj_posts.append((url, dict(json["fields"])))
+        return _PJResp(_PJClient.replies.pop(0))
+_save_httpx = _ld.httpx.AsyncClient
+_ld.httpx.AsyncClient = _PJClient
+_PJClient.replies = [{"ok": False, "error": "Jev target confidence for Salary (0.412) is below 0.7"},
+                     {"ok": True, "success": True, "actions": 2, "verification": 0.93}]
+_rj = {"_jev_fields": {"Salary": "130000", "Notice period": "1 month", "Years of experience": "20+", "Gender": "Male"}}
+_npj = run(_ld._playjev_fill(_rj, "https://careers.example.com/apply"))
+_ld.httpx.AsyncClient = _save_httpx
+ck(_npj == 2 and _pj_posts[0][0].endswith("/jev/fill") and "Gender" not in _pj_posts[0][1]
+   and "Salary" in _pj_posts[0][1] and "Salary" not in _pj_posts[1][1] and len(_pj_posts) == 2,
+   "PlayJev fills the page's fields in one call; a label it cannot place is dropped and the rest retried ONCE; "
+   "a self-declaration value is never sent", _pj_posts)
+_svc = open(os.path.join(ROOT, "agent", "stagehand-svc", "server.ts"), encoding="utf-8").read()
+_pkg = json.load(open(os.path.join(ROOT, "agent", "stagehand-svc", "package.json"), encoding="utf-8"))
+ck(_pkg["dependencies"].get("@filed/playjev") == "0.1.0" and 'import { playjev } from "@filed/playjev";' in _svc
+   and '"/jev/fill": async (b) =>' in _svc and "baseUrl: process.env.JEV_BASE_URL ?? BASE" in _svc,
+   "the sidecar runs PlayJev (EXACT pin 0.1.0) against jobhw.org/v1 - one gate, one ledger")
+_ldsrc3 = open(os.path.join(ROOT, "agent", "flows", "llm_driver.py"), encoding="utf-8").read().split("\nasync def run(", 1)[1]
+ck(_ldsrc3.index("await _intent_prefill(r, els, miss, _surl)") < _ldsrc3.index("await _playjev_fill(r, _surl)")
+   < _ldsrc3.index("await _ladder_fill(page, r, els, miss"),
+   "WIRED: tier 1 / Jev decide the VALUES, PlayJev places them, the ladder takes whatever is left")
+os.environ["JEV_API_KEY"] = "jev-test"
+_save_s2 = _jv2.system_one
+_jv2.system_one = lambda state, qs, caller="", post=None: {"field_0": {"choice": "4", "confidence": 0.9}}
+_r200b = call("POST", "/v1/systemone", {"state": "x", "questions": {"field_0": {"type": "choice", "instructions": "x", "criteria": {"4": "a"}}}}, token="proxy-test-token")
+_jv2.system_one = _save_s2
+os.environ.pop("JEV_API_KEY", None)
+ck(_r200b["status"] == 200 and isinstance(json.loads(_r200b["body"]).get("model"), str),
+   "the door answers in TypeSafe's shape (model + answers) - PlayJev's client rejects anything else")
+# --- 23. JEV PICKS THE NEXT STEP (jev-ultrafast's policy, MIT, ported onto OUR index) ---------------
+_save_js_choose, _save_int2 = _ld.JS.choose, _ld.INT
+_seen_vf = []
+_helper_posts = []
+class _HelperClient:
+    def __init__(self, timeout=0):
+        pass
+    def __enter__(self):
+        return self
+    def __exit__(self, *a):
+        return False
+    def post(self, url, headers=None, json=None):
+        _helper_posts.append(json)
+        class R:
+            def raise_for_status(self):
+                pass
+            def json(self):
+                return {"choices": [{"message": {"content": '{"text": "Frankfurt am Main"}'}}]}
+        return R()
+def _fake_choose(goal, page, els, history, ask, value_for, log, write_text=None):
+    _seen_vf.append(value_for({"label": "Salary", "i": 2}))
+    _seen_vf.append(write_text({"label": "What is your expected salary?", "i": 5}))   # never to a model
+    _seen_vf.append(write_text({"label": "Password", "type": "password", "i": 6}))   # never to a model
+    _seen_vf.append(write_text({"label": "Which city are you based in?", "i": 7}))   # the helper writes it
+    return {"action": "click", "i": 1, "why": "jev: CLICK p=0.95/0.93", "_jev": 0.93}
+_save_hc = _ld.httpx.Client
+_ld.httpx.Client = _HelperClient
+_ld.JS.choose = _fake_choose
+_ld.INT = _IntStub
+os.environ["JHW_JEVSTEP"] = "1"
+_rr2 = {"_schema_answers": {_FS.norm("Salary"): ("130000", "intent:salary_expectation")}, "actions": []}
+_act = run(_ld._jev_next(_rr2, [{"i": 1, "tag": "button", "label": "Apply"}], {"url": "https://x/apply"}, "https://x", "lever", "x", {}, 0))
+os.environ["JHW_JEVSTEP"] = "0"
+_ld.JS.choose, _ld.INT = _save_js_choose, _save_int2
+_ld.httpx.Client = _save_hc
+ck(_act and _act["action"] == "click" and _act["i"] == 1 and _rr2["_jev_steps"] == 1
+   and _seen_vf == ["130000", "", "", "Frankfurt am Main"] and len(_helper_posts) == 1
+   and "candidate_facts" in _helper_posts[0]["messages"][1]["content"]
+   and "Never invent personal information" in _helper_posts[0]["messages"][0]["content"],
+   "TYPE_TEXT: HIS stored value first; else jev-ultrafast's text helper writes ONE field from his facts - "
+   "never a salary, a self-declaration or a password", (_act, _seen_vf, len(_helper_posts)))
+_runsrc4 = open(os.path.join(ROOT, "agent", "flows", "llm_driver.py"), encoding="utf-8").read().split("\nasync def run(", 1)[1]
+ck("act = await _jev_next(r, els, snap, url, _ats, _emp, data, step, facts)" in _runsrc4
+   and "act = act or _parse(await _llm(msg))" in _runsrc4
+   and _runsrc4.index("act = await _jev_next(") < _runsrc4.index("act = act or _parse(await _llm(msg))"),
+   "WIRED: Jev picks each step first; the text model runs only when Jev abstains")
 print("-" * 78)
 print("%d check(s) failed" % len(FAILS))
 sys.exit(1 if FAILS else 0)

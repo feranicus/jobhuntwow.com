@@ -11,6 +11,12 @@
 import http from "node:http";
 import { Stagehand } from "@browserbasehq/stagehand";
 import { chromium } from "playwright";
+// PLAYJEV (2026-12-12, his order after I wrongly called it unverifiable): github.com/filedcom/playjev,
+// npm @filed/playjev 0.1.0, MIT - "Stagehand, but with Jev". Jev SELECTS real page nodes, Playwright
+// executes; bulk forms in ONE target-selection round trip ("0.91s vs 7.41s" in its README evals).
+// Its Jev client takes baseUrl/apiKey/model, so it talks to jobhw.org/v1/systemone with the agent token:
+// the same gate, the same ledger as every other model call, and HIS Jev key never leaves the website.
+import { playjev } from "@filed/playjev";
 
 const CDP  = process.env.CDP_URL ?? "http://127.0.0.1:9222";
 const MODEL = process.env.MODEL_NAME ?? "openai-gpt-oss-120b";
@@ -94,7 +100,52 @@ async function pageOf(s: any) {
   throw new Error("no page: stagehand.context.pages() empty and stagehand.page undefined");
 }
 
+/** The page the apply engine is on: the tab whose URL matches, else the last real http tab. */
+async function withEnginePage(url: string | undefined, fn: (page: any) => Promise<any>) {
+  const browser = await chromium.connectOverCDP(CDP);
+  try {
+    const pages = browser.contexts().flatMap((c: any) => c.pages());
+    const want = String(url || "").split("#")[0];
+    const page = pages.find((p: any) => want && p.url().split("#")[0] === want)
+      ?? [...pages].reverse().find((p: any) => /^https?:/.test(p.url()) && !/linkedin\.com/.test(p.url()))
+      ?? pages[0];
+    if (!page) throw new Error("no page: the browser has no open tab");
+    return await fn(page);
+  } finally {
+    await browser.close();                         // closes OUR connection only; Chrome keeps running
+  }
+}
+
+function jevPage(page: any) {
+  return playjev(page, {
+    apiKey: process.env.JEV_PROXY_TOKEN ?? KEY,
+    baseUrl: process.env.JEV_BASE_URL ?? BASE,     // jobhw.org/v1 -> /v1/systemone (metered)
+    model: process.env.JEV_MODEL ?? "typesafe-jev-1.13.0",
+    requestTimeoutMs: Number(process.env.JEV_TIMEOUT_MS ?? 15000),
+  });
+}
+
 const routes: Record<string, (b: any) => Promise<any>> = {
+  // BULK FORM FILL: every value comes from the caller (HIS answers, chosen by code); Jev only picks
+  // which control each label is. One target-selection request + one verification.
+  "/jev/fill": async (b) => withEnginePage(b.url, async (page) => {
+    const fields = b.fields && typeof b.fields === "object" ? b.fields : {};
+    if (!Object.keys(fields).length) return { ok: false, error: "no fields" };
+    const r = await jevPage(page).act(b.instruction ?? "Fill in these job application form fields", {
+      fields, minTargetConfidence: Number(b.minTargetConfidence ?? 0.7),
+      minVerificationProbability: Number(b.minVerificationProbability ?? 0.6),
+    });
+    return { ok: !!r?.success, success: !!r?.success, verification: r?.verificationProbability ?? null,
+             actions: (r?.actions ?? []).length, result: r };
+  }),
+
+  // A YES/NO QUESTION ABOUT THE PAGE (e.g. "did the site confirm the application?") - a calibrated
+  // probability, never a decision by itself.
+  "/jev/check": async (b) => withEnginePage(b.url, async (page) => {
+    const r = await jevPage(page).check(String(b.question ?? ""));
+    return { ok: true, answer: !!r?.answer, probability: r?.probability ?? null };
+  }),
+
   "/health": async () => ({ ok: true, cdp: CDP, model: MODEL }),
 
   "/goto": async (b) => {

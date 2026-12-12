@@ -41,10 +41,10 @@ def norm(s: str) -> str:
     return re.sub(r"\s+", " ", s).strip()[:60]
 
 
-def field(key, label, ftype, required, options=(), source=""):
+def field(key, label, ftype, required, options=(), source="", selector=""):
     return {"key": str(key), "label": re.sub(r"\s+", " ", str(label or "")).strip(), "type": ftype,
             "required": bool(required), "options": [str(o) for o in (options or []) if str(o).strip()],
-            "source": source}
+            "source": source, "selector": selector}
 
 
 # ------------------------------------------------------------------------------- readers
@@ -149,13 +149,97 @@ def parse_rippling(blocks) -> list:
     return out
 
 
+# LEVER (MEASURED 2026-12-12 on planettechnologies/91cc1a74 in a real browser): every custom question is
+# a hidden `cards[<uuid>][baseTemplate]` JSON (text, type text|textarea|multiple-choice|..., required,
+# options) and its input is `cards[<uuid>][field<N>]`; the standard fields have fixed names (name, email,
+# phone, org, urls[LinkedIn], ...) and the EEO selects are eeo[gender|race|veteran|disability]. Stable
+# NAMES = Playwright can fill the whole form directly, in seconds, with no model and no DOM guessing.
+LEVER_JS = r"""
+() => {
+  const out = [];
+  for (const h of document.querySelectorAll('input[type=hidden][name$="[baseTemplate]"]')) {
+    let j; try { j = JSON.parse(h.value); } catch (e) { continue; }
+    const card = h.name.replace(/\[baseTemplate\]$/, '');
+    (j.fields || []).forEach((f, i) => out.push({name: card + '[field' + i + ']', text: f.text, type: f.type,
+      required: !!f.required, options: (f.options || []).map(o => o.text)}));
+  }
+  const std = [['name','Full name'],['email','Email'],['phone','Phone'],['org','Current company'],
+               ['urls[LinkedIn]','LinkedIn URL'],['urls[GitHub]','GitHub URL'],['urls[Portfolio]','Portfolio URL'],
+               ['urls[Other]','Other website']];
+  for (const [n, t] of std) { const el = document.querySelector('[name="' + n + '"]');
+    if (el) out.push({name: n, text: t, type: 'text', required: !!el.required, options: []}); }
+  for (const s of document.querySelectorAll('select[name^="eeo["]')) {
+    const lab = {"eeo[gender]": "Gender", "eeo[race]": "Race", "eeo[veteran]": "Veteran status",
+                 "eeo[disability]": "Disability status"}[s.name] || s.name;
+    out.push({name: s.name, text: lab, type: 'select', required: false,
+              options: [...s.options].map(o => o.text).filter(t => t && !/^select/i.test(t))});
+  }
+  return out;
+}
+"""
+_LEVER_TYPES = {"text": "text", "textarea": "textarea", "multiple-choice": "radio", "multiple-select": "multiselect",
+                "dropdown": "select", "file-upload": "file"}
+
+
+def parse_lever(rows) -> list:
+    """PURE. LEVER_JS rows -> fields, each with the stable CSS selector of its own input."""
+    out = []
+    for r in rows or []:
+        if not r.get("name"):
+            continue
+        t = _LEVER_TYPES.get(str(r.get("type") or ""), "text")
+        out.append(field(r["name"], r.get("text"), t, r.get("required"), r.get("options"), "lever-basetemplate",
+                         selector='[name="%s"]' % str(r["name"]).replace('"', '\\"')))
+    return out
+
+
+async def fill_direct(page, fields: list, table: dict, log=print, on_refused=None) -> int:
+    """PLAYWRIGHT, NO MODEL: every field that has a stable selector AND an answer in `table` is written
+    by its own name, then READ BACK (a write is not done until it is read back). -> fields that took."""
+    took = 0
+    for f in fields:
+        sel = f.get("selector")
+        hit = lookup(table, f["label"]) if sel else ("", "")
+        val = hit[0]
+        if not sel or not val or f["type"] == "file":
+            continue
+        try:
+            if f["type"] == "radio":
+                opt = pick_option(val, f["options"]) or val
+                loc = page.locator('%s[value="%s"]' % (sel, opt.replace('"', '\\"')))
+                await loc.first.check(timeout=4000)
+                ok = await loc.first.is_checked()
+            elif f["type"] == "select":
+                opt = pick_option(val, f["options"])
+                if not opt:
+                    continue
+                await page.select_option(sel, label=opt, timeout=4000)
+                ok = (await page.eval_on_selector(sel, "e => e.options[e.selectedIndex] && e.options[e.selectedIndex].text")) == opt
+            else:
+                await page.fill(sel, str(val), timeout=4000)
+                ok = (await page.input_value(sel)) == str(val)
+        except Exception as e:
+            log("[schema] direct fill %r failed: %s" % (f["label"][:40], type(e).__name__))
+            continue
+        if not ok:
+            log("[schema] %r did NOT keep the value (read back differs)" % f["label"][:50])
+            if on_refused is not None and str(hit[1]).startswith("tier1:"):
+                on_refused(f)                  # a cached signature the site refused is forgotten
+            continue
+        if ok:
+            took += 1
+            log("[schema] %r = %r  (direct, by name, via %s, read back)" % (
+                f["label"][:50], "***" if SELF_DECL.search(f["label"]) else str(val)[:40], hit[1]))
+    return took
+
+
 def publishes_schema(url: str) -> bool:
     """PURE. True when this ATS publishes its form (read() has a reader for it). The engine then goes
     STRAIGHT to the schema-first driver: Stagehand's agent only added a 500 and minutes here (2026-12-11)."""
     u = str(url or "")
     host = urllib.parse.urlparse(u).netloc.lower()
     return ("greenhouse.io" in host or "gh_jid=" in u or bool(re.search(r"ashbyhq\.com/[^/?#]+/[0-9a-f-]{36}", u))
-            or "rippling.com" in host)
+            or "rippling.com" in host or "jobs.lever.co" in host)
 
 
 async def read(page, url: str = "", opener=None) -> list:
@@ -172,6 +256,8 @@ async def read(page, url: str = "", opener=None) -> list:
             return parse_ashby(await page.evaluate(ASHBY_JS, [m.group(1), m.group(2)]))
         if "rippling.com" in host:
             return parse_rippling(await page.evaluate(RIPPLING_JS))
+        if "jobs.lever.co" in host:
+            return parse_lever(await page.evaluate(LEVER_JS))
     except Exception as e:
         print("[schema] %s reader failed: %s %s" % (host, type(e).__name__, str(e)[:100]), flush=True)
     return []
@@ -231,7 +317,7 @@ def validate(f: dict, value) -> str:
     return s
 
 
-async def answer_all(fields: list, deterministic, llm=None, facts: str = "", job: str = "") -> dict:
+async def answer_all(fields: list, deterministic, llm=None, facts: str = "", job: str = "", router=None) -> dict:
     """{norm(label): (value, via)} for every field we can answer. `deterministic(label, field) -> (v, via)`
     is the driver's own ladder (no model); `llm(messages) -> str` is ONE call for the rest."""
     out, todo = {}, []
@@ -257,6 +343,19 @@ async def answer_all(fields: list, deterministic, llm=None, facts: str = "", job
             out[norm(f["label"])] = (v, via or "fact")
         elif not NEVER_MODEL.search(f["label"]) and f["type"] != "location":
             todo.append(f)
+    if todo and router is not None:
+        # JEV ROUTES, HIS VALUES (intents.py): a question his stored answers cover is filled from them -
+        # the text model below only sees what nothing of his covers
+        try:
+            import asyncio
+            routed = await asyncio.to_thread(router, todo) or {}
+        except Exception as e:
+            print("[schema] intent routing failed: %s" % type(e).__name__, flush=True)
+            routed = {}
+        for f in list(todo):
+            if f["label"] in routed:
+                out[norm(f["label"])] = routed[f["label"]]
+                todo.remove(f)
     if todo and llm is not None:
         try:
             raw = await llm(_batch_prompt(todo, facts, job))

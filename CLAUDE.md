@@ -148,6 +148,8 @@ output proves it. If it wasn't verified, say "not verified" out loud.
 6. **Before telling the user to run something** — re-verify the exact command exists and the files it
    touches compile/parse. Do not hand over a command you have not just proven is valid.
 
+7. **UNKNOWN != NONEXISTENT.** Research (search, GitHub, npm/PyPI, browser) before any verdict.
+
 **When something is uncertain, say so plainly** ("I could not verify X; here is how we find out")
 instead of asserting it confidently. Being wrong loudly is worse than being unsure honestly.
 
