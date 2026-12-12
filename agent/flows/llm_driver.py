@@ -49,6 +49,10 @@ try:
 except Exception:                                                            # pragma: no cover
     WD = None
 try:
+    import formschema as FSC         # 0. the form the ATS PUBLISHES (Greenhouse API / Ashby GraphQL / Rippling page data)
+except Exception:                                                            # pragma: no cover
+    FSC = None
+try:
     import atscreds as AC            # the ONE owner of ATS passwords
 except Exception:                                                            # pragma: no cover
     AC = None
@@ -531,6 +535,11 @@ async def _connect(pw):
         ctx.set_default_timeout(int(os.getenv("JHW_ACTION_TIMEOUT", "8000")))
     except Exception:
         pass
+    try:
+        import adblock as _AB            # ads and trackers never load on an ATS page (flows/adblock.py)
+        await _AB.install(ctx)
+    except ImportError as e:
+        print("[adblock] unavailable: %s" % e)
     page = ctx.pages[-1] if ctx.pages else await ctx.new_page()
     for p in ctx.pages:
         u = (p.url or "").lower()
@@ -1181,6 +1190,50 @@ def _us_facts() -> str:
                _defaults().get("authorized_in_us", "No") if isinstance(_defaults(), dict) else "No"))
 
 
+_SELF_KEYS = ((r"pronoun", ("pronouns", "pronoun")), (r"gender|\bsex\b", ("gender", "legal gender")),
+              (r"hispanic|latin", ("hispanic or latino", "hispanic_latino")),
+              (r"race|ethnic", ("race", "ethnicity", "race_ethnicity")),
+              (r"veteran", ("veteran status", "protected veteran", "veteran_status")),
+              (r"disabilit", ("disability", "disability_status")))
+
+
+def _self_declared(label: str, defaults: dict) -> str:
+    """PURE. His OWN written self-declaration for this question (candidate.md), or ''."""
+    for rx, keys in _SELF_KEYS:
+        if re.search(rx, label or "", re.I):
+            return next((str(defaults.get(k)) for k in keys if defaults.get(k)), "")
+    return ""
+
+
+async def _schema_prefill(page, r: dict, url: str, ats: str, employer: str, facts: str, data) -> None:
+    """Read the ATS's published form once per page and answer EVERY field up front: deterministic first,
+    then ONE batched model call (formschema.answer_all). The ladder reads the table as rung 'schema'."""
+    try:
+        fields = await FSC.read(page, url)
+    except Exception as e:
+        print(f"[llm_driver] [schema] read failed: {type(e).__name__}", flush=True)
+        return
+    if not fields:
+        return
+    prof, defaults = _profile(data), _defaults()
+
+    def det(label, f):
+        v = _us_answer(label)
+        if v:
+            return v, "us_presence"
+        sd = _self_declared(label, defaults)
+        if sd:
+            return sd, "candidate.md"
+        return _text_answer(label, ats, employer, prof, defaults)
+    t0 = time.time()
+    table = await FSC.answer_all(fields, det, _llm, facts=facts, job=url)
+    r.setdefault("_schema_answers", {}).update(table)
+    n_model = sum(1 for v in table.values() if v[1] == "schema-model")
+    print(f"[llm_driver] [schema] {fields[0]['source']}: {len(fields)} field(s) published, {len(table) - n_model} answered "
+          f"from his facts, {n_model} by ONE model call, {len([f for f in fields if f['type'] != 'file']) - len(table)} left "
+          f"({time.time() - t0:.1f}s)", flush=True)
+
+
 def _text_answer(label: str, ats: str = "", employer: str = "",
                  prof: dict | None = None, defaults: dict | None = None) -> tuple:
     """Rungs 1-4 for a FREE-TEXT field -> (value, via). PURE: no await, no model, no network.
@@ -1339,7 +1392,11 @@ async def _ladder_fill(page, r: dict, els: list, miss: list, *, ats: str = "", e
         value, via = "", ""
         try:
             us_v = _us_answer(lab) if is_select else ""
-            if us_v:
+            sc_v, sc_via = (FSC.lookup(r.get("_schema_answers") or {}, lab) if FSC is not None else ("", ""))
+            if sc_v and not _is_pw(el, lab):
+                # THE FORM'S OWN SCHEMA ANSWERED IT - once per page, options validated (formschema.py)
+                value, via = sc_v, "schema:" + sc_via
+            elif us_v:
                 # a US job: the closed list gets HIS written US answer (sponsorship No, ...), picked
                 # by the same matcher the ladder uses - never the EU defaults, never a model
                 value, via = us_v, "us_presence"
@@ -1806,6 +1863,10 @@ async def run(facts: str, resume_path: str = "",
                 print(f"[llm_driver] ATS = {_ats!r}, employer = {_emp!r} — knowledge: "
                       f"{len(_kb.get('fields') or {})} recorded field(s), "
                       f"{len(_kb.get('choices') or {})} recorded choice(s)", flush=True)
+            _surl = (snap.get("url") or url or "").split("#")[0]
+            if FSC is not None and r.get("_schema_url") != _surl:
+                r["_schema_url"] = _surl
+                await _schema_prefill(page, r, _surl, _ats, _emp, facts, data)
             if miss:
                 _got = await _ladder_fill(page, r, els, miss, ats=_ats, employer=_emp,
                                           facts=facts, asker=asker, step=step, data=data)

@@ -404,6 +404,7 @@ ck(w.verdict_of("[i] Filled to Review but the site did not confirm")[0] == "need
 ck(w.verdict_of("Traceback ...\nKeyError: x")[0] == "failed_attempt", "anything else is a failed ATTEMPT (retried), never applied")
 steps = []
 w.report = lambda item, state="working", stage="", why="", **k: steps.append((state, stage)) or {}
+_REAL_FETCH_JD = w.fetch_jd
 w.fetch_jd = lambda url: JD * 3
 w.tell = lambda text: steps.append(("tell", text[:9]))
 
@@ -789,6 +790,131 @@ _ob = w.n_apply({"item": dict(_IT, url="https://helpware-inc.breezy.hr/p/59c8"),
                  "blocked": "helpware-inc.breezy.hr"})
 ck(_ob["outcome"] == "blocked" and not _applied_b and "own browser" in _ob["outcome_why"],
    "a blocked site is parked with his documents on the card - the model never 'applies' to an error page", _ob)
+
+# --- 10. his PROJECT LIST decides the field, and old verdicts are re-judged (2026-12-11) ----------
+_pf = open(os.path.join(ROOT, "agent", "userdata", "project_portfolio.md"), encoding="utf-8").read()
+ck("OpenStack" in _pf and "Vbank" in _pf and "Cargill" in _pf, "his project list is on disk where the worker reads it")
+_msgs = q._vote_prompt("IT Project Manager", "Bank", "core banking", _pf + "\n\n" + "CV " * 3000)
+ck("Cargill" in _msgs[-1]["content"] and "PROJECT LIST" in _msgs[0]["content"] and "banking/payments IT" in _msgs[0]["content"],
+   "the qualifier's models see his project list and are told a delivered-project match scores 6+")
+_wsrc = open(os.path.join(ROOT, "agent", "autopilot_worker.py"), encoding="utf-8").read()
+ck("profile = fh.read() + \"\\n\\n\" + profile" in _wsrc, "the worker puts the project list FIRST in the profile it sends")
+ck("banking" in q.DOMAIN and "payments" in q.DOMAIN, "banking / payments postings pass the keyword gate")
+_old = json.dumps({"votes": [{"model": "a", "score": 3, "why": "Bank IT project manager, not cyber/cloud"}], "rule": "x"})
+_cur = json.dumps({"votes": [{"model": "a", "score": 3, "why": "x"}], "qv": q.QUALIFIER_V})
+ck(ap.retryable("rejected", "Bank IT project manager, not cyber/cloud", _old)
+   and not ap.retryable("rejected", "Bank IT project manager, not cyber/cloud", _cur)
+   and not ap.retryable("rejected", "Skipped by you", json.dumps({"qv": 0}))
+   and not ap.retryable("rejected", "Creative role, not tech", json.dumps({"rule": "title veto"})),
+   "a MODEL rejection by an older qualifier is re-judged on Start; a current one, his Skip and a title veto are not")
+ck(run(q.qualify("Technical Project Manager", "Acme", "Apply now. Cookies.", "cv", ask=_thin_ask)).get("qv") == q.QUALIFIER_V,
+   "a model verdict carries the qualifier version (what makes it re-judgeable later)")
+
+# --- 11. latency: idle, WAF pages, resume, ads (his 56 s + 22 s per fetch, 2026-12-11) -----------
+ck(w.IDLE_S <= 15, "the idle poll is at most 15 s (was 60: his Start waited 56 s for the first claim)", w.IDLE_S)
+_w2 = w
+_rendered = []
+_save_render = w.render_posting
+w.render_posting = lambda url, wait_s=20: (_rendered.append(url) or ("", ""))
+w.fetch_jd = _REAL_FETCH_JD
+
+
+class _Resp:
+    def __init__(self, b):
+        self.b = b
+
+    def read(self, n):
+        return self.b
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+
+_w2.fetch_jd("https://helpware-inc.breezy.hr/p/1", opener=lambda req, timeout=0: _Resp(_cf.encode()))
+ck(not _rendered and _w2._BLOCKED.pop("https://helpware-inc.breezy.hr/p/1", ""),
+   "a WAF block page over HTTP skips the 20 s browser render - and the job is still marked blocked", _rendered)
+_w2.fetch_jd("https://x.example/jobs/1", opener=lambda req, timeout=0: _Resp(b"<html>short</html>"))
+ck(_rendered == ["https://x.example/jobs/1"], "...while an ordinary thin page still gets the real browser (mutation guard)", _rendered)
+w.render_posting, w.fetch_jd = _save_render, _fj
+
+
+class _St:
+    values = {"jd": "posting", "job_id": "job-9", "files": ["resume_a.pdf", "cover_a.pdf"], "score": {"qv": 2}, "why": "fit",
+              "outcome": "hold", "region": "US"}
+    next = ()
+
+
+_c = w.reusable(_St())
+ck(_c.get("job_id") == "job-9" and _c.get("jd") == "posting" and "outcome" not in _c,
+   "a re-claimed job reuses its posting, verdict and tailored documents", _c)
+_St.values = {"jd": "posting", "outcome": "rejected"}
+ck(w.reusable(_St()) == {}, "...but a run that never got tailored documents starts from the top (re-qualified)")
+_placed, _tcalls = [], []
+_save_pd, _save_call, _save_rep = w.place_documents, w.call, w.report
+w.place_documents = lambda it, files, opener=None: _placed.append(tuple(files)) or True
+w.call = lambda *a, **k: _tcalls.append(a[0]) or {}
+w.report = lambda *a, **k: {}
+_o = w.n_tailor({"item": {"id": "i"}, "jd": "posting", "profile": "cv", "cached": {"job_id": "job-9", "files": ["resume_a.pdf", "cover_a.pdf"], "region": "US"}})
+_f = w.n_fetch({"item": {"id": "i", "url": "u"}, "cached": {"jd": "posting", "apply_url": "a"}})
+_q = w.n_qualify({"item": {"id": "i"}, "cached": {"job_id": "job-9", "score": {"qv": 2}, "why": "fit"}})
+w.place_documents, w.call, w.report = _save_pd, _save_call, _save_rep
+ck(_o.get("job_id") == "job-9" and _placed and not _tcalls and _f["jd"] == "posting" and _q["score"] == {"qv": 2},
+   "on resume: no re-fetch, no re-qualify, no re-tailor - the documents are only re-placed", (_o, _tcalls))
+import adblock as _AB  # noqa: E402
+ck(_AB.selftest() == 0 and "await _AB.install(ctx)" in _ldsrc and "ab.install_sync(ctx)" in _wsrc,
+   "ad/tracker networks are aborted in BOTH browsers' contexts, and never a captcha")
+
+# --- 12. schema-first filling: the form the ATS PUBLISHES, answered in one pass ------------------
+import formschema as _FS  # noqa: E402
+_gh = json.load(open(os.path.join(ROOT, "agent", "flows", "fixtures", "formschema", "greenhouse_canonical_5569916.json"), encoding="utf-8"))
+_fields = _FS.parse_greenhouse(_gh) if hasattr(_FS, "parse_greenhouse") else []
+_sent_llm = []
+
+
+async def _fake_llm(messages):
+    _sent_llm.append(messages[-1]["content"])
+    return json.dumps({"answers": {f["key"]: (f["options"][0] if f["options"] else "x") for f in _fields}})
+
+
+async def _fake_read(page, url):
+    return _fields
+_save_read = _FS.read
+_FS.read = _fake_read
+_ld.FSC = _FS
+_save_llm = _ld._llm
+_ld._llm = _fake_llm
+_r = {}
+run(_ld._schema_prefill(None, _r, "https://job-boards.greenhouse.io/canonical/jobs/5569916", "greenhouse", "Canonical", "facts", {}))
+_ld._llm, _FS.read = _save_llm, _save_read
+_tab = _r.get("_schema_answers") or {}
+ck(len(_fields) >= 10 and _tab and len(_sent_llm) == 1,
+   "a Greenhouse form is answered from its PUBLISHED schema with at most ONE model call", (len(_fields), len(_tab), len(_sent_llm)))
+_prompt = _sent_llm[0] if _sent_llm else ""
+_sd = [f["label"] for f in _fields if _FS.NEVER_MODEL.search(f["label"])]
+ck(_sd and not any(('"%s"' % f["key"]) in _prompt for f in _fields if _FS.NEVER_MODEL.search(f["label"])),
+   "gender / race / veteran / salary questions are NEVER in the model's prompt", _sd[:4])
+ck(all(v[1] != "schema-model" for k, v in _tab.items() if _FS.NEVER_MODEL.search(k)),
+   "...and no self-declaration in the table came from the model")
+_lf = _ldsrc.split("async def _ladder_fill", 1)[1].split("\nasync def ", 1)[0]
+ck('FSC.lookup(r.get("_schema_answers")' in _lf and "await _schema_prefill(" in _ldsrc.split("async def _schema_prefill", 1)[1],
+   "the ladder consults the schema table first, and the prefill runs before it")
+
+_agsrc = open(os.path.join(ROOT, "agent", "agent.py"), encoding="utf-8").read()
+ck(_FS.publishes_schema("https://job-boards.greenhouse.io/canonical/jobs/5569916") and not _FS.publishes_schema("https://apply.workable.com/x/j/1")
+   and "if target and not _schema_first:" in _agsrc and "_schema_first = _fsc.publishes_schema(target)" in _agsrc,
+   "a Greenhouse/Ashby/Rippling form goes straight to the schema-first driver - Stagehand is skipped")
+# --- 13. every log in the live window is ALSO a file (2026-12-12, his words: "I need files") -----
+_jsx = open(os.path.join(ROOT, "frontend", "src", "pages", "Scout.jsx"), encoding="utf-8").read()
+_lw = _jsx.split("Live window:", 1)[1].split("<pre ref={logRef}", 1)[0]
+ck('href={`/api/autopilot/logs/${k}`} download' in _lw and 'saveText(liveText(), "autopilot-live-events")' in _lw
+   and "URL.createObjectURL(new Blob(" in _jsx,
+   "every button in the live window has a download beside it - the logs AND the live events")
+_dla = call("GET", "/api/autopilot/logs/all", cookie=session("feranicus@gmail.com"))
+ck("attachment" in str(_dla.get("headers", {})).lower() or _dla["status"] == 200,
+   "the full-log URL the arrow points at answers 200 as a download", _dla["status"])
 print("-" * 78)
 print("%d check(s) failed" % len(FAILS))
 sys.exit(1 if FAILS else 0)

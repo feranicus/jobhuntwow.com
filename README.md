@@ -494,6 +494,20 @@ ownership check rather than trusting the job id.
 New Python dependencies: `python-pptx` (slides and speaker notes) and `openpyxl` (spreadsheet
 values). Both are in `backend/requirements.txt`, so the droplet build picks them up.
 
+## Autopilot form filling: schema first
+
+Greenhouse, Ashby and Rippling publish each job's complete application form. `agent/flows/formschema.py`
+reads that schema and answers every field from his facts (`candidate.md`, `us_presence`, recordings,
+learned answers). Whatever is left goes to ONE validated model call. Salary and self-declarations
+never reach a model. Those three ATS skip Stagehand.
+
+The qualifier judges each posting against `agent/userdata/project_portfolio.md`, his project list.
+Ads and trackers are aborted in the apply browser (`agent/flows/adblock.py`). A re-claimed job reuses
+its posting, verdict and documents.
+
+Details and his plan, point by point: `docs/FORM_FILLING_PLAN.md`.
+Nothing extra to run: `python ship.py --autopilot` deploys it.
+
 ## Job Scout - ATS search
 `POST /api/scout` searches an index of job-board-aggregator's daily ATS feed (Workday, Greenhouse,
 Lever, Ashby, BambooHR, iCIMS, Workable, Paylocity, JOIN), held in `DATA_DIR/ats_index.sqlite` and

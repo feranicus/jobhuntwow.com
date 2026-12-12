@@ -114,8 +114,8 @@ def start(owner: str, jobs: list, query: str = "", params: dict | None = None) -
                 bad += 1
                 continue
             k = url_key(url)
-            old = c.execute("SELECT id, state, why FROM items WHERE owner=? AND url_key=?", (owner, k)).fetchone()
-            if old and retryable(old["state"], old["why"]):
+            old = c.execute("SELECT id, state, why, score FROM items WHERE owner=? AND url_key=?", (owner, k)).fetchone()
+            if old and retryable(old["state"], old["why"], old["score"]):
                 # A JOB THE OLD RULES NEVER REALLY LOOKED AT GETS ANOTHER GO (2026-12-11): unreadable
                 # pages (needs_human), holds, failed attempts and keyword-gate rejections on a thin
                 # scrape. A job the MODELS rejected, or one that was APPLIED, is never re-queued.
@@ -142,11 +142,21 @@ def start(owner: str, jobs: list, query: str = "", params: dict | None = None) -
 RETRY_WHY = ("could not read the posting", "the posting mentions his field")
 
 
-def retryable(state: str, why: str) -> bool:
-    """PURE. Only outcomes that were about OUR blindness, never about the job or a model's judgement."""
+def retryable(state: str, why: str, score=None) -> bool:
+    """PURE. Outcomes about OUR blindness - and a model rejection made by an OLDER qualifier version
+    (2026-12-11: v1 called his banking-IT experience 'not cyber/cloud'). His own Skip never is."""
     if state in ("needs_human", "hold", "failed"):
         return True
-    return state == "rejected" and any(str(why or "").startswith(w) for w in RETRY_WHY)
+    if state != "rejected":
+        return False
+    if any(str(why or "").startswith(w) for w in RETRY_WHY):
+        return True
+    try:
+        sc = json.loads(score) if isinstance(score, str) else (score or {})
+    except ValueError:
+        sc = {}
+    from .qualify import QUALIFIER_V
+    return bool(sc.get("votes")) and int(sc.get("qv") or 1) < QUALIFIER_V
 
 
 def set_campaign_state(owner: str, cid: str, state: str) -> bool:

@@ -21,6 +21,11 @@ import json
 import os
 import re
 
+# THE VERDICT IS VERSIONED (2026-12-11): v1 rejected "Bank IT project manager, not cyber/cloud" for a
+# man who ran a bank's OpenStack IaaS platform, a private bank's digital-asset platform and Cargill's
+# payment integration. v2 judges against HIS PROJECT LIST; a model rejection made by an older version
+# is re-judged on the next Start (autopilot.retryable).
+QUALIFIER_V = 2
 MIN_SCORE = int(os.getenv("AUTOPILOT_MIN_SCORE", "6"))
 SKIP_BELOW = int(os.getenv("AUTOPILOT_SKIP_BELOW", "4"))
 # the three answer roles in llm.py: three DIFFERENT vendors. CHEAPEST FIRST (the architecture
@@ -44,6 +49,8 @@ DOMAIN = [
     "datacenter", "telecom", "devops", "platform", "kubernetes", "migration", "erp", "crm",
     "digital transformation", "technology", "technical", "systems", "api", "integration",
     "cisco", "microsoft", "salesforce", "sap", "agile", "scrum", "infra",
+    # from HIS PROJECT LIST (2026-12-11): a bank's IaaS, payment/treasury integration, digital assets
+    "banking", "payments", "fintech", "core banking", "blockchain", "database", "oracle", "openstack",
 ]
 DOMAIN_MIN = int(os.getenv("AUTOPILOT_DOMAIN_MIN", "1"))
 # THE GATE ONLY JUDGES A POSTING IT COULD READ (2026-12-11). "mentions his field 1 time(s) (< 2)"
@@ -69,8 +76,12 @@ def domain_hits(text: str) -> list:
 def _vote_prompt(title: str, company: str, jd: str, profile: str) -> list:
     return [
         {"role": "system", "content":
-         "You screen job postings for ONE candidate. Score how well the job fits his real experience "
-         "and field (IT, cloud, cyber security, networks, technical programme/project management). "
+         "You screen job postings for ONE candidate. Score how well the job fits what he has REALLY "
+         "delivered - judge against his PROJECT LIST and CV below, not against a narrow keyword list. "
+         "His field is technical/IT project and programme management in ANY industry: cloud, data centre, "
+         "networks/SD-WAN, security, telecom, banking/payments IT, ERP, databases, migrations, edge/"
+         "Kubernetes, digital transformation. If the role's work resembles a project he delivered, score "
+         "6 or more even when the industry differs. "
          "Reply with ONLY a JSON object: {\"score\": <0-10 integer>, \"why\": \"<at most 8 words>\"}. "
          "`why` names what the role REALLY is, in plain words a busy person reads in one second, e.g. "
          "\"Construction site PM, not tech\", \"Clinical trials PM, not tech\", \"Marketing campaign PM, "
@@ -81,8 +92,8 @@ def _vote_prompt(title: str, company: str, jd: str, profile: str) -> list:
          "work is marketing, events, clinical trials, construction sites or creative production is "
          "a 1-3. If the description is short or missing, judge the title and employer."},
         {"role": "user", "content":
-         "CANDIDATE PROFILE:\n%s\n\nJOB: %s at %s\n\nJOB DESCRIPTION:\n%s"
-         % (str(profile or "")[:6000], title, company, str(jd or "")[:9000])},
+         "CANDIDATE PROFILE AND PROJECT LIST:\n%s\n\nJOB: %s at %s\n\nJOB DESCRIPTION:\n%s"
+         % (str(profile or "")[:14000], title, company, str(jd or "")[:9000])},
     ]
 
 
@@ -173,5 +184,5 @@ async def qualify(title: str, company: str, jd: str, profile: str, ask=None) -> 
         if decide(votes)["verdict"] in ("qualified", "rejected"):
             break                                  # the cheapest decisive answer wins
     d = decide(votes)
-    return {"verdict": d["verdict"], "why": short_why(d["verdict"], d["rule"], votes), "rule": d["rule"], "domain": hits,
+    return {"verdict": d["verdict"], "why": short_why(d["verdict"], d["rule"], votes), "rule": d["rule"], "domain": hits, "qv": QUALIFIER_V,
             "votes": [{"model": m, "score": s, "why": w} for m, s, w in votes]}

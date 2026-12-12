@@ -264,3 +264,18 @@ docker-compose.autopilot.yml · stagehand-svc/server.ts
 
 Operations: `autopilot_deploy.py` (twin build, gate, watchdog) · `ship.py` (the one command) ·
 `docs/decisions/2026-12.md` (every incident behind these rules)
+
+## Update 2026-12-11 (late): schema-first filling
+
+The engine has a new rung 0. For Greenhouse, Ashby and Rippling it reads the form the ATS
+publishes, answers all fields up front, and needs at most one model call. Those three skip Stagehand.
+Other details:
+
+- the qualifier reads his project list (`project_portfolio.md`);
+- the idle poll is 10 s;
+- WAF pages skip the browser render;
+- a resumed job reuses its posting, verdict and documents;
+- ads and trackers are blocked.
+
+See `docs/FORM_FILLING_PLAN.md`.
+

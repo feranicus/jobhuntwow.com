@@ -708,7 +708,17 @@ async def run_apply(jid):
         await _report("workday", wd)
         return
 
-    if target:
+    try:
+        from flows import formschema as _fsc
+        _schema_first = _fsc.publishes_schema(target)
+    except ImportError as e:
+        print(f"[warn] formschema unavailable: {e}")
+        _schema_first = False
+    if _schema_first:
+        # THE ATS PUBLISHES ITS FORM (Greenhouse API / Ashby GraphQL / Rippling page data): the
+        # schema-first driver answers every field up front - Stagehand's agent is skipped (2026-12-11)
+        print("[i] this ATS publishes its form schema - straight to the schema-first driver, no Stagehand")
+    if target and not _schema_first:
         try:
             h = await stagehand.health()
         except Exception as e:

@@ -51,6 +51,7 @@ API = os.getenv("JHW_AUTOPILOT_API", "https://jobhw.org").rstrip("/")
 TOKEN = os.getenv("AUTOPILOT_TOKEN", "")
 NAME = os.getenv("AUTOPILOT_WORKER", "twin")
 PROFILE = os.getenv("JHW_PROFILE", "/agent/userdata/candidate.md")
+PORTFOLIO = os.getenv("JHW_PORTFOLIO", os.path.join(os.path.dirname(PROFILE), "project_portfolio.md"))
 OUT = os.getenv("JHW_OUT", "/agent/out")
 AGENT = os.getenv("JHW_AGENT_PY", "/agent/agent.py")
 APPLY_TIMEOUT_S = int(os.getenv("AUTOPILOT_APPLY_TIMEOUT_S", "1800"))
@@ -63,7 +64,9 @@ GRAPH_DB = os.getenv("AUTOPILOT_GRAPH_DB", os.path.join(OUT, "autopilot_graph.sq
 # each job - not only after a failure.
 RECYCLE_EVERY = int(os.getenv("AUTOPILOT_RECYCLE_EVERY", "10"))
 _JOBS_DONE = [0]
-IDLE_S = int(os.getenv("AUTOPILOT_IDLE_S", "60"))
+# 60 s idle meant his Start waited up to a minute for the first claim (2026-12-11: 56 s measured).
+# A claim is one tiny authenticated POST; 10 s costs nothing.
+IDLE_S = int(os.getenv("AUTOPILOT_IDLE_S", "10"))
 UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36"
 
 
@@ -250,6 +253,19 @@ def employer_posting(item: dict) -> tuple:
     return (u, "web X-ray search") if u else ("", why or "not found")
 
 
+def _adblock():
+    """flows/adblock.py is the ONE home for the ad list; None if it cannot be imported."""
+    try:
+        d = os.path.join(os.path.dirname(os.path.abspath(__file__)), "flows")
+        if d not in sys.path:
+            sys.path.append(d)
+        import adblock
+        return adblock
+    except Exception as e:
+        log("[warn] adblock unavailable: %s: %s" % (type(e).__name__, str(e)[:100]))
+        return None
+
+
 def render_posting(url: str, wait_s: int = 20) -> tuple:
     """The real browser (CDP), waiting until the page has actually rendered its text - a fixed 3 s
     after DOMContentLoaded returned 0 characters for Workday, Workable, Ashby and Welcome to the
@@ -258,6 +274,9 @@ def render_posting(url: str, wait_s: int = 20) -> tuple:
     with sync_playwright() as p:
         b = p.chromium.connect_over_cdp(CDP)
         ctx = b.contexts[0] if b.contexts else b.new_context()
+        ab = _adblock()
+        if ab:
+            ab.install_sync(ctx)
         pg = ctx.new_page()
         try:
             pg.goto(url, timeout=45000, wait_until="domcontentloaded")
@@ -267,8 +286,8 @@ def render_posting(url: str, wait_s: int = 20) -> tuple:
                     text = re.sub(r"\s+", " ", pg.inner_text("body") or "")
                 except Exception:
                     text = ""
-                if len(text) >= 1200:
-                    break
+                if len(text) >= 1200 or BLOCK_RX.search(text):
+                    break           # a WAF page never grows into a posting - 20 s of waiting for nothing
                 pg.wait_for_timeout(1500)
             return text, pg.content()
         finally:
@@ -290,7 +309,10 @@ def fetch_jd(url: str, opener=None) -> str:
     host = urllib.parse.urlparse(url).netloc.lower()
     board = any(b in host for b in BOARD_HOSTS)
     target = ats_link_in(raw, url)
-    if len(text) < 1200 or (board and not target):
+    waf = bool(BLOCK_RX.search(raw or ""))
+    if waf:
+        how.append("http body is a WAF block page - browser render skipped (same address, same answer)")
+    if not waf and (len(text) < 1200 or (board and not target)):
         try:
             t2, raw2 = render_posting(url)
             how.append("browser %d chars" % len(t2))
@@ -553,6 +575,10 @@ def reset_browser() -> None:
 # ------------------------------------------------------------------------------- the graph
 def n_fetch(s):
     it = s["item"]
+    c = s.get("cached") or {}
+    if c.get("jd"):
+        report(it["id"], "working", "fetching", line="reusing the posting read on the previous attempt (%d chars)" % len(c["jd"]))
+        return {"jd": c["jd"], "apply_url": c.get("apply_url", ""), "blocked": c.get("blocked", "")}
     report(it["id"], "working", "fetching")
     jd = fetch_jd(it["url"])
     target = _APPLY_TARGET.get(it["url"], "")
@@ -570,9 +596,13 @@ def n_fetch(s):
 
 def n_qualify(s):
     it = s["item"]
+    c = s.get("cached") or {}
+    if c.get("job_id") and c.get("score"):
+        report(it["id"], "working", "tailoring", c.get("why", ""), score=c["score"], line="already qualified on the previous attempt")
+        return {"score": c["score"], "why": c.get("why", "")}
     report(it["id"], "working", "qualifying")
     q = call("/api/autopilot/worker/qualify", dict(worker=NAME, item=it["id"], jd_text=s["jd"], profile=s["profile"]), timeout=240)
-    score = {"votes": q.get("votes"), "domain": q.get("domain"), "rule": q.get("rule", "")}
+    score = {"votes": q.get("votes"), "domain": q.get("domain"), "rule": q.get("rule", ""), "qv": q.get("qv", 1)}
     if q.get("verdict") != "qualified":
         return {"outcome": "rejected" if q.get("verdict") == "rejected" else "hold", "outcome_why": q.get("why", ""), "score": score}
     report(it["id"], "working", "tailoring", q.get("why", ""), score=score)
@@ -581,13 +611,17 @@ def n_qualify(s):
 
 def n_tailor(s):
     it = s["item"]
+    c = s.get("cached") or {}
+    if c.get("job_id") and c.get("files") and place_documents(it, c["files"]):
+        report(it["id"], "working", "tailoring", job_id=c["job_id"], line="reusing the documents tailored on the previous attempt")
+        return {"job_id": c["job_id"], "region": c.get("region", ""), "files": c["files"]}
     t = call("/api/autopilot/worker/tailor", dict(worker=NAME, item=it["id"], jd_text=s["jd"], profile=s["profile"]), timeout=600)
     if not t.get("job_id"):
         return {"outcome": "hold", "outcome_why": "the Tailor returned no documents"}
     report(it["id"], "working", "tailoring", job_id=t["job_id"], line="tailored: %s" % ", ".join(t.get("files") or []))
     if not place_documents(it, t.get("files") or []):
         return {"outcome": "hold", "outcome_why": "the tailored PDFs were not found", "job_id": t["job_id"]}
-    return {"job_id": t["job_id"], "region": t.get("region", "")}
+    return {"job_id": t["job_id"], "region": t.get("region", ""), "files": list(t.get("files") or [])}
 
 
 def n_browser_ok(s):
@@ -731,6 +765,8 @@ def graph():
         outcome: str
         outcome_why: str
         apply_tries: int
+        files: list          # the tailored file names on jobhw.org (so a re-claim re-places, never re-tailors)
+        cached: dict         # what a PREVIOUS run of this job already paid for (see one())
 
     net = RetryPolicy(max_attempts=3, initial_interval=5.0, backoff_factor=3.0, max_interval=120.0,
                       retry_on=(urllib.error.URLError, ConnectionError, TimeoutError, OSError))
@@ -766,7 +802,21 @@ def one(item: dict, profile: str) -> None:
         report(item["id"], "working", "", line="resuming the graph at node %s" % ",".join(st.next))
         app.invoke(None, cfg)
     else:
-        app.invoke({"item": item, "profile": profile, "apply_tries": 0, "outcome": ""}, cfg)
+        app.invoke({"item": item, "profile": profile, "apply_tries": 0, "outcome": "", "cached": reusable(st)}, cfg)
+
+
+CACHE_KEYS = ("jd", "apply_url", "blocked", "score", "why", "job_id", "files", "region")
+
+
+def reusable(st) -> dict:
+    """PURE-ish. A job re-claimed after a hold (captcha, a question, a pause) already paid for its fetch,
+    its qualifier verdict and its tailored documents; re-doing them cost minutes per re-claim (2026-12-11).
+    Reused ONLY when the previous run got as far as TAILORED documents - a run that stopped earlier
+    (e.g. a rejection re-queued for a newer qualifier) starts from the top."""
+    v = dict(getattr(st, "values", None) or {}) if st else {}
+    if not (v.get("job_id") and v.get("files") and v.get("jd")):
+        return {}
+    return {k: v[k] for k in CACHE_KEYS if k in v}
 
 
 UPLOAD_KINDS = ("worker", "graph", "engine", "events", "chromium", "stagehand", "telegram", "all")
@@ -837,6 +887,13 @@ def loop() -> None:
     while True:
         try:
             profile = open(PROFILE, encoding="utf-8").read()
+            try:
+                # HIS PROJECT LIST goes FIRST (the qualifier reads the first 14k chars): it is what proves
+                # a banking-IT or payments role is his field (2026-12-11)
+                with open(PORTFOLIO, encoding="utf-8") as fh:
+                    profile = fh.read() + "\n\n" + profile
+            except OSError:
+                pass
         except OSError as e:
             log("[ERR] cannot read the profile", PROFILE, type(e).__name__)
             time.sleep(300)

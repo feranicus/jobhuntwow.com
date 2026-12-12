@@ -249,6 +249,14 @@ function AutopilotPanel({ runId, count, sourcesButton }) {
   const total = camp ? Number(camp.total) || 0 : 0;
   const pct = total ? Math.round((100 * done) / total) : 0;
   const events = [...(s.events || [])].reverse();
+  const liveText = () => events.map((e) => `${new Date(Number(e.ts) * 1000).toLocaleTimeString()}  ${txt(e.line)}`).join("\n");
+  const saveText = (body, name) => {
+    const url = URL.createObjectURL(new Blob([body + "\n"], { type: "text/plain" }));
+    const a = document.createElement("a");
+    a.href = url; a.download = `${name}-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, "")}.log`;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+  };
   return (
     <>
       <div className="row" style={{ gap: 10, flexWrap: "wrap", alignItems: "center", margin: "8px 0 14px" }}>
@@ -280,13 +288,20 @@ function AutopilotPanel({ runId, count, sourcesButton }) {
           </div>
           <div className="row" style={{ gap: 6, flexWrap: "wrap", margin: "6px 0" }}>
             <span className="page-sub" style={{ margin: 0 }}>Live window:</span>
+            {/* EVERY LOG IS BOTH: shown in the window AND downloadable as a FILE (2026-12-12, his words: "I need
+                files for better trouble shooting"). The label shows it live; the arrow beside it downloads the whole file. */}
             {[["live", "Live events"], ...AP_LOGS.map(([k, label]) => [k, label])].map(([k, label]) => (
-              <button key={k} className={`btn sm ${view === k ? "" : "ghost"}`} onClick={() => setView(k)}>{label}</button>))}
+              <span key={k} style={{ display: "inline-flex", gap: 2 }}>
+                <button className={`btn sm ${view === k ? "" : "ghost"}`} onClick={() => setView(k)} title={`show the ${label} log in the window`}>{label}</button>
+                {k === "live"
+                  ? <button className="btn sm ghost" title="download the live events as a file" onClick={() => saveText(liveText(), "autopilot-live-events")}>⬇</button>
+                  : <a className="btn sm ghost" href={`/api/autopilot/logs/${k}`} download title={`download the whole ${label} log as a file`}>⬇</a>}
+              </span>))}
           </div>
           <pre ref={logRef} style={{ background: "#0b1020", color: "#d7e3ff", padding: 12, borderRadius: 8, maxHeight: 640, minHeight: 240, resize: "vertical",
             overflow: "auto", fontSize: 12, lineHeight: 1.45, whiteSpace: "pre-wrap", wordBreak: "break-word", margin: 0 }}>
             {view === "live"
-              ? events.map((e) => `${new Date(Number(e.ts) * 1000).toLocaleTimeString()}  ${txt(e.line)}`).join("\n")
+              ? liveText()
               : txt(viewText)}</pre>
           <div className="row" style={{ gap: 6, flexWrap: "wrap", alignItems: "center", margin: "10px 0 4px" }}>
             <span className="page-sub" style={{ margin: 0 }}>Results:</span>
