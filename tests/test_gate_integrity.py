@@ -491,6 +491,9 @@ import ship  # noqa: E402
 calls = []
 _saved = (ship.do_tests, ship.do_git, ship.do_stage, ship.do_deploy, ship.do_verify,
           ship.pack_fingerprint, ship.tag_known_good, sys.argv)
+# A suite never takes the REAL twin lock (it would ssh the twin from his PC) - stubbed, restored below.
+_saved_twin = ship._twin_lock_take
+ship._twin_lock_take = lambda a: None
 try:
     ship.do_tests = lambda: True
     ship.do_git = lambda m: True
@@ -563,6 +566,7 @@ try:
     finally:
         (_apd.ensure_token, _apd.stage, _apd.worker_reached_production) = _ap_saved
 finally:
+    ship._twin_lock_take = _saved_twin
     (ship.do_tests, ship.do_git, ship.do_stage, ship.do_deploy, ship.do_verify,
      ship.pack_fingerprint, ship.tag_known_good, sys.argv) = _saved
 

@@ -165,7 +165,7 @@ jobs:
     name: staging + reboot gate
     needs: [build, scan]
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 110   # up to 60 min waiting for the twin lock + the gate itself
     environment: staging
     concurrency: { group: jhw-droplet, cancel-in-progress: false }
     permissions: { contents: read, packages: read }
@@ -185,7 +185,10 @@ jobs:
           DROPLET_HOST: ${{ env.STAGING_HOST }}
           DROPLET_USER: ${{ secrets.DROPLET_USER || 'root' }}
           DEPLOY_LOCK: /opt/jobhuntwow/.staging.lock
-        run: python3 teamlock.py --acquire
+          # The operator's `python ship.py` takes this SAME lock before it pushes (2026-12-12): WAIT
+          # for it instead of rebooting the twin under it. Stale only after 90 min, like ship.py's.
+          DEPLOY_LOCK_STALE_S: "5400"
+        run: python3 teamlock.py --acquire --wait 3600
       - name: Staging gate (deploy the twin, reboot it, re-verify)
         env:
           SSH_KEY: /home/runner/.ssh/deploy_key

@@ -388,7 +388,7 @@ def do_tests() -> bool:
                 # its refusal to render "I could not look" as a zero, and the wiring check that
                 # proves the gate runs BEFORE the spend at every chokepoint.
                 "backend/app/llm_meter.py", "backend/app/hosts.py", "backend/app/resolve.py", "backend/app/usjob.py", "backend/app/security.py",
-                "backend/app/spend_watch.py", "tests/test_security_console.py", "tests/test_admin_users.py", "tests/test_scout_run.py", "tests/test_boards_sweep.py", "tests/test_data_status.py", "tests/test_startup_db.py", "tests/test_careers_pages.py", "tests/test_techmap.py", "tests/test_credits.py", "tests/test_stapply.py", "tests/test_titles_and_resume.py", "tests/test_fixtures_tracked.py", "tests/test_autopilot.py", "tests/test_no_recorded_passwords.py",
+                "backend/app/spend_watch.py", "tests/test_security_console.py", "tests/test_admin_users.py", "tests/test_scout_run.py", "tests/test_boards_sweep.py", "tests/test_data_status.py", "tests/test_startup_db.py", "tests/test_careers_pages.py", "tests/test_techmap.py", "tests/test_credits.py", "tests/test_stapply.py", "tests/test_titles_and_resume.py", "tests/test_fixtures_tracked.py", "tests/test_twin_lock.py", "tests/test_autopilot.py", "tests/test_no_recorded_passwords.py",
                 # the ATS's OWN published form schema (Greenhouse API / Ashby GraphQL / Rippling page
                 # data, fixtures captured live) and the one ad/tracker list the apply browser aborts
                 "agent/flows/formschema.py", "agent/flows/adblock.py", "agent/flows/intents.py", "agent/flows/jevstep.py", "agent/flows/snapshot.py", "agent/flows/docstore.py", "agent/flows/improve.py", "agent/flows/confirm.py", "agent/flows/fixplan.py",
@@ -893,6 +893,54 @@ def main() -> int:
     except Exception as e:
         say("  [!] learned answers not merged: %s: %s" % (type(e).__name__, str(e)[:120]))
 
+    # THE TWIN'S LOCK, BEFORE THE PUSH (2026-12-12). The push starts GitHub's pipeline, whose staging
+    # job ALSO deploys and REBOOTS the twin. Without one lock for both, this ship's reboot cut the
+    # pipeline's pre-reboot pass (21:21:46, ssh rc=255) and the other way round. Taken before the
+    # push so the pipeline always finds it held and WAITS; released after the last twin check.
+    twin = _twin_lock_take(a)
+    try:
+        return _ship_rest(a)
+    finally:
+        _twin_lock_release(twin)
+
+
+def _twin_lock_take(a):
+    """(runner, owner) when held by us, else None. Never fatal: an unknown fails OPEN, out loud."""
+    if a.no_stage or os.environ.get("SHIP_GATES_OFFLINE") == "1":
+        return None                       # no twin touched, or a network-less gate run
+    try:
+        import estate
+        import teamlock
+        host = estate.staging_host()
+        if not host or estate.twin_is_production():
+            return None
+        hr("2a/6  TWIN LOCK   (one release at a time may deploy + reboot the twin)")
+        runner, owner = teamlock.runner_for(host), teamlock.who()
+        ok, info = teamlock.wait_acquire(owner, runner, lock=teamlock.TWIN_LOCK,
+                                         stale_s=teamlock.TWIN_STALE_S, wait_s=3600, say=say)
+        if not ok:
+            raise SystemExit("[X] the twin is busy with another release (%s) - nothing was pushed or "
+                             "deployed; run again when it finishes" % info.get("HOLDER", "?"))
+        return (runner, owner) if info.get("RESULT") == "acquired" else None
+    except SystemExit:
+        raise
+    except Exception as e:
+        say("  [!] twin lock not taken: %s: %s - continuing, failing OPEN" % (type(e).__name__, str(e)[:120]))
+        return None
+
+
+def _twin_lock_release(twin):
+    if not twin:
+        return
+    try:
+        import teamlock
+        info = teamlock.release(twin[1], twin[0], lock=teamlock.TWIN_LOCK)
+        say("  twin lock: %s" % info.get("RESULT"))
+    except Exception as e:
+        say("  [!] twin lock not released: %s - it goes stale by itself" % type(e).__name__)
+
+
+def _ship_rest(a):
     if not do_git(a.message or ("ship %s" % time.strftime("%Y-%m-%d %H:%M"))):
         return 1
 

@@ -40,6 +40,13 @@ SHARED_LOCK = "/opt/colt-stack/.deploy.lock"
 OWN_LOCK = "/opt/jobhuntwow/.deploy.lock"
 LOCK = os.environ.get("DEPLOY_LOCK", "") or SHARED_LOCK
 STALE_S = int(os.environ.get("DEPLOY_LOCK_STALE_S", "2700"))        # 45 minutes
+# THE TWIN'S LOCK - ONE HOME (2026-12-12). Both things that REBOOT the twin take it: GitHub's
+# pipeline (staging job) and the operator's `python ship.py`. Only the pipeline used to, so a local
+# ship rebooted the twin at 21:21:46 in the middle of the pipeline's pre-reboot pass (ssh rc=255,
+# 17 checks, 10 missing) and the panel halted a release that had nothing wrong with it. A full
+# --autopilot ship can outlive 45 min, so the twin's lock is stale only after 90.
+TWIN_LOCK = "/opt/jobhuntwow/.staging.lock"
+TWIN_STALE_S = int(os.environ.get("TWIN_LOCK_STALE_S", "5400"))
 
 
 def _host() -> str:
@@ -87,17 +94,24 @@ def who() -> str:
         return "unknown"
 
 
-def _ssh(script: str, timeout: int = 60) -> tuple:
+def _ssh(script: str, timeout: int = 60, host: str = "") -> tuple:
     """(rc, out). The payload travels in argv as base64; stdin stays free."""
     cmd = ["ssh", "-o", "StrictHostKeyChecking=accept-new", "-o", "BatchMode=yes",
            "-o", "ConnectTimeout=15"]
     if KEY and os.path.exists(KEY):
         cmd += ["-i", KEY]
     payload = base64.b64encode(script.encode()).decode()
-    cmd += ["%s@%s" % (USER, _host()), "echo %s | base64 -d | bash -s" % payload]
+    cmd += ["%s@%s" % (USER, host or _host()), "echo %s | base64 -d | bash -s" % payload]
     r = subprocess.run(cmd, capture_output=True, text=True,
                        encoding="utf-8", errors="replace", timeout=timeout)
     return r.returncode, (r.stdout or "") + (r.stderr or "")
+
+
+def runner_for(host: str):
+    """A runner that talks to ONE named box (the twin), whatever DROPLET_HOST says."""
+    def run(script, timeout=60):
+        return _ssh(script, timeout=timeout, host=host)
+    return run
 
 
 _ACQUIRE = """
@@ -159,11 +173,11 @@ def _parse(out: str) -> dict:
     return info
 
 
-def acquire(owner=None, runner=_ssh, stale_s=None) -> tuple:
+def acquire(owner=None, runner=_ssh, stale_s=None, lock=None) -> tuple:
     """(ok, info). FAILS OPEN: an unreachable droplet returns ok=True with RESULT=unknown."""
     owner = owner or who()
     try:
-        rc, out = runner(_ACQUIRE % {"lock": lock_path(runner), "owner": owner,
+        rc, out = runner(_ACQUIRE % {"lock": lock or lock_path(runner), "owner": owner,
                                      "stale": int(stale_s or STALE_S)})
     except Exception as e:
         return True, {"RESULT": "unknown", "ERROR": repr(e)[:160]}
@@ -175,10 +189,10 @@ def acquire(owner=None, runner=_ssh, stale_s=None) -> tuple:
     return True, {"RESULT": "unknown", "RC": str(rc), "OUT": (out or "")[-200:]}
 
 
-def release(owner=None, runner=_ssh, force=False) -> dict:
+def release(owner=None, runner=_ssh, force=False, lock=None) -> dict:
     owner = owner or who()
     try:
-        _, out = runner(_RELEASE % {"lock": lock_path(runner), "owner": owner,
+        _, out = runner(_RELEASE % {"lock": lock or lock_path(runner), "owner": owner,
                                     "force": "1" if force else "0"})
     except Exception as e:
         return {"RESULT": "unknown", "ERROR": repr(e)[:160]}
@@ -191,6 +205,35 @@ def status(runner=_ssh) -> dict:
     except Exception as e:
         return {"RESULT": "unknown", "ERROR": repr(e)[:160]}
     return _parse(out) or {"RESULT": "unknown"}
+
+
+def wait_acquire(owner=None, runner=_ssh, lock=None, stale_s=None, wait_s=2700, poll_s=20,
+                 say=print, sleep=None, clock=None) -> tuple:
+    """(ok, info). WAIT for a held lock instead of failing on it: the holder is another release of
+    the same app (the operator's ship, or the pipeline), and it ends by itself. Says who holds it on
+    every poll. Fails OPEN on an UNKNOWN answer like acquire(); refuses only after wait_s."""
+    import time as _t
+    sleep, clock = sleep or _t.sleep, clock or _t.monotonic
+    t0 = clock()
+    while True:
+        ok, info = acquire(owner, runner, stale_s, lock)
+        if ok:
+            if info.get("RESULT") == "unknown":
+                say("  twin lock: could not be checked (%s) - continuing, failing OPEN"
+                    % (info.get("ERROR") or info.get("RC") or "?")[:100])
+            elif info.get("BROKE"):
+                say("  twin lock: broke a STALE lock (%ss old) and took it" % info.get("BROKE_AGE"))
+            else:
+                say("  twin lock: taken after %ds" % int(clock() - t0))
+            return ok, info
+        waited = clock() - t0
+        if waited >= wait_s:
+            say("  twin lock: still HELD by %s (%ss) after waiting %ds - giving up"
+                % (info.get("HOLDER", "?"), info.get("AGE", "?"), int(waited)))
+            return False, info
+        say("  twin lock: HELD by %s for %ss - waiting (it reboots the twin; two at once break both)"
+            % (info.get("HOLDER", "?"), info.get("AGE", "?")))
+        sleep(poll_s)
 
 
 class held:
@@ -228,9 +271,10 @@ def main() -> int:
     ap.add_argument("--release", action="store_true")
     ap.add_argument("--break", dest="brk", action="store_true", help="force-release somebody else's")
     ap.add_argument("--json", action="store_true")
+    ap.add_argument("--wait", type=int, default=0, help="seconds to WAIT for a held lock")
     a = ap.parse_args()
     if a.acquire:
-        ok, info = acquire()
+        ok, info = wait_acquire(wait_s=a.wait) if a.wait > 0 else acquire()
         print(json.dumps(info) if a.json else
               ("lock: %s %s" % (info.get("RESULT"), info.get("HOLDER", ""))).strip())
         if not ok:
@@ -344,6 +388,32 @@ def _selftest() -> int:
     ok5, info5 = acquire("eve", runner=garbage)
     ck(ok5 and info5["RESULT"] == "unknown",
        "an unparseable answer is UNKNOWN and fails open, not 'free'")
+
+    # WAITING: the holder is another release of the same app - wait for it, never fail on it
+    box.clear()
+    box["lock"] = ("feran@perseus1", int(_t.time()))
+    polls = {"n": 0}
+
+    def _sleep(s):
+        polls["n"] += 1
+        if polls["n"] == 3:
+            box.clear()                                            # the other release finished
+    said = []
+    okw, infow = wait_acquire("ci", runner=fake, lock=TWIN_LOCK, wait_s=600, poll_s=20,
+                              say=said.append, sleep=_sleep, clock=lambda: polls["n"] * 20)
+    ck(okw and infow["RESULT"] == "acquired" and polls["n"] == 3,
+       "a HELD twin lock is WAITED for, then taken when the holder finishes", (polls["n"], infow))
+    ck(any("feran@perseus1" in x for x in said), "...and every poll NAMES who holds it", said[:1])
+    box["lock"] = ("feran@perseus1", int(_t.time()))
+    polls["n"] = 0
+    okt, _ = wait_acquire("ci", runner=fake, lock=TWIN_LOCK, wait_s=60, poll_s=20,
+                          say=said.append, sleep=lambda s: polls.__setitem__("n", polls["n"] + 1),
+                          clock=lambda: polls["n"] * 20)
+    ck(not okt and polls["n"] == 3, "a lock held past the wait REFUSES, saying so", polls["n"])
+    box.clear()
+    ck("/opt/jobhuntwow/.staging.lock" in _ACQUIRE % {"lock": TWIN_LOCK, "owner": "x", "stale": 1},
+       "the twin's lock path reaches the script")
+    ck(TWIN_STALE_S > STALE_S, "the twin's lock outlives a long --autopilot ship (90 min)", TWIN_STALE_S)
 
     ck(who(), "the holder is identifiable", who())
     print("teamlock selftest: %d check(s) failed" % len(fails))

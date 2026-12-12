@@ -219,3 +219,16 @@ docker run --rm -v jobhuntwow_jhw_data:/d -v "$PWD":/b alpine tar czf /b/jhw_dat
 3. **Wait for DNS**, then `python ship.py`. The certificate is issued on the first request.
 4. `python domains.py` again to confirm: every name resolves here and every redirect answers 301
    to the canonical host.
+
+## The twin's lock (2026-12-12)
+
+Two things deploy to and REBOOT the staging twin: `python ship.py` on the operator's PC, and the
+staging job of `.github/workflows/pipeline.yml` (started by ship.py's own push). Both take ONE lock
+on the twin, `teamlock.TWIN_LOCK` = `/opt/jobhuntwow/.staging.lock`:
+
+- `ship.py` takes it BEFORE the push and releases it after the last twin check (in a `finally`).
+- The pipeline WAITS for it (`teamlock.py --acquire --wait 3600`) instead of rebooting the twin
+  under a running ship. Expect the pipeline's staging job to show "HELD by <you>@<pc> - waiting"
+  while your ship runs; that is the lock working.
+- A lock older than 90 minutes is stale and broken automatically (a killed run cannot clean up).
+- An unreachable twin fails OPEN, out loud. Nothing to run by hand. `tests/test_twin_lock.py`.
