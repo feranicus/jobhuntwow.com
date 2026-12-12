@@ -873,6 +873,9 @@ def snapshot_confirmed(d: str) -> tuple:
         return False, ""
 
 
+POSTMORTEM_S = int(os.getenv("JHW_POSTMORTEM_S", "20"))   # one pass never holds the loop longer than this
+
+
 def postmortem(confirm=None) -> int:
     """EVERY saved snapshot is re-read once for the site's own confirmation; a hit moves that card to
     APPLIED on jobhw.org (only from needs_human / hold / failed - the server decides). -> cards moved."""
@@ -887,13 +890,21 @@ def postmortem(confirm=None) -> int:
         items = sorted(os.listdir(root))
     except OSError:
         return 0
+    t0 = time.time()
     for it in items:
-        for stamp in sorted(os.listdir(os.path.join(root, it)), reverse=True):
+        if time.time() - t0 > POSTMORTEM_S:
+            break                                   # the rest waits for the next pass - the claim must not
+        try:
+            stamps = sorted(os.listdir(os.path.join(root, it)), reverse=True)
+        except OSError:
+            continue
+        for stamp in stamps:
             d = os.path.join(root, it, stamp)
             if d in seen:
                 continue
-            seen.add(d)
             hit, ev = snapshot_confirmed(d)
+            if not hit:
+                seen.add(d)
             if hit:
                 ok = (confirm or (lambda item, why: call_quiet("/api/autopilot/worker/confirm",
                                                                {"worker": NAME, "item": item, "why": why}).get("ok")))(
@@ -901,6 +912,9 @@ def postmortem(confirm=None) -> int:
                 log("[postmortem] %s %s: the saved page shows the site's confirmation (%s) -> %s" % (
                     it, stamp, ev[:80], "APPLIED" if ok else "not moved (the server refused - already final?)"))
                 if ok:
+                    # SEEN ONLY WHEN THE SERVER TOOK IT (2026-12-12): during the gate production was the OLD
+                    # release, had no /worker/confirm, and the page was marked seen anyway - never retried.
+                    seen.add(d)
                     _improve({"id": it}, "confirmed", evidence=ev, afterwards=True)
                     moved += 1
                 break
@@ -1320,7 +1334,15 @@ def scrub_logs() -> int:
 def loop() -> None:
     if not TOKEN:
         sys.exit("[ERR] AUTOPILOT_TOKEN is not set - the worker cannot talk to jobhw.org")
-    log("[i] scrubbed passwords out of %d existing log file(s)" % scrub_logs())
+    t_start = time.time()
+
+    def _scrub():
+        # HOUSEKEEPING NEVER DELAYS THE FIRST CLAIM (2026-12-12): this reads EVERY log in full, and
+        # engine.log only grows - on the release check the restarted worker did not reach jobhw.org for
+        # 240 s. It runs beside the loop now and says how long it took.
+        t = time.time()
+        log("[i] scrubbed passwords out of %d existing log file(s) in %.0fs" % (scrub_logs(), time.time() - t))
+    threading.Thread(target=_scrub, daemon=True).start()
     try:
         report_home()                         # once at start, so Job Scout can say "not configured" too
     except Exception as e:
@@ -1360,6 +1382,9 @@ def loop() -> None:
         try:
             got = call("/api/autopilot/worker/claim", {"worker": NAME})
             backoff = IDLE_S
+            if t_start:
+                log("[i] first claim reached jobhw.org %.0fs after the worker started" % (time.time() - t_start))
+                t_start = 0
         except Exception as e:
             log("[warn] jobhw.org unreachable:", type(e).__name__, str(e)[:100], "- retrying in", backoff, "s")
             time.sleep(backoff)

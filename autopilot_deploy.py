@@ -542,6 +542,18 @@ def worker_reached_production(say, wait_s=240) -> bool:
                     return True
     say("    ap_worker_reaches_jobhw_org        FAIL  no heartbeat newer than this check after %ds - last read: %s"
         % (wait_s, last[:200] or "nothing"))
+    # NAME WHAT WAS SEEN (2026-12-12: this failed with nothing from the twin side). The worker's own state
+    # and its last lines say whether it is stuck before its first claim, crash-looping or unable to resolve.
+    try:
+        out, err, rc = g.ssh_script("docker inspect -f 'state={{.State.Status}} restarts={{.RestartCount}} "
+                                    "started={{.State.StartedAt}}' jhw-ap-worker 2>&1; "
+                                    "docker logs --tail 40 jhw-ap-worker 2>&1 | tail -40",
+                                    host=estate.staging_host(), timeout=60)
+        say("    --- the twin's worker, as it is now ---")
+        for ln in (out or err or "(no output, ssh rc=%s)" % rc).splitlines()[-42:]:
+            say("      " + ln[:200])
+    except Exception as e:
+        say("    (could not read the twin's worker: %s)" % type(e).__name__)
     return False
 
 if __name__ == "__main__":

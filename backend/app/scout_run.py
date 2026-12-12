@@ -22,7 +22,7 @@ import time
 import urllib.error
 import urllib.request
 import uuid
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait as _wait_futs
 
 from . import ats_feed, ever_jobs, runlog
 
@@ -231,7 +231,10 @@ def _work(run, opener=None):
                     run["_last"], run["_last_t"] = key, time.monotonic()
                     runlog.progress(rid, min(pct, 95), "%d/%d boards searched, %d jobs kept, %ds" % (
                         run["boards_done"], total, len(run["jobs"]), int(time.monotonic() - t0)))
-                time.sleep(1.0)
+                # Wake the moment a chunk finishes (or Stop is pressed mid-chunk) instead of a blind
+                # 1 s nap per tick: the nap made Stop take 5-6 s and the Stop test a coin flip.
+                if futs:
+                    _wait_futs(list(futs), timeout=0.25, return_when=FIRST_COMPLETED)
         with _lock:
             todo = run["requeue"] + todo
             run["requeue"] = []

@@ -1760,6 +1760,39 @@ _apd = open(os.path.join(ROOT, "autopilot_deploy.py"), encoding="utf-8").read().
 ck("if not ok and not got:" in _apd and _apd.index("g.boot_id(host)", _apd.index("if not ok and not got:")) > 0
    and _apd.count('gate_checks(say, label="post_reboot_")') == 2,
    "the post-reboot gate retries ONCE only when the session died before ANY check reported - and says whether the twin rebooted again")
+
+# 32. THE RELEASE CHECK THAT FAILED AFTER A GOOD DEPLOY (2026-12-12 20:2x): the restarted worker did not reach
+# jobhw.org for 240 s. Startup housekeeping must not hold the first claim, and the postmortem must not mark a
+# thank-you page "seen" when the server refused it (production was still the old release during the gate).
+_pmo2 = tempfile.mkdtemp()
+_d2 = os.path.join(_pmo2, "snapshots", "it-gate", "20261212-201800")
+os.makedirs(_d2)
+open(os.path.join(_d2, "page.html"), "w", encoding="utf-8").write("<h1>Vielen Dank für deine Bewerbung!</h1>")
+_w_out2, w.OUT = w.OUT, _pmo2
+_refused = []
+ck(w.postmortem(confirm=lambda item, why: _refused.append(item) and False) == 0 and _refused == ["it-gate"],
+   "fixture: the server refuses the confirmation (no /worker/confirm route yet)")
+_again = []
+ck(w.postmortem(confirm=lambda item, why: _again.append(item) or True) == 1 and _again == ["it-gate"],
+   "a thank-you page the server REFUSED is tried again on the next pass - it is not lost as 'seen'")
+ck(w.postmortem(confirm=lambda item, why: True) == 0, "...and once accepted it is not reported twice")
+_slow0, w.snapshot_confirmed = w.snapshot_confirmed, (lambda d: (time.sleep(0.6), (False, ""))[1])
+for _k in range(5):
+    os.makedirs(os.path.join(_pmo2, "snapshots", "it-slow%d" % _k, "20261212-2000"))
+_pm_s0, w.POSTMORTEM_S = w.POSTMORTEM_S, 1
+_t = time.time()
+w.postmortem(confirm=lambda i, y: True)
+ck(time.time() - _t < 2.5, "one postmortem pass is TIME-BOXED - it never holds the claim loop", round(time.time() - _t, 1))
+w.snapshot_confirmed, w.POSTMORTEM_S, w.OUT = _slow0, _pm_s0, _w_out2
+_lp2 = open(os.path.join(ROOT, "agent", "autopilot_worker.py"), encoding="utf-8").read().split("def loop() -> None:", 1)[1]
+ck("threading.Thread(target=_scrub, daemon=True).start()" in _lp2 and "scrub_logs()" not in _lp2.split("def _scrub", 1)[0]
+   and _lp2.index("threading.Thread(target=_scrub") < _lp2.index('call("/api/autopilot/worker/claim"'),
+   "the log scrub runs BESIDE the loop - reading every log in full can never delay the first claim again")
+ck("first claim reached jobhw.org" in _lp2, "the worker logs how many seconds its first claim took (measured, not assumed)")
+_apd2 = open(os.path.join(ROOT, "autopilot_deploy.py"), encoding="utf-8").read().split("def worker_reached_production", 1)[1]
+ck(_apd2.index("FAIL  no heartbeat") < _apd2.index("docker logs --tail 40 jhw-ap-worker"),
+   "when the release check fails it prints the twin's worker state and its last lines - it names what it saw")
+
 print("-" * 78)
 print("%d check(s) failed" % len(FAILS))
 sys.exit(1 if FAILS else 0)

@@ -100,11 +100,18 @@ scout_run.PARALLEL = 1
 orig_start = scout_run.threading.Thread.start
 rid4 = scout_run.start("me@x.org", P, opener=stopping_opener)
 holder["rid"] = rid4
-for _ in range(100):
-    if not scout_run._runs[rid4]["running"]:
-        break
-    time.sleep(0.05)
+# Wait on the RUN, not on a guess: the old fixed 5.0 s window raced a run that measured 5.0-6.1 s
+# (2026-12-12: 1 failure in 5 on any machine). The window is generous; the LATENCY is asserted below.
+_t4 = time.monotonic()
+while scout_run._runs[rid4]["running"] and time.monotonic() - _t4 < 60:
+    time.sleep(0.02)
+stop_s = time.monotonic() - _t4
 s4 = scout_run.state(rid4, "me@x.org")
+if s4["boards_left"] <= 0 or s4["jobs"] < 1 or "stopped by you" not in s4["msg"]:
+    print("  -- the stopped run's own log (last 15 lines):")
+    for _l in s4["lines"][-15:]:
+        print("     " + _l)
+ck(stop_s < 1.0, "Stop is RESPONSIVE: the run ends within 1 s (measured 0.02 s; the 1 s nap per tick took 2-6 s)", "%.2fs" % stop_s)
 ck(s4["boards_left"] > 0 and s4["jobs"] >= 1 and "stopped by you" in s4["msg"],
    "Stop ends the run, keeps the jobs already found, and leaves the rest for Continue", (s4["boards_left"], s4["jobs"], s4["msg"]))
 ck(any("kept for Continue" in l for l in s4["lines"]), "the chunk cut in flight is put back, not lost")
