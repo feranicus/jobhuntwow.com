@@ -173,6 +173,17 @@ async def _bridge(question: str, timeout: int) -> str:
                               f"{rsp.text[:160]}", flush=True)
                 except Exception as e:
                     print(f"[ask_human] direct send failed: {e}", flush=True)
+    # MARK IT DEAD (2026-12-12): the bot used to write his late reply into this file and tell him
+    # "Passed to the apply engine" while nothing read it any more. `expired` makes the bot keep the
+    # reply for the re-ask instead. A reply that landed in the last instant is still honoured.
+    try:
+        d = json.load(open(path))
+        if d.get("answered") and (d.get("answer") or "").strip():
+            return d["answer"].strip()
+        d["expired"] = True
+        json.dump(d, open(path, "w"))
+    except Exception as e:
+        print(f"[ask_human] could not mark the question expired: {type(e).__name__}", flush=True)
     print("[ask_human] no answer within timeout (is jhw_bot running? -> python jhw.py bot)", flush=True)
     return ""
 
@@ -214,7 +225,28 @@ def waited() -> dict:
     return dict(_LAST)
 
 
-async def ask_human(question: str, timeout: int | None = None) -> str:
+FILE_PREFIX = "FILE:"   # docstore.PREFIX - a reply that is one of HIS FILES, not text
+
+
+def text_only(reply: str) -> str:
+    """PURE. A FILE reply handed to a caller that types text: never the path (it would land in a real
+    employer's form as '/agent/out/documents/...'). His caption, if he wrote one, is the text."""
+    r = str(reply or "")
+    if not r.startswith(FILE_PREFIX):
+        return r
+    cap = r.split("\n", 1)[1].strip() if "\n" in r else ""
+    print("[ask_human] he answered with a FILE, but this field takes text - using "
+          + ("his caption" if cap else "nothing (the file is kept for upload boxes)"), flush=True)
+    return cap
+
+
+async def ask_human(question: str, timeout: int | None = None, files_ok: bool = False) -> str:
+    """files_ok=True: the caller can attach a file (llm_driver's ask action). Everyone else gets text."""
+    r = await _ask_human(question, timeout)
+    return r if files_ok else text_only(r)
+
+
+async def _ask_human(question: str, timeout: int | None = None) -> str:
     timeout = timeout or ASK_TIMEOUT
     ch = channel()
     print(f"[ask_human/{ch}] {question}", flush=True)

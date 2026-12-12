@@ -544,7 +544,10 @@ except ConnectionError:
     pass
 _gl = open(os.path.join(w.LOGS, "graph.log"), encoding="utf-8").read()
 ck("RAISED it-raise  ConnectionError: jobhw.org 502" in _gl, "...and a node that RAISED (what the retry policy retries) is in it, with the error", _gl[-200:])
-ck(set(w.UPLOAD_KINDS) == {"worker", "graph", "engine", "events", "chromium", "stagehand", "telegram", "all", "answers", "answers_json"}
+# 2026-12-12: + improve / improve_jobs (the self-improvement buttons). The list stays EXPLICIT: a new
+# upload kind must be named here on purpose, so a log nobody can download never ships silently.
+ck(set(w.UPLOAD_KINDS) == {"worker", "graph", "engine", "events", "chromium", "stagehand", "telegram", "all", "answers", "answers_json",
+                           "improve", "improve_jobs"}
    and all(k in ap.LOG_KINDS for k in w.UPLOAD_KINDS) and all(k in ap.LOG_KINDS for k in ap.COMPUTED_LOGS),
    "every log the twin uploads has a download button's kind on the server, and vice versa", (w.UPLOAD_KINDS, sorted(ap.LOG_KINDS)))
 
@@ -1487,6 +1490,112 @@ ck(_aj["ok"] and _aj["answers"][0]["question"] == "Can you pass a security backg
 _shp = open(os.path.join(ROOT, "ship.py"), encoding="utf-8").read().split("def main()", 1)[1]
 ck(_shp.index("if a.test:") < _shp.index("learned_sync.sync(say=say)") < _shp.index("if not do_git("),
    "python ship.py merges the learned answers into candidate.md BEFORE the commit (never under --test)")
+
+# 28. HIS FILES AND HIS LATE ANSWERS (2026-12-12, DIGIT4U / Personio). The form asked for an
+# 'Arbeitszeugnis'; he sent 'AWS Amazon Recommendation letter.pdf' + "Here is one Reference letter".
+# The bot read only TEXT (the PDF was dropped), and the text landed in a question the engine had
+# stopped watching 6 s earlier - "Passed to the apply engine" was false and he was asked again.
+import docstore as _DS  # noqa: E402
+import ask as _ASK  # noqa: E402
+_bot._LATE = os.path.join(_bot.ASK_DIR, "_late.json")
+_hum0, _bot.humanize_ask = _bot.humanize_ask, (lambda q, *a, **k: q)
+_Q1 = ("The 'Arbeitszeugnis' (employment reference) upload is required and I have no reference-letter file. "
+       "I'll attach resume.pdf in that slot unless you say otherwise")
+
+
+def _askfile(name, q, **kw):
+    d = {"q": q, "ts": int(time.time()), "sent": True, "answered": False}
+    d.update(kw)
+    json.dump(d, open(os.path.join(_bot.ASK_DIR, name), "w"))
+    return os.path.join(_bot.ASK_DIR, name)
+
+
+_p1 = _askfile("f1.json", _Q1)
+del _sent[:]
+_how = _bot.on_file("AWS Amazon Recommendation letter.pdf", b"%PDF-1.4 letter", "Here is one Reference letter")
+_d1 = json.load(open(_p1))
+_fp1 = _DS.file_answer(_d1.get("answer", ""))
+ck(_how == "answered" and _d1["answered"] and _fp1 and open(_fp1, "rb").read() == b"%PDF-1.4 letter",
+   "a FILE he sends while a question is open IS the answer - saved, and handed to the form as FILE:<path>", (_how, _d1))
+ck(_DS.pick("Arbeitszeugnis* (erforderlich) Datei hinzufügen", _bot.OUT) == _fp1,
+   "the NEXT form's 'Arbeitszeugnis' box finds that letter without asking him")
+ck(any("uploads it" in x for x in _sent) and not any("Passed to the apply engine" in x for x in _sent),
+   "he is told what happens to the file, in words", _sent)
+os.remove(_p1)
+ck(_ASK.text_only(_d1["answer"]) == "Here is one Reference letter" and _ASK.text_only("FILE:/x/y.pdf") == ""
+   and _ASK.text_only("Yes") == "Yes",
+   "a FILE answer never reaches a TEXT box as a path - a text field gets his caption or nothing")
+_asrc = open(os.path.join(ROOT, "agent", "ask.py"), encoding="utf-8").read()
+ck("async def ask_human(question: str, timeout: int | None = None, files_ok: bool = False)" in _asrc
+   and "return r if files_ok else text_only(r)" in _asrc,
+   "every ask_human caller gets text unless it says it can attach a file")
+_ldsrc = open(os.path.join(ROOT, "agent", "flows", "llm_driver.py"), encoding="utf-8").read()
+_askbr = _ldsrc.split('            if a == "ask":', 1)[1].split('            i = act.get("i")', 1)[0]
+ck("ask.ask_human(q, files_ok=True)" in _askbr and 'attach_file(page, act.get("i"), _fp)' in _askbr,
+   "the driver's ask step attaches his file to the box it asked about (wired, not just written)")
+ck("DOCS.pick(_box)" in _ldsrc.split("async def _upload_files", 1)[1].split("return done", 1)[0],
+   "every page's upload pass fills a reference/certificate box from his stored documents")
+_p2 = _askfile("f2.json", "[ask] " + _Q1, expired=True)
+del _sent[:]
+ck(_bot._answer_ask("Here is one Reference letter") is True and not any("Passed to the apply engine" in x for x in _sent)
+   and any("stopped waiting" in x for x in _sent),
+   "a reply to a question the engine stopped watching is NOT reported as passed - it says so", _sent)
+ck(not os.path.exists(_p2) and _bot._late_load() and _bot._late_load()[-1]["a"] == "Here is one Reference letter",
+   "...and the reply is KEPT for the re-ask")
+_p3 = _askfile("f3.json", "The 'Arbeitszeugnis' (employment reference) upload is required and I have no reference-letter file.",
+               sent=False)
+del _sent[:]
+_bot._pump_asks()
+_d3 = json.load(open(_p3))
+ck(_d3.get("answered") and _d3.get("answer") == "Here is one Reference letter" and any("Same question again" in x for x in _sent),
+   "the RE-ASK 36 s later is answered from his late reply - he is not asked twice", (_d3, _sent))
+os.remove(_p3)
+ck(_bot.same_question("How many customer projects have you led end to end, and how large were they (team size / budget / duration)?",
+                      "How many customer projects have you led end to end, and how large were they (budget/team size)?") is True
+   and _bot.same_question("Please upload your Arbeitszeugnis", "What is your notice period?") is False,
+   "a late answer only answers the SAME question (a wrong value in a real form is worse than asking again)")
+_p4 = _askfile("f4.json", "Upload your certificates", expired=True)
+ck(_bot.on_file("AWS Certified Solutions Architect.pdf", b"%PDF cert", "") == "late"
+   and _DS.pick("Zertifikate hochladen", _bot.OUT).endswith("AWS Certified Solutions Architect.pdf"),
+   "a file sent just after the question expired is kept for the re-ask AND for every future certificate box")
+os.remove(_p4)
+ck(_bot.on_file("evil.exe", b"MZ", "") == "refused", "a file type we do not keep is refused, out loud")
+_bdf = open(os.path.join(ROOT, "agent", "bot", "Dockerfile"), encoding="utf-8").read()
+ck("COPY flows/docstore.py /app/flows/docstore.py" in _bdf, "the bot image carries the document store (one home with the engine)")
+_mainsrc = open(os.path.join(ROOT, "agent", "jhw_bot.py"), encoding="utf-8").read().split("def main()", 1)[1]
+ck(_mainsrc.index('m.get("document") or m.get("photo")') < _mainsrc.index('txt = m.get("text")'),
+   "the bot reads files BEFORE the text-only filter (the filter is what dropped his PDF)")
+_bot.humanize_ask = _hum0
+_amk = _asrc.split("async def _bridge", 1)[1]
+ck(_amk.index('d["expired"] = True') < _amk.index("no answer within timeout"),
+   "the engine marks a question it stops waiting for as expired, so the bot can tell")
+
+
+# 29. THE SELF-IMPROVEMENT BUTTONS (2026-12-12, his order: "what was improved, how many times, by what
+# LLM or tool, and per job 1 or 10 cycles"). One ledger, written at every step of the loop.
+import improve as _IMP  # noqa: E402
+_wsrc = open(os.path.join(ROOT, "agent", "autopilot_worker.py"), encoding="utf-8").read()
+_slc = _wsrc.split("def save_learn_continue", 1)[1].split("def write_followup", 1)[0]
+ck(all(('_improve(job, "%s"' % st) in _slc for st in ("save", "learn", "ask", "continue"))
+   and _slc.index('_improve(job, "save"') < _slc.index("SN.plan(") < _slc.index('_improve(job, "learn"'),
+   "every step of SAVE -> LEARN -> CONTINUE/ASK writes the ledger, in that order")
+_aps = _wsrc.split("def apply(item: dict) -> tuple:", 1)[1].split("\ndef ", 1)[0]
+ck('_improve(item, "run"' in _aps and "tools=_tally(out)" in _aps and 'item.get("resume_tab")' in _aps,
+   "every engine run records WHICH TOOL filled what (and whether it was a continue)")
+_pfs = _wsrc.split("def process_followups", 1)[1].split("\ndef ", 1)[0]
+ck('"answered", stored=stored' in _pfs and '"requeued"' in _pfs, "his reply is recorded as LEARNED, and the re-queue as a cycle step")
+ck("improve" in w.UPLOAD_KINDS and "improve_jobs" in w.UPLOAD_KINDS and "improve" in ap.LOG_KINDS and "improve_jobs" in ap.LOG_KINDS
+   and set(w.UPLOAD_KINDS) == set(k for k in ap.LOG_KINDS if k not in ap.COMPUTED_LOGS),
+   "the twin uploads both improvement logs and the server serves exactly what the twin uploads")
+_scx = open(os.path.join(ROOT, "frontend", "src", "pages", "Scout.jsx"), encoding="utf-8").read()
+ck(_scx.index('["telegram", "Telegram"') < _scx.index('["improve", "Self-improvement"') < _scx.index('["improve_jobs", "Improvement per job"'),
+   "Job Scout shows 'Self-improvement' and 'Improvement per job' right after the Telegram button")
+_upl = _wsrc.split("def _uploader", 1)[1].split("\ndef ", 1)[0]
+ck("IMP.ledger_text(" in _upl and "IMP.jobs_text(" in _upl, "the uploader renders the ledger every minute (not only on request)")
+_engline = open(os.path.join(ROOT, "agent", "flows", "llm_driver.py"), encoding="utf-8").read()
+ck("[jev-step] {act['action']} i=" in _engline and "(via {" in _engline or "via " in _engline,
+   "the tally's markers are lines the engine really prints (measured on his 2026-12-12 engine.log)")
+
 print("-" * 78)
 print("%d check(s) failed" % len(FAILS))
 sys.exit(1 if FAILS else 0)

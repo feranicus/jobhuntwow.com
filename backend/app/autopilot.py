@@ -425,6 +425,8 @@ LOG_KINDS = {
     "all": "Everything (docker compose logs of all four containers, interleaved)",
     "answers": "Learned answers: everything you answered on Telegram (and every answer a site accepted), used on every form after candidate.md",
     "answers_json": "Learned answers as JSON (read by python ship.py to keep candidate.md up to date)",
+    "improve": "Self-improvement: every save -> learn -> continue cycle, what was missing, which tool or model filled it, what was learned",
+    "improve_jobs": "Improvement per job: how many cycles each job took, runs, fields filled per tool, answers learned, result",
     "cost": "Run cost: what the last run cost - models by phase, the twin's hours, per job and per application",
 }
 COMPUTED_LOGS = ("llm", "models", "cost")

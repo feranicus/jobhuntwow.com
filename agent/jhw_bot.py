@@ -16,6 +16,13 @@ Stdlib + httpx only. Single Telegram poller.
 from __future__ import annotations
 import os, re, json, time, glob, traceback
 import httpx
+import sys as _sys
+_sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "flows"))
+try:
+    import docstore as DOCS      # bot image: COPY flows/docstore.py next to this file
+except Exception as _e:          # never take the bot down for it - but say so
+    DOCS = None
+    print("[bot] docstore unavailable (%s) - files he sends cannot be kept" % type(_e).__name__, flush=True)
 
 TOKEN   = os.getenv("TELEGRAM_BOT_TOKEN", "")
 CHAT    = str(os.getenv("TELEGRAM_CHAT_ID", "")).strip()
@@ -314,6 +321,18 @@ def _pump_asks() -> None:
                 pass
             _send(humanize_ask(str(d.get("q", ""))))
             print(f"[bot] relayed apply question {os.path.basename(path)} to Telegram", flush=True)
+            late = _late_take(str(d.get("q") or ""))
+            if late:
+                d["answer"], d["answered"] = late["a"], True
+                try:
+                    json.dump(d, open(path, "w", encoding="utf-8"))
+                except Exception:
+                    pass
+                _fp = DOCS.file_answer(late["a"]) if DOCS else ""
+                _send("↩ Same question again - I used the answer you sent a moment ago"
+                      + (" (the file %s)." % os.path.basename(_fp) if _fp else ": %s" % late["a"][:80]))
+                print(f"[bot] re-ask answered from his late reply", flush=True)
+                continue
             # He may have ALREADY sent this (an answer arriving in pieces). Use it rather than
             # making him type it twice -- the whole point of a 24/7 agent.
             vol = _vol_take(str(d.get("q") or ""))
@@ -464,6 +483,53 @@ def _converse(text: str, open_q: str = "") -> None:
     _send("🤖 " + reply[:3500])
 
 
+LATE_S = int(os.getenv("JHW_LATE_S", "1800"))
+_LATE = os.path.join(ASK_DIR, "_late.json")
+_WORD = re.compile(r"[a-zA-Z\u00c0-\u024f]{4,}")
+
+
+def _late_load() -> list:
+    try:
+        d = json.load(open(_LATE, encoding="utf-8"))
+        return [x for x in d if isinstance(x, dict) and time.time() - x.get("ts", 0) < LATE_S]
+    except Exception:
+        return []
+
+
+def _late_add(q: str, a: str) -> None:
+    rows = _late_load() + [{"q": q, "a": a, "ts": time.time()}]
+    try:
+        os.makedirs(os.path.dirname(_LATE), exist_ok=True)
+        json.dump(rows, open(_LATE, "w", encoding="utf-8"))
+    except Exception as e:
+        print("[bot] could not keep a late answer: %s" % type(e).__name__, flush=True)
+
+
+def same_question(a: str, b: str) -> bool:
+    """PURE. Is the re-ask the same question? Shared document KIND (reference letter) or enough shared
+    words. Crude on purpose: the cost of a miss is one more question, the cost of a false hit is a
+    wrong value in a real form."""
+    if DOCS and (DOCS.kinds_of(a) & DOCS.kinds_of(b)):
+        return True
+    wa, wb = set(w.lower() for w in _WORD.findall(a or "")), set(w.lower() for w in _WORD.findall(b or ""))
+    if not wa or not wb:
+        return False
+    return len(wa & wb) / float(len(wa | wb)) >= 0.35
+
+
+def _late_take(q: str):
+    rows = _late_load()
+    for i, x in sorted(enumerate(rows), key=lambda t: -t[1].get("ts", 0)):
+        if same_question(x.get("q", ""), q):
+            rows.pop(i)
+            try:
+                json.dump(rows, open(_LATE, "w", encoding="utf-8"))
+            except Exception:
+                pass
+            return x
+    return None
+
+
 def _is_question_back(t: str) -> bool:
     """PURE. A short message ending in '?' is him asking us, not an answer to put in a form."""
     t = str(t or "").strip()
@@ -472,8 +538,23 @@ def _is_question_back(t: str) -> bool:
 
 def _answer_ask(text: str) -> bool:
     """True if this message was consumed as the answer to a pending apply question."""
-    pend = [(p, d) for p, d in _asks() if d.get("sent")]
+    allp = [(p, d) for p, d in _asks() if d.get("sent")]
+    pend = [(p, d) for p, d in allp if not d.get("expired")]
     if not pend:
+        # LATE (2026-12-12, DIGIT4U): the engine had stopped waiting at 2:57:54, his answer came at
+        # 2:58, the bot wrote it into the dead file and said "Passed to the apply engine" - a lie, and
+        # 36 s later the engine asked the same thing again. Keep it for that re-ask instead.
+        dead = sorted(allp, key=lambda x: int(x[1].get("ts") or 0), reverse=True)
+        if dead and time.time() - int(dead[0][1].get("ts") or 0) < LATE_S and not _is_question_back(text):
+            _late_add(str(dead[0][1].get("q") or ""), text)
+            try:
+                os.remove(dead[0][0])
+            except Exception:
+                pass
+            _send("⏱ The form had already stopped waiting for that one, so it was NOT typed in yet. "
+                  "I kept your answer: when the engine asks it again (it usually does within a minute, "
+                  "or on the retry) I give it this answer straight away.")
+            return True
         return False
     # NEWEST first. A question left unanswered by an earlier run stays pending forever, and
     # answering the OLDEST sent your reply to that ghost instead of the question on screen.
@@ -498,6 +579,64 @@ def _answer_ask(text: str) -> bool:
 
 SKIP_WORDS = ("next", "next job", "skip", "skip it", "skip this", "move on", "cancel", "/skip", "/next")
 PAUSE_WORDS = ("stop", "pause", "stop it", "/stop", "/pause")
+
+
+def _tg_file(m: dict):
+    """(file name, bytes, caption) of a document/photo message, or None. Telegram: getFile -> file_path,
+    then GET /file/bot<token>/<file_path> (bots may download up to 20 MB)."""
+    doc = m.get("document")
+    if doc:
+        fid, name = doc.get("file_id"), doc.get("file_name") or "document.pdf"
+    elif m.get("photo"):
+        ph = sorted(m["photo"], key=lambda x: x.get("file_size") or 0)[-1]
+        fid, name = ph.get("file_id"), "photo_%s.jpg" % str(m.get("message_id") or int(time.time()))
+    else:
+        return None
+    r = httpx.get(f"{API}/getFile", params={"file_id": fid}, timeout=20).json()
+    fp = (r.get("result") or {}).get("file_path")
+    if not fp:
+        raise RuntimeError("getFile gave no file_path: %s" % str(r.get("description", ""))[:120])
+    data = httpx.get(f"https://api.telegram.org/file/bot{TOKEN}/{fp}", timeout=60).content
+    return name, data, str(m.get("caption") or "")
+
+
+def on_file(name: str, data: bytes, caption: str = "") -> str:
+    """He sent a FILE. Keep it for every future form; if a question is open, it IS the answer.
+    Returns what was done (for the log). Split from the download so it is testable with no Telegram."""
+    if DOCS is None:
+        _send("⚠ I could not keep that file (the document store is not installed in the bot). Nothing was saved.")
+        return "no-docstore"
+    row = DOCS.save(name, data, caption, OUT)
+    if row.get("error"):
+        _send("⚠ I did not keep %s: %s." % (name, row["error"]))
+        return "refused"
+    ans = DOCS.PREFIX + row["path"] + (("\n" + caption) if caption else "")
+    pend = sorted([(p, d) for p, d in _asks() if d.get("sent") and not d.get("expired")],
+                  key=lambda x: int(x[1].get("ts") or 0), reverse=True)
+    if pend:
+        path, d = pend[0]
+        DOCS.remember_kind(row["path"], str(d.get("q") or ""), OUT)
+        d["answer"], d["answered"] = ans, True
+        json.dump(d, open(path, "w", encoding="utf-8"))
+        _LAST_ANSWER[0] = time.time()
+        _send("📎 Got %s - the form uploads it into the box it asked about. I also keep it: the next "
+              "form that asks for this kind of document gets it without asking you." % row["name"])
+        return "answered"
+    allp = sorted([(p, d) for p, d in _asks() if d.get("sent")], key=lambda x: int(x[1].get("ts") or 0), reverse=True)
+    if allp and time.time() - int(allp[0][1].get("ts") or 0) < LATE_S:
+        DOCS.remember_kind(row["path"], str(allp[0][1].get("q") or ""), OUT)
+        _late_add(str(allp[0][1].get("q") or ""), ans)
+        _send("📎 Kept %s. The form had already stopped waiting, so it goes in when the engine asks "
+              "again - and on every future form that asks for this kind of document." % row["name"])
+        return "late"
+    if _current():
+        _to_agent("He just sent a document: %s (%s). If the form has an upload box for it, it is "
+                  "attached automatically." % (row["name"], ", ".join(row.get("kinds") or []) or "no kind recognised"))
+    kinds = ", ".join(row.get("kinds") or [])
+    _send("📎 Kept %s%s. Any form that asks for %s gets it automatically." % (
+        row["name"], " as a " + kinds + " document" if kinds else "",
+        "this kind of document" if kinds else "a document whose name matches"))
+    return "kept"
 
 
 def _set_password(pw: str, message_id=None) -> None:
@@ -584,6 +723,15 @@ def main() -> None:
             offset = u["update_id"] + 1
             m = u.get("message") or u.get("edited_message") or {}
             if str(m.get("chat", {}).get("id")) != CHAT:
+                continue
+            if m.get("document") or m.get("photo"):
+                try:
+                    got = _tg_file(m)
+                    if got:
+                        print("[bot] file from him: %s -> %s" % (got[0], on_file(*got)), flush=True)
+                except Exception as e:
+                    print("[bot] file download failed: %s: %s" % (type(e).__name__, str(e)[:120]), flush=True)
+                    _send("⚠ I could not download that file (%s). Please send it again." % type(e).__name__)
                 continue
             txt = m.get("text")
             if not txt:

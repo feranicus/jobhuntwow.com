@@ -21,6 +21,51 @@ try:
     import ask
 except Exception:
     ask = None
+try:
+    import docstore as DOCS     # his documents (files he sent in Telegram): flows/docstore.py
+except Exception as _e:
+    DOCS = None
+    print("[llm_driver] docstore unavailable: %s" % type(_e).__name__, flush=True)
+
+# The box's OWN words, for any file input: the nearest ancestor with readable text. Used to match a
+# stored document (reference letter, certificate) to an upload box that is NOT the resume/cover box.
+BOX_LABEL_JS = ("e => { let u = e; for (let i = 0; i < 8 && u; i++) { u = u.parentElement;"
+                " const t = (u && u.innerText || '').trim(); if (t.length > 3) return t.slice(0, 160); }"
+                " return ''; }")
+# The empty file input that belongs to the control the model named (walk up from it), else ''.
+INPUT_FOR_IDX_JS = ("i => { const el = document.querySelector('[data-jhw-idx=\"' + i + '\"]'); let u = el;"
+                    " for (let k = 0; k < 7 && u; k++) { const f = u.querySelector && u.querySelector('input[type=file]');"
+                    " if (f && !(f.files && f.files.length)) { f.setAttribute('data-jhw-up', '1'); return 'ok'; }"
+                    " u = u.parentElement; } return ''; }")
+
+
+async def attach_file(page, idx, path: str) -> bool:
+    """Put HIS file into the upload box the question was about. Read back: only a file the input
+    actually holds counts (class 1: a set_input_files that did not throw proves nothing)."""
+    try:
+        hit = await page.evaluate(INPUT_FOR_IDX_JS, idx) if idx is not None else ""
+        if hit:
+            loc = page.locator('input[type=file][data-jhw-up="1"]').first
+        else:
+            empties = []
+            inputs = page.locator('input[type=file]')
+            for k in range(await inputs.count()):
+                if not await inputs.nth(k).evaluate("e => (e.files && e.files.length) || 0"):
+                    empties.append(inputs.nth(k))
+            if len(empties) != 1:
+                print(f"[llm_driver] his file: {len(empties)} empty upload boxes and none tied to the "
+                      "question - not guessing which one", flush=True)
+                return False
+            loc = empties[0]
+        await loc.set_input_files(path)
+        await page.wait_for_timeout(1200)
+        n = await loc.evaluate("e => (e.files && e.files.length) || 0")
+        print(f"[llm_driver] attached HIS file {os.path.basename(path)} -> "
+              + ("verified" if n else "NOT held by the input"), flush=True)
+        return bool(n)
+    except Exception as e:
+        print(f"[llm_driver] attaching his file failed: {type(e).__name__}: {str(e)[:100]}", flush=True)
+        return False
 
 # THE ANSWER LADDER -- the same rungs, the same owners and the same order as flows/greenhouse.py.
 # MEASURED on Ashby (jobs.ashbyhq.com/n8n, 2026-08-17): the operator's own recording of that exact
@@ -1842,6 +1887,26 @@ async def run(facts: str, resume_path: str = "",
                             " return t.slice(0, 80); } return ''; }") or "").lower()
                         # the FIRST line that names a document decides ("Cover letter\nTotal 0 file..."
                         # vs "...The résumé will be parsed")
+                        # A BOX FOR ANOTHER DOCUMENT (2026-12-12: 'Arbeitszeugnis' on Personio). Its own
+                        # words name a kind -> his stored document of that kind, never the resume.
+                        _box = ""
+                        try:
+                            _box = await inp.evaluate(BOX_LABEL_JS) or ""
+                        except Exception:
+                            pass
+                        if DOCS and DOCS.kinds_of(_box):
+                            _doc = DOCS.pick(_box)
+                            if _doc and not att.get(page.url + "|doc|" + _doc):
+                                await inp.set_input_files(_doc)
+                                att[page.url + "|doc|" + _doc] = True
+                                print(f"[llm_driver] attached HIS {sorted(DOCS.kinds_of(_box))[0]} document "
+                                      f"{_os.path.basename(_doc)} to {_box[:50]!r} (from his Telegram files)", flush=True)
+                                done += 1
+                                await page.wait_for_timeout(1500)
+                            elif not _doc:
+                                print(f"[llm_driver] upload box {_box[:50]!r} wants a "
+                                      f"{'/'.join(sorted(DOCS.kinds_of(_box)))} document - none stored yet", flush=True)
+                            continue
                         kind = "cover" if re.match(r"\s*(cover|anschreiben|motivation|lettre)", ctx) else "resume"
                         if kind == "resume" and not by_kind["resume"] and by_kind["cover"]:
                             continue
@@ -2316,7 +2381,15 @@ async def run(facts: str, resume_path: str = "",
                 break
             if a == "ask":
                 q = act.get("question", "The application needs a value.")
-                reply = (await ask.ask_human(q)) if ask else ""
+                reply = (await ask.ask_human(q, files_ok=True)) if ask else ""
+                _fp = DOCS.file_answer(reply) if DOCS else ""
+                if _fp:
+                    ok_ = await attach_file(page, act.get("i"), _fp)
+                    r["actions"].append("his_file:%s" % ("ok" if ok_ else "failed"))
+                    facts += (f"\n(Q: {q} -> he SENT A FILE, {os.path.basename(_fp)}; it is "
+                              + ("attached to that upload box - do not ask for it again.)" if ok_ else
+                                 "stored but could not be attached automatically.)"))
+                    continue
                 facts += f"\n(Q: {q} -> A: {reply or 'no answer'})"
                 continue
             i = act.get("i")

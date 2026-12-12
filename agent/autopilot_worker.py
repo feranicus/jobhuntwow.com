@@ -592,9 +592,28 @@ def apply(item: dict) -> tuple:
     _append("engine.log", "\n===== %s  %s - %s\n===== %s\n%s\n===== exit %s%s\n" % (
         time.strftime("%Y-%m-%d %H:%M:%S"), item.get("title", ""), item.get("company", ""), item["url"],
         out, p.returncode, ("  STOPPED: " + why_killed) if why_killed else ""))
-    if why_killed:
-        return out_state, why_killed
-    return verdict_of(out)
+    res = (out_state, why_killed) if why_killed else verdict_of(out)
+    _improve(item, "run", state=res[0], why=res[1], tools=_tally(out), **{"continue": bool(item.get("resume_tab"))})
+    return res
+
+
+def _improve(item, step, **kw):
+    """One row in the self-improvement ledger (flows/improve.py). Never raises."""
+    try:
+        _flows()
+        import improve as IMP
+        IMP.record(item, step, OUT, **kw)
+    except Exception as e:
+        print("[warn] improve ledger: %s" % type(e).__name__, flush=True)
+
+
+def _tally(text):
+    try:
+        _flows()
+        import improve as IMP
+        return IMP.tally(text)
+    except Exception:
+        return {}
 
 
 def browser_alive(opener=None) -> bool:
@@ -799,15 +818,20 @@ def save_learn_continue(job: dict, state: str, why: str, take=None, router=None,
                     attach(job, "unfinished-" + name, fh.read(), "autopilot: the form as it was left (%s)" % name)
             except OSError:
                 pass
+        _improve(job, "save", state=state, why=why, missing=[str(m.get("label") if isinstance(m, dict) else m)[:60]
+                                                              for m in (facts.get("missing") or [])][:20])
         p = SN.plan(facts, router if router is not None else _router())
+        _improve(job, "learn", covered=len(p["answerable"]), ask=len(p["ask"]))
         report(job["id"], "working", "applying", line="snapshot: %d required field(s) left empty, %d covered by your answers, "
                "%d to ask" % (len(facts.get("missing") or []), len(p["answerable"]), len(p["ask"])))
         if p["ask"]:
+            _improve(job, "ask", ask=len(p["ask"]))
             write_followup(job, p["ask"], SN.question_text("%s at %s" % (job.get("title", ""), job.get("company", "")), p["ask"]))
             return "hold", "Waiting for %d answer(s) from you on Telegram - it continues by itself: %s" % (
                 len(p["ask"]), "; ".join(a[:40] for a in p["ask"][:3]))
         if p["answerable"] and not job.get("resume_tab"):
             report(job["id"], "working", "applying", line="continuing on the open form with your stored answers")
+            _improve(job, "continue")
             return (rerun or apply)(dict(job, resume_tab=True))
     except Exception as e:
         log("[warn] save/learn/continue failed: %s: %s" % (type(e).__name__, str(e)[:120]))
@@ -851,9 +875,11 @@ def process_followups(remember=None, requeue=None) -> int:
         d.update(learned=True, stored=stored, left=left)
         with open(path, "w", encoding="utf-8") as fh:
             json.dump(d, fh)
+        _improve({"id": d.get("item"), "title": d.get("job", "")}, "answered", stored=stored, left=left)
         ok = (requeue or (lambda item, why: call_quiet("/api/autopilot/worker/requeue",
                                                        {"worker": NAME, "item": item, "why": why}).get("ok")))(
             d.get("item"), "learned %d answer(s) from you" % stored)
+        _improve({"id": d.get("item"), "title": d.get("job", "")}, "requeued", ok=bool(ok))
         tell("Learned %d answer(s) for %s - I will use them on every future form.%s %s" % (
             stored, d.get("job", "the application"),
             (" Not understood: %s." % "; ".join(l[:40] for l in left)) if left else "",
@@ -1027,7 +1053,8 @@ def reusable(st, item=None) -> dict:
     return {k: v[k] for k in CACHE_KEYS if k in v}
 
 
-UPLOAD_KINDS = ("worker", "graph", "engine", "events", "chromium", "stagehand", "telegram", "all", "answers", "answers_json")
+UPLOAD_KINDS = ("worker", "graph", "engine", "events", "chromium", "stagehand", "telegram", "all", "answers", "answers_json",
+                "improve", "improve_jobs")
 # where each one lives inside this container (the host watchdog writes chromium/stagehand/telegram/all)
 _LOG_PATH = {"events": lambda: os.getenv("EVENTS_LOG", os.path.join(OUT, "events.jsonl"))}
 UPLOAD_EVERY_S = int(os.getenv("AUTOPILOT_LOG_UPLOAD_S", "60"))
@@ -1111,6 +1138,13 @@ def _uploader():
                 fh.write(answers_text())
             with open(os.path.join(LOGS, "answers_json.log"), "w", encoding="utf-8") as fh:
                 fh.write(answers_json())
+            _flows()
+            import improve as IMP
+            _rows = IMP.load(OUT)
+            with open(os.path.join(LOGS, "improve.log"), "w", encoding="utf-8") as fh:
+                fh.write(IMP.ledger_text(_rows))
+            with open(os.path.join(LOGS, "improve_jobs.log"), "w", encoding="utf-8") as fh:
+                fh.write(IMP.jobs_text(_rows))
         except Exception as e:
             print("[warn] answers export: %s" % type(e).__name__, flush=True)
         try:
