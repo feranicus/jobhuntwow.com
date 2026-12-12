@@ -506,6 +506,38 @@ Ads and trackers are aborted in the apply browser (`agent/flows/adblock.py`). A 
 its posting, verdict and documents.
 
 Details and his plan, point by point: `docs/FORM_FILLING_PLAN.md`.
+
+**Run cost** (a button in the live window, also downloadable) shows what the last run cost. Model
+calls are split by job step and by model; the twin's hours are priced at `AUTOPILOT_TWIN_USD_MONTH`
+(default $24, a list price). The figures are per job and per application.
+
+**Re-score old rejections** re-judges every job an older qualifier rejected. No model rejects a job
+alone: deepseek judges first, and a rejection needs two models.
+
+The plan for the next ten sprints is in `docs/AUTOPILOT_10_SPRINTS.md`.
+
+**Screen first.** Every job of a run is scored before any is tailored or applied to. Qualified jobs
+wait as `qualified` and are applied best score first.
+
+**Jev.** DigitalOcean's Jev (`typesafe-jev-1.13.0`, `/v1/systemone`) needs its own model access key,
+`JEV_API_KEY`; the general DO key does not work for it.
+- `python ship.py` asks for it once, after the tests: hidden input, proved with one tiny call, then
+  saved to the gitignored `.env`. It does the same for the Tailscale key with `--autopilot`
+  (`keyprompt.py`).
+- The qualifier asks Jev first; it is one vote and never decides alone.
+- If the account's tier refuses this third-party model, the error is logged as `evt=jev_refused`,
+  Jev pauses for an hour, and the other models carry on.
+
+**Home bridge (Tailscale).** For sites that block the server's address (CloudFront, Cloudflare):
+
+1. On your PC, in the Tailscale menu choose Exit node → Run exit node.
+2. In the admin console, approve it under Machines → your PC → Edit route settings → Use as exit
+   node. Disable key expiry for your PC, and keep it from sleeping.
+3. Create a pre-approved auth key: Settings → Keys → Generate auth key. Make it not reusable;
+   tagging it is optional.
+4. Set `JHW_EXIT_NODE=<your PC's Tailscale IP>` in `agent/.env`.
+5. Run `python ship.py --autopilot` and paste the auth key when it asks. Job Scout then shows
+   "home bridge: active · exit IP …".
 Nothing extra to run: `python ship.py --autopilot` deploys it.
 
 ## Job Scout - ATS search

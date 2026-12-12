@@ -33,7 +33,10 @@ OUT_FILES = ["ats_accounts.json", "learned_answers.json"]
 SKIP_EXT = (".old", ".bak", ".rar", ".pyc", ".zip")
 ENV_FROM_AGENT = ["TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID", "JHW_WORKDAY_EMAIL", "JHW_WORKDAY_PASSWORD",
                   "JHW_MAIL_USER", "JHW_MAIL_PASS",
-                  "JHW_ATS_PASSWORD"]    # his one ATS-account password -> atscreds' default (never in git)
+                  "JHW_ATS_PASSWORD",    # his one ATS-account password -> atscreds' default (never in git)
+                  # THE HOME BRIDGE (2026-12-12): a Tailscale node on the twin whose HTTP proxy leaves
+                  # through HIS PC (the exit node), for the sites that refuse a datacenter address
+                  "TS_AUTHKEY", "JHW_EXIT_NODE"]
 
 
 def read_env(path: str) -> dict:
@@ -73,6 +76,15 @@ def env_body(token: str) -> str:
         "AGENT_PROXY_TOKEN": root_env.get("AGENT_PROXY_TOKEN") or agent_env.get("AGENT_PROXY_TOKEN", ""),
         "JHW_BOT_MODELS": "deepseek-v4.1-flash-1017,mistral-3-14B,kimi-k2.6",
     })
+    # THE HOME BRIDGE: only when he gave an auth key. The proxy is reachable inside the compose network
+    # only (no published port); JHW_EXIT_NODE is his PC's Tailscale IP or name.
+    if env.get("TS_AUTHKEY"):
+        env["JHW_HOME_PROXY"] = "http://jhw-tailscale:1055"
+        if env.get("JHW_EXIT_NODE"):
+            env["TS_EXTRA_ARGS"] = "--exit-node=%s --exit-node-allow-lan-access=false" % env["JHW_EXIT_NODE"]
+        else:
+            print("  [!] TS_AUTHKEY is set but JHW_EXIT_NODE is not - the twin joins the tailnet but traffic"
+                  " would NOT leave through your PC", flush=True)
     # Stagehand speaks OpenAI: point it at the same metered proxy, with the same token
     env["OPENAI_BASE_URL"] = "https://jobhw.org/v1"
     env["OPENAI_API_KEY"] = env["AGENT_PROXY_TOKEN"]
@@ -243,6 +255,10 @@ def script(b64: str, env: str) -> str:
         # eth1 = DigitalOcean's VPC interface. NOT any 10.x: eth0 also carries a 10.19.x ANCHOR address.
         "PRIV=$(ip -4 -o addr show dev eth1 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | head -1 || true)",
         "if [ -n \"$PRIV\" ]; then echo \"AP_PRIVATE_IP=$PRIV\" > .env; echo \"  noVNC on $PRIV:9090 (VPC only)\"; else echo '  [!] no 10.x VPC address - noVNC stays 127.0.0.1 only'; : > .env; fi",
+        # THE HOME BRIDGE is a compose PROFILE: on only when autopilot.env carries TS_AUTHKEY. Written to
+        # .env so EVERY compose call in this directory (build, watchdog) agrees on it.
+        "if grep -q '^TS_AUTHKEY=.' autopilot.env; then echo 'COMPOSE_PROFILES=home' >> .env; echo '  home bridge: ON (Tailscale, exit node from autopilot.env)'; "
+        "else echo '  home bridge: off (no TS_AUTHKEY in agent/.env)'; docker rm -f jhw-ap-tailscale >/dev/null 2>&1 || true; fi",
         "echo '== swap (the architecture doc: a 4 GB box running Chromium needs it) =='",
         "if ! swapon --show | grep -q .; then fallocate -l 4G /swapfile && chmod 600 /swapfile && mkswap /swapfile >/dev/null && swapon /swapfile && (grep -q '^/swapfile' /etc/fstab || echo '/swapfile none swap sw 0 0' >> /etc/fstab) && echo '  4G swap added'; else echo '  swap already on'; fi",
         "echo '== host watchdog: a HUNG Chrome (alive but not answering CDP) is restarted, not waited on =='",

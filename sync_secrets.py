@@ -34,7 +34,9 @@ WANT = ["DO_INFERENCE_KEY", "DO_INFERENCE_BASE_URL", "AGENT_PROXY_TOKEN",
         # security + observability, ported 1:1 from cybergod.ai (same bot, same mailbox)
         "BOT_TOKEN", "ALERT_TG_CHAT", "ALERT_EMAIL", "ABUSEIPDB_KEY", "TELEMETRY_IP_SALT",
         # the autopilot worker's shared secret with jobhw.org (autopilot_deploy.ensure_token)
-        "AUTOPILOT_TOKEN"]
+        "AUTOPILOT_TOKEN",
+        # Jev (TypeSafe), the calibrated scorer the qualifier asks FIRST when the key is present (jev.py)
+        "JEV_API_KEY", "JEV_URL", "JEV_MODEL"]
 
 # sensible production defaults when a key isn't in any source file
 DEFAULTS = {

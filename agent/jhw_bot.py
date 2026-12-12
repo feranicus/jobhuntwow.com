@@ -254,6 +254,42 @@ def _asks():
         return []
 
 
+# HUMAN LANGUAGE (2026-12-12, his words: "The integration with telegram is not in human language its
+# still dumb"). The engine writes a raw question ("Q: Secure Password", "Q: Select"); HE should read
+# what a colleague would write: which job, which page, what the form asks, the options, and what to
+# type back. A model rewrites it from the job the worker publishes - it may REPHRASE, never decide:
+# the answer is still his, and a rewrite that fails falls back to a plain template, never to nothing.
+_ASK_TAIL = "\n\nJust reply here in normal words. Say \"skip\" to drop this job, or tell me what to do instead."
+
+
+def humanize_ask(raw: str, llm=None, cur: dict | None = None) -> str:
+    raw = str(raw or "").strip()
+    cur = _current() if cur is None else cur
+    job = ("%s at %s" % (cur.get("title", ""), cur.get("company", ""))).strip(" at") if cur else ""
+    plain = "🤖 %s%s%s" % (("Applying to %s.\n" % job) if job else "", raw[:3000], _ASK_TAIL)
+    try:
+        out = (llm or _llm)([
+            {"role": "system", "content":
+             "You are the AI agent filling a job application for Evgeny right now. Rewrite the engine's raw "
+             "question below as ONE short Telegram message to him, the way a helpful colleague would write it: "
+             "say which job and what the form is asking, in plain words (never widget words like 'textbox', "
+             "'Select', 'combobox' or field ids); list the options if there are any, numbered; if the field "
+             "is a password, say his ATS password is handled automatically and he only needs to confirm "
+             "nothing. Do NOT answer the question yourself and do NOT invent options. 2-5 lines, no "
+             "headings, no markdown."},
+            {"role": "user", "content": "JOB: %s\nURL: %s\nLAST STEPS:\n%s\n\nRAW QUESTION:\n%s" % (
+                job or "(unknown)", (cur or {}).get("url", ""),
+                "\n".join(str(x) for x in (cur or {}).get("lines", [])[-8:])[:1500], raw[:2500])}],
+            max_tokens=300)
+        out = str(out or "").strip()
+    except Exception as e:
+        print("[bot] humanize failed: %s: %s - sending the plain question" % (type(e).__name__, str(e)[:80]), flush=True)
+        out = ""
+    if not out or len(out) > 1500 or "unknown error" in out.lower():
+        return plain
+    return "🤖 " + out + _ASK_TAIL
+
+
 def _pump_asks() -> None:
     """Relay unsent apply-engine questions into Telegram.
 
@@ -264,9 +300,7 @@ def _pump_asks() -> None:
     """
     for path, d in _asks():
         if not d.get("sent"):
-            _send("🤖 APPLY ▸ " + str(d.get("q", ""))[:3500] +
-                  "\n\nReply to this message and I'll pass it straight to the apply engine. "
-                  "(/cancel to drop it)")
+            _send(humanize_ask(str(d.get("q", ""))))
             print(f"[bot] relayed apply question {os.path.basename(path)} to Telegram", flush=True)
             d["sent"] = True
             try:

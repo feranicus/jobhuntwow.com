@@ -8,9 +8,10 @@ Models ADVISE, deterministic code DECIDES (CLAUDE.md rule 4 / class 30). Three s
   2. DOMAIN GATE (no model): the posting text must mention his field at least twice - cloud,
      security, network, infrastructure, IT, software, data, SaaS, telecom, ... A PM job with no
      technology in it is rejected without asking anyone.
-  3. MODEL VOTE: up to three DIFFERENT vendors score 0-10 against his profile. One clear "no"
-     (< SKIP_BELOW) ends it with one call; otherwise a second model; a third only when the two
-     disagree. QUALIFIED = at least 2 models scored >= MIN_SCORE. Fewer than 2 answers (budget,
+  3. MODEL VOTE: up to three DIFFERENT vendors score 0-10 against his profile AND HIS PROJECT
+     LIST, strongest first (deepseek, then mistral, kimi only on a split). NO MODEL REJECTS ALONE
+     (v3): rejected = 2 models below the bar; QUALIFIED = 2 models at or above it. The bar is
+     MIN_SCORE, or TECH_MIN_SCORE when the title names technology. Fewer than 2 answers (budget,
      outage) = HOLD - never applied on one model's word, never rejected on none.
 
 Every verdict carries `why` (which rule, which scores), so the autopilot log can say why it skipped
@@ -25,13 +26,22 @@ import re
 # man who ran a bank's OpenStack IaaS platform, a private bank's digital-asset platform and Cargill's
 # payment integration. v2 judges against HIS PROJECT LIST; a model rejection made by an older version
 # is re-judged on the next Start (autopilot.retryable).
-QUALIFIER_V = 2
+QUALIFIER_V = 3
+# v3 (2026-12-12, the night run: 137 jobs, 116 rejected, 0 applied). 13 of the rejections were ONE
+# mistral-3-14B call deciding alone ("one clear no ends it"), and that model called "Software dev PM",
+# "Generic IT project manager", "Finance/SAP procurement PM" and "French government IT project"
+# NOT TECH. A 14B model is a pre-filter, never a judge: v3 asks deepseek FIRST, a rejection needs TWO
+# models, and a title that names technology lowers the bar instead of meeting the same wall.
 MIN_SCORE = int(os.getenv("AUTOPILOT_MIN_SCORE", "6"))
 SKIP_BELOW = int(os.getenv("AUTOPILOT_SKIP_BELOW", "4"))
 # the three answer roles in llm.py: three DIFFERENT vendors. CHEAPEST FIRST (the architecture
 # doc's routing, adopted 2026-12-11): mistral-3-14B screens - most postings end after its single
 # call - then deepseek, then kimi only on a split.
-ROLES = ("answer2", "answer", "answer3")
+# DOCTRINE REWRITTEN 2026-12-12 (class 15). It was ("answer2", "answer", "answer3"): CHEAPEST FIRST,
+# so mistral-3-14B screened every posting and its single low score ended the job. Measured that night:
+# every one-call rejection took ~1 s, i.e. mistral alone, and several were plainly his field.
+# Now the strongest instruct model judges first; mistral is the second opinion; kimi breaks a tie.
+ROLES = ("answer", "answer2", "answer3")
 
 # Titles that are not his field however the rest reads. Lowercase substrings; extend in one place.
 TITLE_VETO = [
@@ -42,6 +52,21 @@ TITLE_VETO = [
     "insurance agent", "accountant", "bookkeeper", "payroll", "recruiter", "talent acquisition",
     "legal counsel", "paralegal", "medical", "dental", "veterinary", "laboratory",
 ]
+# MEASURED 2026-12-12: every one of these titles was rejected by the models anyway - a title veto says
+# so in 0 ms and costs nothing. SOFT: a title that ALSO names technology ("Data Center Construction
+# PM", "Marketing Technology Platform PM") is not vetoed - it goes to the models.
+SOFT_VETO = [
+    "marketing", "construction", "electrical", "switchgear", "wind farm", "solar farm", "campaign",
+    "brand manager", "chef de cuisine", "cooking", "culinary", "facility", "facilities", "employer branding",
+    "instructional design", "distribution manager",
+]
+# A TITLE THAT NAMES TECHNOLOGY. For these the models' bar is TECH_MIN_SCORE, not MIN_SCORE: a
+# "Chef de projet Infra" or an "IT Project Manager" is his field before anyone reads the posting.
+TECH_TITLE = re.compile(
+    r"\b(it|ict|tech|technical|technology|software|cloud|infra|infrastructure|network|security|cyber|"
+    r"data|digital|platform|systems?|sap|erp|crm|devops|telecom|saas|migration|integration|"
+    r"informatique|si|dsi|edv|informatik|digitali[sz]ation|transformation num[eé]rique)\b", re.I)
+TECH_MIN_SCORE = int(os.getenv("AUTOPILOT_TECH_MIN_SCORE", "5"))
 # His field. A posting must mention at least DOMAIN_MIN of these (whole-word-ish, lowercase).
 DOMAIN = [
     "cloud", "aws", "azure", "gcp", "security", "cyber", "network", "sd-wan", "sase", "firewall",
@@ -65,6 +90,10 @@ def title_veto(title: str) -> str:
     for w in TITLE_VETO:
         if w in t:
             return w
+    if not TECH_TITLE.search(str(title or "")):
+        for w in SOFT_VETO:
+            if w in t:
+                return w
     return ""
 
 
@@ -88,9 +117,13 @@ def _vote_prompt(title: str, company: str, jd: str, profile: str) -> list:
          "not tech\", \"Cloud migration PM - his field\". No scores, no hedging. "
          "10 = squarely his field and level; 0 = unrelated field. A technical, IT, digital, cloud, "
          "security, network, telecom, data or software project/programme role is HIS field in ANY "
-         "industry (bank, energy, retail, public sector) and scores 6+. A project manager job whose "
-         "work is marketing, events, clinical trials, construction sites or creative production is "
-         "a 1-3. If the description is short or missing, judge the title and employer."},
+         "industry (bank, energy, retail, public sector) and scores 6+. He is NOT limited to "
+         "infrastructure or cyber: calibrate with these - IT project manager 8; IT infrastructure PM 9; "
+         "software development / delivery PM 7; SAP / ERP / CRM rollout PM 7; banking or payments IT "
+         "PM 8; data / AI / automation PM 6; public-sector IT PM 7; digital transformation PM 6. "
+         "A project manager job whose work is marketing, events, clinical trials, construction sites, "
+         "electrical/power hardware or creative production is a 1-3. If the description is short or "
+         "missing, judge the title and employer."},
         {"role": "user", "content":
          "CANDIDATE PROFILE AND PROJECT LIST:\n%s\n\nJOB: %s at %s\n\nJOB DESCRIPTION:\n%s"
          % (str(profile or "")[:14000], title, company, str(jd or "")[:9000])},
@@ -112,17 +145,20 @@ def parse_vote(text: str):
         return None, "unparseable score"
 
 
-def decide(votes: list) -> dict:
-    """votes: [(model, score|None, why)] -> the DETERMINISTIC verdict. PURE."""
+def decide(votes: list, tech_title: bool = False) -> dict:
+    """votes: [(model, score|None, why)] -> the DETERMINISTIC verdict. PURE.
+    NO MODEL REJECTS ALONE (v3): a rejection needs two models below the bar. A title that names
+    technology uses TECH_MIN_SCORE as the bar."""
+    bar = TECH_MIN_SCORE if tech_title else MIN_SCORE
     answered = [(m, s, w) for m, s, w in votes if s is not None]
-    yes = [v for v in answered if v[1] >= MIN_SCORE]
+    yes = [v for v in answered if v[1] >= bar]
     if len(yes) >= 2:
-        return {"verdict": "qualified", "rule": "quorum: %d of %d models scored >= %d" % (len(yes), len(answered), MIN_SCORE)}
-    if answered and answered[0][1] < SKIP_BELOW and len(answered) == 1:
-        return {"verdict": "rejected", "rule": "first model scored %d (< %d) - one clear no ends it" % (answered[0][1], SKIP_BELOW)}
-    no = [v for v in answered if v[1] < MIN_SCORE]
+        return {"verdict": "qualified", "rule": "quorum: %d of %d models scored >= %d%s" % (
+            len(yes), len(answered), bar, " (technical title)" if tech_title else "")}
+    no = [v for v in answered if v[1] < bar]
     if len(no) >= 2:
-        return {"verdict": "rejected", "rule": "%d of %d models scored below %d" % (len(no), len(answered), MIN_SCORE)}
+        return {"verdict": "rejected", "rule": "%d of %d models scored below %d%s" % (
+            len(no), len(answered), bar, " (technical title)" if tech_title else "")}
     if len(answered) < 2:
         return {"verdict": "hold", "rule": "only %d model(s) answered - not applied on one model's word" % len(answered)}
     return {"verdict": "hold", "rule": "no quorum"}
@@ -154,18 +190,19 @@ def short_why(verdict: str, rule: str, votes: list, veto: str = "", no_tech: boo
     return "Models disagree - kept on hold"
 
 
-async def qualify(title: str, company: str, jd: str, profile: str, ask=None) -> dict:
+async def qualify(title: str, company: str, jd: str, profile: str, ask=None, jev_vote=None) -> dict:
     """-> {verdict: qualified|rejected|hold, why, votes:[...], domain:[...]}. Never raises.
     `ask(role, messages) -> text` is the model seam (tests inject it; default = llm.complete)."""
     v = title_veto(title)
     if v:
         return {"verdict": "rejected", "why": short_why("rejected", "", [], veto=v),
-                "rule": "title is outside his field ('%s')" % v, "votes": [], "domain": []}
+                "rule": "title is outside his field ('%s')" % v, "votes": [], "domain": [], "qv": QUALIFIER_V}
     hits = domain_hits(" ".join([title or "", jd or ""]))
     if len(str(jd or "")) >= DOMAIN_READ_MIN and len(hits) < DOMAIN_MIN:
         return {"verdict": "rejected", "why": short_why("rejected", "", [], no_tech=True),
                 "rule": "the posting mentions his field %d time(s) (< %d): %s"
-                % (len(hits), DOMAIN_MIN, ", ".join(hits) or "none"), "votes": [], "domain": hits}
+                % (len(hits), DOMAIN_MIN, ", ".join(hits) or "none"), "votes": [], "domain": hits, "qv": QUALIFIER_V}
+    ask_is_default = ask is None
     if ask is None:
         from . import llm
 
@@ -174,15 +211,27 @@ async def qualify(title: str, company: str, jd: str, profile: str, ask=None) -> 
             t = 0.6 if role == "answer3" else 0.1
             return await llm.complete(role, messages, temperature=t, max_tokens=300)
     msgs = _vote_prompt(title, company, jd, profile)
+    tech = bool(TECH_TITLE.search(str(title or "")))
     votes = []
+    # JEV FIRST, when configured (2026-12-12): a calibrated scorer in ~0.1-0.5 s for a fraction of a cent.
+    # It is ONE vote - an unsure Jev abstains, and it can never reject alone (decide() needs two).
+    if jev_vote is None and ask_is_default:
+        from . import jev as _jev
+        jev_vote = _jev.vote if _jev.enabled() else None
+    if jev_vote is not None:
+        try:
+            js, jw = await jev_vote(title, company, jd, profile)
+        except Exception as e:
+            js, jw = None, "jev failed: %s" % type(e).__name__
+        votes.append(("jev", js, jw))
     for role in ROLES:
         try:
             s, why = parse_vote(await ask(role, msgs))
         except Exception as e:
             s, why = None, "%s: %s" % (type(e).__name__, str(e)[:120])
         votes.append((role, s, why))
-        if decide(votes)["verdict"] in ("qualified", "rejected"):
-            break                                  # the cheapest decisive answer wins
-    d = decide(votes)
+        if decide(votes, tech)["verdict"] in ("qualified", "rejected"):
+            break                                  # two agreeing models end it
+    d = decide(votes, tech)
     return {"verdict": d["verdict"], "why": short_why(d["verdict"], d["rule"], votes), "rule": d["rule"], "domain": hits, "qv": QUALIFIER_V,
             "votes": [{"model": m, "score": s, "why": w} for m, s, w in votes]}

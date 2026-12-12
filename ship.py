@@ -430,6 +430,15 @@ def do_tests() -> bool:
     #      its contracts are proven in cybergod.ai's suite and are not re-run here. It is covered
     #      by the compile/null-byte pass above, and `python ship.py --fix-ci-key` exercises it.
 
+    # (d4) the keys he gives once at `python ship.py` (Jev, Tailscale): proved, never printed. Its bare
+    #      entry point PROMPTS, so like teamlock it runs with a flag on its own line.
+    if run([sys.executable, os.path.join(HERE, "keyprompt.py"), "--selftest"], timeout=60) != 0:
+        say("  [X] FAILED: keyprompt.py")
+        ok = False
+        failed.append("keyprompt.py --selftest")
+    else:
+        say("  keyprompt.py  OK")
+
     if run([sys.executable, os.path.join(HERE, "teamlock.py"), "--selftest"], timeout=120) != 0:
         say("  [X] FAILED: teamlock.py")
         ok = False
@@ -856,6 +865,16 @@ def main() -> int:
     if a.test:
         say("\n[OK] tests only (--test). Nothing was deployed.")
         return 0
+
+    # KEYS HE GIVES ONCE (2026-12-12): his Jev key, and with --autopilot the Tailscale auth key - asked
+    # here, on his console only, proved before they are written to the gitignored .env (keyprompt.py).
+    # Before the deploy, so THIS ship already carries them. Never fatal: a skipped key is a feature off.
+    try:
+        import keyprompt
+        if keyprompt.interactive():
+            keyprompt.ask_all(autopilot=bool(getattr(a, "autopilot", False)), say=say)
+    except Exception as e:
+        say("  [!] key prompt failed: %s: %s - continuing without it" % (type(e).__name__, str(e)[:120]))
 
     if not do_git(a.message or ("ship %s" % time.strftime("%Y-%m-%d %H:%M"))):
         return 1

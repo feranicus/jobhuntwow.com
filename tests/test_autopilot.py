@@ -65,24 +65,39 @@ def asker(scores):
     return ask, calls
 
 
-a, c = asker([3])
+# DOCTRINE REWRITTEN 2026-12-12 (class 15). It used to be: "one clear no (< 4) ends it after ONE call -
+# to the CHEAPEST model (mistral)". The night run measured what that meant: mistral-3-14B alone
+# rejected "Software dev PM", "Generic IT project manager" and "Finance/SAP procurement PM" as not
+# tech, in ~1 s each, and nothing could overrule it. Now NO model rejects alone, deepseek goes first.
+a, c = asker([3, 6, 7])
 r = run(q.qualify("Senior IT Project Manager", "Planet", JD, "cv", ask=a))
-ck(r["verdict"] == "rejected" and c == ["answer2"], "one clear no (< 4) ends it after ONE call - to the CHEAPEST model (mistral)", (r["verdict"], c))
+ck(r["verdict"] == "qualified" and c == ["answer", "answer2", "answer3"],
+   "one model's NO is never final: deepseek first, then mistral, kimi on the split - and 2 yes win", (r["verdict"], c))
+a, c = asker([2, 1])
+r = run(q.qualify("Project Manager", "Planet", JD, "cv", ask=a))
+ck(r["verdict"] == "rejected" and c == ["answer", "answer2"], "two models agreeing on NO reject it (two calls)", (r["verdict"], c))
+a, c = asker([5, 5])
+ck(run(q.qualify("Chef de projet Infra (H/F)", "Link Consulting", JD, "cv", ask=a))["verdict"] == "qualified"
+   and run(q.qualify("Project Manager", "Link Consulting", JD, "cv", ask=asker([5, 5])[0]))["verdict"] == "rejected",
+   "a title that names technology ('Chef de projet Infra') clears a lower bar than a generic one")
+ck(q.title_veto("Electrical Switchgear Project Manager") and q.title_veto("Marketing Campaign PM")
+   and not q.title_veto("Data Center Construction Project Manager") and not q.title_veto("Chef de projet Infra (H/F)"),
+   "the night's obvious non-tech titles are vetoed for free - unless the title ALSO names technology")
 # THE WHY HE READS (2026-12-11): "first model scored 3 (< 4) - one clear no ends it" told him nothing.
 # The model's own few words say what the role IS; the rule that decided goes to `rule` for the log.
 async def _construction(role, messages):
     return '{"score": 1, "why": "Construction site PM, not tech"}'
 r = run(q.qualify("Senior Project Manager", "Krill Co", JD, "cv", ask=_construction))
-ck(r["why"] == "Construction site PM, not tech" and "one clear no" in r["rule"],
+ck(r["why"] == "Construction site PM, not tech" and "2 of 2 models" in r["rule"],
    "a rejection reads like his example - 'Construction site PM, not tech' - and the scores stay in the rule", r)
 ck("8 words" in q._vote_prompt("t", "c", "j", "p")[0]["content"], "the models are asked for that short line, not a sentence")
 ck(q.short_why("rejected", "", [("m", 2, "no JSON in the answer")]) == "Not his field (scored 2/10)",
    "a model that gave no usable words still yields a plain line, never a parser error")
 a, c = asker([8, 9])
 r = run(q.qualify("Senior IT Project Manager", "Planet", JD, "cv", ask=a))
-ck(r["verdict"] == "qualified" and c == ["answer2", "answer"], "two of three vendors agree -> qualified, the third is not paid for", (r["verdict"], c))
+ck(r["verdict"] == "qualified" and c == ["answer", "answer2"], "two of three vendors agree -> qualified, the third is not paid for", (r["verdict"], c))
 a, c = asker([8, 5, 9])
-r = run(q.qualify("Senior IT Project Manager", "Planet", JD, "cv", ask=a))
+r = run(q.qualify("Senior Project Manager", "Planet", JD, "cv", ask=a))
 ck(r["verdict"] == "qualified" and len(c) == 3, "a split is settled by the third vendor", (r["verdict"], c))
 a, c = asker([8, RuntimeError("429"), RuntimeError("down")])
 r = run(q.qualify("Senior IT Project Manager", "Planet", JD, "cv", ask=a))
@@ -137,12 +152,17 @@ os.environ["AUTOPILOT_TOKEN"] = "t" * 40
 ck(ap.retryable("needs_human", "could not read the posting (0 chars)") and ap.retryable("rejected", "the posting mentions his field 1 time(s) (< 2): cloud")
    and ap.retryable("hold", "no quorum") and ap.retryable("failed", "x"),
    "jobs the OLD rules never really read (unreadable, keyword gate, hold, failed) are retried on a new Start")
-ck(not ap.retryable("rejected", "No tech in the posting - not his field")
-   and not ap.retryable("rejected", "Skipped by you")
-   and not ap.retryable("rejected", "Construction site PM, not tech")
-   and not ap.retryable("rejected", "first model scored 1 (< 5) - one clear no ends it") and not ap.retryable("applied", "")
-   and not ap.retryable("rejected", "title is outside his field ('creative')"),
-   "...but a job the models rejected, or one already APPLIED, never is")
+# DOCTRINE REWRITTEN 2026-12-12 (class 15). It was: "a job the models rejected never is [retried]" -
+# a model verdict was final. His words: "All those jobs that are scored with previous feature need to
+# be rescored because its really impossible to understand the reject reason". Now: a rejection by an
+# OLDER qualifier version is re-judged; one by the CURRENT version, his Skip, and an application never.
+_now = json.dumps({"qv": q.QUALIFIER_V})
+ck(ap.retryable("rejected", "first model scored 1 (< 5) - one clear no ends it")
+   and ap.retryable("rejected", "Construction site PM, not tech", json.dumps({"votes": [{"score": 1}]}))
+   and not ap.retryable("rejected", "Construction site PM, not tech", _now)
+   and not ap.retryable("rejected", "No tech in the posting - not his field", _now)
+   and not ap.retryable("rejected", "Skipped by you") and not ap.retryable("applied", ""),
+   "an OLD rejection is re-judged; a current one, his Skip and an application never are")
 # --- 3. the routes ----------------------------------------------------------------------------
 sys.path.insert(0, os.path.join(ROOT, "tests"))
 from app.main import app  # noqa: E402
@@ -805,7 +825,9 @@ _cur = json.dumps({"votes": [{"model": "a", "score": 3, "why": "x"}], "qv": q.QU
 ck(ap.retryable("rejected", "Bank IT project manager, not cyber/cloud", _old)
    and not ap.retryable("rejected", "Bank IT project manager, not cyber/cloud", _cur)
    and not ap.retryable("rejected", "Skipped by you", json.dumps({"qv": 0}))
-   and not ap.retryable("rejected", "Creative role, not tech", json.dumps({"rule": "title veto"})),
+   and ap.retryable("rejected", "Creative role, not tech", json.dumps({"rule": "title veto"}))
+   and all(run(q.qualify(t, "C", j, "cv", ask=None)).get("qv") == q.QUALIFIER_V
+           for t, j in (("Marketing Campaign PM", JD), ("Project Manager", "We bake bread. " * 200))),
    "a MODEL rejection by an older qualifier is re-judged on Start; a current one, his Skip and a title veto are not")
 ck(run(q.qualify("Technical Project Manager", "Acme", "Apply now. Cookies.", "cv", ask=_thin_ask)).get("qv") == q.QUALIFIER_V,
    "a model verdict carries the qualifier version (what makes it re-judgeable later)")
@@ -915,6 +937,201 @@ ck('href={`/api/autopilot/logs/${k}`} download' in _lw and 'saveText(liveText(),
 _dla = call("GET", "/api/autopilot/logs/all", cookie=session("feranicus@gmail.com"))
 ck("attachment" in str(_dla.get("headers", {})).lower() or _dla["status"] == 200,
    "the full-log URL the arrow points at answers 200 as a download", _dla["status"])
+# --- 14. what a run COST, in the same buttons (2026-12-12) ----------------------------------------
+_g = ("2026-12-11 10:00:00  qualify       ENTER  it-1  T - C\n"
+      "2026-12-11 10:00:05  qualify       LEFT   it-1  outcome=rejected why=x  (5000ms)\n"
+      "2026-12-11 10:00:06  apply         ENTER  it-2  T - C\n"
+      "2026-12-11 10:10:06  apply         LEFT   it-2  outcome=hold why=x  (600000ms)\n")
+import calendar as _cal  # noqa: E402
+_t0 = _cal.timegm(time.strptime("2026-12-11 10:00:00", "%Y-%m-%d %H:%M:%S"))
+_rows = [(_t0 + 2, "llm.complete", "deepseek-v4.1-flash-1017", 100, 10, 0.001, 0.001, False, 900, "ok", "u"),
+         (_t0 + 60, "proxy.chat_completions", "deepseek-v4.1-flash-1017", 100, 10, 0.004, 0.004, False, 900, "200", "u"),
+         (_t0 + 7200, "proxy.chat_completions", "deepseek-v4.1-flash-1017", 1, 1, 9.0, 9.0, False, 1, "200", "u")]
+_rep = ap.cost_report({"query": "pm", "state": "stopped"}, {"applied": 1, "rejected": 1}, 1, _rows, _g, _t0, _t0 + 3600, usd_month=73.0)
+ck("qualify" in _rep and "$0.0010" in _rep and "apply" in _rep and "$0.0040" in _rep and "$9.0" not in _rep
+   and "twin droplet $0.1000" in _rep and "per application $0.1050" in _rep and "10.0 min" in _rep,
+   "the run cost: every model call attributed to the step it ran in, outside-window calls excluded, the twin's hours priced", _rep)
+ck("cost" in ap.COMPUTED_LOGS and "cost" in ap.LOG_KINDS and '["cost", "Run cost"' in _jsx
+   and call("GET", "/api/autopilot/logs/cost", cookie=session("feranicus@gmail.com"))["status"] == 200,
+   "'Run cost' is a button in the live window AND a download, like every other log")
+ck("NOT MEASURED" in ap.cost_report({}, {}, 0, [], "", _t0, _t0 + 60),
+   "no graph log = time per phase says NOT MEASURED, never a zero")
+# --- 15. RE-SCORE every old rejection (his request, 2026-12-12) ------------------------------------
+with ap._con() as _c:
+    _c.execute("INSERT INTO campaigns VALUES ('ap-old','feranicus@gmail.com',1,'old','{}','stopped')")
+    for _i, (_w, _sc) in enumerate([("first model scored 0 (< 5) - one clear no ends it", "{}"),
+                                    ("the posting mentions his field 1 time(s) (< 2): it", "{}"),
+                                    ("Skipped by you", "{}"),
+                                    ("Fits nothing", json.dumps({"qv": q.QUALIFIER_V}))]):
+        _c.execute("INSERT INTO items (id, campaign, owner, url, url_key, title, company, state, why, score, created, updated) "
+                   "VALUES (?,?,?,?,?,?,?,?,?,?,1,1)", ("it-rs%d" % _i, "ap-old", "feranicus@gmail.com", "https://x/%d" % _i,
+                                                        "x%d" % _i, "PM", "C", "rejected", _w, _sc))
+_rs = json.loads(call("POST", "/api/autopilot/rescore", {}, cookie=session("feranicus@gmail.com"))["body"])
+with ap._con() as _c:
+    _st = {r["id"]: r["state"] for r in _c.execute("SELECT id, state FROM items WHERE id LIKE 'it-rs%'")}
+ck(int(_rs.get("queued") or 0) >= 2 and _st == {"it-rs0": "queued", "it-rs1": "queued", "it-rs2": "rejected", "it-rs3": "rejected"},
+   "Re-score queues every OLD rejection again; his Skip and a current-rules rejection stay put", (_rs, _st))
+ck(call("POST", "/api/autopilot/rescore", {}, cookie=session("other@example.com"))["status"] == 403
+   and "Re-score old rejections" in _jsx, "only his account can re-score, and the button is on Job Scout")
+ck(all(w.is_board(u) for u in ("https://jobsbylevel.com/jobs/pm-at-open-cosmos", "https://www.arbeitsagentur.de/jobsuche/x",
+                                 "https://www.linkedin.com/jobs/view/4472877018"))
+   and not w.is_board("https://job-boards.greenhouse.io/acme/jobs/1"),
+   "the night's time sinks (jobsbylevel: 7 jobs stuck 4-16 min, arbeitsagentur captcha, LinkedIn logged out) are boards - never applied on")
+# --- 16. SCREEN FIRST: every job is scored before ANY is applied to (his order, 2026-12-12) -------
+with ap._con() as _c:                       # a clean queue: earlier sections left jobs in it
+    _c.execute("UPDATE campaigns SET state='stopped'")
+_sf = ap.start("feranicus@gmail.com", [{"url": "https://sf.example/a", "role": "IT PM A", "company": "A"},
+                                        {"url": "https://sf.example/b", "role": "IT PM B", "company": "B"},
+                                        {"url": "https://sf.example/c", "role": "IT PM C", "company": "C"}], query="sf")
+_a = ap.claim("ws")["item"]
+ck(_a and _a.get("phase") == "screen", "the first claim of a run is SCREENING, not applying", _a and _a.get("phase"))
+ap.report("ws", _a["id"], "qualified", "qualifying", "Fits", score={"votes": [{"score": 7}], "qv": q.QUALIFIER_V})
+_b = ap.claim("ws")["item"]
+ck(_b and _b.get("phase") == "screen" and _b["id"] != _a["id"],
+   "while ANY job is still unscored, the next claim scores it - nothing is applied yet", _b and _b.get("phase"))
+ap.report("ws", _b["id"], "qualified", "qualifying", "Fits", score={"votes": [{"score": 9}], "qv": q.QUALIFIER_V})
+_cc = ap.claim("ws")["item"]
+ap.report("ws", _cc["id"], "rejected", "qualifying", "Construction site PM, not tech", score={"votes": [{"score": 1}], "qv": q.QUALIFIER_V})
+_ap1 = ap.claim("ws")["item"]
+ck(_ap1 and _ap1.get("phase") == "apply" and _ap1["id"] == _b["id"] and _ap1["attempts"] == 1,
+   "only when every job is scored: APPLY, best score first (9 before 7), with fresh attempts", _ap1 and (_ap1.get("phase"), _ap1["title"]))
+ck(ap.best_score('{"votes": [{"score": 3}, {"score": 8}]}') == 8 and ap.best_score("garbage") == -1, "the apply order reads the best vote")
+# the worker side: a SCREEN run parks a qualified job; the APPLY run reuses its posting and score
+steps.clear()
+fake_call.verdict = "qualified"
+w.call = fake_call
+w.place_documents = lambda item, files, opener=None: True
+w.report = lambda item, state="working", stage="", why="", **k: steps.append((state, stage)) or {}
+w.fetch_jd = lambda url: JD * 3
+w.apply = lambda item: ("applied", "the site confirmed the submission")
+w.one({"id": "it-sf1", "url": "https://x", "title": "PM", "company": "C", "phase": "screen"}, "cv")
+ck(("qualified", "qualifying") in steps and ("call", "tailor") not in steps and not any(s_[0] == "applied" for s_ in steps),
+   "SCREEN: a qualified job is parked as 'qualified' - not tailored, not applied", steps)
+steps.clear()
+w.one({"id": "it-sf1", "url": "https://x", "title": "PM", "company": "C", "phase": "apply"}, "cv")
+ck(("call", "qualify") not in steps and ("call", "tailor") in steps and ("applied", "applying") in steps,
+   "APPLY: the posting and the score from the screen are reused - straight to tailor and apply", steps)
+# --- 17. THE HOME BRIDGE (Tailscale through his PC, 2026-12-12) - MEASURED, never assumed ---------
+w.HOME_PROXY = ""
+ck(w.home_state(force=True)["state"] == "off", "no auth key = 'not configured', said so")
+w.HOME_PROXY = "http://jhw-tailscale:1055"
+ck(w.home_state(force=True, fetch=lambda proxy: "84.1.2.3" if proxy else "165.245.244.174")["state"] == "on"
+   and w._HOME["state"]["ip"] == "84.1.2.3", "the bridge is ON only when the IP it leaves from DIFFERS from the twin's")
+ck(w.home_state(force=True, fetch=lambda proxy: "165.245.244.174")["state"] == "not_home",
+   "a bridge that answers but leaves from the twin's own address is NOT on (exit node ignored) - said so")
+def _dead(proxy):
+    if proxy:
+        raise OSError("connection refused")
+    return "165.245.244.174"
+ck(w.home_state(force=True, fetch=_dead)["state"] == "down", "a bridge that does not answer is DOWN, with the reason")
+_env_apply = {}
+class _P:
+    stdout = iter(())
+    returncode = 0
+    pid = 1
+    def wait(self, timeout=None): return 0
+    def poll(self): return 0
+w.HOME_PROXY = "http://jhw-tailscale:1055"
+_ag = open(os.path.join(ROOT, "agent", "agent.py"), encoding="utf-8").read()
+_wsrc2 = open(os.path.join(ROOT, "agent", "autopilot_worker.py"), encoding="utf-8").read()
+ck('JHW_BROWSER_PROXY=HOME_PROXY if (item.get("via_home") and HOME_PROXY) else ""' in _wsrc2
+   and 'ctx = await browser.new_context(proxy={"server": _bridge})' in _ldsrc
+   and 'if os.getenv("JHW_BROWSER_PROXY"):' in _ag,
+   "a site read through the bridge is APPLIED through it: the engine opens a proxied browser context, no Stagehand")
+import yaml as _y  # noqa: E402
+_dc = _y.safe_load(open(os.path.join(ROOT, "agent", "docker-compose.autopilot.yml"), encoding="utf-8"))
+_ts = _dc["services"]["jhw-tailscale"]
+ck("ports" not in _ts and _ts.get("cap_drop") == ["ALL"] and _ts.get("profiles") == ["home"] and "healthcheck" in _ts
+   and "mem_limit" in _ts, "the Tailscale node publishes NO port, drops every capability, and runs only with the home profile")
+_dsrc = open(os.path.join(ROOT, "autopilot_deploy.py"), encoding="utf-8").read()
+ck('"TS_AUTHKEY", "JHW_EXIT_NODE"]' in _dsrc and "COMPOSE_PROFILES=home" in _dsrc,
+   "the auth key comes from agent/.env (never git) and switches the bridge on for every compose call")
+ap.home_bridge("twin", {"state": "on", "ip": "84.1.2.3", "direct": "165.245.244.174", "why": "x", "secret": "no"})
+_hs = ap.status("feranicus@gmail.com")["home"]
+ck(_hs["state"] == "on" and _hs["ip"] == "84.1.2.3" and "secret" not in _hs and "home bridge:" in _jsx,
+   "Job Scout shows the bridge: active, and the exit IP it MEASURED", _hs)
+_save_op, _save_rp = w._opener, w.render_posting
+w._HOME.update(ts=time.time(), state={"state": "on", "ip": "84.1.2.3"})
+w._opener = lambda proxy="": type("O", (), {"open": lambda self, req, timeout=0: _Resp(
+    b"<html><body>Senior Technical Project Manager. We build cloud platforms. Apply here.</body></html>" * 30)})()
+w.render_posting = lambda url, wait_s=20: ("", "")
+_REAL_FETCH_JD("https://helpware-inc.breezy.hr/p/2", opener=lambda req, timeout=0: _Resp(_cf.encode()))
+ck(w._VIA_HOME.pop("https://helpware-inc.breezy.hr/p/2", False) and not w._BLOCKED.pop("https://helpware-inc.breezy.hr/p/2", ""),
+   "a CloudFront-blocked posting is read through the bridge, and the job is NOT parked as blocked")
+w._opener, w.render_posting = _save_op, _save_rp
+w._HOME.update(ts=0.0, state={})
+w.HOME_PROXY = ""
+# --- 18. Telegram speaks HUMAN (his words: "not in human language its still dumb", 2026-12-12) ----
+_seen_h = []
+_cur_h = {"title": "Senior IT Project Manager", "company": "Capital One", "url": "https://x", "lines": ["step 3 fill"]}
+_msg = _bot.humanize_ask("One answer is needed (none of my own sources covers it).\n\nQ: Select",
+                         llm=lambda m, max_tokens=0: (_seen_h.append(m) or "Capital One asks which office you'd work from:\n1. NYC\n2. Remote"),
+                         cur=_cur_h)
+ck(_msg.startswith("🤖 Capital One asks") and "skip" in _msg and "Senior IT Project Manager at Capital One" in _seen_h[0][-1]["content"]
+   and "never widget words" in _seen_h[0][0]["content"] and "Do NOT answer the question yourself" in _seen_h[0][0]["content"],
+   "an engine question reaches him rewritten in plain words, with the job - the model may rephrase, never answer", _msg)
+def _boom(m, max_tokens=0):
+    raise RuntimeError("models down")
+_m2 = _bot.humanize_ask("Q: Secure Password", llm=_boom, cur=_cur_h)
+ck("Applying to Senior IT Project Manager at Capital One" in _m2 and "Q: Secure Password" in _m2,
+   "models down: he still gets the question, with the job named - never silence", _m2)
+ck("_send(humanize_ask(" in open(os.path.join(ROOT, "agent", "jhw_bot.py"), encoding="utf-8").read(),
+   "EVERY relayed engine question goes through the humanizer")
+# --- 19. JEV (his question, 2026-12-12): a calibrated scorer as the FIRST vote - never a decider ---
+from app import jev as _jv  # noqa: E402
+ck(_jv.vote_from({"fit": {"score": 3.6, "confidence": 0.9}, "tech_pm": {"noul": 0.97}})[0] == 9
+   and _jv.vote_from({"fit": {"score": 3.6, "confidence": 0.3}})[0] is None
+   and _jv.vote_from({})[0] is None,
+   "a confident Jev fit becomes a 0-10 vote; an unsure or empty one ABSTAINS")
+async def _jyes(*a):
+    return 9, "His field"
+async def _jno(*a):
+    return 1, "Unrelated to technology"
+a, c = asker([8])
+r = run(q.qualify("Senior IT Project Manager", "Planet", JD, "cv", ask=a, jev_vote=_jyes))
+ck(r["verdict"] == "qualified" and c == ["answer"] and r["votes"][0]["model"] == "jev",
+   "Jev + deepseek agreeing qualify a job with ONE text-model call", (r["verdict"], c))
+a, c = asker([8, 7])
+r = run(q.qualify("Senior IT Project Manager", "Planet", JD, "cv", ask=a, jev_vote=_jno))
+ck(r["verdict"] == "qualified", "Jev's NO is one vote - two models saying yes overrule it (no model rejects alone)", r["verdict"])
+_bodies = []
+os.environ["JEV_API_KEY"] = "test-not-a-key"
+_ans = _jv.system_one({"job_title": "IT PM"}, _jv.fit_questions(), "test.jev",
+                      post=lambda u, b, h, t: (_bodies.append((u, b, h)) or {"model": "jev-1.14.0", "answers": {"fit": {"score": 3.2, "confidence": 0.8}},
+                                                                             "usage": {"input_tokens": 400, "output_tokens": 20}}))
+os.environ.pop("JEV_API_KEY")
+from app import llm_meter as _lm  # noqa: E402
+with _lm._connect() as _c:
+    _row = _c.execute("SELECT model, tin, usd FROM calls WHERE caller='test.jev' ORDER BY ts DESC LIMIT 1").fetchone()
+ck(_ans["fit"]["score"] == 3.2 and _bodies[0][1]["questions"]["fit"]["type"] == "score"
+   and _bodies[0][2]["Authorization"] == "Bearer test-not-a-key" and _row and _row[0] == "jev-1.14.0" and _row[1] == 400
+   and abs(_row[2] - 400 * 0.042 / 1e6) < 1e-6 and _row[2] > 0,
+   "a Jev call is the documented POST (state + typed questions), GATED and RECORDED in the wallet at Jev's price", _row)
+_save_env = {k: os.environ.get(k) for k in ("JEV_ENABLED", "JEV_API_KEY", "DO_INFERENCE_KEY")}
+for k in _save_env:
+    os.environ.pop(k, None)
+os.environ["DO_INFERENCE_KEY"] = "do-general-key"
+ck(not _jv.enabled() and "not configured" in run(_jv.vote("t", "c", "j", "p"))[1],
+   "Jev is OFF without HIS Jev key - the general DO key is never reused (it does not work for Jev)")
+os.environ.update(JEV_API_KEY="jev-test-key")
+ck(_jv.enabled() and _jv.key() == "jev-test-key" and _jv.URL == "https://inference.do-ai.run/v1/systemone"
+   and _jv.MODEL.startswith("typesafe-jev"), "on DigitalOcean: HIS Jev key, DO's /v1/systemone, DO's model id")
+import urllib.error as _ue  # noqa: E402
+import io as _io  # noqa: E402
+def _tier(u, b, h, t):
+    raise _ue.HTTPError(u, 403, "Forbidden", {}, _io.BytesIO(b"this model is not available for your subscription tier"))
+_r1 = run(_jv.vote("IT PM", "c", "j", "p", post=_tier))
+_r2 = run(_jv.vote("IT PM", "c", "j", "p", post=lambda *a: (_ for _ in ()).throw(AssertionError("called again"))))
+ck(_r1[0] is None and not _jv.enabled() and "subscription tier" in _r2[1],
+   "a tier refusal trips the breaker: Jev abstains and is NOT called again for an hour, saying why", (_r1, _r2))
+_jv._BREAKER.update(until=0.0, why="")
+for k, v in _save_env.items():
+    os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
+_ship = open(os.path.join(ROOT, "ship.py"), encoding="utf-8").read()
+_main = _ship.split("def main()", 1)[1]
+ck(_main.index("if a.test:") < _main.index("keyprompt.ask_all(") < _main.index("if not do_git(")
+   and "if keyprompt.interactive():" in _main and '"keyprompt.py"), "--selftest"]' in _ship,
+   "ship.py asks for his Jev / Tailscale keys AFTER the tests (never under --test or CI) and BEFORE the deploy that carries them")
 print("-" * 78)
 print("%d check(s) failed" % len(FAILS))
 sys.exit(1 if FAILS else 0)

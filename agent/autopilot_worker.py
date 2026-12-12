@@ -138,12 +138,19 @@ def page_text(html_text: str) -> str:
 # in the generic driver on a page that has no form (2026-12-11: Himalayas / Welcome to the Jungle).
 BOARD_HOSTS = ("himalayas.app", "jobicy.com", "jooble.", "adzuna.", "talent.com", "welcometothejungle.com", "remoteok.com", "weworkremotely.com",
                "remotive.com", "jobgether.com", "builtin.com", "wellfound.com", "otta.com",
-               "workingnomads.com", "indeed.com", "glassdoor.", "stepstone.", "xing.com")
+               "workingnomads.com", "indeed.com", "glassdoor.", "stepstone.", "xing.com",
+               # MEASURED 2026-12-12 (the night run): jobsbylevel.com held SEVEN jobs for 4-16 min each
+               # ("Stuck: no progress"), arbeitsagentur.de put up a human check twice, and a LinkedIn
+               # job page failed six times on "LinkedIn logged out". All three LIST jobs; none is
+               # where the employer takes the application.
+               "jobsbylevel.com", "arbeitsagentur.de") + (
+               () if os.getenv("AUTOPILOT_LINKEDIN_APPLY", "0") == "1" else ("linkedin.com",))
 ATS_HOSTS = ("greenhouse.io", "lever.co", "ashbyhq.com", "myworkdayjobs.com", "workable.com",
              "smartrecruiters.com", "personio.", "recruitee.com", "teamtailor.com", "bamboohr.com",
              "breezy.hr", "icims.com", "successfactors", "jobvite.com", "pinpointhq.com",
              "rippling.com", "comeet.com", "phenom", "taleo.net", "oraclecloud.com")
 _APPLY_TARGET = {}            # url -> the ATS link found on its page (read by n_fetch)
+_VIA_HOME = {}                # url -> True when only the HOME BRIDGE could read it (apply goes the same way)
 # A SITE THAT REFUSES THIS SERVER'S ADDRESS (2026-12-11: Breezy and Welcome to the Jungle answered the
 # twin with CloudFront "403 ERROR - Request blocked" while the same page opens from his PC in Israel).
 # That is the site's firewall judging a datacenter IP - no browser setting changes it. The job is still
@@ -266,6 +273,60 @@ def _adblock():
         return None
 
 
+# ---------------------------------------------------------------------------- THE HOME BRIDGE
+# (2026-12-12, his idea) A site that refuses the twin's DATACENTER address (CloudFront "Request
+# blocked", Cloudflare) serves his own browser at home. JHW_HOME_PROXY is the HTTP proxy of the
+# Tailscale node beside this worker, whose traffic leaves through HIS PC (the exit node). It is
+# MEASURED, never assumed: an IP echo fetched directly and through the bridge must DIFFER, or the
+# bridge is not carrying traffic home (a userspace node can silently ignore its exit node).
+HOME_PROXY = os.getenv("JHW_HOME_PROXY", "")
+HOME_CHECK_S = int(os.getenv("JHW_HOME_CHECK_S", "300"))
+IP_ECHO = os.getenv("JHW_IP_ECHO", "https://api.ipify.org")
+_HOME = {"ts": 0.0, "state": {}}
+
+
+def _opener(proxy: str = ""):
+    if not proxy:
+        return urllib.request.build_opener()
+    return urllib.request.build_opener(urllib.request.ProxyHandler({"http": proxy, "https": proxy}))
+
+
+def home_state(force: bool = False, fetch=None) -> dict:
+    """{state: on|off|down|not_home, ip, direct, why}. Never raises; cached HOME_CHECK_S.
+    `fetch(proxy) -> ip text` is the seam the tests use."""
+    if not HOME_PROXY:
+        return {"state": "off", "why": "no TS_AUTHKEY in agent/.env - the home bridge is not configured"}
+    if not force and _HOME["state"] and time.time() - _HOME["ts"] < HOME_CHECK_S:
+        return _HOME["state"]
+
+    def _echo(proxy):
+        req = urllib.request.Request(IP_ECHO, headers={"User-Agent": UA})
+        with _opener(proxy).open(req, timeout=20) as r:
+            return r.read(200).decode("ascii", "replace").strip()
+    fetch = fetch or _echo
+    try:
+        direct = fetch("")
+    except Exception as e:
+        direct = "unknown (%s)" % type(e).__name__
+    try:
+        ip = fetch(HOME_PROXY)
+    except Exception as e:
+        st = {"state": "down", "direct": direct, "why": "the bridge did not answer: %s: %s - is your PC on and Tailscale connected?"
+              % (type(e).__name__, str(e)[:100])}
+    else:
+        st = ({"state": "on", "ip": ip, "direct": direct, "why": "traffic for blocked sites leaves through your PC"}
+              if ip and ip != direct else
+              {"state": "not_home", "ip": ip, "direct": direct,
+               "why": "the bridge answers but leaves from the twin's own address - the exit node is not in use"})
+    _HOME.update(ts=time.time(), state=st)
+    return st
+
+
+def report_home() -> None:
+    st = home_state()
+    call_quiet("/api/autopilot/worker/home", {"worker": NAME, "home": st})
+
+
 def render_posting(url: str, wait_s: int = 20) -> tuple:
     """The real browser (CDP), waiting until the page has actually rendered its text - a fixed 3 s
     after DOMContentLoaded returned 0 characters for Workday, Workable, Ashby and Welcome to the
@@ -323,7 +384,24 @@ def fetch_jd(url: str, opener=None) -> str:
             how.append("browser failed (%s: %s)" % (type(e).__name__, str(e)[:80]))
     if target:
         _APPLY_TARGET[url] = target
-    if BLOCK_RX.search(text or "") or BLOCK_RX.search(raw or ""):
+    if (BLOCK_RX.search(text or "") or BLOCK_RX.search(raw or "")) and home_state().get("state") == "on":
+        # THE SITE REFUSED THE TWIN: read it again through his PC
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": "text/html"})
+            with _opener(HOME_PROXY).open(req, timeout=30) as r:
+                raw_h = r.read(3_000_000).decode("utf-8", "replace")
+            if not BLOCK_RX.search(raw_h):
+                raw, text = raw_h, page_text(raw_h)
+                target = target or ats_link_in(raw_h, url)
+                if target:
+                    _APPLY_TARGET[url] = target
+                _VIA_HOME[url] = True
+                how.append("home bridge %d chars" % len(text))
+            else:
+                how.append("home bridge: refused there too")
+        except Exception as e:
+            how.append("home bridge failed (%s)" % type(e).__name__)
+    if not _VIA_HOME.get(url) and (BLOCK_RX.search(text or "") or BLOCK_RX.search(raw or "")):
         _BLOCKED[url] = urllib.parse.urlparse(url).netloc
     log("[fetch]", url[:110], "->", ", ".join(how), "| apply target:", target or "this page")
     return text[:20000]
@@ -442,6 +520,8 @@ def apply(item: dict) -> tuple:
       * STALL_S of total silence, or the APPLY_TIMEOUT_S wall                       -> failed_attempt"""
     env = dict(os.environ, JHW_AUTOPILOT="1", JHW_ASK_TIMEOUT=os.getenv("JHW_ASK_TIMEOUT", "90"),
                JHW_JOB_REGION=str(item.get("region") or ""),       # "US" -> his US company's contact details
+               # a site that only answers through his PC: the engine opens its OWN browser context behind the bridge
+               JHW_BROWSER_PROXY=HOME_PROXY if (item.get("via_home") and HOME_PROXY) else "",
                JHW_ELECTRONIC_EMAIL="", PYTHONUNBUFFERED="1")   # the website records the application
     lines, last, prog = [], [time.time()], [time.time()]
     host = urllib.parse.urlparse(item["url"]).netloc or item["url"][:60]
@@ -578,7 +658,7 @@ def n_fetch(s):
     c = s.get("cached") or {}
     if c.get("jd"):
         report(it["id"], "working", "fetching", line="reusing the posting read on the previous attempt (%d chars)" % len(c["jd"]))
-        return {"jd": c["jd"], "apply_url": c.get("apply_url", ""), "blocked": c.get("blocked", "")}
+        return {"jd": c["jd"], "apply_url": c.get("apply_url", ""), "blocked": c.get("blocked", ""), "via_home": c.get("via_home", "")}
     report(it["id"], "working", "fetching")
     jd = fetch_jd(it["url"])
     target = _APPLY_TARGET.get(it["url"], "")
@@ -588,23 +668,29 @@ def n_fetch(s):
     report(it["id"], "working", "fetching",
            line="read %d chars%s" % (len(jd), ("; apply target " + target[:120]) if target else ""))
     blocked = _BLOCKED.pop(it["url"], "")
+    via_home = bool(_VIA_HOME.pop(it["url"], False))
+    if via_home:
+        report(it["id"], "working", "fetching", line="the site refuses this server - read through your PC (home bridge); it will apply the same way")
     if blocked:
         report(it["id"], "working", "fetching", line="%s refuses this server's address (CloudFront/WAF 403) - "
                "it will be tailored and parked for you to apply from your own browser" % blocked)
-    return {"jd": jd, "apply_url": target, "blocked": blocked}
+    return {"jd": jd, "apply_url": target, "blocked": blocked, "via_home": "1" if via_home else ""}
 
 
 def n_qualify(s):
     it = s["item"]
     c = s.get("cached") or {}
-    if c.get("job_id") and c.get("score"):
-        report(it["id"], "working", "tailoring", c.get("why", ""), score=c["score"], line="already qualified on the previous attempt")
+    if (c.get("job_id") or c.get("screened")) and c.get("score"):
+        report(it["id"], "working", "tailoring", c.get("why", ""), score=c["score"], line="already scored: %s" % c.get("why", ""))
         return {"score": c["score"], "why": c.get("why", "")}
     report(it["id"], "working", "qualifying")
     q = call("/api/autopilot/worker/qualify", dict(worker=NAME, item=it["id"], jd_text=s["jd"], profile=s["profile"]), timeout=240)
     score = {"votes": q.get("votes"), "domain": q.get("domain"), "rule": q.get("rule", ""), "qv": q.get("qv", 1)}
     if q.get("verdict") != "qualified":
         return {"outcome": "rejected" if q.get("verdict") == "rejected" else "hold", "outcome_why": q.get("why", ""), "score": score}
+    if it.get("phase") == "screen":
+        # SCREEN FIRST: scored and parked; it is tailored and applied only after every job of the run is scored
+        return {"outcome": "screened", "outcome_why": q.get("why", ""), "score": score, "why": q.get("why", "")}
     report(it["id"], "working", "tailoring", q.get("why", ""), score=score)
     return {"score": score, "why": q.get("why", "")}
 
@@ -658,7 +744,7 @@ def n_apply(s):
                     "outcome_why": "Skipped: only listed on %s - the employer's own posting was not found (%s)" % (host, how)}
         report(it["id"], "working", "applying", line="employer's own posting (%s): %s" % (how, u[:160]))
         target = u
-    state, why = apply(dict(it, url=target, region=s.get("region", "")))
+    state, why = apply(dict(it, url=target, region=s.get("region", ""), via_home=s.get("via_home", "")))
     return {"outcome": state, "outcome_why": why, "apply_tries": s.get("apply_tries", 0) + 1}
 
 
@@ -676,6 +762,10 @@ def n_finish(s):
         call_quiet("/api/autopilot/worker/pause", {"worker": NAME, "item": it["id"], "why": why})
         return {}
     if out == "lost":
+        return {}
+    if out == "screened":
+        report(it["id"], "qualified", "qualifying", why, score=s.get("score"),
+               line="QUALIFIED (waiting until every job is scored): %s - %s (%s)" % (it.get("title", ""), it.get("company", ""), why))
         return {}
     if out in ("skipped", "not_eligible"):
         report(it["id"], "rejected", "applying", why, score=s.get("score"), job_id=s.get("job_id", ""))
@@ -759,6 +849,7 @@ def graph():
         apply_url: str
         blocked: str         # the host that refused the twin's address, '' when it did not
         region: str          # 'US' -> his US company's contact details (usjob.py decides, on jobhw.org)
+        via_home: str        # '1' -> this site only answers through his PC: the engine's browser goes the same way
         why: str
         score: dict
         job_id: str
@@ -802,18 +893,21 @@ def one(item: dict, profile: str) -> None:
         report(item["id"], "working", "", line="resuming the graph at node %s" % ",".join(st.next))
         app.invoke(None, cfg)
     else:
-        app.invoke({"item": item, "profile": profile, "apply_tries": 0, "outcome": "", "cached": reusable(st)}, cfg)
+        app.invoke({"item": item, "profile": profile, "apply_tries": 0, "outcome": "", "cached": reusable(st, item)}, cfg)
 
 
-CACHE_KEYS = ("jd", "apply_url", "blocked", "score", "why", "job_id", "files", "region")
+CACHE_KEYS = ("jd", "apply_url", "blocked", "score", "why", "job_id", "files", "region", "via_home")
 
 
-def reusable(st) -> dict:
+def reusable(st, item=None) -> dict:
     """PURE-ish. A job re-claimed after a hold (captcha, a question, a pause) already paid for its fetch,
     its qualifier verdict and its tailored documents; re-doing them cost minutes per re-claim (2026-12-11).
     Reused ONLY when the previous run got as far as TAILORED documents - a run that stopped earlier
     (e.g. a rejection re-queued for a newer qualifier) starts from the top."""
     v = dict(getattr(st, "values", None) or {}) if st else {}
+    if (item or {}).get("phase") == "apply" and v.get("jd") and v.get("score") and v.get("outcome") == "screened":
+        # SCREENED EARLIER IN THIS RUN: its posting and its score are reused - never fetched or scored twice
+        return dict({k: v[k] for k in ("jd", "apply_url", "blocked", "score", "why", "via_home") if k in v}, screened=True)
     if not (v.get("job_id") and v.get("files") and v.get("jd")):
         return {}
     return {k: v[k] for k in CACHE_KEYS if k in v}
@@ -882,6 +976,10 @@ def loop() -> None:
     if not TOKEN:
         sys.exit("[ERR] AUTOPILOT_TOKEN is not set - the worker cannot talk to jobhw.org")
     log("[i] scrubbed passwords out of %d existing log file(s)" % scrub_logs())
+    try:
+        report_home()                         # once at start, so Job Scout can say "not configured" too
+    except Exception as e:
+        log("[warn] home bridge report failed: %s" % type(e).__name__)
     threading.Thread(target=_uploader, daemon=True).start()
     backoff = IDLE_S
     while True:
@@ -898,6 +996,11 @@ def loop() -> None:
             log("[ERR] cannot read the profile", PROFILE, type(e).__name__)
             time.sleep(300)
             continue
+        if HOME_PROXY and time.time() - _HOME["ts"] >= HOME_CHECK_S:
+            try:
+                report_home()                 # Job Scout shows whether the bridge carries traffic home
+            except Exception as e:
+                log("[warn] home bridge report failed: %s" % type(e).__name__)
         try:
             got = call("/api/autopilot/worker/claim", {"worker": NAME})
             backoff = IDLE_S

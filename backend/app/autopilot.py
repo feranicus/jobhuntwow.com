@@ -24,6 +24,7 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import sqlite3
 import threading
 import time
@@ -37,7 +38,12 @@ except Exception:                       # standalone
 USERS = {u.strip().lower() for u in os.getenv("AUTOPILOT_USERS", "feranicus@gmail.com").split(",") if u.strip()}
 LEASE_S = int(os.getenv("AUTOPILOT_LEASE_S", str(30 * 60)))
 MAX_ATTEMPTS = int(os.getenv("AUTOPILOT_MAX_ATTEMPTS", "3"))
-STATES = ("queued", "working", "applied", "rejected", "hold", "needs_human", "failed")
+# SCREEN FIRST (2026-12-12, his words: "the scoring process needs to be stage one in our overall
+# process, just to eliminate bullshit jobs from our list and then give us to apply only to jobs that
+# really matter"). A job is fetched and SCORED first and parks as `qualified`; nothing is tailored or
+# applied while ANY job of an active run is still waiting to be scored. Then the qualified ones are
+# applied to, best score first.
+STATES = ("queued", "working", "qualified", "applied", "rejected", "hold", "needs_human", "failed")
 FINAL = ("applied", "rejected", "failed")
 STAGES = ("fetching", "qualifying", "tailoring", "applying")
 _lock = threading.Lock()
@@ -69,7 +75,8 @@ CREATE INDEX IF NOT EXISTS items_state ON items(state, created);
 CREATE INDEX IF NOT EXISTS items_key ON items(owner, url_key);
 CREATE TABLE IF NOT EXISTS events(item TEXT, campaign TEXT, ts REAL, line TEXT);
 CREATE TABLE IF NOT EXISTS workers(name TEXT PRIMARY KEY, seen REAL, item TEXT, note TEXT);
-CREATE TABLE IF NOT EXISTS skips(item TEXT PRIMARY KEY, ts REAL);""")
+CREATE TABLE IF NOT EXISTS skips(item TEXT PRIMARY KEY, ts REAL);
+CREATE TABLE IF NOT EXISTS bridge(worker TEXT PRIMARY KEY, ts REAL, state TEXT);""")
     return c
 
 
@@ -123,6 +130,10 @@ def start(owner: str, jobs: list, query: str = "", params: dict | None = None) -
                           "worker='', why='', updated=? WHERE id=?", (cid, now, old["id"]))
                 requeued += 1
                 continue
+            if old and old["state"] == "qualified":
+                c.execute("UPDATE items SET campaign=?, updated=? WHERE id=?", (cid, now, old["id"]))
+                dup += 1
+                continue
             if old:
                 dup += 1
                 continue
@@ -142,6 +153,30 @@ def start(owner: str, jobs: list, query: str = "", params: dict | None = None) -
 RETRY_WHY = ("could not read the posting", "the posting mentions his field")
 
 
+def rescore(owner: str) -> dict:
+    """Every rejection an OLDER qualifier made (any campaign) -> one new campaign, re-judged by the
+    current rules with a readable why. His Skips stay skipped; applied jobs are never touched."""
+    owner = str(owner or "").strip().lower()
+    if not allowed(owner):
+        return {"ok": False, "why": "the autopilot is not enabled for this account"}
+    now = int(time.time())
+    cid = "ap-" + uuid.uuid4().hex[:10]
+    with _lock, _con() as c:
+        olds = [r for r in c.execute("SELECT id, state, why, score FROM items WHERE owner=? AND state='rejected'", (owner,))
+                if retryable(r["state"], r["why"], r["score"])]
+        if not olds:
+            return {"ok": True, "campaign": "", "queued": 0, "why": "nothing to re-score - every rejection is already by the current rules"}
+        c.execute("INSERT INTO campaigns VALUES (?,?,?,?,?,?)",
+                  (cid, owner, now, "re-score of %d old rejections" % len(olds), "{}", "active"))
+        for r in olds:
+            c.execute("UPDATE items SET campaign=?, state='queued', stage='', attempts=0, lease_until=0, "
+                      "worker='', why='', updated=? WHERE id=?", (cid, now, r["id"]))
+        _event(c, "", cid, "re-scoring %d job(s) rejected by an older qualifier - each gets the current rules "
+               "and a plain one-line reason" % len(olds))
+    _log(evt="autopilot_rescore", campaign=cid, owner=owner, queued=len(olds))
+    return {"ok": True, "campaign": cid, "queued": len(olds)}
+
+
 def retryable(state: str, why: str, score=None) -> bool:
     """PURE. Outcomes about OUR blindness - and a model rejection made by an OLDER qualifier version
     (2026-12-11: v1 called his banking-IT experience 'not cyber/cloud'). His own Skip never is."""
@@ -156,7 +191,14 @@ def retryable(state: str, why: str, score=None) -> bool:
     except ValueError:
         sc = {}
     from .qualify import QUALIFIER_V
-    return bool(sc.get("votes")) and int(sc.get("qv") or 1) < QUALIFIER_V
+    # 2026-12-12, his words: "All those jobs that are scored with previous feature need to be rescored
+    # because its really impossible to understand the reject reason". EVERY rejection made by an older
+    # qualifier is re-judged - the "first model scored 0 (< 5) - one clear no ends it" ones, the keyword
+    # gate's "mentions his field 1 time(s)", and the old title vetoes (a veto costs 0 ms to redo).
+    # Never: his own Skip.
+    if str(why or "").startswith(("Skipped by you", "Paused by you")):
+        return False
+    return int(sc.get("qv") or 1) < QUALIFIER_V
 
 
 def set_campaign_state(owner: str, cid: str, state: str) -> bool:
@@ -170,7 +212,7 @@ def set_campaign_state(owner: str, cid: str, state: str) -> bool:
 
 
 RECENT_PAGE = 50
-FINAL_VIEW = ("applied", "rejected", "hold", "needs_human", "failed")
+FINAL_VIEW = ("qualified", "applied", "rejected", "hold", "needs_human", "failed")
 
 
 def status(owner: str, events: int = 60, page: int = 0, state: str = "") -> dict:
@@ -192,6 +234,9 @@ def status(owner: str, events: int = 60, page: int = 0, state: str = "") -> dict
         now = time.time()
         out["workers"] = [{"name": r["name"], "seen_s": int(now - r["seen"]), "item": r["item"], "note": r["note"],
                            "alive": now - r["seen"] < 180} for r in c.execute("SELECT * FROM workers ORDER BY seen DESC")]
+        b = c.execute("SELECT * FROM bridge ORDER BY ts DESC LIMIT 1").fetchone()
+        # NEVER RENDER "I COULD NOT LOOK" AS "OFF": no row = the twin never reported; old row = stale, said so
+        out["home"] = dict(json.loads(b["state"]), age_s=int(now - b["ts"])) if b else {"state": "unknown", "why": "the twin has not reported the home bridge yet"}
         ids = [cp["id"] for cp in out["campaigns"]]
         if ids:
             out["events"] = [{"ts": r["ts"], "item": r["item"], "line": r["line"]} for r in c.execute(
@@ -217,19 +262,41 @@ def status(owner: str, events: int = 60, page: int = 0, state: str = "") -> dict
 
 
 # ------------------------------------------------------------------------------- the worker's side
+def home_bridge(worker: str, state: dict) -> None:
+    """The twin's last MEASUREMENT of the home bridge (Tailscale exit node through his PC)."""
+    keep = {k: str((state or {}).get(k) or "")[:120] for k in ("state", "ip", "direct", "why", "node")}
+    with _lock, _con() as c:
+        c.execute("INSERT OR REPLACE INTO bridge VALUES (?,?,?)", (str(worker)[:60], time.time(), json.dumps(keep)))
+
+
 def heartbeat(worker: str, item: str = "", note: str = "") -> None:
     with _lock, _con() as c:
         c.execute("INSERT OR REPLACE INTO workers VALUES (?,?,?,?)", (str(worker)[:60], time.time(), item, str(note)[:200]))
 
 
+def best_score(score) -> int:
+    """PURE. The highest model score on an item (-1 when none) - the apply order."""
+    try:
+        sc = json.loads(score) if isinstance(score, str) else (score or {})
+        return max([int(v.get("score")) for v in (sc.get("votes") or []) if isinstance(v, dict) and v.get("score") is not None] or [-1])
+    except (ValueError, TypeError, AttributeError):
+        return -1
+
+
 def claim(worker: str) -> dict:
-    """The oldest queued item of an ACTIVE campaign, or one whose lease expired (its worker died).
+    """Abandoned work first (its lease expired), then SCREENING (every queued job of every active run is
+    scored before anything is applied), then APPLYING the qualified ones, best score first.
     An item that has used MAX_ATTEMPTS fails with its last reason instead of looping forever."""
     now = int(time.time())
     with _lock, _con() as c:
-        for r in c.execute("SELECT i.* FROM items i JOIN campaigns cp ON cp.id=i.campaign "
-                           "WHERE cp.state='active' AND (i.state='queued' OR (i.state='working' AND i.lease_until<?)) "
-                           "ORDER BY CASE WHEN i.state='working' THEN 0 ELSE 1 END, i.created LIMIT 20", (now,)).fetchall():
+        rows = c.execute("SELECT i.* FROM items i JOIN campaigns cp ON cp.id=i.campaign "
+                         "WHERE cp.state='active' AND (i.state='queued' OR (i.state='working' AND i.lease_until<?)) "
+                         "ORDER BY CASE WHEN i.state='working' THEN 0 ELSE 1 END, i.created LIMIT 20", (now,)).fetchall()
+        if not rows:
+            waiting = c.execute("SELECT i.* FROM items i JOIN campaigns cp ON cp.id=i.campaign "
+                                "WHERE cp.state='active' AND i.state='qualified'").fetchall()
+            rows = sorted(waiting, key=lambda r: (-best_score(r["score"]), r["created"]))[:20]
+        for r in rows:
             # an ABANDONED job first: it was already in progress, and it may be half-applied
             if r["attempts"] >= MAX_ATTEMPTS:
                 c.execute("UPDATE items SET state='failed', updated=? WHERE id=?", (now, r["id"]))
@@ -242,7 +309,8 @@ def claim(worker: str) -> dict:
                 "RESUMED" if resumed else "claimed", r["title"], r["company"], r["attempts"] + 1,
                 (" from stage %s, the previous worker's lease expired" % r["stage"]) if resumed else ""))
             d = dict(r)
-            d.update(state="working", attempts=r["attempts"] + 1)
+            d.update(state="working", attempts=r["attempts"] + 1,
+                     phase="apply" if r["state"] == "qualified" or (resumed and r["stage"] in ("tailoring", "applying")) else "screen")
             return {"item": d}
     return {"item": None}
 
@@ -263,9 +331,10 @@ def report(worker: str, item_id: str, state: str = "working", stage: str = "", w
         if r["worker"] != str(worker)[:60] or r["state"] != "working":
             return {"ok": False, "why": "this worker does not hold the item"}
         c.execute("UPDATE items SET state=?, stage=?, why=COALESCE(NULLIF(?,''),why), score=COALESCE(?,score), "
-                  "job_id=COALESCE(NULLIF(?,''),job_id), lease_until=?, updated=? WHERE id=?",
+                  "job_id=COALESCE(NULLIF(?,''),job_id), lease_until=?, updated=?, "
+                  "attempts=CASE WHEN ?='qualified' THEN 0 ELSE attempts END WHERE id=?",
                   (state, stage or r["stage"], str(why)[:500], json.dumps(score) if score is not None else None,
-                   str(job_id)[:120], (now + LEASE_S) if state == "working" else 0, now, item_id))
+                   str(job_id)[:120], (now + LEASE_S) if state == "working" else 0, now, state, item_id))
         msg = line or ("%s%s: %s - %s%s" % (state.upper(), ("/" + stage) if stage else "", r["title"], r["company"],
                                               (" (%s)" % why) if why else ""))
         _event(c, item_id, r["campaign"], msg)
@@ -337,8 +406,9 @@ LOG_KINDS = {
     "events": "Engine events (events.jsonl - every structured step of every driver)",
     "telegram": "Telegram bridge (questions sent, answers received)",
     "all": "Everything (docker compose logs of all four containers, interleaved)",
+    "cost": "Run cost: what the last run cost - models by phase, the twin's hours, per job and per application",
 }
-COMPUTED_LOGS = ("llm", "models")
+COMPUTED_LOGS = ("llm", "models", "cost")
 _OK_STATUS = ("ok", "stop", "length", "tool_calls", "200")
 
 
@@ -447,6 +517,117 @@ def llm_usage_text(hours: int = 48) -> str:
     return "\n".join(out) + "\n"
 
 
+# WHAT A RUN COST (2026-12-12, his words: "I need to see after each run ... how much all of this
+# effort costed us"). Two sources, both MEASURED or labelled: the model calls from the meter (the
+# same rows as the LLM log, so the two can never disagree), and the twin's running time at its
+# monthly price (AUTOPILOT_TWIN_USD_MONTH - a LIST price, said so out loud). Each model call is
+# attributed to the graph node that was running when it was made (graph.log, one worker = one node
+# at a time); a call outside every node is shown as such, never guessed into one.
+TWIN_USD_MONTH = float(os.getenv("AUTOPILOT_TWIN_USD_MONTH", "24"))
+_GRAPH_LINE = re.compile(r"^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)\s+(\w+)\s+(ENTER|LEFT|RAISED)\s+(\S+)(?:.*\((\d+)ms\))?")
+
+
+def graph_intervals(text: str) -> list:
+    """PURE. graph.log -> [(start_ts, end_ts, node, item)] (UTC). An ENTER with no LEFT is open-ended."""
+    import calendar
+    out, open_ = [], {}
+    for line in str(text or "").splitlines():
+        m = _GRAPH_LINE.match(line)
+        if not m:
+            continue
+        ts = calendar.timegm(time.strptime(m.group(1), "%Y-%m-%d %H:%M:%S"))
+        key = (m.group(2), m.group(4))
+        if m.group(3) == "ENTER":
+            open_[key] = ts
+        elif key in open_:
+            out.append((open_.pop(key), ts + 1, m.group(2), m.group(4)))
+    return sorted(out)
+
+
+def cost_report(camp: dict, counts: dict, tailored: int, rows: list, graph_text: str, t0: float, t1: float,
+                usd_month: float = TWIN_USD_MONTH) -> str:
+    """PURE. One readable page: what the run did, what it cost, per job and per application."""
+    iv = [x for x in graph_intervals(graph_text) if x[1] >= t0 and x[0] <= t1]
+    phase_usd, phase_n, model_usd, model_n, phase_s = {}, {}, {}, {}, {}
+    for a, b, node, item in iv:
+        phase_s[node] = phase_s.get(node, 0) + max(0, min(b, t1) - max(a, t0))
+    total = 0.0
+    for ts, caller, model, tin, tout, usd, charged, est, ms, st, user in rows:
+        if not (t0 <= ts <= t1 + 60):
+            continue
+        c = float(charged or 0)
+        total += c
+        node = next((n for a, b, n, i in iv if a <= ts <= b), "outside any job step")
+        phase_usd[node] = phase_usd.get(node, 0.0) + c
+        phase_n[node] = phase_n.get(node, 0) + 1
+        model_usd[str(model)] = model_usd.get(str(model), 0.0) + c
+        model_n[str(model)] = model_n.get(str(model), 0) + 1
+    hours = max(0.0, (t1 - t0) / 3600.0)
+    twin = hours * usd_month / 730.0
+    grand = total + twin
+    n = sum(int(v or 0) for v in counts.values())
+    applied = int(counts.get("applied") or 0)
+    gmt = lambda t: time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(t))  # noqa: E731
+    per = lambda k: ("$%.4f" % (grand / k)) if k else "n/a (none)"  # noqa: E731
+    out = ["RUN COST - %s  (%s)" % (str(camp.get("query") or "search"), camp.get("state") or "?"),
+           "window      %s -> %s  (%.1f h)" % (gmt(t0), gmt(t1), hours),
+           "jobs        %d processed: applied %d, needs you %d, on hold %d, rejected %d, failed %d; tailored %d" % (
+               n, applied, int(counts.get("needs_human") or 0), int(counts.get("hold") or 0),
+               int(counts.get("rejected") or 0), int(counts.get("failed") or 0), tailored),
+           "",
+           "TOTAL       $%.4f   = models $%.4f + twin droplet $%.4f" % (grand, total, twin),
+           "per job     %s     per tailored job %s     per application %s" % (per(n), per(tailored), per(applied)),
+           "",
+           "MODELS BY PHASE (each call attributed to the job step running at that moment)"]
+    for k in sorted(phase_usd, key=lambda k: -phase_usd[k]):
+        out.append("  %-22s %5d call(s)   $%.4f" % (k, phase_n[k], phase_usd[k]))
+    if not phase_usd:
+        out.append("  (no model calls recorded in this window)")
+    out.append("")
+    out.append("MODELS")
+    for k in sorted(model_usd, key=lambda k: -model_usd[k]):
+        out.append("  %-30s %5d call(s)   $%.4f" % (k, model_n[k], model_usd[k]))
+    out.append("")
+    out.append("TIME BY PHASE (wall clock inside each job step)")
+    for k in sorted(phase_s, key=lambda k: -phase_s[k]):
+        out.append("  %-22s %7.1f min" % (k, phase_s[k] / 60.0))
+    if not phase_s:
+        out.append("  (graph.log has not arrived from the twin for this window - time per phase NOT MEASURED)")
+    out.append("")
+    out.append("NOTES  the twin droplet is priced at $%.2f/month (AUTOPILOT_TWIN_USD_MONTH, a LIST price, not a bill);"
+               % usd_month)
+    out.append("       model prices are the meter's per-direction rates (llm_meter); '~' calls are token estimates.")
+    return "\n".join(out) + "\n"
+
+
+def run_cost_text() -> str:
+    """The most recent campaign's cost. Never raises: a source it cannot read is SAID, not zeroed."""
+    try:
+        with _con() as c:
+            cp = c.execute("SELECT * FROM campaigns ORDER BY created DESC LIMIT 1").fetchone()
+            if not cp:
+                return "no autopilot run yet\n"
+            counts = {st: n for st, n in c.execute("SELECT state, COUNT(*) FROM items WHERE campaign=? GROUP BY state", (cp["id"],))}
+            tailored = c.execute("SELECT COUNT(*) FROM items WHERE campaign=? AND COALESCE(job_id,'')<>''", (cp["id"],)).fetchone()[0]
+            last = c.execute("SELECT MAX(ts) FROM events WHERE campaign=?", (cp["id"],)).fetchone()[0]
+            camp = dict(cp)
+    except Exception as e:
+        return "the autopilot store could not be read: %s: %s\n" % (type(e).__name__, str(e)[:200])
+    t0 = float(camp.get("created") or 0)
+    t1 = time.time() if camp.get("state") == "active" else float(last or time.time())
+    try:
+        _ids, rows = _meter_rows(max(1, int((time.time() - t0) / 3600) + 2))
+        meter_note = ""
+    except Exception as e:
+        rows, meter_note = [], "THE METER COULD NOT BE READ (%s) - model cost NOT MEASURED\n" % type(e).__name__
+    try:
+        with open(os.path.join(logs_dir(), "graph.log"), encoding="utf-8", errors="replace") as fh:
+            graph_text = fh.read()
+    except OSError:
+        graph_text = ""
+    return meter_note + cost_report(camp, counts, tailored, rows, graph_text, t0, t1)
+
+
 def read_log(kind: str, tail: int = 0) -> bytes:
     """`tail` > 0 = only the last N bytes, cut at a line start (the live window polls this)."""
     data = _read_log(kind)
@@ -462,6 +643,8 @@ def _read_log(kind: str) -> bytes:
         return llm_usage_text().encode("utf-8")
     if kind == "models":
         return models_health_text().encode("utf-8")
+    if kind == "cost":
+        return run_cost_text().encode("utf-8")
     if kind not in LOG_KINDS:
         return b""
     try:

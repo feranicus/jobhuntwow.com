@@ -600,6 +600,7 @@ class WorkerReq(BaseModel):
     job_id: str = ""
     line: str = ""
     note: str = ""
+    home: dict | None = None
     jd_text: str = ""
     profile: str = ""
     cover_format: str = "letter"
@@ -672,6 +673,15 @@ def autopilot_start(req: AutopilotStartReq, user: str = Depends(require_user)):
     return _ap.start(user, res.get("jobs") or [], query=str(run["params"].get("query") or ""), params=run["params"])
 
 
+@app.post("/api/autopilot/rescore")
+def autopilot_rescore(user: str = Depends(require_user)):
+    """Re-judge every rejection an older qualifier made (his request, 2026-12-12)."""
+    from . import autopilot as _ap
+    if not _ap.allowed(user):
+        raise HTTPException(status_code=403, detail="the autopilot is not enabled for this account")
+    return _ap.rescore(user)
+
+
 @app.post("/api/autopilot/campaign/{campaign}/{action}")   # own prefix: "worker/claim" must never match it
 def autopilot_control(campaign: str, action: str, user: str = Depends(require_user)):
     from . import autopilot as _ap
@@ -715,6 +725,14 @@ def autopilot_claim(req: WorkerReq, _w: str = Depends(require_worker)):
 def autopilot_heartbeat(req: WorkerReq, _w: str = Depends(require_worker)):
     from . import autopilot as _ap
     _ap.heartbeat(req.worker, req.item, req.note)
+    return {"ok": True}
+
+
+@app.post("/api/autopilot/worker/home")
+def autopilot_home(req: WorkerReq, _w: str = Depends(require_worker)):
+    """The twin's measurement of the home bridge (Tailscale through his PC) - shown on Job Scout."""
+    from . import autopilot as _ap
+    _ap.home_bridge(req.worker, req.home or {})
     return {"ok": True}
 
 

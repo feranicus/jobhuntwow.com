@@ -718,6 +718,11 @@ async def run_apply(jid):
         # THE ATS PUBLISHES ITS FORM (Greenhouse API / Ashby GraphQL / Rippling page data): the
         # schema-first driver answers every field up front - Stagehand's agent is skipped (2026-12-11)
         print("[i] this ATS publishes its form schema - straight to the schema-first driver, no Stagehand")
+    if os.getenv("JHW_BROWSER_PROXY"):
+        # THE HOME BRIDGE: Stagehand drives the twin's own browser context, which this site refuses -
+        # only the driver's proxied context reaches it
+        print("[i] this site only answers through the home bridge - the driver opens a proxied browser context, no Stagehand")
+        _schema_first = True
     if target and not _schema_first:
         try:
             h = await stagehand.health()

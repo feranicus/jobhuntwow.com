@@ -170,10 +170,11 @@ function DataStatusPanel({ onHide }) {
 // AUTOPILOT (backend autopilot.py): after a search, "Start Qualifying & Applying" hands every job to
 // the browser agent on the staging twin. It qualifies each one against his profile, tailors, applies
 // and writes the Pipeline. Shown only to the accounts the server enables; polls only while visible.
-const AP_STATE = { applied: "#16a34a", rejected: "#64748b", hold: "#b45309", needs_human: "#c0392b",
+const AP_STATE = { qualified: "#0d9488", applied: "#16a34a", rejected: "#64748b", hold: "#b45309", needs_human: "#c0392b",
   failed: "#c0392b", working: "#2563eb", queued: "#475569" };
 // ONE BUTTON PER LOG (2026-12-11, his order): the server keeps each file; nothing here is parsed.
 const AP_LOGS = [
+  ["cost", "Run cost", "what the last run cost: models by phase, the twin droplet's hours, per job and per application"],
   ["all", "Everything", "docker compose logs of all four containers, interleaved - what `jhw.py logs` showed on your PC"],
   ["worker", "Worker", "every qualify / tailor / apply decision, with the reason"],
   ["graph", "LangGraph", "every node entered, left, retried or failed, with timings"],
@@ -240,12 +241,21 @@ function AutopilotPanel({ runId, count, sourcesButton }) {
       setS(await getJSON(statusUrl())); setOpen(true);
     } catch (e) { setMsg(txt(e?.message || e)); }
   };
+  const rescore = async () => {
+    if (!confirm("Re-judge every job the OLD qualifier rejected? They are queued again; the ones that fit get tailored and applied.")) return;
+    try { const r = await postJSON("/api/autopilot/rescore", {});
+      setMsg(r.queued ? `Re-scoring ${Number(r.queued)} old rejection(s) with the current rules.` : txt(r.why || "nothing to re-score"));
+      setS(await getJSON(statusUrl())); setOpen(true);
+    } catch (e) { setMsg(txt(e?.message || e)); }
+  };
   const skip = async (id) => { try { await postJSON(`/api/autopilot/item/${encodeURIComponent(txt(id))}/skip`, {}); setMsg("skipping - the worker moves to the next job within ~20 s"); setS(await getJSON(statusUrl())); } catch (e) { setMsg(txt(e?.message || e)); } };
   const act = async (cid, a) => { try { await postJSON(`/api/autopilot/campaign/${encodeURIComponent(cid)}/${a}`, {}); setS(await getJSON(statusUrl())); } catch (e) { setMsg(txt(e?.message || e)); } };
   const worker = (s.workers || [])[0];
   const camp = (s.campaigns || [])[0];
   const cnt = (camp && camp.counts) || {};
   const done = ["applied", "rejected", "hold", "needs_human", "failed"].reduce((a, k) => a + (Number(cnt[k]) || 0), 0);
+  // SCREEN FIRST: every job is scored before any is applied to - "scored" counts both outcomes of stage one
+  const scored = done + (Number(cnt.qualified) || 0);
   const total = camp ? Number(camp.total) || 0 : 0;
   const pct = total ? Math.round((100 * done) / total) : 0;
   const events = [...(s.events || [])].reverse();
@@ -265,6 +275,13 @@ function AutopilotPanel({ runId, count, sourcesButton }) {
           title={runId ? "" : "run a search first"}>Start Qualifying &amp; Applying{Number(count) > 0 ? ` (${Number(count)} jobs)` : ""}</button>
         <a className="btn sm ghost" href="/novnc/live" target="_blank" rel="noopener noreferrer">NoVNC Live Browser</a>
         {camp && <button className="btn sm ghost" onClick={() => setOpen(!open)}>{open ? "Hide" : "Show"} applying progress</button>}
+        <button className="btn sm ghost" onClick={rescore} title="re-judge every job an older qualifier rejected - each gets the current rules and a plain one-line reason (your Skips stay skipped)">Re-score old rejections</button>
+        <span className="page-sub" style={{ margin: 0 }} title={txt((s.home || {}).why)}>
+          home bridge: {(() => { const h = s.home || {}; const st = txt(h.state);
+            return st === "on" ? <b style={{ color: "#16a34a" }}>active · exit IP {txt(h.ip)}</b>
+              : st === "off" ? "not configured"
+              : <b style={{ color: "#c0392b" }}>{st === "not_home" ? "up, but NOT leaving through your PC" : st === "down" ? "down" : "unknown"}</b>; })()}
+        </span>
         <span className="page-sub" style={{ margin: 0 }}>worker: {worker ? (worker.alive ? `alive (${txt(worker.note) || "idle"})` : `silent for ${Number(worker.seen_s)}s`) : "never seen"}</span>
       </div>
       <div className="row" style={{ gap: 8, flexWrap: "wrap", alignItems: "center", margin: "0 0 14px" }}>
@@ -277,7 +294,7 @@ function AutopilotPanel({ runId, count, sourcesButton }) {
         <div className="card" style={{ marginBottom: 14 }}>
           <div className="row" style={{ justifyContent: "space-between", flexWrap: "wrap" }}>
             <b>Applying: {txt(camp.query) || "search"} <span className="tag">{txt(camp.state)}</span>{active ? " · working" : ""}</b>
-            <span className="page-sub" style={{ margin: 0 }}>{pct}% · {done} of {total} processed · applied {Number(cnt.applied) || 0} · rejected {Number(cnt.rejected) || 0} · on hold {Number(cnt.hold) || 0} · needs you {Number(cnt.needs_human) || 0} · failed {Number(cnt.failed) || 0}</span>
+            <span className="page-sub" style={{ margin: 0 }}>{pct}% · scored {scored} of {total} · waiting to apply {Number(cnt.qualified) || 0} · {done} of {total} finished · applied {Number(cnt.applied) || 0} · rejected {Number(cnt.rejected) || 0} · on hold {Number(cnt.hold) || 0} · needs you {Number(cnt.needs_human) || 0} · failed {Number(cnt.failed) || 0}</span>
           </div>
           <div className="bar"><div className="bar-fill" style={{ width: `${pct}%` }} /></div>
           <div className="row" style={{ gap: 8, margin: "8px 0" }}>
@@ -305,7 +322,7 @@ function AutopilotPanel({ runId, count, sourcesButton }) {
               : txt(viewText)}</pre>
           <div className="row" style={{ gap: 6, flexWrap: "wrap", alignItems: "center", margin: "10px 0 4px" }}>
             <span className="page-sub" style={{ margin: 0 }}>Results:</span>
-            {[["", "all"], ["applied", "applied"], ["needs_human", "needs you"], ["hold", "on hold"], ["failed", "failed"], ["rejected", "rejected"]].map(([k, label]) => (
+            {[["", "all"], ["qualified", "qualified, waiting"], ["applied", "applied"], ["needs_human", "needs you"], ["hold", "on hold"], ["failed", "failed"], ["rejected", "rejected"]].map(([k, label]) => (
               <button key={k || "all"} className={`btn sm ${filter === k ? "" : "ghost"}`} onClick={() => { setFilter(k); setPage(0); }}>
                 {label}{k ? ` (${Number((s.recent_counts || {})[k]) || 0})` : ""}</button>))}
             <span style={{ flex: 1 }} />

@@ -17,7 +17,8 @@ _NOISE = re.compile(r"\((?:m/w/d|w/m/d|f/h|h/f|h/f/x|m/f/d|all genders)\)|\b(?:m
 _LEGAL = re.compile(r"\b(inc|ltd|llc|gmbh|ag|sa|sas|plc|bv|co|corp|corporation|limited|group)\b\.?", re.I)
 BOARD_HOSTS = ("jobicy.com", "himalayas.app", "jooble.", "adzuna.", "talent.com", "welcometothejungle.com",
                "remoteok.com", "weworkremotely.com", "remotive.com", "jobgether.com", "builtin.com",
-               "wellfound.com", "workingnomads.com", "indeed.", "glassdoor.", "stepstone.", "xing.com", "linkedin.com")
+               "wellfound.com", "workingnomads.com", "indeed.", "glassdoor.", "stepstone.", "xing.com", "linkedin.com",
+               "jobsbylevel.com", "arbeitsagentur.de")
 
 
 def norm_title(t: str) -> str:

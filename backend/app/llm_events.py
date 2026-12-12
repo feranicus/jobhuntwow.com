@@ -58,6 +58,11 @@ RATES = {
     # still price correctly, and deleting the rate would silently value those calls at zero.
     "openai-gpt-oss-120b": (0.10, 0.70),
     "nemotron-nano-12b-v2-vl": (0.20, 0.60),
+    # ADDED 12 Dec 2026: TypeSafe's Jev (a scoring model, not a text model). $0.042 per million input
+    # tokens, output FREE - DigitalOcean's "What is Jev" article quoting TypeSafe's own pricing. The key
+    # is a PREFIX: every jev-* id (jev-latest, jev-1.14.0) prices the same.
+    "jev": (0.042, 0.0),
+    "typesafe-jev": (0.042, 0.0),   # DigitalOcean's id for the same model (typesafe-jev-1.13.0)
 }
 # AN UNKNOWN MODEL IS PRICED AT THE MOST EXPENSIVE RATE WE KNOW, never an average. An unpriced model
 # must not look cheap: the whole point of this file is to notice a caller nobody configured, and

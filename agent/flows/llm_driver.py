@@ -527,6 +527,14 @@ async def _connect(pw):
     browser = await pw.chromium.connect_over_cdp(CDP_URL)
     ACTION_TIMEOUT = int(os.getenv("JHW_ACTION_TIMEOUT", "8000"))
     ctx = browser.contexts[0] if browser.contexts else await browser.new_context()
+    _bridge = os.getenv("JHW_BROWSER_PROXY", "")
+    if _bridge:
+        # THE HOME BRIDGE (2026-12-12): the site refuses the twin's address. A NEW context whose traffic
+        # goes through his PC (CDP Target.createBrowserContext proxyServer - Playwright's per-context
+        # proxy, which works over connect_over_cdp). It shows in noVNC as its own window.
+        ctx = await browser.new_context(proxy={"server": _bridge})
+        await ctx.new_page()
+        print(f"[llm_driver] home bridge: this application runs in a browser context behind {_bridge}", flush=True)
     # AUDITED 2026-08-16: `page.set_default_timeout(8000)` was set INSIDE the per-step action loop, so
     # everything before the first iteration ran at Playwright's 30-SECOND default -- including
     # `_upload_files` (2 documents x 30s = 60s) and `_typeahead`'s 4-rung prefix ladder (4 x 30s =
