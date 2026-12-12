@@ -72,6 +72,10 @@ real_wait, real_rel, real_rf = teamlock.wait_acquire, teamlock.release, teamlock
 teamlock.wait_acquire = fake_wait
 teamlock.release = lambda owner, runner, force=False, lock=None: released.update(lock=lock, owner=owner) or {"RESULT": "released"}
 teamlock.runner_for = lambda host: ("runner-for", host)
+# THE CI GATE RUNS WITH SHIP_GATES_OFFLINE=1 (Dockerfile.ci) - which correctly makes ship.py skip the
+# lock. Measuring the ONLINE behaviour needs it unset HERE; the offline rule is asserted separately.
+# (2026-12-12: this suite was green on his PC and red in `quality-and-secrets` for exactly this.)
+_offline = os.environ.pop("SHIP_GATES_OFFLINE", None)
 try:
     A = types.SimpleNamespace(no_stage=False)
     tw = ship._twin_lock_take(A)
@@ -89,7 +93,7 @@ try:
     os.environ["SHIP_GATES_OFFLINE"] = "1"
     got.clear()
     ck(ship._twin_lock_take(A) is None and not got, "the offline CI gate (no network) never asks for the lock")
-    os.environ.pop("SHIP_GATES_OFFLINE")
+    os.environ.pop("SHIP_GATES_OFFLINE", None)
     teamlock.wait_acquire = lambda *x, **k: (False, {"RESULT": "held", "HOLDER": "github-actions/x/1"})
     try:
         ship._twin_lock_take(A)
@@ -100,6 +104,8 @@ try:
     ck(ship._twin_lock_take(A) is None, "an unreachable twin fails OPEN (out loud), it never blocks a ship")
 finally:
     teamlock.wait_acquire, teamlock.release, teamlock.runner_for = real_wait, real_rel, real_rf
+    if _offline is not None:
+        os.environ["SHIP_GATES_OFFLINE"] = _offline
 
 # THE PIPELINE TAKES THE SAME LOCK, AND WAITS
 import yaml  # noqa: E402
