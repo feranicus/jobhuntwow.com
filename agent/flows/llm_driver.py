@@ -624,6 +624,27 @@ def _looks_like_instruction(reply: str) -> bool:
                                          r"fill |leave |enter |type |it'?s |its |the (answer|value) )", t))
 
 
+_PLACE_RX = re.compile(r"location|city|country|address|where .*(based|located|live)|residence|region|"
+                       r"\bstate\b|province|ort\b|wohnort|standort", re.I)
+
+
+def _place_answer(label: str, defaults: dict) -> str:
+    """PURE. A 'Location' / 'City' / 'Where are you based?' question takes HIS city and country from
+    candidate.md - never prose from the essay rung (it typed 247 chars into a location box). A US job
+    is answered by _us_answer before this. '' when the label is not about where he lives."""
+    if not re.match(r"\s*(current |your )?(location|city|home city|where (are you|do you) (based|located|live)"
+                    r"|wohnort|standort|ort)\b", str(label or ""), re.I):
+        return ""
+    if str(os.getenv("JHW_JOB_REGION", "")).upper() == "IL" and defaults.get("il_city"):
+        city, country = str(defaults.get("il_city")), str(defaults.get("il_country") or "Israel")
+    else:
+        city = str(defaults.get("city") or "").strip()
+        country = str(defaults.get("country") or "").strip()
+    if re.search(r"\bcountry\b", label, re.I) and country:
+        return country
+    return ", ".join(x for x in (city, country) if x)
+
+
 _SELF_DECL = re.compile(r"gender|sex\b|pronoun|race|ethnic|hispanic|latin[oa]|veteran|disabilit|reside|"
                         r"sexual|orientation|transgender|religio|salary|compensation|pay expectation", re.I)
 
@@ -660,7 +681,9 @@ async def _typeahead(page, css: str, want: str, label: str = "") -> dict:
         # A SELF-DECLARATION IS NEVER THE "FIRST ROW" (2026-12-11, Rippling): typing "No" into the race
         # box matched nothing and the fallback picked 'Middle Eastern or North African' for him.
         # Class 31: these come from what he wrote down or from him - never from list order.
-        is_last = (n == len(ladder) - 1) and not _SELF_DECL.search(label or "")
+        # ...and neither is a PLACE (2026-12-12: 'Location' took 'My Chanh Hoa, Vinh Long, Vietnam' as the
+        # first row; Ashby took 'German, Sofia City, Bulgaria'). Where he lives is a fact, not list order.
+        is_last = (n == len(ladder) - 1) and not _SELF_DECL.search(label or "") and not _PLACE_RX.search(label or "")
         res = await page.evaluate(PICK_JS, {"want": want, "anchor": css, "first": is_last}) or {}
         last = res
         if res.get("picked"):
@@ -1145,7 +1168,7 @@ def _profile_value(label: str, prof: dict) -> str:
 # A US JOB (his rule, 2026-12-11): his US company's address and US phone, from candidate.md
 # `## us_presence` - the worker sets JHW_JOB_REGION=US from jobhw.org's decision (backend/app/usjob.py).
 # The Delaware address is the COMPANY's: a "where do you RESIDE" question is NOT answered from it.
-def _us_presence(path: str = "") -> dict:
+def _us_presence(path: str = "", section: str = "us_presence") -> dict:
     """candidate.md `## us_presence` -> dict. Same rules as backend/app/usjob.presence (a test keeps
     the two readers equal). Comments and quotes stripped (class 36)."""
     path = path or os.getenv("JHW_PROFILE", "/agent/userdata/candidate.md")
@@ -1154,7 +1177,7 @@ def _us_presence(path: str = "") -> dict:
             txt = fh.read()
     except OSError:
         return {}
-    m = re.search(r"^##\s*us_presence\s*$(.*?)(?=^##\s|\Z)", txt, re.M | re.S)
+    m = re.search(r"^##\s*%s\s*$(.*?)(?=^##\s|\Z)" % re.escape(section), txt, re.M | re.S)
     out = {}
     for ln in (m.group(1).splitlines() if m else []):
         mm = re.match(r"\s*-\s*([a-z_]+):\s*(.*)$", ln)
@@ -1186,8 +1209,62 @@ _US_MAP = (
 )
 
 
+# AN ISRAEL JOB (his rule, 2026-12-12): candidate.md `## il_presence` - Sivan 8, Ashdod 77000, +972 phone,
+# 130000 salary. Sponsorship / work-permit questions are NOT mapped here: he did not state them for Israel,
+# so they fall through to his general answers instead of an invented one.
+_IL_MAP = (
+    (r"sponsor", "il_requires_visa_sponsorship"),         # Israeli citizen (his words, 2026-12-12)
+    (r"authori[sz]ed to work|legally (able|permitted|eligible) to work|work authori[sz]ation|work permit",
+     "il_authorized_to_work"),
+    (r"e-?mail", None),
+    (r"reside|residence|currently (live|located|based)|where do you live", "il_residence_answer"),
+    (r"country code|dial|phone.*country", "il_phone_country_code"),
+    (r"phone|mobile|telephone|cell", "il_phone"),
+    (r"street|address( line)? ?1?$|^address|mailing address", "il_address_line"),
+    (r"^city|town|^location", "il_city"),
+    (r"zip|postal|post code", "il_postal_code"),
+    (r"^country$|^country of|^country\b", "il_country"),
+    (r"salary|compensation|pay expectation|expected pay", "_salary"),
+)
+
+_SALARY_RX = re.compile(r"salary|compensation|pay expectation|expected pay|gehalt|gehaltsvorstellung|remuneration", re.I)
+
+
+def _salary_answer(label: str, d: dict | None = None) -> str:
+    """HIS FIGURE for a salary question, by the job's region (his words, 2026-12-12):
+    Germany / EU 130000 EUR a year; Israel minimum 30000 NIS a MONTH (360000 when the form asks a yearly
+    figure); US 130000 USD. Digits only, unless the question itself asks for the currency.
+    candidate.md is his newest word, so this runs BEFORE a recording (which still says 150000). PURE."""
+    if not _SALARY_RX.search(str(label or "")):
+        return ""
+    d = d if d is not None else _defaults()
+    reg = str(os.getenv("JHW_JOB_REGION", "")).upper()
+    yearly = re.search(r"year|annual|p\.?\s?a\b|jahr", label, re.I)
+    if reg == "IL":
+        v = d.get("il_salary_annual_ils") if yearly else d.get("il_salary_expectation")
+        cur, per = "ILS", ("per year" if yearly else "per month")
+    elif reg == "US":
+        v, cur, per = d.get("us_salary_expectation_usd"), "USD", "per year"
+    else:
+        v, cur, per = d.get("salary_expectation_eur") or d.get("salary_expectation"), \
+            str(d.get("salary_currency") or "EUR"), "per year"
+    v = re.sub(r"[^\d]", "", str(v or ""))
+    if not v:
+        return ""
+    return "%s %s %s" % (v, cur, per) if re.search(r"currency", label, re.I) else v
+
+
 def _us_answer(label: str, us: dict | None = None) -> str:
-    """PURE. The US value for this label on a US job, or ''."""
+    """PURE. The US (or, on an Israel job, the Israeli) value for this label, or ''."""
+    if us is None and str(os.getenv("JHW_JOB_REGION", "")).upper() == "IL":
+        il = _us_presence(section="il_presence")
+        n = _norm_label(label)
+        for rx, key in _IL_MAP:
+            if re.search(rx, n):
+                if key == "_salary":
+                    return _salary_answer(label)
+                return str(il.get(key) or "") if key else ""
+        return ""
     if str(os.getenv("JHW_JOB_REGION", "")).upper() != "US" and us is None:
         return ""
     us = us if us is not None else _us_presence()
@@ -1417,6 +1494,12 @@ def _text_answer(label: str, ats: str = "", employer: str = "",
     v = _us_answer(label)
     if v:
         return v, "us_presence"                  # a US job: his US company's details win over the EU ones
+    v = _place_answer(label, defaults)
+    if v:
+        return v, "profile"                      # where he lives: candidate.md, never a list's first row
+    v = _salary_answer(label, defaults or None)
+    if v:
+        return v, "profile"                      # his salary: candidate.md beats an older recording (150000)
     if KB is not None and ats:
         try:
             v = KB.known_value(ats, label) or ""
@@ -1776,6 +1859,13 @@ async def run(facts: str, resume_path: str = "",
                 print(f"[llm_driver] no file inputs found: {repr(e)[:90]}", flush=True)
             return done
 
+        _here = urllib.parse.urlparse(getattr(page, "url", "") or "")
+        _want = urllib.parse.urlparse(url or "")
+        if url and os.getenv("JHW_RESUME_TAB") == "1" and _here.netloc and _here.netloc == _want.netloc:
+            # CONTINUATION (2026-12-12): the form is still open, half filled. Reloading it would throw away
+            # everything that took - carry on from the page as it stands.
+            print(f"[llm_driver] continuing on the open form {page.url[:90]} (no reload)", flush=True)
+            url = ""
         if url:
             try:
                 await page.goto(url, wait_until="domcontentloaded", timeout=45000)

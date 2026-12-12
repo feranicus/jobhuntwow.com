@@ -39,9 +39,32 @@ def is_us(location: str = "", text: str = "") -> bool:
                           r"authori[sz]ed to work in the (us|united states))", t, re.I))
 
 
-def presence(profile_text: str) -> dict:
+# AN ISRAEL JOB (his rule, 2026-12-12): his Israeli address and phone (candidate.md `## il_presence`).
+IL_RX = re.compile(r"\b(israel|tel[ -]?aviv|jerusalem|haifa|herzliya|herzliyya|ra'?anana|petah[ -]?tikva|ashdod|"
+                   r"be'?er[ -]?sheva|beersheba|rehovot|netanya|ramat[ -]?gan|hod[ -]?hasharon|yokneam|caesarea|"
+                   r"kfar[ -]?saba|modi'?in|rishon[ -]?le[ -]?zion|bnei[ -]?brak|holon|givatayim|airport city)\b", re.I)
+
+
+def is_il(location: str = "", text: str = "") -> bool:
+    """The LOCATION decides; the posting text only when the location says nothing (remote, blank)."""
+    loc = str(location or "")
+    if IL_RX.search(loc):
+        return True
+    if loc.strip() and not re.search(r"remote|anywhere|worldwide", loc, re.I):
+        return False
+    return bool(re.search(r"\b(based in israel|in israel\b|israel[- ]based|tel aviv office)", str(text or "")[:4000], re.I))
+
+
+def region(location: str = "", text: str = "") -> str:
+    """'US' / 'IL' / '' - which of his contact blocks a form gets. US is checked first (his rule since 2026-12-11)."""
+    if is_us(location, text):
+        return "US"
+    return "IL" if is_il(location, text) else ""
+
+
+def presence(profile_text: str, section: str = "us_presence") -> dict:
     """candidate.md `## us_presence` -> {key: value}, inline # comments and quotes stripped (class 36)."""
-    m = re.search(r"^##\s*us_presence\s*$(.*?)(?=^##\s|\Z)", str(profile_text or ""), re.M | re.S)
+    m = re.search(r"^##\s*%s\s*$(.*?)(?=^##\s|\Z)" % re.escape(section), str(profile_text or ""), re.M | re.S)
     out = {}
     for ln in (m.group(1).splitlines() if m else []):
         mm = re.match(r"\s*-\s*([a-z_]+):\s*(.*)$", ln)

@@ -16,7 +16,7 @@
 - Email (used for the GE Vernova / test Workday account): `evgeny@s4biz.io`
 - Phone: `+49 157 85541545`   (country code `+49` Germany; national number `15785541545`; device type Mobile)
 - LinkedIn: `https://www.linkedin.com/in/feranicus/`
-- Websites: `cybergod.ai`, `itzen.ai`, `feranicus.com/me`
+- Websites: `cybergod.ai`, `itzen.ai`
 
 ## Address (Germany)
 - Line 1: `Hermann-J.-Bach-Weg 16`

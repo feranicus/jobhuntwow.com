@@ -1,0 +1,143 @@
+"""KEEP candidate.md UP TO DATE (2026-12-12, his order: "It MUST BE UPDATED WITH ALL THE NEW QUESTIONS AND
+NEW INFORMATION"). Run by `python ship.py` on every ship, before the commit:
+
+    twin memory.sqlite  --(worker uploads answers_json every minute)-->  jobhw.org
+    jobhw.org /api/autopilot/worker/answers  --(this, with AUTOPILOT_TOKEN)-->  candidate.md `## learned_answers`
+
+* ADD-ONLY: a question already in the section is never rewritten - a line there is HIS (he may have
+  corrected it), and the engine reads candidate.md FIRST. New questions are appended as
+  `- question :: answer`.
+* Never a secret (learned.is_secret, the one rule), never a question ABOUT one employer
+  (memory._about_employer), never an empty answer.
+* Never fatal: no token, no network, no section -> says so and changes nothing.
+The engine does not wait for this: every answer is live in memory.sqlite the second it is stored
+(intents.learned_answers reads both). This makes it visible, editable and committed.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import sys
+import urllib.request
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+CAND = os.path.join(HERE, "agent", "userdata", "candidate.md")
+SECTION = "learned_answers"
+
+
+def _env(name: str) -> str:
+    if os.getenv(name):
+        return os.environ[name]
+    try:
+        for ln in open(os.path.join(HERE, ".env"), encoding="utf-8"):
+            if ln.startswith(name + "="):
+                return ln.split("=", 1)[1].strip().strip('"')
+    except OSError:
+        pass
+    return ""
+
+
+def fetch(base: str = "", token: str = "", opener=None) -> list:
+    base = (base or _env("JHW_AUTOPILOT_API") or "https://jobhw.org").rstrip("/")
+    token = token or _env("AUTOPILOT_TOKEN")
+    if not token:
+        raise RuntimeError("no AUTOPILOT_TOKEN in .env")
+    req = urllib.request.Request(base + "/api/autopilot/worker/answers", headers={"Authorization": "Bearer " + token})
+    with (opener or urllib.request.urlopen)(req, timeout=20) as r:
+        d = json.loads(r.read().decode("utf-8", "replace"))
+    return [a for a in (d.get("answers") or []) if isinstance(a, dict)]
+
+
+def _norm(q: str) -> str:
+    return re.sub(r"[^a-z0-9]+", " ", str(q).lower()).strip()
+
+
+def merge(md: str, answers: list, is_secret=None, about=None) -> tuple:
+    """PURE. -> (new_md, added_questions). Add-only, into `## learned_answers` (created if absent)."""
+    is_secret = is_secret or (lambda q, a: bool(re.search(r"password|passwort|secret|token|api.?key|\bpin\b", q, re.I)))
+    about = about or (lambda q: False)
+    m = re.search(r"^##\s*%s\s*$(.*?)(?=^##\s|\Z)" % SECTION, md, re.M | re.S)
+    if not m:
+        md = md.rstrip("\n") + "\n\n## %s\n# FILLED BY THE AUTOPILOT (learned_sync.py). Format: - question :: answer\n" % SECTION
+        m = re.search(r"^##\s*%s\s*$(.*?)(?=^##\s|\Z)" % SECTION, md, re.M | re.S)
+    have = {_norm(x.group(1)) for x in re.finditer(r"(?m)^\s*-\s*(.+?)\s*::", m.group(1))}
+    add = []
+    for a in answers:
+        q = re.sub(r"\s+", " ", str(a.get("question") or "")).strip().replace("::", ":")
+        v = re.sub(r"\s+", " ", str(a.get("answer") or "")).strip()
+        if not q or not v or _norm(q) in have or is_secret(q, v) or about(q):
+            continue
+        have.add(_norm(q))
+        add.append("- %s :: %s" % (q[:200], v[:500]))
+    if not add:
+        return md, []
+    end = m.end(1)
+    block = m.group(1).rstrip("\n") + "\n" + "\n".join(add) + "\n"
+    new = md[:m.start(1)] + block + md[end:]
+    return new, add
+
+
+def sync(path: str = CAND, fetcher=None, say=print) -> int:
+    """-> lines added to candidate.md (0 on any failure, said out loud)."""
+    try:
+        answers = (fetcher or fetch)()
+    except Exception as e:
+        say("  learned answers: not synced (%s: %s) - candidate.md unchanged" % (type(e).__name__, str(e)[:120]))
+        return 0
+    sys.path.insert(0, os.path.join(HERE, "agent", "flows"))
+    try:
+        import learned as LN
+        is_secret = LN.is_secret
+    except Exception:
+        is_secret = None
+    try:
+        import memory as MEM
+        about = MEM._about_employer
+    except Exception:
+        about = None
+    md = open(path, encoding="utf-8").read()
+    new, added = merge(md, answers, is_secret, about)
+    if added:
+        tmp = path + ".part"
+        with open(tmp, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(new)
+        os.replace(tmp, path)
+    say("  learned answers: %d new question(s) added to candidate.md (%d known to the autopilot)" % (len(added), len(answers)))
+    for ln in added[:20]:
+        say("    + " + ln[:140])
+    return len(added)
+
+
+def selftest() -> int:
+    fails = []
+    md = "## contact\n- phone: x\n\n## learned_answers\n# header\n- Can you pass a background check? :: Yes, I can\n"
+    ans = [{"question": "Can you pass a background check?", "answer": "No"},          # his line stays
+           {"question": "Do you hold an active PMP certification?", "answer": "No"},   # new -> added
+           {"question": "Your ATS password", "answer": "hunter2"},                     # secret -> never
+           {"question": "Why do you want to work at Acme?", "answer": "Because"},      # about one employer
+           {"question": "Empty", "answer": ""}]
+    new, added = merge(md, ans, about=lambda q: q.lower().startswith("why"))
+    if added != ["- Do you hold an active PMP certification? :: No"]:
+        fails.append("add-only: a new question is appended; his line, a secret, an employer question and an empty answer are not (%s)" % added)
+    if "- Can you pass a background check? :: Yes, I can" not in new or new.count("## learned_answers") != 1:
+        fails.append("his existing line is never rewritten")
+    if merge(new, ans, about=lambda q: q.lower().startswith("why"))[1]:
+        fails.append("a second sync adds nothing (idempotent)")
+    n2, a2 = merge("## contact\n- phone: x\n", [{"question": "Q?", "answer": "A"}])
+    if "## learned_answers" not in n2 or a2 != ["- Q? :: A"]:
+        fails.append("the section is created when missing")
+    said = []
+    if sync(path="/nonexistent", fetcher=lambda: (_ for _ in ()).throw(OSError("offline")), say=said.append) != 0 \
+            or "not synced" not in said[0]:
+        fails.append("offline: nothing changes, and it says so")
+    for f in fails:
+        print("  FAIL  " + f)
+    print("learned_sync selftest: %d check(s) failed" % len(fails))
+    return 1 if fails else 0
+
+
+if __name__ == "__main__":
+    if "--selftest" in sys.argv:
+        raise SystemExit(selftest())
+    raise SystemExit(0 if sync() >= 0 else 1)

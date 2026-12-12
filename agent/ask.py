@@ -109,7 +109,8 @@ async def _bridge(question: str, timeout: int) -> str:
         for f in os.listdir(ASK_DIR):
             fp = os.path.join(ASK_DIR, f)
             try:
-                if f.endswith(".json") and (time.time() - os.path.getmtime(fp)) > 900:
+                # a FOLLOW-UP (snapshot.py) waits for him as long as it takes - it is not a ghost
+                if f.endswith(".json") and not f.startswith("followup_") and (time.time() - os.path.getmtime(fp)) > 900:
                     os.remove(fp)
             except Exception:
                 pass

@@ -356,6 +356,23 @@ def report(worker: str, item_id: str, state: str = "working", stage: str = "", w
     return {"ok": True, "go": not stop, "stop": stop}
 
 
+def requeue(worker: str, item_id: str, why: str = "") -> bool:
+    """CONTINUE (2026-12-12): a job parked waiting for his answers goes back to `qualified` - the apply
+    queue - once he has answered. Only from hold / needs_human / failed: an applied or rejected job never."""
+    now = int(time.time())
+    with _lock, _con() as c:
+        r = c.execute("SELECT state, campaign, title, company FROM items WHERE id=?", (item_id,)).fetchone()
+        if not r or r["state"] not in ("hold", "needs_human", "failed"):
+            return False
+        c.execute("UPDATE items SET state='qualified', attempts=0, lease_until=0, worker='', why=?, updated=? "
+                  "WHERE id=?", (str(why or "continuing with your answers")[:300], now, item_id))
+        # its run may have ended: the continuation must still be handed out
+        c.execute("UPDATE campaigns SET state='active' WHERE id=? AND state='stopped'", (r["campaign"],))
+        _event(c, item_id, r["campaign"], "CONTINUING: %s - %s (%s)" % (r["title"], r["company"], why or "your answers arrived"))
+    _log(evt="autopilot_requeue", item=item_id, why=str(why)[:160])
+    return True
+
+
 def request_skip(owner: str, item_id: str) -> bool:
     """His Skip button: the worker kills the engine at its next report (<= 20 s) and moves on."""
     with _lock, _con() as c:
@@ -406,6 +423,8 @@ LOG_KINDS = {
     "events": "Engine events (events.jsonl - every structured step of every driver)",
     "telegram": "Telegram bridge (questions sent, answers received)",
     "all": "Everything (docker compose logs of all four containers, interleaved)",
+    "answers": "Learned answers: everything you answered on Telegram (and every answer a site accepted), used on every form after candidate.md",
+    "answers_json": "Learned answers as JSON (read by python ship.py to keep candidate.md up to date)",
     "cost": "Run cost: what the last run cost - models by phase, the twin's hours, per job and per application",
 }
 COMPUTED_LOGS = ("llm", "models", "cost")

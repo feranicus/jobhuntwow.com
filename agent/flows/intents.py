@@ -82,7 +82,7 @@ DESC = {
     "hispanic_latino": "Hispanic or Latino (voluntary self-identification)",
     "pronoun": "Preferred pronouns",
 }
-SKIP_KEYS = re.compile(r"password|^path$|^note$|_note$|^resume|_html$|^city_query$|^consent|^us_|^eeo_note$")
+SKIP_KEYS = re.compile(r"password|^path$|^note$|_note$|^resume|_html$|^city_query$|^consent|^us_|^il_|^eeo_note$")
 
 
 def catalog(defaults: dict, learned: list | None = None) -> dict:
@@ -162,6 +162,22 @@ def demote(domain: str, f: dict) -> None:
         pass
 
 
+def md_learned(path: str = "") -> list:
+    """candidate.md `## learned_answers` (- question :: answer) - his file, kept current by python ship.py."""
+    path = path or os.getenv("JHW_PROFILE", "/agent/userdata/candidate.md")
+    try:
+        txt = open(path, encoding="utf-8").read()
+    except OSError:
+        return []
+    m = re.search(r"^##\s*learned_answers\s*$(.*?)(?=^##\s|\Z)", txt, re.M | re.S)
+    out = []
+    for ln in (m.group(1).splitlines() if m else []):
+        mm = re.match(r"\s*-\s*(.+?)\s*::\s*(.+?)\s*$", ln)
+        if mm:
+            out.append((mm.group(1), mm.group(2)))
+    return out
+
+
 def learned_answers(db: str | None = None, limit: int = 150) -> list:
     """[(question, answer)] he gave before (memory.sqlite, global scope). Never raises."""
     db = db or os.getenv("JHW_MEMORY", os.path.join(os.getenv("JHW_OUT", "/agent/out"), "memory.sqlite"))
@@ -180,14 +196,14 @@ def learned_answers(db: str | None = None, limit: int = 150) -> list:
         except Exception:
             about = lambda q: bool(re.search(r"\b(why|this (company|role|position)|our|us\b)", q, re.I))  # noqa: E731
         seen, out = set(), []
-        for q, a in rows:
+        for q, a in md_learned() + [(str(q), str(a)) for q, a in rows]:
             k = mem_key(q) if q else ""
             if q and a and k not in seen and not about(str(q)):
                 seen.add(k)
                 out.append((str(q), str(a)))
         return out[:limit]
     except Exception:
-        return []
+        return md_learned()[:limit]            # the store is unreadable: his candidate.md answers still count
 
 
 def value_for(key: str, defaults: dict, learned: list, region: str = "") -> str:
@@ -202,6 +218,11 @@ def value_for(key: str, defaults: dict, learned: list, region: str = "") -> str:
                 return "USD"
             if defaults.get(us[key]):
                 return str(defaults[us[key]])
+    if region == "IL":
+        il = {"salary_expectation": "il_salary_expectation", "phone": "il_phone", "city": "il_city",
+              "country": "il_country", "address_line": "il_address_line", "postal_code": "il_postal_code"}
+        if key in il and defaults.get(il[key]):
+            return str(defaults[il[key]])
     return str(defaults.get(key) or "")
 
 

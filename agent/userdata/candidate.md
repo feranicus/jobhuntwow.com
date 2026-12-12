@@ -17,13 +17,9 @@
 
 ## contact
 - email: evgeny@s4biz.io
-- phone: "+49 15785541545"
-# MEASURED FROM THE OPERATOR'S OWN RECORDING, 2026-08-17. On Workday AND Greenhouse the box above is
-# REJECTED: the Accenture recording shows `+49 157 8551545`, `+49 1578551545` and `1578551545` each
-# producing `Error Phone Number`, and only `15785541545` accepted. The country code belongs in the
-# country selector, never in the text. Adapters call `greenhouse.phone_national()` / the same rule in
-# workday, so `phone` above stays canonical for documents and CVs and `phone_national` is what a form
-# receives. Do not "fix" the value above to match — a CV needs the international form.
+- phone: "+4915785541545"          # HIS number (2026-12-12). CVs and plain phone boxes get this.
+# A form with a SEPARATE country selector gets +49 / Germany in the selector and phone_national in
+# the number box (Workday and Greenhouse reject a number that repeats the country code there).
 - phone_national: "15785541545"
 - phone_country: "Germany"
 - phone_type: Mobile
@@ -133,10 +129,15 @@
 # ============================================================================
 
 ## work_authorization
-- authorized_countries: [Germany, EU]
+# HIS WORDS, 2026-12-12: Latvian citizenship = automatic work permit in every EU country AND Switzerland;
+# Israeli citizenship = automatic work permit in Israel. No sponsorship is needed in any of them.
+- citizenship: Latvian (EU) and Israeli
+- authorized_countries: [EU, Switzerland, Israel]
 - authorized_in_germany_eu: "Yes"
+- authorized_in_switzerland: "Yes"
+- authorized_in_israel: "Yes"
 - requires_visa_sponsorship: "No"
-- work_permit_type: "EU / German work authorization"
+- work_permit_type: "EU citizen (Latvia) - no permit needed in the EU or Switzerland; Israeli citizen - no permit needed in Israel"
 - authorized_in_us: "No"
 - authorized_in_uk: "No"
 - subject_to_export_control: "No"
@@ -165,8 +166,25 @@
 - us_authorized_to_work_in_us: "No"      # as written in work_authorization; he works remotely from Europe
 - us_cover_letter_note: "I work remotely from Europe during EU working hours, so no US visa or sponsorship is needed. I can be engaged on a B2B contract through my US company, CyberGod LLC (Delaware), or through my companies in Germany, Portugal or Estonia."
 
+## il_presence
+# HIS RULE, 2026-12-12: for every job in ISRAEL - his Israeli address and phone.
+- il_address_line: Sivan 8
+- il_city: Ashdod
+- il_postal_code: "77000"
+- il_country: Israel
+- il_phone: "+972522982913"
+- il_phone_national: "0522982913"
+- il_phone_country_code: "+972"
+- il_salary_expectation: "30000"           # HIS WORDS 2026-12-12: minimum 30,000 NIS PER MONTH
+- il_salary_currency: ILS
+- il_salary_period: month
+- il_salary_annual_ils: "360000"           # = 12 x 30,000, for a form that asks a YEARLY figure
+- il_authorized_to_work: "Yes"             # Israeli citizen
+- il_requires_visa_sponsorship: "No"
+- il_residence_answer: Ashdod, Israel
+
 ## logistics
-- salary_expectation: "150000"
+- salary_expectation: "130000"             # HIS WORDS 2026-12-12: Germany / EU, EUR gross per year
 - salary_currency: EUR
 - notice_period: "1 month"
 - earliest_start_date: ASK
@@ -178,7 +196,7 @@
 ## eeo_voluntary
 - gender: Male
 - veteran_status: "I am not a protected veteran"
-- disability_status: "I do not wish to answer"
+- disability_status: "No, I do not have a disability"   # his own declaration, 2026-12-12
 - race_ethnicity: White                # his own declaration, 2026-12-11
 - hispanic_latino: "No"
 - eeo_note: "Voluntary self-identification; declining is always acceptable."
@@ -192,7 +210,6 @@
 ## links
 - linkedin: https://www.linkedin.com/in/feranicus/
 - website: https://cybergod.ai
-- portfolio: https://feranicus.com/me
 - github: https://github.com/feranicus
 
 ## documents
@@ -245,7 +262,7 @@
 - available_start_date: "2026-08-20"       # ALWAYS one month from the application date
 - notice_period: "1 month"
 - requires_visa_sponsorship: "No"          # EU work authorisation, no sponsorship needed
-- salary_expectation_eur: "150000"          # EUR gross p.a.; state the number when asked
+- salary_expectation_eur: "130000"          # EUR gross p.a. (his words, 2026-12-12)
 - IF AN OPTION IS NOT LISTED: choose the closest available option; never leave a required
   screening question empty and never invent an employer, date or figure.
 
@@ -261,3 +278,8 @@
 # HIS RULE, 2026-12-11: sign in / sign up with these, in THIS order; when a site rejects one, the next.
 # The password is NOT here: he sets it once in Telegram with /password (kept by atscreds, out/ only).
 - login_emails: feranicus@s4biz.io, feranicus@gmail.com, evgeny@s4biz.io
+
+## learned_answers
+# FILLED BY THE AUTOPILOT, NOT BY HAND: every answer you gave on Telegram and every answer a site
+# accepted, merged in by `python ship.py` (learned_sync.py). Format: - question :: answer
+# Edit or delete a line here and the next ship carries your correction to the autopilot.

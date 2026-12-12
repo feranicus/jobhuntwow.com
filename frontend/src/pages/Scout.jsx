@@ -174,6 +174,7 @@ const AP_STATE = { qualified: "#0d9488", applied: "#16a34a", rejected: "#64748b"
   failed: "#c0392b", working: "#2563eb", queued: "#475569" };
 // ONE BUTTON PER LOG (2026-12-11, his order): the server keeps each file; nothing here is parsed.
 const AP_LOGS = [
+  ["answers", "Learned answers", "everything you answered on Telegram, remembered for every future form (candidate.md stays yours)"],
   ["cost", "Run cost", "what the last run cost: models by phase, the twin droplet's hours, per job and per application"],
   ["all", "Everything", "docker compose logs of all four containers, interleaved - what `jhw.py logs` showed on your PC"],
   ["worker", "Worker", "every qualify / tailor / apply decision, with the reason"],

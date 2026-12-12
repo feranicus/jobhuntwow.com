@@ -549,7 +549,7 @@ export default function Tailor() {
               </label>
               <textarea className="input" rows={2} value={links}
                         onChange={e => setLinks(e.target.value)}
-                        placeholder="https://feranicus.com/me&#10;https://medium.com/@you/article" />
+                        placeholder="https://your-site.example&#10;https://medium.com/@you/article" />
               <button className="btn" onClick={run} disabled={!!busy}>
                 Rebuild with my answers →
               </button>

@@ -714,6 +714,24 @@ def autopilot_worker_pause(req: WorkerReq, _w: str = Depends(require_worker)):
     return {"ok": _ap.worker_pause(req.worker, req.item, req.why)}
 
 
+@app.get("/api/autopilot/worker/answers")
+def autopilot_worker_answers(_w: str = Depends(require_worker)):
+    """What the autopilot has LEARNED (uploaded by the twin) - `python ship.py` merges it into candidate.md."""
+    import json as _json
+    from . import autopilot as _ap
+    try:
+        return _json.loads(_ap.read_log("answers_json").decode("utf-8", "replace") or "{}")
+    except ValueError:
+        return {"ok": False, "why": "the twin has not uploaded its answers yet", "answers": []}
+
+
+@app.post("/api/autopilot/worker/requeue")
+def autopilot_worker_requeue(req: WorkerReq, _w: str = Depends(require_worker)):
+    """A parked job continues once his answers have arrived (snapshot.py: save -> learn -> continue)."""
+    from . import autopilot as _ap
+    return {"ok": _ap.requeue(req.worker, req.item, req.why)}
+
+
 @app.post("/api/autopilot/worker/claim")
 def autopilot_claim(req: WorkerReq, _w: str = Depends(require_worker)):
     from . import autopilot as _ap
@@ -769,7 +787,8 @@ async def autopilot_tailor(req: WorkerReq, _w: str = Depends(require_worker)):
     # A US JOB (his rule, 2026-12-11): the cover letter states where he works from and how he can be
     # engaged - his own words from candidate.md `## us_presence`, handed over as a confirmed fact.
     from . import usjob as _us
-    us = _us.is_us(it.get("location", ""), text)
+    reg = _us.region(it.get("location", ""), text)       # 'US' / 'IL' / '' (his contact block per country)
+    us = reg == "US"
     note = _us.presence(req.profile if isinstance(req.profile, str) else "").get("us_cover_letter_note", "") if us else ""
     answers = {"US employer - the cover letter MUST include this, in substance, as its own short paragraph": note} if note else None
     g = _el.GenerateReq(jd=jd, profile=req.profile, cover_format=req.cover_format or "letter", answers=answers)
@@ -780,7 +799,7 @@ async def autopilot_tailor(req: WorkerReq, _w: str = Depends(require_worker)):
     except Exception:
         files = []
     return {"job_id": out.get("job_id", ""), "files": files, "warnings": out.get("warnings", []),
-            "region": "US" if us else ""}
+            "region": reg}
 
 
 class WorkerAttachReq(BaseModel):

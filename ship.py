@@ -391,7 +391,7 @@ def do_tests() -> bool:
                 "backend/app/spend_watch.py", "tests/test_security_console.py", "tests/test_admin_users.py", "tests/test_scout_run.py", "tests/test_boards_sweep.py", "tests/test_data_status.py", "tests/test_startup_db.py", "tests/test_careers_pages.py", "tests/test_techmap.py", "tests/test_credits.py", "tests/test_stapply.py", "tests/test_titles_and_resume.py", "tests/test_autopilot.py", "tests/test_no_recorded_passwords.py",
                 # the ATS's OWN published form schema (Greenhouse API / Ashby GraphQL / Rippling page
                 # data, fixtures captured live) and the one ad/tracker list the apply browser aborts
-                "agent/flows/formschema.py", "agent/flows/adblock.py", "agent/flows/intents.py", "agent/flows/jevstep.py",
+                "agent/flows/formschema.py", "agent/flows/adblock.py", "agent/flows/intents.py", "agent/flows/jevstep.py", "agent/flows/snapshot.py",
                 # The project portfolio (his projects, picked per posting by arithmetic) and the
                 # TOP-5 cover letter he asked for by name: the five must BE five, must survive the
                 # audit round, and must reach the rendered file.
@@ -432,6 +432,13 @@ def do_tests() -> bool:
 
     # (d4) the keys he gives once at `python ship.py` (Jev, Tailscale): proved, never printed. Its bare
     #      entry point PROMPTS, so like teamlock it runs with a flag on its own line.
+    if run([sys.executable, os.path.join(HERE, "learned_sync.py"), "--selftest"], timeout=60) != 0:
+        say("  [X] FAILED: learned_sync.py")
+        ok = False
+        failed.append("learned_sync.py --selftest")
+    else:
+        say("  learned_sync.py  OK")
+
     if run([sys.executable, os.path.join(HERE, "keyprompt.py"), "--selftest"], timeout=60) != 0:
         say("  [X] FAILED: keyprompt.py")
         ok = False
@@ -875,6 +882,16 @@ def main() -> int:
             keyprompt.ask_all(autopilot=bool(getattr(a, "autopilot", False)), say=say)
     except Exception as e:
         say("  [!] key prompt failed: %s: %s - continuing without it" % (type(e).__name__, str(e)[:120]))
+
+    # candidate.md IS KEPT UP TO DATE (2026-12-12, his order): every answer the autopilot learned (his
+    # Telegram answers, answers a site accepted) is merged into `## learned_answers` - BEFORE the commit,
+    # so the file in git and on the twin is the current one. Never fatal (learned_sync.py).
+    try:
+        import learned_sync
+        say("\n" + "-" * 74 + "\n  candidate.md - merging the answers the autopilot learned\n" + "-" * 74)
+        learned_sync.sync(say=say)
+    except Exception as e:
+        say("  [!] learned answers not merged: %s: %s" % (type(e).__name__, str(e)[:120]))
 
     if not do_git(a.message or ("ship %s" % time.strftime("%Y-%m-%d %H:%M"))):
         return 1

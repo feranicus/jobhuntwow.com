@@ -522,6 +522,8 @@ def apply(item: dict) -> tuple:
                JHW_JOB_REGION=str(item.get("region") or ""),       # "US" -> his US company's contact details
                # a site that only answers through his PC: the engine opens its OWN browser context behind the bridge
                JHW_BROWSER_PROXY=HOME_PROXY if (item.get("via_home") and HOME_PROXY) else "",
+               # CONTINUATION: carry on on the open form instead of reloading it
+               JHW_RESUME_TAB="1" if item.get("resume_tab") else "",
                JHW_ELECTRONIC_EMAIL="", PYTHONUNBUFFERED="1")   # the website records the application
     lines, last, prog = [], [time.time()], [time.time()]
     host = urllib.parse.urlparse(item["url"]).netloc or item["url"][:60]
@@ -744,8 +746,120 @@ def n_apply(s):
                     "outcome_why": "Skipped: only listed on %s - the employer's own posting was not found (%s)" % (host, how)}
         report(it["id"], "working", "applying", line="employer's own posting (%s): %s" % (how, u[:160]))
         target = u
-    state, why = apply(dict(it, url=target, region=s.get("region", ""), via_home=s.get("via_home", "")))
+    job = dict(it, url=target, region=s.get("region", ""), via_home=s.get("via_home", ""),
+               resume_tab=bool(it.get("resume_tab")))
+    state, why = apply(job)
+    if state in FOLLOWUP_STATES:
+        state, why = save_learn_continue(job, state, why)
     return {"outcome": state, "outcome_why": why, "apply_tries": s.get("apply_tries", 0) + 1}
+
+
+# ------------------------------------------------------------------- SAVE -> LEARN -> CONTINUE
+# (2026-12-12, his order: store the bad form, learn what is missing, continue it - fully automated.)
+FOLLOWUP_STATES = ("needs_human", "failed_attempt", "stuck")
+ASK_DIR = os.getenv("JHW_ASK_DIR", os.path.join(OUT, "asks"))
+
+
+def _flows():
+    d = os.path.join(os.path.dirname(os.path.abspath(__file__)), "flows")
+    if d not in sys.path:
+        sys.path.append(d)
+
+
+def _router():
+    """intents.route bound to HIS answers (candidate.md + memory), through jobhw.org's metered Jev door."""
+    _flows()
+    import intents as INT
+    import formschema as FSC
+    try:
+        import workday_wd as WD
+        defaults = WD.candidate_answers() or {}
+    except Exception:
+        defaults = {}
+    ask = INT.proxy_ask(os.getenv("JHW_PROXY_BASE", "https://jobhw.org/v1"), os.getenv("AGENT_PROXY_TOKEN", ""))
+    return lambda fields: INT.route(fields, defaults, ask, pick=FSC.pick_option, log=log)
+
+
+def save_learn_continue(job: dict, state: str, why: str, take=None, router=None, rerun=None) -> tuple:
+    """1 SAVE the form as it stands (HTML, screenshot, what is missing, what was picked) onto the card.
+    2 LEARN: the missing questions go to Jev against HIS stored answers.
+    3a every missing field is covered by his answers -> CONTINUE now, on the open form (once).
+    3b some are not -> ONE numbered Telegram question; the job is parked and continues by itself when he
+       answers (process_followups). Never raises: a bookkeeping step must never cost the application."""
+    try:
+        _flows()
+        import snapshot as SN
+        host = urllib.parse.urlparse(job.get("url") or "").netloc
+        facts = (take or SN.take)(CDP, OUT, job["id"], "%s: %s" % (state, why), host)
+        if not facts:
+            return state, why
+        for name in ("form.json", "screen.png", "page.html"):
+            try:
+                with open(os.path.join(facts["dir"], name), "rb") as fh:
+                    attach(job, "unfinished-" + name, fh.read(), "autopilot: the form as it was left (%s)" % name)
+            except OSError:
+                pass
+        p = SN.plan(facts, router if router is not None else _router())
+        report(job["id"], "working", "applying", line="snapshot: %d required field(s) left empty, %d covered by your answers, "
+               "%d to ask" % (len(facts.get("missing") or []), len(p["answerable"]), len(p["ask"])))
+        if p["ask"]:
+            write_followup(job, p["ask"], SN.question_text("%s at %s" % (job.get("title", ""), job.get("company", "")), p["ask"]))
+            return "hold", "Waiting for %d answer(s) from you on Telegram - it continues by itself: %s" % (
+                len(p["ask"]), "; ".join(a[:40] for a in p["ask"][:3]))
+        if p["answerable"] and not job.get("resume_tab"):
+            report(job["id"], "working", "applying", line="continuing on the open form with your stored answers")
+            return (rerun or apply)(dict(job, resume_tab=True))
+    except Exception as e:
+        log("[warn] save/learn/continue failed: %s: %s" % (type(e).__name__, str(e)[:120]))
+    return state, why
+
+
+def write_followup(job: dict, labels: list, question: str) -> str:
+    os.makedirs(ASK_DIR, exist_ok=True)
+    path = os.path.join(ASK_DIR, "followup_%s.json" % re.sub(r"[^\w-]", "_", job["id"]))
+    with open(path + ".part", "w", encoding="utf-8") as fh:
+        json.dump({"q": question, "ts": int(time.time()), "sent": False, "answered": False,
+                   "item": job["id"], "labels": labels, "job": "%s at %s" % (job.get("title", ""), job.get("company", ""))}, fh)
+    os.replace(path + ".part", path)
+    return path
+
+
+def process_followups(remember=None, requeue=None) -> int:
+    """His answers to a follow-up -> stored for EVERY future form -> the parked job continues. -> jobs resumed."""
+    n = 0
+    try:
+        names = [f for f in os.listdir(ASK_DIR) if f.startswith("followup_") and f.endswith(".json")]
+    except OSError:
+        return 0
+    for f in names:
+        path = os.path.join(ASK_DIR, f)
+        try:
+            with open(path, encoding="utf-8") as fh:
+                d = json.load(fh)
+        except (OSError, ValueError):
+            continue
+        if not d.get("answered") or d.get("learned"):
+            continue
+        _flows()
+        import snapshot as SN
+        if remember is None:
+            import memory as MEM
+            remember = lambda q, a: MEM.remember(q, a, source="human", confirmed=True)  # noqa: E731
+        got = SN.parse_answers(d.get("answer", ""), d.get("labels") or [])
+        stored = SN.learn(got, remember)
+        left = [l for l in (d.get("labels") or []) if l not in got]
+        d.update(learned=True, stored=stored, left=left)
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump(d, fh)
+        ok = (requeue or (lambda item, why: call_quiet("/api/autopilot/worker/requeue",
+                                                       {"worker": NAME, "item": item, "why": why}).get("ok")))(
+            d.get("item"), "learned %d answer(s) from you" % stored)
+        tell("Learned %d answer(s) for %s - I will use them on every future form.%s %s" % (
+            stored, d.get("job", "the application"),
+            (" Not understood: %s." % "; ".join(l[:40] for l in left)) if left else "",
+            "Continuing it now." if ok else "It could not be re-queued - press Start on Job Scout."))
+        n += 1 if ok else 0
+    return n
 
 
 def n_reset(s):
@@ -913,7 +1027,7 @@ def reusable(st, item=None) -> dict:
     return {k: v[k] for k in CACHE_KEYS if k in v}
 
 
-UPLOAD_KINDS = ("worker", "graph", "engine", "events", "chromium", "stagehand", "telegram", "all")
+UPLOAD_KINDS = ("worker", "graph", "engine", "events", "chromium", "stagehand", "telegram", "all", "answers", "answers_json")
 # where each one lives inside this container (the host watchdog writes chromium/stagehand/telegram/all)
 _LOG_PATH = {"events": lambda: os.getenv("EVENTS_LOG", os.path.join(OUT, "events.jsonl"))}
 UPLOAD_EVERY_S = int(os.getenv("AUTOPILOT_LOG_UPLOAD_S", "60"))
@@ -944,9 +1058,61 @@ def upload_logs(opener=None) -> dict:
     return sent
 
 
+def answers_text(db: str = "") -> str:
+    """WHAT THE AUTOPILOT HAS LEARNED (2026-12-12, his question: "is this file updated all the time or is it
+    a dumb static file?"). candidate.md is HIS file and is never rewritten by a program; every answer he
+    gives on Telegram (and every one a site accepted) goes to memory.sqlite. This prints that store, so he
+    can read it on Job Scout like any other log. Passwords are never in it (learned.is_secret refuses them)."""
+    import sqlite3
+    db = db or os.getenv("JHW_MEMORY", os.path.join(OUT, "memory.sqlite"))
+    out = ["# Answers the autopilot has LEARNED (memory.sqlite) - used on every form, after candidate.md",
+           "# question | answer | source | confirmed by a site | times used | last used (UTC) | scope"]
+    try:
+        c = sqlite3.connect(db, timeout=5)
+        try:
+            rows = c.execute("SELECT question, answer, source, confirmed, uses, last_ts, scope FROM answers "
+                             "ORDER BY last_ts DESC LIMIT 500").fetchall()
+        finally:
+            c.close()
+    except Exception as e:
+        return "\n".join(out + ["# the store could not be read: %s - NOT 'no answers'" % type(e).__name__]) + "\n"
+    for q, a, src, conf, uses, ts, scope in rows:
+        out.append("%s | %s | %s | %s | %s | %s | %s" % (
+            str(q)[:160], redact(str(a))[:300], src, "yes" if conf else "no", uses,
+            time.strftime("%Y-%m-%d %H:%M", time.gmtime(ts or 0)), scope))
+    out.append("# %d answer(s)" % len(rows))
+    return "\n".join(out) + "\n"
+
+
+def answers_json(db: str = "") -> str:
+    """The same store as answers_text, as JSON for `python ship.py` (learned_sync.py), which merges it
+    into candidate.md `## learned_answers`. His answers and site-confirmed ones only; never a secret."""
+    import sqlite3
+    db = db or os.getenv("JHW_MEMORY", os.path.join(OUT, "memory.sqlite"))
+    try:
+        c = sqlite3.connect(db, timeout=5)
+        try:
+            rows = c.execute("SELECT question, answer, source, confirmed, last_ts FROM answers "
+                             "WHERE source='human' OR confirmed=1 ORDER BY last_ts").fetchall()
+        finally:
+            c.close()
+    except Exception as e:
+        return json.dumps({"ok": False, "why": type(e).__name__, "answers": []})
+    return json.dumps({"ok": True, "answers": [{"question": q, "answer": a, "source": src, "confirmed": bool(cf),
+                                                "ts": ts} for q, a, src, cf, ts in rows if redact(str(a)) == str(a)]})
+
+
 def _uploader():
     while True:
         time.sleep(UPLOAD_EVERY_S)
+        try:
+            os.makedirs(LOGS, exist_ok=True)
+            with open(os.path.join(LOGS, "answers.log"), "w", encoding="utf-8") as fh:
+                fh.write(answers_text())
+            with open(os.path.join(LOGS, "answers_json.log"), "w", encoding="utf-8") as fh:
+                fh.write(answers_json())
+        except Exception as e:
+            print("[warn] answers export: %s" % type(e).__name__, flush=True)
         try:
             upload_logs()
         except Exception as e:
@@ -996,6 +1162,11 @@ def loop() -> None:
             log("[ERR] cannot read the profile", PROFILE, type(e).__name__)
             time.sleep(300)
             continue
+        try:
+            if process_followups():
+                log("[i] answers arrived for a parked job - it is back in the queue")
+        except Exception as e:
+            log("[warn] follow-ups: %s: %s" % (type(e).__name__, str(e)[:100]))
         if HOME_PROXY and time.time() - _HOME["ts"] >= HOME_CHECK_S:
             try:
                 report_home()                 # Job Scout shows whether the bridge carries traffic home

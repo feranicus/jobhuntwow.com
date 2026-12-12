@@ -106,8 +106,13 @@ def _notice_text(defaults: dict) -> str:
 def _salary_text(defaults: dict) -> str:
     """PLAIN DIGITS. His recording types `150000`; a currency sentence is rejected by a numeric box.
     A placeholder ('ASK') is never typed — that goes to the ladder instead."""
-    raw = str(defaults.get("salary_expectation_eur")
-              or defaults.get("salary_expectation") or "").strip()
+    # the job's REGION picks his figure: Israel 130000, US 130000 (his rules, 2026-12-11/12), else the EUR one
+    _reg = os.getenv("JHW_JOB_REGION", "").upper()
+    # Israel: his figure is 30000 NIS a MONTH; Ashby's salary box asks a YEARLY figure (his recording:
+    # "What is your expected yearly ...") -> the annual 360000
+    raw = str((defaults.get("il_salary_annual_ils") or defaults.get("il_salary_expectation") if _reg == "IL" else "")
+              or (defaults.get("us_salary_expectation_usd") if _reg == "US" else "")
+              or defaults.get("salary_expectation_eur") or defaults.get("salary_expectation") or "").strip()
     if re.fullmatch(r"(ask|tbd|n/?a|\?+|-+)", raw, re.I):
         return ""
     digits = re.sub(r"[^\d]", "", raw)
@@ -767,6 +772,18 @@ async def _typeahead(page, query: str, pick_contains: str = "") -> bool:
             _log(f"  typeahead typed {query!r} (no option list)")
             return True
         target = pick_contains or query
+        # 2026-12-12: typed "Germany", and the list - still loading - offered "German, Sofia City, Bulgaria"
+        # FIRST; the provisional `i == 0` pick clicked it. A LOCATION is matched as a WHOLE WORD
+        # ("\bGermany\b" - "German," is not Germany) and never taken from list order. Poll the list
+        # while it settles instead of reading it once after a fixed sleep.
+        word = re.compile(r"\b%s\b" % re.escape(target), re.I)
+        for _ in range(6):
+            texts = []
+            for i in range(min(await opt.count(), 12)):
+                texts.append((await opt.nth(i).inner_text() or "").strip())
+            if any(word.search(t) for t in texts):
+                break
+            await page.wait_for_timeout(500)
         # AN OPTION IS A SHORT VALUE, NOT A SENTENCE. "I can be based in Germany and do not need visa
         # support" is a checkbox label; a country option is "Germany" or "Germany (Berlin)".
         _sane = re.compile(r"visa support|i (can|will|want) be|based in|need visa", re.I)
@@ -775,14 +792,19 @@ async def _typeahead(page, query: str, pick_contains: str = "") -> bool:
             t = (await opt.nth(i).inner_text() or "").strip()
             if _sane.search(t) or len(t) > 48:
                 continue                       # not an option: that is a form control's own label
-            if re.search(re.escape(target), t, re.I) or (i == 0 and t):
+            if word.search(t):
                 chosen = opt.nth(i)
                 label = t
-                if re.search(re.escape(target), t, re.I):
-                    break
+                break
         if chosen is None:
-            chosen = opt.first
-            label = (await chosen.inner_text() or "").strip()
+            # NOTHING SAYS the place we want: click nothing (a wrong country is worse than an empty
+            # box - the driver and the site's own validation still see it as missing)
+            try:
+                await el.fill("")
+            except Exception:
+                pass
+            _log(f"  typeahead: no option says {target!r} - NOT picking from list order")
+            return False
         await chosen.click(timeout=4000)
         _log(f"  typeahead -> {label[:60]!r}")
         return True
@@ -1515,9 +1537,23 @@ async def drive(data: dict, resume_path: str = "", answer_fn=None, asker=None,
             pass
         city = city or str((data.get("basics") or {}).get("country") or "").strip() \
             or (loc.split(",")[-1].strip() if loc else "") or "Germany"
-        if not re.search(r"germany|deutschland", city, re.I):
-            city = "Germany"
-        if await _typeahead(page, city, "Germany"):
+        # WHICH COUNTRY is the job's region (jobhw.org decides: usjob.region): Israel -> his Israeli
+        # address, US -> his company's, otherwise Germany - the recording's own answer.
+        _reg = os.getenv("JHW_JOB_REGION", "").upper()
+        if _reg == "IL":
+            want, home = "Israel", str(defaults.get("il_city") or "Ashdod")
+        elif _reg == "US":
+            want, home = "United States", str(defaults.get("us_city") or "Lewes")
+        else:
+            want, home = "Germany", str(defaults.get("city") or "Friedberg").strip()
+            if not re.search(r"germany|deutschland", city, re.I):
+                city = "Germany"
+        if want != "Germany":
+            city = want
+        if await _typeahead(page, city, want):
+            r["filled"].append("location")
+        elif await _typeahead(page, home, want):
+            # the country alone found nothing that says it: his CITY, picking the option that names the country
             r["filled"].append("location")
 
         # ---- salary / notice (from candidate.md — never invent)

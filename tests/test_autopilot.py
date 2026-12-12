@@ -544,7 +544,7 @@ except ConnectionError:
     pass
 _gl = open(os.path.join(w.LOGS, "graph.log"), encoding="utf-8").read()
 ck("RAISED it-raise  ConnectionError: jobhw.org 502" in _gl, "...and a node that RAISED (what the retry policy retries) is in it, with the error", _gl[-200:])
-ck(set(w.UPLOAD_KINDS) == {"worker", "graph", "engine", "events", "chromium", "stagehand", "telegram", "all"}
+ck(set(w.UPLOAD_KINDS) == {"worker", "graph", "engine", "events", "chromium", "stagehand", "telegram", "all", "answers", "answers_json"}
    and all(k in ap.LOG_KINDS for k in w.UPLOAD_KINDS) and all(k in ap.LOG_KINDS for k in ap.COMPUTED_LOGS),
    "every log the twin uploads has a download button's kind on the server, and vice versa", (w.UPLOAD_KINDS, sorted(ap.LOG_KINDS)))
 
@@ -1350,6 +1350,143 @@ ck("act = await _jev_next(r, els, snap, url, _ats, _emp, data, step, facts)" in 
    and "act = act or _parse(await _llm(msg))" in _runsrc4
    and _runsrc4.index("act = await _jev_next(") < _runsrc4.index("act = act or _parse(await _llm(msg))"),
    "WIRED: Jev picks each step first; the text model runs only when Jev abstains")
+# --- 24. "Bulgaria, really?" - a PLACE is his, never a list's first row (2026-12-12) ------------------
+_dfl = {"city": "Friedberg", "country": "Germany"}
+ck(_ld._place_answer("Location*", _dfl) == "Friedberg, Germany" and _ld._place_answer("Current location", _dfl) == "Friedberg, Germany"
+   and _ld._place_answer("Country", _dfl) == "" and _ld._place_answer("What is your salary?", _dfl) == ""
+   and _ld._PLACE_RX.search("Location") and _ld._PLACE_RX.search("Where are you based?"),
+   "a Location question takes HIS city + country from candidate.md (not essay prose), and a place is never the first row")
+_ldsrc5 = open(os.path.join(ROOT, "agent", "flows", "llm_driver.py"), encoding="utf-8").read()
+ck("and not _PLACE_RX.search(label or \"\")" in _ldsrc5 and "v = _place_answer(label, defaults)" in _ldsrc5,
+   "WIRED: the typeahead's first-row fallback refuses places; the ladder answers a location before the essay rung")
+_ash = open(os.path.join(ROOT, "agent", "flows", "ashby.py"), encoding="utf-8").read()
+_tah = _ash.split("async def _typeahead", 1)[1].split("\nasync def ", 1)[0]
+ck("(i == 0 and t)" not in _tah and "word.search(t)" in _tah and "NOT picking from list order" in _tah
+   and 're.compile(r"\\b%s\\b" % re.escape(target), re.I)' in _tah,
+   "Ashby location: 'Germany' must be a WHOLE word in the option ('German, Sofia City, Bulgaria' is not) - else nothing is clicked")
+
+# --- 25. SAVE -> LEARN -> CONTINUE (his order, 2026-12-12) ---------------------------------------------
+_sl_reports, _sl_att, _sl_rerun = [], [], []
+_save_rep, _save_att = w.report, w.attach
+w.report = lambda item, state="working", stage="", why="", **k: _sl_reports.append(k.get("line", "")) or {}
+w.attach = lambda item, name, blob, label: _sl_att.append(name)
+_sl_dir = tempfile.mkdtemp()
+for _n in ("form.json", "screen.png", "page.html"):
+    open(os.path.join(_sl_dir, _n), "wb").write(b"x")
+_facts = {"dir": _sl_dir, "missing": [{"label": "Location*", "type": "text", "options": []}], "filled": [], "errors": []}
+_job = {"id": "it-sl", "title": "Senior PM", "company": "blp", "url": "https://jobs.ashbyhq.com/blp-digital/x"}
+_r1 = w.save_learn_continue(_job, "needs_human", "x", take=lambda *a: _facts,
+                            router=lambda fs: {"Location*": ("Friedberg, Germany", "intent")},
+                            rerun=lambda j: (_sl_rerun.append(j.get("resume_tab")) or ("applied", "the site confirmed the submission")))
+ck(_r1[0] == "applied" and _sl_rerun == [True] and set(_sl_att) == {"unfinished-form.json", "unfinished-screen.png", "unfinished-page.html"},
+   "a form left unfinished is SAVED onto the card, and when his answers cover every gap it CONTINUES on the open form at once", (_r1, _sl_rerun, _sl_att))
+w.ASK_DIR = tempfile.mkdtemp()
+_facts2 = dict(_facts, missing=[{"label": "Location*", "type": "text", "options": []},
+                                {"label": "Can you pass a security background check?*", "type": "text", "options": []},
+                                {"label": "Do you hold an active PMP certification?*", "type": "radio", "options": ["Yes", "No"]}])
+_r2 = w.save_learn_continue(_job, "needs_human", "x", take=lambda *a: _facts2,
+                            router=lambda fs: {"Location*": ("Friedberg, Germany", "intent")}, rerun=lambda j: ("applied", ""))
+_fu = [f for f in os.listdir(w.ASK_DIR) if f.startswith("followup_")]
+_fd = json.load(open(os.path.join(w.ASK_DIR, _fu[0]))) if _fu else {}
+ck(_r2[0] == "hold" and "2 answer" in _r2[1] and _fd.get("labels") == ["Can you pass a security background check?*", "Do you hold an active PMP certification?*"]
+   and "1. Can you pass" in _fd.get("q", ""),
+   "what his answers do NOT cover becomes ONE numbered Telegram question, and the job is parked", (_r2, _fd.get("labels")))
+_fd.update(sent=True, answered=True, answer="1: Yes\n2: No")
+json.dump(_fd, open(os.path.join(w.ASK_DIR, _fu[0]), "w"))
+_mem, _rq, _told = [], [], []
+_save_tell = w.tell
+w.tell = lambda t: _told.append(t)
+_nres = w.process_followups(remember=lambda q, a: _mem.append((q, a)) or True, requeue=lambda item, why: _rq.append(item) or True)
+_nres2 = w.process_followups(remember=lambda q, a: _mem.append((q, a)) or True, requeue=lambda item, why: _rq.append(item) or True)
+w.tell, w.report, w.attach = _save_tell, _save_rep, _save_att
+ck(_nres == 1 and _nres2 == 0 and _mem == [("Can you pass a security background check?*", "Yes"), ("Do you hold an active PMP certification?*", "No")]
+   and _rq == ["it-sl"] and "Learned 2 answer" in _told[0],
+   "his numbered reply is LEARNED for every future form and the parked job CONTINUES - once", (_mem, _rq, _told))
+with ap._con() as _c:
+    _c.execute("INSERT INTO items (id, campaign, owner, url, url_key, title, company, state, created, updated) "
+               "VALUES ('it-rq','ap-old','feranicus@gmail.com','https://rq','rq','PM','C','hold',1,1)")
+    _c.execute("INSERT INTO items (id, campaign, owner, url, url_key, title, company, state, created, updated) "
+               "VALUES ('it-rq2','ap-old','feranicus@gmail.com','https://rq2','rq2','PM','C','applied',1,1)")
+ck(ap.requeue("twin", "it-rq", "learned 2") and not ap.requeue("twin", "it-rq2", "x"),
+   "a parked job goes back to the apply queue; an APPLIED one never does")
+_ag3 = open(os.path.join(ROOT, "agent", "agent.py"), encoding="utf-8").read()
+ck('if os.getenv("JHW_RESUME_TAB") == "1":' in _ag3 and 'os.getenv("JHW_RESUME_TAB") == "1" and _here.netloc' in _ldsrc5
+   and 'JHW_RESUME_TAB="1" if item.get("resume_tab") else ""' in open(os.path.join(ROOT, "agent", "autopilot_worker.py"), encoding="utf-8").read()
+   and "not f.startswith(\"followup_\")" in open(os.path.join(ROOT, "agent", "ask.py"), encoding="utf-8").read(),
+   "a continuation carries on on the OPEN form (no adapter reload), and a follow-up question is never swept away as a ghost")
+# --- 26. what it has LEARNED is readable on Job Scout (his question, 2026-12-12) ----------------------
+import sqlite3 as _sq  # noqa: E402
+_adb = os.path.join(tempfile.mkdtemp(), "memory.sqlite")
+_ac = _sq.connect(_adb)
+_ac.execute("CREATE TABLE answers(key, scope, question, answer, source, uses, confirmed, first_ts, last_ts)")
+_ac.execute("INSERT INTO answers VALUES('a','global','Can you pass a security background check?','Yes','human',2,1,1,1797000000)")
+_ac.commit()
+_ac.close()
+_at = w.answers_text(_adb)
+ck("Can you pass a security background check? | Yes | human | yes | 2" in _at and "# 1 answer(s)" in _at
+   and "NOT 'no answers'" in w.answers_text(os.path.join(tempfile.mkdtemp(), "nope", "x.sqlite"))
+   and "answers" in ap.LOG_KINDS and '["answers", "Learned answers"' in open(os.path.join(ROOT, "frontend", "src", "pages", "Scout.jsx"), encoding="utf-8").read(),
+   "the learned answers are a log on Job Scout (window + download); an unreadable store says so, never 'none'", _at[-200:])
+# --- 27. HIS FACTS (2026-12-12): Israel block, his phone, no portfolio, candidate.md kept current ------
+_cmd = open(os.path.join(ROOT, "agent", "userdata", "candidate.md"), encoding="utf-8").read()
+ck('- phone: "+4915785541545"' in _cmd and "feranicus.com/me" not in _cmd and "8551545" not in _cmd
+   and '- disability_status: "No, I do not have a disability"' in _cmd and "## learned_answers" in _cmd,
+   "candidate.md: his phone +4915785541545, no portfolio link, no disability, and a learned_answers section")
+from app import usjob as _uj  # noqa: E402
+ck([_uj.region(l) for l in ("Tel Aviv, Israel", "Herzliya", "Austin, TX", "Berlin, Germany")] == ["IL", "IL", "US", ""]
+   and _uj.presence(_cmd, "il_presence").get("il_address_line") == "Sivan 8",
+   "an Israel job is recognised, and his Israeli block is read from candidate.md")
+os.environ["JHW_JOB_REGION"] = "IL"
+_save_prof = os.environ.get("JHW_PROFILE")
+os.environ["JHW_PROFILE"] = os.path.join(ROOT, "agent", "userdata", "candidate.md")
+_il = {l: _ld._us_answer(l) for l in ("Phone number", "Street address", "City", "ZIP / Postal code", "Country",
+                                       "What are your salary expectations?", "Do you require visa sponsorship?")}
+_ilp = _ld._place_answer("Location", {"city": "Friedberg", "country": "Germany", "il_city": "Ashdod", "il_country": "Israel"})
+import ashby as _ash2  # noqa: E402
+_ilsal = _ash2._salary_text({"salary_expectation": "130000", "il_salary_expectation": "30000", "il_salary_annual_ils": "360000"})
+_sal3 = {}
+for _rg in ("", "IL", "US"):
+    os.environ["JHW_JOB_REGION"] = _rg
+    _sal3[_rg or "EU"] = [_ld._salary_answer(l) for l in ("What are your salary expectations?",
+                                                          "What are your annual salary expectations (including currency)?")]
+os.environ["JHW_JOB_REGION"] = "IL"
+os.environ["JHW_JOB_REGION"] = ""
+if _save_prof is None:
+    os.environ.pop("JHW_PROFILE", None)
+else:
+    os.environ["JHW_PROFILE"] = _save_prof
+ck(_il == {"Phone number": "+972522982913", "Street address": "Sivan 8", "City": "Ashdod", "ZIP / Postal code": "77000",
+           "Country": "Israel", "What are your salary expectations?": "30000", "Do you require visa sponsorship?": "No"}
+   and _ilp == "Ashdod, Israel" and _ilsal == "360000",
+   "an ISRAEL job gets Sivan 8, Ashdod 77000, +972522982913, 30000 NIS a month (Ashby's yearly box: 360000) and no sponsorship (Israeli citizen)",
+   (_il, _ilp, _ilsal))
+ck(_sal3 == {"EU": ["130000", "130000 EUR per year"], "IL": ["30000", "360000 ILS per year"], "US": ["130000", "130000 USD per year"]},
+   "his salary by region (2026-12-12): EU 130000 EUR/yr, Israel 30000 NIS/month (360000/yr), US 130000 USD - currency only when asked", _sal3)
+ck("Latvian (EU) and Israeli" in _cmd and '- authorized_in_switzerland: "Yes"' in _cmd and '- salary_expectation: "130000"' in _cmd,
+   "candidate.md: Latvian + Israeli citizenship, work permit EU + Switzerland + Israel, EU salary 130000")
+_intd = {"salary_expectation": "150000", "il_salary_expectation": "130000", "city": "Friedberg", "il_city": "Ashdod"}
+ck(INT_value := __import__("intents").value_for("salary_expectation", _intd, [], "IL") == "130000",
+   "Jev's routing uses the Israeli figures on an Israel job")
+_mdp = os.path.join(tempfile.mkdtemp(), "c.md")
+open(_mdp, "w").write("## contact\n- phone: x\n\n## learned_answers\n- Can you pass a background check? :: Yes\n")
+ck(__import__("intents").md_learned(_mdp) == [("Can you pass a background check?", "Yes")],
+   "candidate.md learned_answers are read by the Jev router (his file, live on every form)")
+_sp2 = os.environ.get("JHW_PROFILE")
+os.environ["JHW_PROFILE"] = _mdp
+_la = __import__("intents").learned_answers(_adb)
+if _sp2 is None:
+    os.environ.pop("JHW_PROFILE", None)
+else:
+    os.environ["JHW_PROFILE"] = _sp2
+ck(("Can you pass a background check?", "Yes") in _la and ("Can you pass a security background check?", "Yes") in _la,
+   "the router's learned bank = candidate.md learned_answers + memory.sqlite, both", _la)
+_aj = json.loads(w.answers_json(_adb))
+ck(_aj["ok"] and _aj["answers"][0]["question"] == "Can you pass a security background check?" and "answers_json" in w.UPLOAD_KINDS
+   and "answers_json" in ap.LOG_KINDS,
+   "the twin uploads what it learned as JSON for the candidate.md sync")
+_shp = open(os.path.join(ROOT, "ship.py"), encoding="utf-8").read().split("def main()", 1)[1]
+ck(_shp.index("if a.test:") < _shp.index("learned_sync.sync(say=say)") < _shp.index("if not do_git("),
+   "python ship.py merges the learned answers into candidate.md BEFORE the commit (never under --test)")
 print("-" * 78)
 print("%d check(s) failed" % len(FAILS))
 sys.exit(1 if FAILS else 0)

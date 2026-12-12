@@ -534,6 +534,19 @@ text helper writes that one field from your facts (never a salary, a self-declar
 password), and Playwright types it. When Jev is unsure, the old text-model step runs.
 `JHW_JEVSTEP=0` turns it off.
 
+**candidate.md is kept up to date.** `python ship.py` merges every answer the autopilot learned (your
+Telegram answers, answers a site accepted) into `agent/userdata/candidate.md` under
+`## learned_answers` (`learned_sync.py`).
+- It only adds lines. Edit or delete a line and your version wins.
+- Israel jobs use `## il_presence`; US jobs use `## us_presence`.
+
+**Unfinished forms are saved, learned from, and continued.** When a form is left unfinished, the
+worker saves the page (HTML, a screenshot, and the empty required fields and errors) onto the
+Pipeline card.
+- Any field your stored answers cover is filled by continuing on the open form.
+- Anything else becomes ONE numbered Telegram question. Your reply is remembered for every future
+  form, and the job continues by itself (`agent/flows/snapshot.py`).
+
 **Screen first.** Every job of a run is scored before any is tailored or applied to. Qualified jobs
 wait as `qualified` and are applied best score first.
 

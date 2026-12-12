@@ -536,6 +536,16 @@ async def run_apply(jid):
         else:
             print("\n[i] NOT submitted. Open http://localhost:9090 to see where it stopped.")
 
+    if os.getenv("JHW_RESUME_TAB") == "1":
+        # CONTINUATION: the half-filled form is still open - a recorded adapter would RELOAD it. The driver
+        # carries on from the page as it is (llm_driver honours JHW_RESUME_TAB).
+        print("[i] continuation - straight to the driver on the open form, no reload")
+        ld = await llm_driver.run(block, resume_path, url=prep.get("ats_url") or "")
+        await _report("llm_driver", {"ok": ld.get("ok"), "stage": "submitted" if ld.get("submitted") else
+                                     ("review" if ld.get("ok") else "paused"), "filled": ld.get("actions"),
+                                     "note": ld.get("note")})
+        return
+
     # ROUTER — dispatch to the adapter built from the REAL recording for this ATS
     # (see RECORDINGS_FINDINGS.md). Deterministic drives; the LLM only answers free-text questions.
     if prep["apply_type"] == "easy_apply":
