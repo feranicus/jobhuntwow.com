@@ -356,6 +356,30 @@ def report(worker: str, item_id: str, state: str = "working", stage: str = "", w
     return {"ok": True, "go": not stop, "stop": stop}
 
 
+def confirm_applied(worker: str, item_id: str, why: str = "") -> bool:
+    """THE POSTMORTEM (2026-12-12): the twin re-read a saved page and found the SITE's own confirmation
+    (Personio 'Vielen Dank für deine Bewerbung', Workable 'Application submitted') on a card that says
+    needs_human. Only from needs_human / hold / failed; the evidence line goes on the card and the
+    Pipeline row is written exactly as a live 'applied' report writes it."""
+    now = int(time.time())
+    with _lock, _con() as c:
+        r = c.execute("SELECT * FROM items WHERE id=?", (item_id,)).fetchone()
+        if not r or r["state"] not in ("hold", "needs_human", "failed"):
+            return False
+        c.execute("UPDATE items SET state='applied', lease_until=0, worker='', why=?, updated=? WHERE id=?",
+                  (str(why or "the site confirmed it - seen on the saved page")[:500], now, item_id))
+        _event(c, item_id, r["campaign"], "APPLIED (confirmed afterwards): %s - %s (%s)" % (r["title"], r["company"], why))
+        owner, url, title, company, ats, jid = r["owner"], r["url"], r["title"], r["company"], r["ats"], r["job_id"] or ""
+    try:
+        from . import tracker
+        tracker.record_sent(jid or ("autopilot-" + item_id), email=owner, url=url, employer=company,
+                            title=title, status="applied", note="autopilot postmortem: " + str(why)[:200], ats=ats)
+    except Exception as e:
+        _log(evt="autopilot_tracker_error", item=item_id, err="%s: %s" % (type(e).__name__, str(e)[:160]))
+    _log(evt="autopilot_confirmed_afterwards", item=item_id, why=str(why)[:160], worker=str(worker)[:60])
+    return True
+
+
 def requeue(worker: str, item_id: str, why: str = "") -> bool:
     """CONTINUE (2026-12-12): a job parked waiting for his answers goes back to `qualified` - the apply
     queue - once he has answered. Only from hold / needs_human / failed: an applied or rejected job never."""

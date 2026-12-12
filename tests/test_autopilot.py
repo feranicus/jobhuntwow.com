@@ -1596,6 +1596,81 @@ _engline = open(os.path.join(ROOT, "agent", "flows", "llm_driver.py"), encoding=
 ck("[jev-step] {act['action']} i=" in _engline and "(via {" in _engline or "via " in _engline,
    "the tally's markers are lines the engine really prints (measured on his 2026-12-12 engine.log)")
 
+
+# 30. "SUBMITTED BUT SHOWN AS NOT SUBMITTED" (2026-12-12, his report: Personio and Workable went through,
+# every card said 'filled to the Review page'). Measured: Personio's 'Bewerbung senden' was not a submit
+# word ("no Submit button on this page"); Workable's captcha came up after Submit and nothing looked again.
+# And BambooHR was SUBMITTED AFTER ONE FIELD: its '*' sits in the label, outside the input's wrapper.
+import confirm as _CF  # noqa: E402
+_ld30 = open(os.path.join(ROOT, "agent", "flows", "llm_driver.py"), encoding="utf-8").read()
+ck(_CF.SUBMIT_RX.search("Bewerbung senden") and not _CF.SUBMIT_RX.search("Apply for This Job"),
+   "Personio's 'Bewerbung senden' is a submit button; a job page's 'Apply for This Job' is not")
+_dn = _ld30.split('if not did:', 1)[1].split('            if a == "ask":', 1)[0]
+ck(_dn.index('r["_done_i"] = act.get("i")') < _dn.index("await _submit(page, r)") and "SUBMIT_JS, [CF.SUBMIT_WORDS" in _ld30,
+   "Submit presses the button the MODEL named when it said done, not only a fixed word list")
+_sb = _ld30.split("async def _submit(page, r: dict) -> bool:", 1)[1].split("\n# ", 1)[0]
+ck("BLOCKED: the site shows a captcha" in _sb and "while time.time() - t0 < SUBMIT_WAIT_S" in _sb
+   and w.CAPTCHA.search("[llm_driver] BLOCKED: the site shows a captcha / human check after Submit - waiting up to 5 min"),
+   "a captcha AFTER Submit is held and the page READ AGAIN until the site confirms - and the worker sends TICK NEEDED")
+ck(_sb.count("CF.confirmed(") >= 2 and "_site_refused" in _sb,
+   "after Submit the SITE's own words decide (confirm.py), and a refusal is recorded with the fields it named")
+ck(_ld30.count('if not done_ok and r.get("_site_refused") and r.get("_refusals", 0) < 2:') == 2,
+   "a submit the site REFUSED ('Please fill in this field') sends the engine back to fill - in both submit paths")
+_fin = _ld30.split("THE LAST LOOK (2026-12-12, Personio)", 1)[1][:400]
+ck('confirm_now(page, r, "on the page as the run ended")' in _fin,
+   "every run ends with one look at the page: a thank-you HE produced is recorded as SUBMITTED")
+ck("/[*\\u2731]\\s*$|\\(required\\)|\\(erforderlich\\)|pflichtfeld/i.test(lab(el))" in _ld30,
+   "a field whose LABEL ends in '*' is required (BambooHR: Email*, Phone*, Address* were left empty and submitted)")
+# the postmortem, on real-shaped saved pages
+_pmo = tempfile.mkdtemp()
+_w_out0, w.OUT = w.OUT, _pmo
+for _it, _html in (("it-personio", "<html><h1>Vielen Dank für deine Bewerbung!</h1><p>Wir melden uns.</p></html>"),
+                   ("it-form", "<form><input type='text' name='email'><button>Bewerbung senden</button></form>"
+                               "<p>Vielen Dank für Ihr Interesse</p>")):
+    _d = os.path.join(_pmo, "snapshots", _it, "20261212-145037")
+    os.makedirs(_d)
+    open(os.path.join(_d, "page.html"), "w", encoding="utf-8").write(_html)
+    json.dump({"url": "https://x.jobs.personio.com/job/1/apply"}, open(os.path.join(_d, "form.json"), "w"))
+_moved = []
+ck(w.postmortem(confirm=lambda item, why: _moved.append(item) or True) == 1 and _moved == ["it-personio"],
+   "POSTMORTEM: a saved thank-you page moves that card to APPLIED; a saved form page does not", _moved)
+ck(w.postmortem(confirm=lambda item, why: _moved.append(item) or True) == 0,
+   "...and a saved page is read once, not re-reported every minute")
+_sl = w.save_learn_continue({"id": "it-pers2", "url": "https://x.jobs.personio.com/job/2", "title": "PM", "company": "Gus"},
+                            "needs_human", "filled to the Review page",
+                            take=lambda *a, **k: {"dir": os.path.join(_pmo, "snapshots", "it-personio", "20261212-145037"),
+                                                  "missing": []},
+                            router=lambda f: {})
+ck(_sl[0] == "applied" and "Vielen Dank" in _sl[1],
+   "the snapshot taken when a run ends is READ FIRST: the thank-you on it makes the job APPLIED", _sl)
+w.OUT = _w_out0
+# the server side: only from needs_human / hold / failed, and it writes the Pipeline row
+_s30 = ap.start("feranicus@gmail.com", [{"url": "https://gus.jobs.personio.com/job/2412590", "role": "IT-Projektleiter",
+                                          "company": "Gus", "ats": "personio"}], query="pm30")
+_i30 = None
+for _ in range(80):
+    _c30 = ap.claim("w30").get("item")
+    if not _c30:
+        break
+    if _c30["url"].endswith("2412590"):
+        _i30 = _c30
+        break
+    ap.report("w30", _c30["id"], "rejected", "qualifying", "x")
+ck(_i30 is not None and ap.report("w30", _i30["id"], "needs_human", "applying", "filled to the Review page")["ok"],
+   "fixture: a Personio card that says needs_human")
+ck(ap.confirm_applied("w30", _i30["id"], "the site confirmed it - seen afterwards on the saved page") is True
+   and not ap.confirm_applied("w30", _i30["id"], "again"),
+   "the postmortem moves needs_human -> APPLIED once; an applied card is final")
+import sqlite3 as _sq30  # noqa: E402
+_trk = _sq30.connect(os.environ["JHW_TRACKER_DB"]).execute(
+    "SELECT stage FROM applications WHERE sent_url LIKE '%2412590%' OR jd_url LIKE '%2412590%'").fetchall()
+ck(_trk and _trk[-1][0] == "applied", "...and his Pipeline gets the row, like a live 'applied'", _trk)
+_mn30 = open(os.path.join(ROOT, "backend", "app", "main.py"), encoding="utf-8").read()
+ck('@app.post("/api/autopilot/worker/confirm")\ndef autopilot_worker_confirm(req: WorkerReq, _w: str = Depends(require_worker)):' in _mn30,
+   "the confirm route needs the worker token")
+_lp = _wsrc2 = open(os.path.join(ROOT, "agent", "autopilot_worker.py"), encoding="utf-8").read().split("def loop() -> None:", 1)[1]
+ck("postmortem()" in _lp, "the postmortem runs in the worker loop, every pass")
+
 print("-" * 78)
 print("%d check(s) failed" % len(FAILS))
 sys.exit(1 if FAILS else 0)

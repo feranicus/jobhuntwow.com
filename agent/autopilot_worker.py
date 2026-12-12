@@ -812,6 +812,13 @@ def save_learn_continue(job: dict, state: str, why: str, take=None, router=None,
         facts = (take or SN.take)(CDP, OUT, job["id"], "%s: %s" % (state, why), host)
         if not facts:
             return state, why
+        # THE POSTMORTEM READS THE PAGE FIRST (2026-12-12, his words: "those will clearly be seen as
+        # submit"). Personio's thank-you page was on screen when this snapshot was taken and the card
+        # still said 'not submitted'. The SITE's own words on the saved page decide - never a guess.
+        hit, ev = snapshot_confirmed(facts.get("dir", ""))
+        if hit:
+            _improve(job, "confirmed", evidence=ev)
+            return "applied", "the site confirmed it - seen on the saved page: %s" % ev[:120]
         for name in ("form.json", "screen.png", "page.html"):
             try:
                 with open(os.path.join(facts["dir"], name), "rb") as fh:
@@ -836,6 +843,65 @@ def save_learn_continue(job: dict, state: str, why: str, take=None, router=None,
     except Exception as e:
         log("[warn] save/learn/continue failed: %s: %s" % (type(e).__name__, str(e)[:120]))
     return state, why
+
+
+def snapshot_confirmed(d: str) -> tuple:
+    """(confirmed, evidence) for a saved snapshot dir (page.html + form.json's url). Never raises."""
+    try:
+        _flows()
+        import confirm as CF
+        with open(os.path.join(d, "page.html"), encoding="utf-8", errors="replace") as fh:
+            html = fh.read()
+        url = ""
+        try:
+            with open(os.path.join(d, "form.json"), encoding="utf-8") as fh:
+                url = (json.load(fh) or {}).get("url", "")
+        except (OSError, ValueError):
+            pass
+        return CF.page_confirmed(html, url)
+    except Exception as e:
+        log("[warn] snapshot confirmation unreadable (%s): %s" % (d, type(e).__name__))
+        return False, ""
+
+
+def postmortem(confirm=None) -> int:
+    """EVERY saved snapshot is re-read once for the site's own confirmation; a hit moves that card to
+    APPLIED on jobhw.org (only from needs_human / hold / failed - the server decides). -> cards moved."""
+    root = os.path.join(OUT, "snapshots")
+    seen_p = os.path.join(OUT, "postmortem_seen.json")
+    try:
+        seen = set(json.load(open(seen_p, encoding="utf-8")))
+    except (OSError, ValueError):
+        seen = set()
+    moved = 0
+    try:
+        items = sorted(os.listdir(root))
+    except OSError:
+        return 0
+    for it in items:
+        for stamp in sorted(os.listdir(os.path.join(root, it)), reverse=True):
+            d = os.path.join(root, it, stamp)
+            if d in seen:
+                continue
+            seen.add(d)
+            hit, ev = snapshot_confirmed(d)
+            if hit:
+                ok = (confirm or (lambda item, why: call_quiet("/api/autopilot/worker/confirm",
+                                                               {"worker": NAME, "item": item, "why": why}).get("ok")))(
+                    it, "the site confirmed it - seen afterwards on the saved page (%s): %s" % (stamp, ev[:100]))
+                log("[postmortem] %s %s: the saved page shows the site's confirmation (%s) -> %s" % (
+                    it, stamp, ev[:80], "APPLIED" if ok else "not moved (the server refused - already final?)"))
+                if ok:
+                    _improve({"id": it}, "confirmed", evidence=ev, afterwards=True)
+                    moved += 1
+                break
+    try:
+        with open(seen_p + ".part", "w", encoding="utf-8") as fh:
+            json.dump(sorted(seen), fh)
+        os.replace(seen_p + ".part", seen_p)
+    except OSError as e:
+        log("[warn] postmortem bookkeeping: %s" % type(e).__name__)
+    return moved
 
 
 def write_followup(job: dict, labels: list, question: str) -> str:
@@ -1201,6 +1267,12 @@ def loop() -> None:
                 log("[i] answers arrived for a parked job - it is back in the queue")
         except Exception as e:
             log("[warn] follow-ups: %s: %s" % (type(e).__name__, str(e)[:100]))
+        try:
+            n_pm = postmortem()               # every saved page re-read once for the site's thank-you
+            if n_pm:
+                log("[i] postmortem: %d card(s) moved to APPLIED from the saved page" % n_pm)
+        except Exception as e:
+            log("[warn] postmortem: %s: %s" % (type(e).__name__, str(e)[:100]))
         if HOME_PROXY and time.time() - _HOME["ts"] >= HOME_CHECK_S:
             try:
                 report_home()                 # Job Scout shows whether the bridge carries traffic home

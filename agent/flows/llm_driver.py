@@ -22,6 +22,11 @@ try:
 except Exception:
     ask = None
 try:
+    import confirm as CF        # ONE home for "did the site confirm it" (flows/confirm.py)
+except Exception as _e:
+    CF = None
+    print("[llm_driver] confirm module unavailable: %s" % type(_e).__name__, flush=True)
+try:
     import docstore as DOCS     # his documents (files he sent in Telegram): flows/docstore.py
 except Exception as _e:
     DOCS = None
@@ -253,7 +258,8 @@ ENUM_JS = r"""
     if(!vis(el))return;
     if(el.type==='hidden'||el.type==='file'||el.disabled)return;
     const req = el.required || el.getAttribute('aria-required')==='true' ||
-                /\*/.test((el.closest('.form-group,.field,li,div')||{innerText:''}).innerText.slice(0,120));
+                /\*/.test((el.closest('.form-group,.field,li,div')||{innerText:''}).innerText.slice(0,120)) ||
+                /[*\u2731]\s*$|\(required\)|\(erforderlich\)|pflichtfeld/i.test(lab(el));
     if(!req)return;
     const empty = (el.type==='checkbox'||el.type==='radio') ? !el.checked : !String(el.value||'').trim();
     if(empty){
@@ -960,14 +966,19 @@ async def _pick_date_in_calendar(page, sel: str, value: str, label: str = "") ->
 
 
 SUBMIT_JS = r"""
-() => {
+([words, idx]) => {
+  // 2026-12-12: the button is the one the MODEL named when it said `done` (Personio's 'Bewerbung
+  // senden' was missed by a fixed English/German list), else the first visible submit-worded control.
+  const rx = new RegExp('^\\s*(?:' + words + ')\\s*[!.\u203a>]*\\s*$', 'i');
   const vis = (el) => { const r = el.getBoundingClientRect(); const s = getComputedStyle(el);
     return r.width > 2 && r.height > 2 && s.visibility !== 'hidden' && s.display !== 'none'; };
-  const btn = [...document.querySelectorAll('button,[role=button],input[type=submit],a')]
+  const named = idx === null || idx === undefined ? null : document.querySelector('[data-jhw-idx="' + idx + '"]');
+  const txt = (b) => (b.innerText || b.value || b.getAttribute('aria-label') || '').trim();
+  let btn = (named && vis(named) && !named.disabled && rx.test(txt(named))) ? named : null;
+  btn = btn || [...document.querySelectorAll('button,[role=button],input[type=submit],a')]
     .filter(vis)
     .filter(b => !b.disabled)
-    .find(b => /^\s*(submit|absenden|bewerbung absenden|submit application)\s*$/i
-                 .test((b.innerText || b.value || '').trim()));
+    .find(b => rx.test(txt(b)));
   if (!btn) return {ok: false, why: 'no Submit button on this page'};
   const label = (btn.innerText || btn.value || '').trim();
   try { btn.scrollIntoView({block: 'center'}); } catch (e) {}
@@ -977,6 +988,59 @@ SUBMIT_JS = r"""
 """
 
 CONFIRM_JS = """() => (document.body ? (document.body.innerText || '') : '').slice(0, 4000)"""
+
+# What the page says after a Submit, in one read: its text, whether the FORM is still there (a
+# submit-worded button or an empty required input), the fields the SITE refused ('Please fill in this
+# field', :invalid) and whether a human check is showing.
+AFTER_SUBMIT_JS = r"""
+(words) => {
+  const rx = new RegExp('^\\s*(?:' + words + ')\\s*[!.\u203a>]*\\s*$', 'i');
+  const vis = (el) => { const r = el.getBoundingClientRect(); const s = getComputedStyle(el);
+    return r.width > 2 && r.height > 2 && s.visibility !== 'hidden' && s.display !== 'none'; };
+  const body = (document.body ? (document.body.innerText || '') : '').slice(0, 6000);
+  const btnOpen = [...document.querySelectorAll('button,[role=button],input[type=submit]')]
+    .filter(vis).some(b => rx.test((b.innerText || b.value || '').trim()));
+  const lab = (el) => { const l = el.labels && el.labels[0]; return ((l && l.innerText) || el.getAttribute('aria-label')
+    || el.getAttribute('placeholder') || el.name || '').replace(/\s+/g, ' ').trim().slice(0, 60); };
+  const refused = [];
+  [...document.querySelectorAll('input,select,textarea')].filter(vis).forEach(el => {
+    if (el.type === 'hidden' || el.type === 'file' || el.disabled) return;
+    let bad = false;
+    try { bad = el.matches(':invalid') && (el.value === '' || el.required); } catch (e) {}
+    const box = el.closest('div,li,fieldset');
+    if (!bad && box && /please fill (?:in|out) this field|this field is required|is required|pflichtfeld|erforderlich|bitte (?:f(?:ü|ue)llen|ausf(?:ü|ue)llen)/i
+        .test((box.innerText || '').slice(0, 200)) && !String(el.value || '').trim()) bad = true;
+    if (bad) refused.push(lab(el) || el.type);
+  });
+  const captcha = [...document.querySelectorAll('iframe')].some(f => vis(f) &&
+      /recaptcha|hcaptcha|turnstile|challenges\.cloudflare|friendlycaptcha|captcha/i.test(f.src || f.title || ''))
+    || /verify you are human|i'?m not a robot|ich bin kein roboter|human verification/i.test(body);
+  return {body: body, open: btnOpen || refused.length > 0, refused: [...new Set(refused)].slice(0, 12),
+          captcha: captcha, url: location.href};
+}
+"""
+SUBMIT_WAIT_S = int(os.getenv("JHW_SUBMIT_WAIT_S", "300"))   # how long a captcha after Submit is held for his tick
+
+
+async def _after_submit(page) -> dict:
+    try:
+        return await page.evaluate(AFTER_SUBMIT_JS, CF.SUBMIT_WORDS if CF else "submit") or {}
+    except Exception as e:
+        print(f"[llm_driver] could not read the page after Submit: {type(e).__name__}", flush=True)
+        return {}
+
+
+async def confirm_now(page, r: dict, when: str) -> bool:
+    """Read the page and record a confirmation if the SITE shows one. Used after Submit and at the
+    end of every run (he may have pressed Submit himself in the live browser)."""
+    if CF is None or r.get("submitted"):
+        return bool(r.get("submitted"))
+    st = await _after_submit(page)
+    ok, ev = CF.confirmed(st.get("body", ""), st.get("url", "") or getattr(page, "url", ""), bool(st.get("open", True)))
+    if ok:
+        r["submitted"] = True
+        print(f"[llm_driver] SUBMITTED - confirmed {when}: the site says {ev!r}", flush=True)
+    return ok
 
 # The candidate's explicit instruction: "it needs to be fully automated ... no need to bother the
 # stakeholder again". Set JHW_AUTOSUBMIT=0 to go back to stopping at Review.
@@ -1014,7 +1078,7 @@ async def _submit(page, r: dict) -> bool:
         print("[llm_driver] auto-submit disabled (JHW_AUTOSUBMIT=0) - stopping at Review",
               flush=True)
         return False
-    res = await page.evaluate(SUBMIT_JS) or {}
+    res = await page.evaluate(SUBMIT_JS, [CF.SUBMIT_WORDS if CF else "submit|absenden", r.get("_done_i")]) or {}
     if not res.get("ok"):
         print(f"[llm_driver] submit: {res.get('why')}", flush=True)
         return False
@@ -1032,14 +1096,33 @@ async def _submit(page, r: dict) -> bool:
         url = page.url or ""
     except Exception:
         pass
-    ok = bool(re.search(r"thank you|thanks for (your )?appl|application (has been )?"
-                        r"(submitted|received|sent)|successfully submitted|vielen dank|"
-                        r"bewerbung .{0,20}(eingegangen|übermittelt)", body, re.I)) \
-         or bool(re.search(r"confirm|thank|success|complete", url, re.I))
-    snippet = " ".join(body.split())[:160]
+    st = await _after_submit(page)
+    ok, ev = CF.confirmed(st.get("body", body), st.get("url", url), bool(st.get("open", True))) if CF else (False, "")
+    if not ok and st.get("refused") and not st.get("captcha"):
+        # THE SITE SAID NO (2026-12-12 BambooHR: Submit after ONE field, 'Please fill in this field' x7).
+        # Not a submission, not a dead end: the caller goes back and fills what the site named.
+        r["_site_refused"] = st["refused"]
+        print(f"[llm_driver] the site REFUSED the submit - it still needs: {st['refused']}", flush=True)
+    elif not ok and st.get("captcha"):
+        # A HUMAN CHECK AFTER SUBMIT (Workable, Personio). The tick is HIS; the page is held and READ
+        # AGAIN until the site confirms - his tick used to land after we had already walked away.
+        print("[llm_driver] BLOCKED: the site shows a captcha / human check after Submit - waiting "
+              f"up to {SUBMIT_WAIT_S // 60} min for you to tick it in the live browser", flush=True)
+        t0 = time.time()
+        while time.time() - t0 < SUBMIT_WAIT_S:
+            await page.wait_for_timeout(5000)
+            st = await _after_submit(page)
+            ok, ev = CF.confirmed(st.get("body", ""), st.get("url", ""), bool(st.get("open", True)))
+            if ok:
+                break
+            if int(time.time() - t0) % 30 < 5:
+                print(f"[llm_driver] still waiting for the human check ({int(SUBMIT_WAIT_S - (time.time() - t0))}s left)", flush=True)
+    body = st.get("body", body)
+    url = st.get("url", url)
+    snippet = " ".join(str(body).split())[:160]
     if ok:
         r["submitted"] = True
-        print(f"[llm_driver] SUBMITTED - the site says: {snippet!r}", flush=True)
+        print(f"[llm_driver] SUBMITTED - the site says: {ev!r} | {snippet!r}", flush=True)
     else:
         r["submitted"] = False
         print("[llm_driver] submit clicked but NO confirmation found. url=" + url[:90]
@@ -2070,6 +2153,14 @@ async def run(facts: str, resume_path: str = "",
                           "- ignoring it and continuing to drive the form", flush=True)
                 else:
                     done_ok = await _submit(page, r)
+                    if not done_ok and r.get("_site_refused") and r.get("_refusals", 0) < 2:
+                        # THE SITE NAMED WHAT IS MISSING - go back and fill it (twice at most), never "DONE".
+                        r["_refusals"] = r.get("_refusals", 0) + 1
+                        _miss_ = r.pop("_site_refused")
+                        facts += (f"\n(You pressed Submit but THE SITE REFUSED IT - these required fields are still empty: "
+                                  f"{_miss_}. Fill every one of them from the facts, then submit again.)")
+                        r["actions"].append("site_refused")
+                        continue
                     r["ok"] = True
                     r["note"] = ("SUBMITTED after %d field(s) filled" % len(filled)) if done_ok \
                         else ("reached Review after %d field(s) filled (not submitted)"
@@ -2374,7 +2465,16 @@ async def run(facts: str, resume_path: str = "",
                         break
                     r["_done_rejected"] = True
                     continue
+                r["_done_i"] = act.get("i")          # the button the model named ('Bewerbung senden')
                 done_ok = await _submit(page, r)
+                if not done_ok and r.get("_site_refused") and r.get("_refusals", 0) < 2:
+                    # THE SITE NAMED WHAT IS MISSING - go back and fill it (twice at most), never "DONE".
+                    r["_refusals"] = r.get("_refusals", 0) + 1
+                    _miss_ = r.pop("_site_refused")
+                    facts += (f"\n(You pressed Submit but THE SITE REFUSED IT - these required fields are still empty: "
+                              f"{_miss_}. Fill every one of them from the facts, then submit again.)")
+                    r["actions"].append("site_refused")
+                    continue
                 r["ok"] = True
                 r["note"] = ("SUBMITTED after %d action(s)" % len(did)) if done_ok \
                     else ("model reported done after %d action(s) (not submitted)" % len(did))
@@ -2538,6 +2638,13 @@ async def run(facts: str, resume_path: str = "",
                 facts += f"\n(action {a} on {i} failed: {e})"
             await page.wait_for_timeout(600)
         r["note"] = r["note"] or f"stopped after {r['steps']} steps"
+        # THE LAST LOOK (2026-12-12, Personio): he ticked the captcha and pressed Send himself while the
+        # run waited - the page was the thank-you page and the run still ended "not submitted".
+        try:
+            if await confirm_now(page, r, "on the page as the run ended"):
+                r["note"] = "SUBMITTED (confirmed on the final page) - " + str(r.get("note") or "")
+        except Exception as e:
+            print(f"[llm_driver] final confirmation check failed: {type(e).__name__}", flush=True)
     except Exception as e:
         r["note"] = f"llm_driver error: {e}"
         print(f"[llm_driver] EXIT: unhandled error: {str(e)[:160]}", flush=True)

@@ -189,7 +189,7 @@ try:
         service=_os.environ.get("SERVICE", "jhw-web"),
         events_log=_os.environ.get("EVENTS_LOG", ""),
         grafana_hint=_os.environ.get("OBS_GRAFANA_HINT",
-                                     "https://cybergod.ai/observe/d/jobhuntwow"),
+                                     "https://herkos.net/observe/d/jobhuntwow"),
     )
     # ADDED BEFORE observability's middleware ON PURPOSE. Starlette runs the last-added
     # middleware outermost, so adding the redirect here puts it INSIDE the observer: a visitor who
@@ -730,6 +730,13 @@ def autopilot_worker_requeue(req: WorkerReq, _w: str = Depends(require_worker)):
     """A parked job continues once his answers have arrived (snapshot.py: save -> learn -> continue)."""
     from . import autopilot as _ap
     return {"ok": _ap.requeue(req.worker, req.item, req.why)}
+
+
+@app.post("/api/autopilot/worker/confirm")
+def autopilot_worker_confirm(req: WorkerReq, _w: str = Depends(require_worker)):
+    """The postmortem: a saved page shows the SITE's confirmation -> the card is APPLIED (worker token only)."""
+    from . import autopilot as _ap
+    return {"ok": _ap.confirm_applied(req.worker, req.item, req.why)}
 
 
 @app.post("/api/autopilot/worker/claim")
