@@ -524,6 +524,8 @@ def apply(item: dict) -> tuple:
                JHW_BROWSER_PROXY=HOME_PROXY if (item.get("via_home") and HOME_PROXY) else "",
                # CONTINUATION: carry on on the open form instead of reloading it
                JHW_RESUME_TAB="1" if item.get("resume_tab") else "",
+               # PHASE 3: the fix plan for this round (flows/fixplan.py) - seeded into the ladder's table
+               JHW_FILL_PLAN=str(item.get("fill_plan") or ""),
                JHW_ELECTRONIC_EMAIL="", PYTHONUNBUFFERED="1")   # the website records the application
     lines, last, prog = [], [time.time()], [time.time()]
     host = urllib.parse.urlparse(item["url"]).netloc or item["url"][:60]
@@ -770,6 +772,8 @@ def n_apply(s):
     state, why = apply(job)
     if state in FOLLOWUP_STATES:
         state, why = save_learn_continue(job, state, why)
+    if state == "applied" and job.get("fill_plan"):
+        learn_from_plan(job)
     return {"outcome": state, "outcome_why": why, "apply_tries": s.get("apply_tries", 0) + 1}
 
 
@@ -831,6 +835,11 @@ def save_learn_continue(job: dict, state: str, why: str, take=None, router=None,
         _improve(job, "learn", covered=len(p["answerable"]), ask=len(p["ask"]))
         report(job["id"], "working", "applying", line="snapshot: %d required field(s) left empty, %d covered by your answers, "
                "%d to ask" % (len(facts.get("missing") or []), len(p["answerable"]), len(p["ask"])))
+        early = job.get("phase") == "improve" and int(job.get("improve") or 0) < int(os.getenv("AUTOPILOT_IMPROVE_ROUNDS", "3"))
+        import fixplan as FP                      # ONE home for "what a model may never answer"
+        if p["ask"] and early and not any(FP.SENSITIVE.search(x) for x in p["ask"]):
+            # PHASE 3 ESCALATION: before the last round the 3-vendor panel gets a go at these - he is not asked yet
+            return state, why
         if p["ask"]:
             _improve(job, "ask", ask=len(p["ask"]))
             write_followup(job, p["ask"], SN.question_text("%s at %s" % (job.get("title", ""), job.get("company", "")), p["ask"]))
@@ -902,6 +911,76 @@ def postmortem(confirm=None) -> int:
     except OSError as e:
         log("[warn] postmortem bookkeeping: %s" % type(e).__name__)
     return moved
+
+
+def panel_ask(model: str, prompt: str) -> str:
+    """One call to a role alias (jhw-answer / -answer2 / -answer3) through jobhw.org's metered proxy."""
+    import urllib.request
+    base = os.getenv("JHW_PROXY_BASE", "https://jobhw.org/v1").rstrip("/")
+    req = urllib.request.Request(base + "/chat/completions", method="POST",
+                                 data=json.dumps({"model": model, "messages": [{"role": "user", "content": prompt}]}).encode(),
+                                 headers={"Authorization": "Bearer " + os.getenv("AGENT_PROXY_TOKEN", ""),
+                                          "Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=120) as r:
+        d = json.load(r)
+    return d["choices"][0]["message"]["content"]
+
+
+def prepare_improve(item: dict, profile: str = "", router=None, ask=None) -> bool:
+    """PHASE 3, one round for one job (flows/fixplan.py). Reads the newest saved page of this job, builds
+    the plan for this round, and either hands it to the engine (-> True, item['fill_plan'] set) or - when
+    what is still open can only come from HIM (a salary, a self-declaration) or the last round is used up -
+    asks him ONCE on Telegram and parks the job (-> False). Never raises: on a fault the run goes ahead plain."""
+    try:
+        _flows()
+        import fixplan as FP
+        rnd = int(item.get("improve") or 1)
+        facts = FP.latest_snapshot(item["id"], OUT)
+        facts["url"] = facts.get("url") or item.get("url", "")
+        plan = FP.build(facts, rnd, route=router if router is not None else _router(),
+                        ask=ask if ask is not None else panel_ask, facts_text=profile)
+        src = {}
+        for f in plan["fields"]:
+            k = f["source"].split(":")[0]
+            src[k] = src.get(k, 0) + 1
+        last = rnd >= FP.ROUNDS
+        asked = plan["unresolved"] if (plan["sensitive"] or (last and plan["unresolved"])) else []
+        _improve(item, "round", round=rnd, of=FP.ROUNDS, planned=len(plan["fields"]), sources=src,
+                 open=len(plan["unresolved"]), asked=asked)
+        if asked:
+            write_followup(item, asked, _snapshot_question(item, asked))
+            report(item["id"], "hold", "applying", "Waiting for %d answer(s) from you on Telegram - it continues by itself: %s" % (
+                len(asked), "; ".join(a[:40] for a in asked[:3])),
+                   line="improve round %d: only you can answer %s" % (rnd, "; ".join(a[:40] for a in asked[:5])))
+            return False
+        item["fill_plan"] = FP.save(plan, item["id"], OUT)
+        report(item["id"], "working", "applying", line="improve round %d of %d: plan of %d field(s) (%s)%s" % (
+            rnd, FP.ROUNDS, len(plan["fields"]), ", ".join("%s %d" % kv for kv in sorted(src.items())) or "nothing new",
+            (", still open: %s" % "; ".join(u[:30] for u in plan["unresolved"][:4])) if plan["unresolved"] else ""))
+        return True
+    except Exception as e:
+        log("[warn] improve round could not be planned (%s: %s) - running it plain" % (type(e).__name__, str(e)[:120]))
+        return True
+
+
+def _snapshot_question(item, labels):
+    _flows()
+    import snapshot as SN
+    return SN.question_text("%s at %s" % (item.get("title", ""), item.get("company", "")), labels)
+
+
+def learn_from_plan(job: dict) -> int:
+    """A SITE-CONFIRMED submission that ran on a plan teaches that host's playbook. Never raises."""
+    try:
+        _flows()
+        import fixplan as FP
+        plan = FP.load(job.get("fill_plan", ""))
+        n = FP.learn_playbook(FP.host_of(job.get("url", "")), plan, OUT)
+        _improve(job, "playbook", host=FP.host_of(job.get("url", "")), added=n)
+        return n
+    except Exception as e:
+        log("[warn] playbook not updated: %s" % type(e).__name__)
+        return 0
 
 
 def write_followup(job: dict, labels: list, question: str) -> str:
@@ -1294,6 +1373,8 @@ def loop() -> None:
                 pass
             time.sleep(IDLE_S)
             continue
+        if item.get("phase") == "improve" and not prepare_improve(item, profile):
+            continue                              # parked: waiting for HIS answers (Telegram)
         try:
             one(item, profile)
             _JOBS_DONE[0] += 1

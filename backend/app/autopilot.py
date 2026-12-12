@@ -38,6 +38,14 @@ except Exception:                       # standalone
 USERS = {u.strip().lower() for u in os.getenv("AUTOPILOT_USERS", "feranicus@gmail.com").split(",") if u.strip()}
 LEASE_S = int(os.getenv("AUTOPILOT_LEASE_S", str(30 * 60)))
 MAX_ATTEMPTS = int(os.getenv("AUTOPILOT_MAX_ATTEMPTS", "3"))
+# PHASE 3 (2026-12-12, his order): 1 search, 2 qualify EVERY job, 3 apply EVERY qualified job, 4 only then
+# go back over what did not end applied - at most IMPROVE_ROUNDS times per job (flows/fixplan.py).
+IMPROVE_ROUNDS = int(os.getenv("AUTOPILOT_IMPROVE_ROUNDS", "3"))
+# which unfinished jobs are worth another round: a form that was filled but not confirmed, a run that got
+# stuck, an attempt that failed. NOT: a board-only listing, a blocked site, his skip/pause, a captcha
+# waiting for his tick, a job waiting for his answers - those wait for something only he or the site can do.
+IMPROVABLE_SQL = ("(i.state IN ('needs_human','failed') OR (i.state='hold' AND i.why LIKE 'Stuck:%')) "
+                  "AND i.score IS NOT NULL AND COALESCE(i.improve,0) < ?")
 # SCREEN FIRST (2026-12-12, his words: "the scoring process needs to be stage one in our overall
 # process, just to eliminate bullshit jobs from our list and then give us to apply only to jobs that
 # really matter"). A job is fetched and SCORED first and parks as `qualified`; nothing is tailored or
@@ -77,6 +85,8 @@ CREATE TABLE IF NOT EXISTS events(item TEXT, campaign TEXT, ts REAL, line TEXT);
 CREATE TABLE IF NOT EXISTS workers(name TEXT PRIMARY KEY, seen REAL, item TEXT, note TEXT);
 CREATE TABLE IF NOT EXISTS skips(item TEXT PRIMARY KEY, ts REAL);
 CREATE TABLE IF NOT EXISTS bridge(worker TEXT PRIMARY KEY, ts REAL, state TEXT);""")
+    if "improve" not in [r[1] for r in c.execute("PRAGMA table_info(items)").fetchall()]:
+        c.execute("ALTER TABLE items ADD COLUMN improve INTEGER DEFAULT 0")   # phase-3 rounds used
     return c
 
 
@@ -296,6 +306,18 @@ def claim(worker: str) -> dict:
             waiting = c.execute("SELECT i.* FROM items i JOIN campaigns cp ON cp.id=i.campaign "
                                 "WHERE cp.state='active' AND i.state='qualified'").fetchall()
             rows = sorted(waiting, key=lambda r: (-best_score(r["score"]), r["created"]))[:20]
+        if not rows:
+            imp = _improve_candidates(c, now)
+            if imp:
+                r = imp[0]
+                rnd = int(r["improve"] or 0) + 1
+                c.execute("UPDATE items SET state='working', worker=?, lease_until=?, improve=?, attempts=0, updated=? WHERE id=?",
+                          (str(worker)[:60], now + LEASE_S, rnd, now, r["id"]))
+                _event(c, r["id"], r["campaign"], "IMPROVING (round %d of %d): %s - %s, last time: %s" % (
+                    rnd, IMPROVE_ROUNDS, r["title"], r["company"], (r["why"] or "")[:160]))
+                d = dict(r)
+                d.update(state="working", attempts=1, improve=rnd, phase="improve")
+                return {"item": d}
         for r in rows:
             # an ABANDONED job first: it was already in progress, and it may be half-applied
             if r["attempts"] >= MAX_ATTEMPTS:
@@ -313,6 +335,32 @@ def claim(worker: str) -> dict:
                      phase="apply" if r["state"] == "qualified" or (resumed and r["stage"] in ("tailoring", "applying")) else "screen")
             return {"item": d}
     return {"item": None}
+
+
+def _improve_candidates(c, now) -> list:
+    """PHASE 3. Only for a run whose phases 1 and 2 are DONE - nothing queued, nothing qualified, nothing
+    in progress - and never a job he already moved on his Pipeline board himself (he applied by hand:
+    a second submission to a real employer is worse than none). Fewest rounds first, best score first."""
+    busy = {r[0] for r in c.execute("SELECT DISTINCT campaign FROM items WHERE state IN ('queued','qualified') "
+                                     "OR (state='working' AND lease_until>=?)", (now,)).fetchall()}
+    rows = c.execute("SELECT i.* FROM items i JOIN campaigns cp ON cp.id=i.campaign WHERE cp.state='active' AND "
+                     + IMPROVABLE_SQL + " AND i.id NOT IN (SELECT item FROM skips)", (IMPROVE_ROUNDS,)).fetchall()
+    rows = [r for r in rows if r["campaign"] not in busy and not _moved_by_him(r)]
+    return sorted(rows, key=lambda r: (int(r["improve"] or 0), -best_score(r["score"]), r["created"]))
+
+
+def _moved_by_him(r) -> bool:
+    """His Pipeline card for this job is past 'tailored' (he dragged it) -> hands off. Fails CLOSED: an
+    unreadable tracker means we do not know, and not knowing never re-submits."""
+    if not r["job_id"]:
+        return False
+    try:
+        from . import tracker
+        row = tracker.get(r["job_id"]) or {}
+        return bool(row) and str(row.get("stage") or "tailored") != "tailored"
+    except Exception as e:
+        _log(evt="autopilot_tracker_unreadable", item=r["id"], err=type(e).__name__)
+        return True
 
 
 def report(worker: str, item_id: str, state: str = "working", stage: str = "", why: str = "",

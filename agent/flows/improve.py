@@ -19,7 +19,8 @@ TOOLS = [
     ("his Telegram answers", r"\(via human\b", "n"),
     ("learned answers (memory)", r"\(via learned\b", "n"),
     ("candidate.md", r"\(via (?:profile|fact|documents)\b", "n"),
-    ("ATS schema + Jev intents", r"\(via schema\b", "n"),
+    ("improvement plan / site playbook", r"\(via schema:plan:", "n"),
+    ("ATS schema + Jev intents", r"\(via schema:(?!plan:)", "n"),
     ("Jev router tier-1 cache", r"\[intents\] .*TIER 1", "n"),
     ("Jev router (Jev call)", r"\[intents\] .*Jev routed", "n"),
     ("Jev step policy", r"\[jev-step\] (?:fill|click|select|pick|check|upload) i=", "n"),
@@ -101,6 +102,14 @@ def _describe(r: dict) -> str:
     if s == "answered":
         return "LEARNED from your reply: %d answer(s) stored for every future form%s" % (
             r.get("stored", 0), (" - not understood: %s" % "; ".join(r.get("left") or [])) if r.get("left") else "")
+    if s == "round":
+        return "IMPROVE round %s of %s: plan of %d field(s) (%s), %d still open%s" % (
+            r.get("round"), r.get("of"), r.get("planned", 0), ", ".join("%s %d" % kv for kv in sorted((r.get("sources") or {}).items())) or "-",
+            r.get("open", 0), (" - asking you: %s" % "; ".join(r.get("asked") or [])) if r.get("asked") else "")
+    if s == "playbook":
+        return "PLAYBOOK for %s learned %d field(s) from a site-confirmed submission" % (r.get("host"), r.get("added", 0))
+    if s == "confirmed":
+        return "CONFIRMED%s: %s" % (" afterwards" if r.get("afterwards") else "", str(r.get("evidence", ""))[:100])
     if s == "requeued":
         return "RE-QUEUED to continue" + ("" if r.get("ok") else " - FAILED, press Start")
     return s or "?"
@@ -126,7 +135,8 @@ def jobs_text(rows: list) -> str:
     jobs = {}
     for r in rows:
         j = jobs.setdefault(r.get("item") or "?", {"job": r.get("job", ""), "cycles": 0, "runs": 0, "continues": 0,
-                                                    "tools": {}, "learned": 0, "asked": 0, "last": "", "ts": 0})
+                                                    "tools": {}, "learned": 0, "asked": 0, "last": "", "ts": 0,
+                                                    "rounds": 0, "playbook": 0})
         j["ts"] = r.get("ts") or j["ts"]
         s = r.get("step")
         if s == "save":
@@ -141,6 +151,10 @@ def jobs_text(rows: list) -> str:
             j["learned"] += int(r.get("stored") or 0)
         elif s == "ask":
             j["asked"] += int(r.get("ask") or 0)
+        elif s == "round":
+            j["rounds"] = max(j["rounds"], int(r.get("round") or 0))
+        elif s == "playbook":
+            j["playbook"] += int(r.get("added") or 0)
     out = ["# IMPROVEMENT PER JOB - newest first (times UTC)",
            "# cycles = unfinished forms saved and worked on again | runs = engine runs (first + continues)",
            "# filled by = fields each tool filled, summed over all runs of that job"]
@@ -150,8 +164,9 @@ def jobs_text(rows: list) -> str:
         tot_c += j["cycles"]
         out.append("")
         out.append("%s  %s" % (_t(j["ts"]), j["job"] or it))
-        out.append("  %d improvement cycle(s), %d run(s) (%d continue), asked you %d, learned %d answer(s)" % (
-            j["cycles"], j["runs"], j["continues"], j["asked"], j["learned"]))
+        out.append("  %d improvement cycle(s), %d run(s) (%d continue), %d phase-3 round(s), asked you %d, "
+                   "learned %d answer(s), %d playbook field(s)" % (
+                       j["cycles"], j["runs"], j["continues"], j["rounds"], j["asked"], j["learned"], j["playbook"]))
         out.append("  filled by: " + (", ".join("%s %d" % (k, v) for k, v in sorted(j["tools"].items(), key=lambda x: -x[1]))
                                       or "nothing recorded"))
         out.append("  result: " + (j["last"] or "still running"))
@@ -171,6 +186,7 @@ def _selftest() -> int:
     # lines VERBATIM from his 2026-12-12 engine.log
     eng = "\n".join([
         "[llm_driver] [ladder] 'First name' = 'Evgeny'   (via schema:intent:first_name p=1.00, NO model call)",
+        "[llm_driver] [ladder] 'City *' = 'Lewes'   (via schema:plan:playbook, NO model call)",
         "[llm_driver] [ladder] 'Email address' = 'feranicus@s4biz.io'   (via profile, NO model call)",
         "[llm_driver] [ladder] 'Secure Password' = '***'   (via human, NO model call)",
         "[llm_driver] [jev-step] fill i=5 (0.40s, jev: TYPE_TEXT p=0.60/0.87, NO text model)",
@@ -183,7 +199,7 @@ def _selftest() -> int:
     ])
     t = tally(eng)
     ck("every tool is counted from his real log lines", t == {
-        "ATS schema + Jev intents": 1, "candidate.md": 1, "his Telegram answers": 1, "Jev step policy": 1,
+        "ATS schema + Jev intents": 1, "improvement plan / site playbook": 1, "candidate.md": 1, "his Telegram answers": 1, "Jev step policy": 1,
         "LLM driver (model step)": 1, "Jev abstained": 1, "PlayJev": 7, "asked him on Telegram": 1,
         "his stored documents": 1}, t)
     ck("a step Jev chose is NOT counted as a model step (why='jev: ...')", t.get("LLM driver (model step)") == 1)
@@ -199,7 +215,7 @@ def _selftest() -> int:
     lt = ledger_text(rows)
     ck("the ledger names the cycle and the tool", "cycle 1" in lt and "PlayJev 7" in lt and "CONTINUE run -> applied" in lt, lt)
     jt = jobs_text(rows)
-    ck("per job: 1 cycle, 2 runs, 1 continue, the result", "1 improvement cycle(s), 2 run(s) (1 continue)" in jt
+    ck("per job: 1 cycle, 2 runs, 1 continue, the result", "1 improvement cycle(s), 2 run(s) (1 continue), 0 phase-3 round(s)" in jt
        and "result: applied" in jt and "his stored documents 2" in jt, jt)
     ck("an empty ledger says so, never a blank file", "no improvement cycle yet" in ledger_text([]))
     record(job, "save", "/proc/nope/x")  # unwritable -> printed, never raised

@@ -1671,6 +1671,95 @@ ck('@app.post("/api/autopilot/worker/confirm")\ndef autopilot_worker_confirm(req
 _lp = _wsrc2 = open(os.path.join(ROOT, "agent", "autopilot_worker.py"), encoding="utf-8").read().split("def loop() -> None:", 1)[1]
 ck("postmortem()" in _lp, "the postmortem runs in the worker loop, every pass")
 
+
+# 31. THE ORDER HE SET (2026-12-12): 1 search, 2 qualify EVERY job, 3 apply EVERY qualified job, 4 ONLY THEN
+# go back over what did not end applied - a fix plan per round (his answers -> 3-vendor panel -> him), the
+# driver runs it, a confirmed plan becomes the site's playbook. peoplevisor: Jev knew all 10, nobody used them.
+import fixplan as _FP  # noqa: E402
+with ap._con() as _c31:
+    _c31.execute("UPDATE campaigns SET state='stopped'")          # isolate this run from earlier sections
+_s31 = ap.start("feranicus@gmail.com", [{"url": "https://peoplevisor.bamboohr.com/careers/31", "role": "Sr. PM", "company": "peoplevisor"},
+                                         {"url": "https://acme.jobs.personio.com/job/9", "role": "IT PM", "company": "Acme"}], query="p31")
+_ph = []
+for _ in range(2):
+    _x = ap.claim("w31")["item"]
+    _ph.append(_x["phase"])
+    ap.report("w31", _x["id"], "qualified", "qualifying", "Fits", score={"votes": [{"score": 8}]})
+_a1 = ap.claim("w31")["item"]
+_ph.append(_a1["phase"])
+ap.report("w31", _a1["id"], "needs_human", "applying", "filled to the Review page; the site did not confirm a submission")
+_a2 = ap.claim("w31")["item"]
+_ph.append(_a2["phase"])
+ck(_ph == ["screen", "screen", "apply", "apply"], "1-2-3: every job is SCREENED before any is applied, then each is applied", _ph)
+ck(ap.claim("w31b")["item"] is None,
+   "4 waits: while ANY job of the run is still being applied, no improvement round is handed out")
+ap.report("w31", _a2["id"], "applied", "applying", "the site confirmed the submission")
+_r = []
+for _ in range(4):
+    _x = ap.claim("w31")["item"]
+    if not _x:
+        _r.append(None)
+        break
+    _r.append((_x["id"] == _a1["id"], _x["phase"], _x["improve"]))
+    ap.report("w31", _x["id"], "needs_human", "applying", "filled to the Review page")
+ck(_r == [(True, "improve", 1), (True, "improve", 2), (True, "improve", 3), None],
+   "4: once 1-3 are done, the unfinished job gets improvement rounds 1, 2, 3 - then the loop stops (bounded)", _r)
+ck(not ap._moved_by_him({"id": "x", "job_id": ""}) and ap._moved_by_him({"id": "x", "job_id": "job-he-moved"}) in (True, False),
+   "a job with no Pipeline card can be improved")
+import app.tracker as _tr31  # noqa: E402
+_tr31.record_sent("job-he-moved-31", email="feranicus@gmail.com", url="https://x.example/31", employer="X", title="PM",
+                  status="applied", note="he applied by hand")
+ck(ap._moved_by_him({"id": "x", "job_id": "job-he-moved-31"}) is True,
+   "a job he moved on his Pipeline himself is NEVER re-submitted by phase 3")
+_tr_get0 = _tr31.get
+_tr31.get = lambda jid: (_ for _ in ()).throw(OSError("db locked"))
+ck(ap._moved_by_him({"id": "x", "job_id": "anything"}) is True, "...and an unreadable tracker counts as moved (fails CLOSED - never a blind re-submit)")
+_tr31.get = _tr_get0
+# the worker: a round is PLANNED from the saved page and handed to the engine
+_o31 = tempfile.mkdtemp()
+_d31 = os.path.join(_o31, "snapshots", "it-pv31", "20261212-173315")
+os.makedirs(_d31)
+json.dump({"url": "https://peoplevisor.bamboohr.com/careers/31",
+           "missing": [{"label": l, "type": "text"} for l in ("Email *", "City *", "Desired Pay *")]}, open(os.path.join(_d31, "form.json"), "w"))
+_w_out31, w.OUT = w.OUT, _o31
+_rep31, _fu31 = [], []
+_save31 = (w.report, w.write_followup)
+w.report = lambda item, state="working", stage="", why="", **k: _rep31.append((state, why, k.get("line", ""))) or {}
+w.write_followup = lambda job, labels, q: _fu31.append(labels) or ""
+_it31 = {"id": "it-pv31", "url": "https://peoplevisor.bamboohr.com/careers/31", "title": "Sr. PM", "company": "peoplevisor", "improve": 1}
+_go = w.prepare_improve(dict(_it31), "facts", router=lambda fs: {"Email *": ("feranicus@s4biz.io", "x"), "City *": ("Lewes", "x")},
+                        ask=lambda m, p: "{}")
+ck(_go is False and _fu31 == [["Desired Pay *"]] and _rep31[-1][0] == "hold",
+   "round 1: the salary is open and only HE can answer it -> ONE Telegram question, the job waits (no blind run)", (_go, _fu31, _rep31))
+json.dump({"url": "https://peoplevisor.bamboohr.com/careers/31",
+           "missing": [{"label": l, "type": "text"} for l in ("Email *", "City *", "LinkedIn Profile URL")]}, open(os.path.join(_d31, "form.json"), "w"))
+_it = dict(_it31)
+_go = w.prepare_improve(_it, "facts", router=lambda fs: {"Email *": ("feranicus@s4biz.io", "x"), "City *": ("Lewes", "x")},
+                        ask=lambda m, p: "{}")
+_pl31 = _FP.load(_it.get("fill_plan", ""))
+ck(_go is True and len(_pl31.get("fields", [])) == 2 and _pl31["unresolved"] == ["LinkedIn Profile URL"],
+   "round 1: the values Jev KNEW are the plan, saved for the engine - the rest waits for the panel round", _pl31)
+_lg31 = open(_FP.os.path.join(_o31, "improve.jsonl"), encoding="utf-8").read()
+ck('"step": "round"' in _lg31, "the round is in the Self-improvement ledger")
+w.report, w.write_followup = _save31
+w.OUT = _w_out31
+_aps31 = open(os.path.join(ROOT, "agent", "autopilot_worker.py"), encoding="utf-8").read()
+ck('JHW_FILL_PLAN=str(item.get("fill_plan") or "")' in _aps31.split("def apply(item: dict) -> tuple:", 1)[1].split("\ndef ", 1)[0]
+   and 'if item.get("phase") == "improve" and not prepare_improve(item, profile):' in _aps31.split("def loop() -> None:", 1)[1],
+   "WIRED: the worker plans every phase-3 round and hands the plan to the engine")
+_ld31 = open(os.path.join(ROOT, "agent", "flows", "llm_driver.py"), encoding="utf-8").read()
+ck("FP.seed(_pl, _pb)" in _ld31 and 'r.setdefault("_schema_answers", {}).update(_seed)' in _ld31,
+   "WIRED: the driver seeds the plan AND the site's playbook into the table its ladder reads first - on every run")
+ck('if state == "applied" and job.get("fill_plan"):\n        learn_from_plan(job)' in _aps31,
+   "a plan that ended in a SITE-CONFIRMED submission becomes the site's playbook")
+_sl31 = _aps31.split("def save_learn_continue", 1)[1].split("def snapshot_confirmed", 1)[0]
+ck("early and not any(FP.SENSITIVE.search(x)" in _sl31,
+   "inside a phase-3 round he is not asked before the panel has had its round (except what only he can answer)")
+
+_apd = open(os.path.join(ROOT, "autopilot_deploy.py"), encoding="utf-8").read().split("def stage(say", 1)[1].split("\ndef ", 1)[0]
+ck("if not ok and not got:" in _apd and _apd.index("g.boot_id(host)", _apd.index("if not ok and not got:")) > 0
+   and _apd.count('gate_checks(say, label="post_reboot_")') == 2,
+   "the post-reboot gate retries ONCE only when the session died before ANY check reported - and says whether the twin rebooted again")
 print("-" * 78)
 print("%d check(s) failed" % len(FAILS))
 sys.exit(1 if FAILS else 0)

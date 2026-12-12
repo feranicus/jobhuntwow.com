@@ -22,6 +22,7 @@ import secrets
 import subprocess
 import sys
 import tarfile
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 AGENT = os.path.join(HERE, "agent")
@@ -493,7 +494,19 @@ def stage(say, reboot_test=True) -> bool:
         say("    ap_reboot_recovery                 FAIL  no NEW boot_id within 420s")
         return False
     say("    ap_reboot_recovery                 OK    boot_id %s -> %s after %ds" % ((was or ["?"])[0][:8], now[0][:8], waited))
-    ok, _ = gate_checks(say, label="post_reboot_")
+    ok, got = gate_checks(say, label="post_reboot_")
+    if not ok and not got:
+        # 2026-12-12: every post-reboot check "NO EVIDENCE ... closed by remote host" - the SESSION died,
+        # not 13 checks. These checks only READ (class 41: reads may retry), so: wait, look at boot_id
+        # again and SAY whether the twin rebooted a second time, then run them once more. A check that
+        # reports and fails is never retried.
+        say("  [!] the post-reboot check session died before any check reported - retrying ONCE in 45 s")
+        time.sleep(45)
+        again = g.boot_id(host)
+        say("    boot_id now %s (%s)" % ((again or ["?"])[0][:8],
+            "UNCHANGED since the reboot" if again and now and again[0] == now[0] else
+            "CHANGED AGAIN - the twin rebooted a second time" if again else "unreadable"))
+        ok, _ = gate_checks(say, label="post_reboot_")
     return ok
 
 

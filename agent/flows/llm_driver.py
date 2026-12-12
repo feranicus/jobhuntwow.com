@@ -22,6 +22,11 @@ try:
 except Exception:
     ask = None
 try:
+    import fixplan as FP        # the improvement plan + per-site playbooks (flows/fixplan.py)
+except Exception as _e:
+    FP = None
+    print("[llm_driver] fixplan unavailable: %s" % type(_e).__name__, flush=True)
+try:
     import confirm as CF        # ONE home for "did the site confirm it" (flows/confirm.py)
 except Exception as _e:
     CF = None
@@ -1928,6 +1933,22 @@ async def run(facts: str, resume_path: str = "",
          "_tried": {}, "_array_fixed": {}, "_seen": {}, "_picked_at": {}, "_swept": False,
          "_page": None, "_ladder": [], "_ladder_rounds": 0, "_asked": 0}
     facts = (facts or "") + _login_rule() + _us_facts()
+    # THE PLAN (phase 3) AND THE SITE'S PLAYBOOK: seeded into the table the ladder reads FIRST, so values
+    # that were already known (peoplevisor: Jev knew all 10) are typed by the ladder's own widget code and
+    # read back - never thrown away and re-derived blind. Every run gets the playbook; an improvement
+    # round also gets its plan (JHW_FILL_PLAN).
+    if FP is not None:
+        try:
+            _pl = FP.load(os.getenv("JHW_FILL_PLAN", "")) if os.getenv("JHW_FILL_PLAN") else {}
+            _pb = FP.load_playbook(FP.host_of(url))
+            _seed = FP.seed(_pl, _pb)
+            if _seed:
+                r.setdefault("_schema_answers", {}).update(_seed)
+                print(f"[llm_driver] [plan] {len(_pl.get('fields') or [])} field(s) from the improvement plan "
+                      f"(round {_pl.get('round', '-')}), {len(_pb)} from the {FP.host_of(url)} playbook - the ladder "
+                      f"types them first", flush=True)
+        except Exception as e:
+            print(f"[llm_driver] [plan] could not seed the plan: {type(e).__name__}: {str(e)[:100]}", flush=True)
     pw = await async_playwright().start(); browser = None
     try:
         browser, ctx, page = await _connect(pw)
