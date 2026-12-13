@@ -266,6 +266,11 @@
 - IF AN OPTION IS NOT LISTED: choose the closest available option; never leave a required
   screening question empty and never invent an employer, date or figure.
 
+# HIS STANDING ANSWERS, 2026-12-13 (Telegram): "I do not have any relatives in any company for future jobs";
+# "my motivation you need to always take from the cover letter for this job".
+- relatives_working_at_employer: "No"
+- motivation_to_apply: "use the tailored cover letter written for THIS job (its text, not a summary)"
+
 ## ats_accounts
 - workday:        {email: evgeny@s4biz.io, password_env: HERMES_ATS_WORKDAY_PASSWORD}
 - successfactors: {email: evgeny@s4biz.io, password_env: HERMES_ATS_SF_PASSWORD}
@@ -289,3 +294,6 @@
 - Do you have experience in financial services, investment ban :: I have not worked directly inside financial services or investment banking. My sector depth is in telecom, defence and large enterprise, delivered through clients such as NetApp, AWS, Enea, Colt, Luxair and Infineon. What I do bring is regulatory fluency that matters in that sector — DORA, NIS2, CRA, the EU AI Act and GDPR — plus Zero Trust, SASE and DevSecOps architecture work that maps closely onto financial services security and resilience requirements.
 - Do you currently hold any Project Management or Agile Certifications? * :: Yes Google Project Management Certification
 - Sprechen Sie sehr gutes Deutsch?* (erforderlich) :: ja
+- Motivation to apply :: I have spent 20+ years delivering multi-million cloud, security and AI transformations, and I now want to bring that combination of principal-level architecture and presales leadership into a single, focused role. Running my own consultancy group has given me full-stack ownership — from C-level advisory through architecture, code, CI/CD and run — including designing and shipping cybergod.ai, a production multi-LLM cyber-risk platform. I am motivated by organisations that need someone equally cre
+- Hast du Kenntnisse in der Energiebranche, insbesondere im Bereich elektrischer Stromnetze?* (erforderlich) :: I have a practical engineering degree in Electricity. Yes of course I have such knowledge
+- Wohnst du bereits in Deutschland oder Spanien oder bist umzu :: Ja, ich lebe bereits in Deutschland/Spanien

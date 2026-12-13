@@ -85,7 +85,15 @@ DOMAIN_MIN = int(os.getenv("AUTOPILOT_DOMAIN_MIN", "1"))
 DOMAIN_READ_MIN = int(os.getenv("AUTOPILOT_DOMAIN_READ_MIN", "1500"))
 
 
+# HIS LEVEL (2026-12-13: "I'm not Junior I'm Senior and even principal, always skip junior jobs for me").
+LEVEL_VETO = re.compile(r"\b(junior|jr\.?|intern|internship|werkstudent(in)?|working student|trainee|praktikum|"
+                        r"praktikant(in)?|apprentice(ship)?|graduate program|entry[- ]level|stagiaire|alternance|"
+                        r"berufseinsteiger)\b", re.I)
+
+
 def title_veto(title: str) -> str:
+    if LEVEL_VETO.search(str(title or "")):
+        return "level:" + LEVEL_VETO.search(str(title or "")).group(1).lower()
     t = " %s " % str(title or "").lower()
     for w in TITLE_VETO:
         if w in t:
@@ -172,6 +180,8 @@ def short_why(verdict: str, rule: str, votes: list, veto: str = "", no_tech: boo
     def clean(w):
         w = re.sub(r"\s+", " ", str(w or "")).strip().strip(".")
         return w[:80] if w and len(w.split()) <= 14 and not w.lower().startswith(("http", "unparse", "no json", "score out")) else ""
+    if veto and veto.startswith("level:"):
+        return "%s role - he is senior/principal" % veto[6:].capitalize()
     if veto:
         return "%s role, not tech" % veto.capitalize()
     if no_tech:

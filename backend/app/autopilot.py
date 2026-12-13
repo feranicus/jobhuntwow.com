@@ -84,7 +84,9 @@ CREATE INDEX IF NOT EXISTS items_key ON items(owner, url_key);
 CREATE TABLE IF NOT EXISTS events(item TEXT, campaign TEXT, ts REAL, line TEXT);
 CREATE TABLE IF NOT EXISTS workers(name TEXT PRIMARY KEY, seen REAL, item TEXT, note TEXT);
 CREATE TABLE IF NOT EXISTS skips(item TEXT PRIMARY KEY, ts REAL);
-CREATE TABLE IF NOT EXISTS bridge(worker TEXT PRIMARY KEY, ts REAL, state TEXT);""")
+CREATE TABLE IF NOT EXISTS bridge(worker TEXT PRIMARY KEY, ts REAL, state TEXT);
+CREATE TABLE IF NOT EXISTS settings(owner TEXT, key TEXT, value TEXT, PRIMARY KEY(owner, key));
+CREATE TABLE IF NOT EXISTS baselines(campaign TEXT, kind TEXT, name TEXT, text TEXT, ts REAL, PRIMARY KEY(campaign, kind));""")
     if "improve" not in [r[1] for r in c.execute("PRAGMA table_info(items)").fetchall()]:
         c.execute("ALTER TABLE items ADD COLUMN improve INTEGER DEFAULT 0")   # phase-3 rounds used
     return c
@@ -238,15 +240,18 @@ def status(owner: str, events: int = 60, page: int = 0, state: str = "") -> dict
             cur = [dict(r) for r in c.execute(
                 "SELECT id, title, company, url, stage, worker, updated FROM items WHERE campaign=? AND state='working'",
                 (cp["id"],))]
+            bl = {k: {"name": n, "chars": len(t or "")} for k, n, t in c.execute(
+                "SELECT kind, name, text FROM baselines WHERE campaign=?", (cp["id"],))}
             out["campaigns"].append({"id": cp["id"], "query": cp["query"], "created": cp["created"],
                                      "state": cp["state"], "counts": counts, "total": sum(counts.values()),
-                                     "working": cur})
+                                     "working": cur, "baseline": bl})
         now = time.time()
         out["workers"] = [{"name": r["name"], "seen_s": int(now - r["seen"]), "item": r["item"], "note": r["note"],
                            "alive": now - r["seen"] < 180} for r in c.execute("SELECT * FROM workers ORDER BY seen DESC")]
         b = c.execute("SELECT * FROM bridge ORDER BY ts DESC LIMIT 1").fetchone()
         # NEVER RENDER "I COULD NOT LOOK" AS "OFF": no row = the twin never reported; old row = stale, said so
         out["home"] = dict(json.loads(b["state"]), age_s=int(now - b["ts"])) if b else {"state": "unknown", "why": "the twin has not reported the home bridge yet"}
+        out["route"] = _route(c, owner)
         ids = [cp["id"] for cp in out["campaigns"]]
         if ids:
             out["events"] = [{"ts": r["ts"], "item": r["item"], "line": r["line"]} for r in c.execute(
@@ -269,6 +274,95 @@ def status(owner: str, events: int = 60, page: int = 0, state: str = "") -> dict
             "SELECT state, COUNT(*) FROM items WHERE owner=? AND state IN (%s) GROUP BY state"
             % ",".join("?" * len(FINAL_VIEW)), [owner] + list(FINAL_VIEW))}
     return out
+
+
+# --------------------------------------------------- THE BASELINE RESUME AND COVER LETTER, PER SEARCH (2026-12-13)
+# His words: "for Project Manager I do not know what the system is using now as baseline resume but it's
+# pure shit, and because of it all tailored cover letters and resumes are shit too ... this needs to be NEW
+# per each new search". Each campaign (= one search) can carry HIS resume and HIS cover letter; the Tailor
+# writes every document of that search FROM them (worker/tailor). None uploaded = the profile, as before.
+BASELINE_KINDS = ("resume", "cover")
+
+
+def set_baseline(owner: str, campaign: str, kind: str, name: str, text: str):
+    """-> (ok, why). Owner-checked; an empty text is refused (a scan with no text is not a baseline)."""
+    if kind not in BASELINE_KINDS:
+        return False, "kind must be resume or cover"
+    if len((text or "").strip()) < 200:
+        return False, "only %d characters could be read from %s - upload a PDF/DOCX with real text" % (len((text or "").strip()), name)
+    with _lock, _con() as c:
+        cp = c.execute("SELECT owner FROM campaigns WHERE id=?", (campaign,)).fetchone()
+        if not cp or cp["owner"] != owner:
+            return False, "no such search on this account"
+        c.execute("INSERT INTO baselines(campaign, kind, name, text, ts) VALUES(?,?,?,?,?) "
+                  "ON CONFLICT(campaign, kind) DO UPDATE SET name=excluded.name, text=excluded.text, ts=excluded.ts",
+                  (campaign, kind, str(name)[:120], text[:60000], time.time()))
+    _log(evt="autopilot_baseline", campaign=campaign, kind=kind, name=str(name)[:80], chars=len(text))
+    return True, ""
+
+
+def baseline_of(campaign: str) -> dict:
+    """{kind: {"name", "text"}} for one search - what the Tailor writes from."""
+    with _lock, _con() as c:
+        return {k: {"name": n, "text": t} for k, n, t in c.execute(
+            "SELECT kind, name, text FROM baselines WHERE campaign=?", (str(campaign),))}
+
+
+def latest_campaign(owner: str = "") -> dict:
+    """The newest search (of this owner, or of anyone allowed) - where a file sent on Telegram belongs."""
+    with _lock, _con() as c:
+        r = c.execute("SELECT id, owner, query FROM campaigns " + ("WHERE owner=? " if owner else "") +
+                      "ORDER BY created DESC LIMIT 1", ((owner,) if owner else ())).fetchone()
+        return dict(r) if r else {}
+
+
+def baseline_tailor_inputs(campaign: str, profile) -> tuple:
+    """PURE-ish. -> (profile, answers_extra, evidence) for electronic.generate. His baseline resume LEADS the
+    profile (the source of claims, structure and emphasis), his facts follow; the baseline cover letter is
+    handed over as the letter whose voice and claims to keep."""
+    bl = baseline_of(campaign) if campaign else {}
+    extra, evidence = {}, []
+    if bl.get("resume", {}).get("text"):
+        facts = profile if isinstance(profile, str) else json.dumps(profile or {}, ensure_ascii=False)
+        profile = ("BASELINE RESUME FOR THIS SEARCH - HIS OWN, the source of truth for claims, wording, structure "
+                   "and emphasis (%s):\n%s\n\n---\nHIS FACTS (contact, preferences, projects):\n%s"
+                   % (bl["resume"]["name"], bl["resume"]["text"], facts or ""))
+    if bl.get("cover", {}).get("text"):
+        extra["His baseline cover letter for this search - keep its voice, structure and claims; adapt it to this "
+              "posting, never copy unrelated employer names"] = bl["cover"]["text"][:6000]
+        evidence.append({"name": "baseline cover letter: " + bl["cover"]["name"], "text": bl["cover"]["text"][:12000]})
+    return profile, extra, evidence
+
+
+# ------------------------------------------------------------------ WHICH ADDRESS THE SITES SEE (2026-12-13)
+# His order: "give me the possibility to use the IP from Tailscale or the regular IP of my server".
+#   auto   - the server's address; his home address only for a site that refuses the server (the default)
+#   home   - his home address (Tailscale exit node) for every site
+#   server - the server's address only, never his PC
+ROUTES = ("auto", "home", "server")
+
+
+def _route(c, owner) -> str:
+    try:
+        r = c.execute("SELECT value FROM settings WHERE owner=? AND key='route'", (owner,)).fetchone()
+        return r[0] if r and r[0] in ROUTES else "auto"
+    except Exception:
+        return "auto"
+
+
+def route_mode(owner: str) -> str:
+    with _lock, _con() as c:
+        return _route(c, owner)
+
+
+def set_route(owner: str, mode: str) -> bool:
+    if mode not in ROUTES:
+        return False
+    with _lock, _con() as c:
+        c.execute("INSERT INTO settings(owner, key, value) VALUES(?, 'route', ?) "
+                  "ON CONFLICT(owner, key) DO UPDATE SET value=excluded.value", (owner, mode))
+    _log(evt="autopilot_route", owner=owner, mode=mode)
+    return True
 
 
 # ----------------------------------------------------------- FIT and RESULT, two words each (2026-12-13)
@@ -430,6 +524,7 @@ def claim(worker: str) -> dict:
                     rnd, IMPROVE_ROUNDS, r["title"], r["company"], (r["why"] or "")[:160]))
                 d = dict(r)
                 d.update(state="working", attempts=1, improve=rnd, phase="improve")
+                d["route"] = _route(c, r["owner"])
                 return {"item": d}
         for r in rows:
             # an ABANDONED job first: it was already in progress, and it may be half-applied
@@ -446,6 +541,7 @@ def claim(worker: str) -> dict:
             d = dict(r)
             d.update(state="working", attempts=r["attempts"] + 1,
                      phase="apply" if r["state"] == "qualified" or (resumed and r["stage"] in ("tailoring", "applying")) else "screen")
+            d["route"] = _route(c, r["owner"])
             return {"item": d}
         idle = _idle_reason(c, now)
     return {"item": None, "idle": idle}

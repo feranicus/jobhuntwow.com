@@ -405,6 +405,45 @@ def render_posting(url: str, wait_s: int = 20) -> tuple:
             pg.close()
 
 
+def ask_baseline_once(item: dict, say=None) -> bool:
+    """A NEW SEARCH ASKS FOR ITS BASELINE (2026-12-13, his order): once per campaign, on Telegram. The bot
+    routes the next resume / cover letter files he sends to that search (OUT/baseline_ask.json)."""
+    cid = str(item.get("campaign") or "")
+    if not cid:
+        return False
+    path = os.path.join(OUT, "baseline_ask.json")
+    try:
+        st = json.load(open(path, encoding="utf-8"))
+    except (OSError, ValueError):
+        st = {}
+    if cid in (st.get("asked") or []):
+        return False
+    st.setdefault("asked", []).append(cid)
+    st.update(open=cid, ts=int(time.time()))
+    try:
+        with open(path + ".part", "w", encoding="utf-8") as fh:
+            json.dump(st, fh)
+        os.replace(path + ".part", path)
+    except OSError:
+        return False
+    (say or tell)("NEW SEARCH - which baseline resume and cover letter should it use?\n"
+                  "Send me the two files here (PDF or DOCX; a file with 'cover', 'letter' or 'Anschreiben' in its name "
+                  "is the cover letter), or upload them on Job Scout under this search. Every resume and cover letter "
+                  "of this search is then tailored FROM them. Until they arrive I use your profile.")
+    return True
+
+
+_ROUTE = {"mode": "auto"}      # auto | home | server - his switch on Job Scout, carried by every claimed job
+
+
+def route_home(blocked: bool) -> bool:
+    """Does this request leave through his PC? 'home' always, 'server' never, 'auto' only for a refusal."""
+    m = _ROUTE.get("mode") or "auto"
+    if not HOME_PROXY or m == "server":
+        return False
+    return m == "home" or bool(blocked)
+
+
 def fetch_jd(url: str, opener=None) -> str:
     """The posting's text (never raises; '' when nothing could be read). Plain HTTP first, then the
     real browser. Also records the ATS link a job BOARD page points at, in _APPLY_TARGET[url]."""
@@ -434,7 +473,7 @@ def fetch_jd(url: str, opener=None) -> str:
             how.append("browser failed (%s: %s)" % (type(e).__name__, str(e)[:80]))
     if target:
         _APPLY_TARGET[url] = target
-    if (BLOCK_RX.search(text or "") or BLOCK_RX.search(raw or "")) and home_state().get("state") == "on":
+    if route_home(bool(BLOCK_RX.search(text or "") or BLOCK_RX.search(raw or ""))) and home_state().get("state") == "on":
         # THE SITE REFUSED THE TWIN: read it again through his PC
         try:
             req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": "text/html"})
@@ -571,7 +610,7 @@ def apply(item: dict) -> tuple:
     env = dict(os.environ, JHW_AUTOPILOT="1", JHW_ASK_TIMEOUT=os.getenv("JHW_ASK_TIMEOUT", "90"),
                JHW_JOB_REGION=str(item.get("region") or ""),       # "US" -> his US company's contact details
                # a site that only answers through his PC: the engine opens its OWN browser context behind the bridge
-               JHW_BROWSER_PROXY=HOME_PROXY if (item.get("via_home") and HOME_PROXY) else "",
+               JHW_BROWSER_PROXY=HOME_PROXY if route_home(bool(item.get("via_home"))) else "",
                # CONTINUATION: carry on on the open form instead of reloading it
                JHW_RESUME_TAB="1" if item.get("resume_tab") else "",
                # PHASE 3: the fix plan for this round (flows/fixplan.py) - seeded into the ladder's table
@@ -929,6 +968,9 @@ def snapshot_confirmed(d: str) -> tuple:
 POSTMORTEM_S = int(os.getenv("JHW_POSTMORTEM_S", "20"))   # one pass never holds the loop longer than this
 
 
+_PM_TRIES = {}
+
+
 def postmortem(confirm=None) -> int:
     """EVERY saved snapshot is re-read once for the site's own confirmation; a hit moves that card to
     APPLIED on jobhw.org (only from needs_human / hold / failed - the server decides). -> cards moved."""
@@ -964,6 +1006,9 @@ def postmortem(confirm=None) -> int:
                     it, "the site confirmed it - seen afterwards on the saved page (%s): %s" % (stamp, ev[:100]))
                 log("[postmortem] %s %s: the saved page shows the site's confirmation (%s) -> %s" % (
                     it, stamp, ev[:80], "APPLIED" if ok else "not moved (the server refused - already final?)"))
+                _PM_TRIES[d] = _PM_TRIES.get(d, 0) + 1
+                if not ok and _PM_TRIES[d] >= 3:
+                    seen.add(d)              # 2026-12-13: ATOSS was re-reported every pass - it was already applied
                 if ok:
                     # SEEN ONLY WHEN THE SERVER TOOK IT (2026-12-12): during the gate production was the OLD
                     # release, had no /worker/confirm, and the page was marked seen anyway - never retried.
@@ -1107,8 +1152,48 @@ def n_reset(s):
     return {"outcome": ""}
 
 
+_EGRESS = {}
+
+
+def egress_ip(via_home: bool, fetch=None) -> str:
+    """The address the job site saw (cached 30 min). Home = the Tailscale exit IP the bridge measured;
+    server = the twin's own public address. '' when it cannot be measured - never a guess."""
+    key = "home" if via_home else "server"
+    hit = _EGRESS.get(key)
+    if hit and time.time() - hit[1] < 1800 and fetch is None:
+        return hit[0]
+    ip = ""
+    try:
+        if via_home:
+            ip = str(home_state().get("ip") or "") if fetch is None else fetch(HOME_PROXY)
+        elif fetch is not None:
+            ip = fetch("")
+        elif re.fullmatch(r"[0-9a-fA-F:.]{3,45}", str((_HOME.get("state") or {}).get("direct") or "")):
+            ip = str(_HOME["state"]["direct"])             # the bridge check already measured it - no new request
+        elif os.getenv("JHW_EGRESS_LOOKUP", "1") == "1":
+            req = urllib.request.Request(IP_ECHO, headers={"User-Agent": UA})
+            with urllib.request.urlopen(req, timeout=10) as r:
+                ip = r.read(64).decode("ascii", "replace").strip()
+    except Exception as e:
+        log("[warn] could not measure the sending IP: %s" % type(e).__name__)
+    if re.fullmatch(r"[0-9a-fA-F:.]{3,45}", ip or ""):
+        _EGRESS[key] = (ip, time.time())
+        return ip
+    return ""
+
+
+def sent_from(via_home: bool, fetch=None) -> str:
+    """'sent from IP 91.221.191.28 (your home IP via Tailscale)' - on the card, in the log, on Telegram."""
+    ip = egress_ip(via_home, fetch)
+    return "sent from IP %s (%s)" % (ip or "unknown - could not be measured",
+                                    "your home IP via Tailscale" if via_home else "the server's IP, Germany")
+
+
 def n_finish(s):
     it, out, why = s["item"], s.get("outcome") or "failed_attempt", s.get("outcome_why", "")
+    # WHICH ADDRESS THE SITE SAW (2026-12-13, his ask): every submitted / filled application names it.
+    if out in ("applied", "needs_human"):
+        why = "%s | %s" % (why, sent_from(route_home(bool(s.get("via_home")))))
     # WHAT HE (OR THE SITE) DECIDED - never retried in a fresh browser, never a Telegram message
     if out == "paused":
         call_quiet("/api/autopilot/worker/pause", {"worker": NAME, "item": it["id"], "why": why})
@@ -1140,7 +1225,8 @@ def n_finish(s):
         except OSError:
             pass
     if out == "applied":
-        tell("APPLIED: %s - %s\n%s\nIt is in your Pipeline as Applied." % (it["title"], it["company"], it["url"]))
+        tell("APPLIED: %s - %s\n%s\n%s\nIt is in your Pipeline as Applied." % (
+            it["title"], it["company"], it["url"], why.split(" | ")[-1].capitalize()))
     # NO "NEEDS YOU" MESSAGES (2026-12-11, his words: "bothered like a parrot"). Those land on the
     # card and in the log; Telegram carries only what he asked for - a submitted application.
     return {}
@@ -1571,6 +1657,13 @@ def loop() -> None:
             backoff = min(backoff * 2, 900)
             continue
         item = got.get("item")
+        if item:
+            ask_baseline_once(item)
+        if item and item.get("route") in ("auto", "home", "server") and item["route"] != _ROUTE["mode"]:
+            _ROUTE["mode"] = item["route"]
+            log("[i] route: %s (Job Scout switch)" % {"auto": "server address, your home IP only for sites that refuse it",
+                                                      "home": "your home IP (Tailscale) for every site",
+                                                      "server": "the server's address only"}[item["route"]])
         if not item:
             idle = str(got.get("idle") or "the server gave no reason (an older jobhw.org)")
             if idle != last_idle:                 # logged on CHANGE: a measured idle, never 6 lines a minute

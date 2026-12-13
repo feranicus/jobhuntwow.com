@@ -134,8 +134,13 @@ _RULES = (
 def rule(question: str, options: list, defaults: dict | None = None) -> str:
     """A deterministic answer from what the candidate wrote down, or ''. PURE."""
     q = norm(question)
+    qwords = set(re.findall(r"[a-z0-9]+", q))
     for key, val in (defaults or {}).items():
-        if norm(key) and norm(key) in q:
+        # THE PARSER WRITES "hispanic or latino" AS `hispanic_latino` (2026-12-13): the key never appeared
+        # verbatim in "Are you Hispanic or Latino?", so his own written answer went unused and he was asked.
+        # A key also matches when EVERY one of its words is a word of the question.
+        kw = [w for w in re.split(r"[^a-z0-9]+", norm(key)) if w and w not in ("or", "and", "the", "of", "a")]
+        if (norm(key) and norm(key) in q) or (len(kw) >= 2 and all(w in qwords for w in kw)):
             got = _pick(str(val), options)
             if got:
                 return got
@@ -366,6 +371,10 @@ def _selftest() -> int:
     ck(rule("How did you hear about us?", OPTS, {"how did you hear": "Carrier pigeon"}) == "LinkedIn",
        "a default that is not on the page falls through to the preference, never types junk")
 
+    ck(rule("Are you Hispanic or Latino?", ["Yes", "No", "Decline to self identify"], {"hispanic_latino": "No"}) == "No",
+       "an underscored key (the parser's `hispanic_latino`) still answers 'Are you Hispanic or Latino?'")
+    ck(rule("Are you a former employee?", ["Yes", "No"], {"former_employee_of_company": "Yes"}) != "Yes",
+       "a multi-word key with a word missing from the question ('company') does not fire")
     print("\n[4] a SELF-DECLARATION never reaches a model")
     for q in ("Are you a protected veteran?", "Do you have a disability?",
               "What is your race/ethnicity?", "Are you Hispanic or Latino?",

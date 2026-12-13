@@ -17,6 +17,7 @@ os.environ.update({"DATA_DIR": _TMP, "AUTOPILOT_DB": os.path.join(_TMP, "autopil
                    "AUTOPILOT_USERS": "feranicus@gmail.com",
                    "JHW_INTENTS": "0", "JHW_JEVSTEP": "0"})          # tests never reach jobhw.org's Jev door (section 20 stubs it)
 
+os.environ["JHW_EGRESS_LOOKUP"] = "0"        # the sending-IP lookup never leaves this machine in a test
 from app import autopilot as ap  # noqa: E402
 from app import qualify as q  # noqa: E402
 
@@ -1039,7 +1040,9 @@ class _P:
 w.HOME_PROXY = "http://jhw-tailscale:1055"
 _ag = open(os.path.join(ROOT, "agent", "agent.py"), encoding="utf-8").read()
 _wsrc2 = open(os.path.join(ROOT, "agent", "autopilot_worker.py"), encoding="utf-8").read()
-ck('JHW_BROWSER_PROXY=HOME_PROXY if (item.get("via_home") and HOME_PROXY) else ""' in _wsrc2
+# 2026-12-13: the condition moved into route_home() (his auto/home/server switch); in 'auto' a site read
+# through the bridge is STILL applied through it - section 37 measures route_home(True) in auto = True.
+ck('JHW_BROWSER_PROXY=HOME_PROXY if route_home(bool(item.get("via_home"))) else ""' in _wsrc2
    and 'ctx = await browser.new_context(proxy={"server": _bridge})' in _ldsrc
    and 'if os.getenv("JHW_BROWSER_PROXY"):' in _ag,
    "a site read through the bridge is APPLIED through it: the engine opens a proxied browser context, no Stagehand")
@@ -2050,6 +2053,119 @@ ck(not ap.confirm_applied("w", "it-q36", "again"), "...and an applied card stays
 _w36 = open(os.path.join(ROOT, "agent", "autopilot_worker.py"), encoding="utf-8").read()
 ck("n_live = live_confirm()" in _w36.split("def loop()")[1] and "remember_job(item" in _w36.split("def one(")[1][:600],
    "WIRED: every job is remembered by URL, and the loop reads the live tabs every pass (throttled to ~20 s)")
+
+# ====================================================== 37. HIS 2026-12-13 AFTERNOON ORDERS
+# the route switch, a baseline resume + cover letter PER SEARCH, junior jobs never, the human check in the
+# middle of his phone screen, a chat log that keeps the words but not the secrets.
+ck(_JB._mask_secrets("Use password Xy9-test-Pass! - In Personio") == "Use password *** - In Personio"
+   and "308754977" not in _JB._mask_secrets("please use 308754977") and _JB._mask_secrets("Skip") == "Skip",
+   "the chat log keeps his words and hides passwords and long numbers (the all-stars redactor made it useless)")
+from app import qualify as _Q37  # noqa: E402
+ck(_Q37.title_veto("Junior Project Manager (ERP Automation)").startswith("level:")
+   and _Q37.short_why("rejected", "", [], veto=_Q37.title_veto("Junior Project Manager")) == "Junior role - he is senior/principal"
+   and _Q37.title_veto("Werkstudent IT-Projektmanagement").startswith("level:")
+   and _Q37.title_veto("Senior Project Manager") == "" and _Q37.title_veto("Principal Programme Manager") == "",
+   "junior / intern / Werkstudent titles are rejected for free, with his reason - senior and principal never")
+ck(ap.route_mode("feranicus@gmail.com") == "auto" and ap.set_route("feranicus@gmail.com", "home")
+   and ap.route_mode("feranicus@gmail.com") == "home" and not ap.set_route("feranicus@gmail.com", "vpn"),
+   "the route is auto by default, settable to home / server, and nothing else")
+_r37 = json.loads(call("POST", "/api/autopilot/route", {"mode": "server"}, cookie=session("feranicus@gmail.com"))["body"])
+_st37 = json.loads(call("GET", "/api/autopilot/status", cookie=session("feranicus@gmail.com"))["body"])
+ck(_r37.get("ok") and _st37.get("route") == "server", "Job Scout's switch reaches the server and the status page shows it", (_r37, _st37.get("route")))
+ck(call("POST", "/api/autopilot/route", {"mode": "home"}, cookie=session("other@example.com"))["status"] == 403
+   and call("POST", "/api/autopilot/route", {"mode": "home"})["status"] == 401, "only his account can switch it")
+_old37 = (w.HOME_PROXY, dict(w._ROUTE))
+try:
+    w.HOME_PROXY = "http://jhw-tailscale:1055"
+    _rt = {}
+    for _m in ("auto", "home", "server"):
+        w._ROUTE["mode"] = _m
+        _rt[_m] = (w.route_home(False), w.route_home(True))
+    w.HOME_PROXY = ""
+    w._ROUTE["mode"] = "home"
+    _rt["no-bridge"] = (w.route_home(False), w.route_home(True))
+finally:
+    w.HOME_PROXY, w._ROUTE = _old37[0], dict(_old37[1])
+ck(_rt == {"auto": (False, True), "home": (True, True), "server": (False, False), "no-bridge": (False, False)},
+   "auto = home IP only for a blocking site; home = always; server = never; no bridge = never", _rt)
+_w37 = open(os.path.join(ROOT, "agent", "autopilot_worker.py"), encoding="utf-8").read()
+ck('JHW_BROWSER_PROXY=HOME_PROXY if route_home(bool(item.get("via_home")))' in _w37 and "if route_home(bool(BLOCK_RX.search" in _w37
+   and 'item.get("route") in ("auto", "home", "server")' in _w37.split("def loop()")[1],
+   "WIRED: every claimed job carries the route, and both the posting fetch and the engine's browser obey it")
+ap.set_route("feranicus@gmail.com", "auto")
+# the baseline per search
+_cid37 = ap.latest_campaign("feranicus@gmail.com").get("id", "")
+ck(_cid37 != "", "there is a search to attach a baseline to", _cid37)
+_cv = "Evgeny Vainshtein - Principal Technical Programme Manager. " * 10
+ck(ap.set_baseline("feranicus@gmail.com", _cid37, "resume", "my_pm_resume.pdf", _cv)[0]
+   and not ap.set_baseline("other@example.com", _cid37, "resume", "x.pdf", _cv)[0]
+   and not ap.set_baseline("feranicus@gmail.com", _cid37, "resume", "scan.pdf", "  ")[0]
+   and not ap.set_baseline("feranicus@gmail.com", _cid37, "photo", "x.pdf", _cv)[0],
+   "his resume is stored on HIS search; another account, an empty scan and an unknown kind are refused")
+_prof, _extra, _ev = ap.baseline_tailor_inputs(_cid37, "FACTS: phone +49...")
+ck(_prof.startswith("BASELINE RESUME FOR THIS SEARCH") and "Principal Technical Programme Manager" in _prof and "FACTS: phone" in _prof
+   and not _extra, "the Tailor's profile LEADS with his baseline resume; his facts follow", _prof[:60])
+ap.set_baseline("feranicus@gmail.com", _cid37, "cover", "cover_letter_pm.docx", "Dear hiring team, " * 20)
+_prof, _extra, _ev = ap.baseline_tailor_inputs(_cid37, "f")
+ck(_extra and _ev and "voice" in list(_extra)[0], "...and his baseline cover letter is handed over as the voice to keep", list(_extra)[:1])
+_st37b = json.loads(call("GET", "/api/autopilot/status", cookie=session("feranicus@gmail.com"))["body"])
+_bl37 = [c for c in _st37b.get("campaigns", []) if c["id"] == _cid37]
+ck(_bl37 and set(_bl37[0].get("baseline", {})) == {"resume", "cover"} and "text" not in json.dumps(_bl37[0]["baseline"]),
+   "Job Scout shows which files this search uses (names, never the text)", _bl37 and _bl37[0].get("baseline"))
+_m37 = open(os.path.join(ROOT, "backend", "app", "main.py"), encoding="utf-8").read()
+ck("baseline_tailor_inputs(it.get(\"campaign\", \"\"), req.profile)" in _m37.split("def autopilot_tailor")[1][:2500]
+   and "profile=prof" in _m37.split("def autopilot_tailor")[1][:2500],
+   "WIRED: the autopilot's Tailor call writes every document of the search from its baseline")
+_bo = tempfile.mkdtemp()
+_said37 = []
+_oldOUT = w.OUT
+w.OUT = _bo
+try:
+    ck(w.ask_baseline_once({"campaign": "cp-x"}, say=_said37.append) and not w.ask_baseline_once({"campaign": "cp-x"}, say=_said37.append)
+       and len(_said37) == 1 and "baseline resume and cover letter" in _said37[0],
+       "a NEW search asks on Telegram ONCE which baseline resume and cover letter to use")
+finally:
+    w.OUT = _oldOUT
+_oldBO, _oldSend = _JB.OUT, _JB._send
+_JB.OUT, _JB._send = _bo, (lambda t: _said37.append(t))
+try:
+    _posted = []
+    _k1 = _JB.baseline_upload("Evgeny_PM_Resume.pdf", b"%PDF", "", post=lambda b: _posted.append(b) or {"ok": True, "query": "pm"})
+    _k2 = _JB.baseline_upload("Anschreiben_PM.docx", b"PK", "", post=lambda b: _posted.append(b) or {"ok": True, "query": "pm"})
+    _k3 = _JB.baseline_upload("photo.jpg", b"x", "", post=lambda b: _posted.append(b) or {"ok": True})
+finally:
+    _JB.OUT, _JB._send = _oldBO, _oldSend
+ck(_k1 == "baseline-resume" and _k2 == "baseline-cover" and _k3 == "" and [p["kind"] for p in _posted] == ["resume", "cover"],
+   "a file he sends after that question becomes the search's baseline - 'Anschreiben' is the cover letter, a photo is not", (_k1, _k2, _k3))
+ck('bl = baseline_upload(name, data, caption)' in open(os.path.join(ROOT, "agent", "jhw_bot.py"), encoding="utf-8").read(),
+   "WIRED: an open form question still wins - only a file with no question open goes to the baseline")
+_jsx37 = open(os.path.join(ROOT, "frontend", "src", "pages", "Scout.jsx"), encoding="utf-8").read()
+ck("uploadBaseline(camp.id, k" in _jsx37 and '"/api/autopilot/route"' in _jsx37 and 'value="home"' in _jsx37 and 'value="server"' in _jsx37,
+   "Job Scout: two upload boxes on the search, and the 'sites see' switch beside the bridge")
+_ld37 = open(os.path.join(ROOT, "agent", "flows", "llm_driver.py"), encoding="utf-8").read()
+_cap_branch = _ld37.split("BLOCKED: the site shows a captcha / human check after Submit")[1].split("t0 = time.time()")[0]
+ck("await _present_captcha(page)" in _cap_branch and _ld37.count("await _present_captcha(page)") >= 2 and "scrollIntoView({block: 'center'" in _ld37 and "click()" not in _ld37.split("PRESENT_CAPTCHA_JS")[1].split('"""')[0],
+   "a human check after Submit is SCROLLED to the middle of his screen (re-done every 30 s) - and never clicked by us")
+_cand37 = open(os.path.join(ROOT, "agent", "userdata", "candidate.md"), encoding="utf-8").read()
+ck('relatives_working_at_employer: "No"' in _cand37 and "motivation_to_apply" in _cand37,
+   "his standing answers are in candidate.md: no relatives anywhere, motivation = this job's cover letter")
+
+# ====================================================== 38. WHICH IP SENT IT, AND HIS WRITTEN SELF-DECLARATIONS
+w._EGRESS.clear()
+ck(w.sent_from(True, fetch=lambda px: "91.221.191.28") == "sent from IP 91.221.191.28 (your home IP via Tailscale)"
+   and w.sent_from(False, fetch=lambda px: "165.245.244.174") == "sent from IP 165.245.244.174 (the server's IP, Germany)",
+   "every application names the address the site saw - his home IP via Tailscale, or the server's")
+w._EGRESS.clear()
+ck("could not be measured" in w.sent_from(False, fetch=lambda px: "<html>blocked</html>"),
+   "an answer that is not an IP is never written as one - 'could not be measured' instead")
+_w38 = open(os.path.join(ROOT, "agent", "autopilot_worker.py"), encoding="utf-8").read().split("def n_finish")[1]
+ck('why = "%s | %s" % (why, sent_from(route_home(bool(s.get("via_home")))))' in _w38[:600]
+   and 'why.split(" | ")[-1].capitalize()' in _w38,
+   "WIRED: the IP goes into the card's reason (live events, Pipeline row) and into the APPLIED Telegram message")
+import choose as _CH38  # noqa: E402
+ck(_CH38.rule("Are you Hispanic or Latino?", ["Yes", "No", "Decline to self identify"], {"hispanic_latino": "No"}) == "No"
+   and _CH38.rule("What is your race?", ["White", "Asian"], {"race": "White"}) == "White",
+   "his written race / Hispanic answers are used (the parser's `hispanic_latino` key never matched the question before)")
 
 print("-" * 78)
 print("%d check(s) failed" % len(FAILS))

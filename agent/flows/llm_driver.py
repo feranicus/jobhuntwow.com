@@ -1045,7 +1045,25 @@ AFTER_SUBMIT_JS = r"""
           captcha: captcha, url: location.href};
 }
 """
-SUBMIT_WAIT_S = int(os.getenv("JHW_SUBMIT_WAIT_S", "300"))   # how long a captcha after Submit is held for his tick
+SUBMIT_WAIT_S = int(os.getenv("JHW_SUBMIT_WAIT_S", "300"))
+# HIS TICK, ON HIS PHONE (2026-12-13: "from Android OnePlus 11 using noVNC it's almost impossible to click
+# or scroll"). The check is brought to the MIDDLE of the screen and the page is not left scrolled away, so
+# he only has to tap it. We never tick it ourselves - the box exists to prove a person is there.
+PRESENT_CAPTCHA_JS = r"""() => {
+  const f = [...document.querySelectorAll('iframe')].find(x => /recaptcha|hcaptcha|turnstile|challenges\.cloudflare|friendlycaptcha|captcha/i.test((x.src||'') + (x.title||'')));
+  const el = f || document.querySelector('[class*=captcha i], [id*=captcha i], .cf-turnstile, .g-recaptcha, .h-captcha');
+  if (!el) return 'none';
+  el.scrollIntoView({block: 'center', inline: 'center'});
+  return (f ? 'iframe ' : 'element ') + Math.round(el.getBoundingClientRect().top);
+}"""
+
+
+async def _present_captcha(page) -> None:
+    try:
+        where = await page.evaluate(PRESENT_CAPTCHA_JS)
+        print(f"[llm_driver] human check brought to the middle of the screen for your tap ({where})", flush=True)
+    except Exception as e:
+        print(f"[llm_driver] could not scroll to the human check: {type(e).__name__}", flush=True)   # how long a captcha after Submit is held for his tick
 
 
 async def _after_submit(page) -> dict:
@@ -1134,9 +1152,12 @@ async def _submit(page, r: dict) -> bool:
         # AGAIN until the site confirms - his tick used to land after we had already walked away.
         print("[llm_driver] BLOCKED: the site shows a captcha / human check after Submit - waiting "
               f"up to {SUBMIT_WAIT_S // 60} min for you to tick it in the live browser", flush=True)
+        await _present_captcha(page)
         t0 = time.time()
         while time.time() - t0 < SUBMIT_WAIT_S:
             await page.wait_for_timeout(5000)
+            if int(time.time() - t0) % 30 < 5:
+                await _present_captcha(page)        # the page may have re-rendered or scrolled away
             st = await _after_submit(page)
             ok, ev = CF.confirmed(st.get("body", ""), st.get("url", ""), bool(st.get("open", True)))
             if ok:

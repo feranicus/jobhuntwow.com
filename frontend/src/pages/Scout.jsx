@@ -262,6 +262,23 @@ function AutopilotPanel({ runId, count, sourcesButton }) {
       setS(await getJSON(statusUrl())); setOpen(true);
     } catch (e) { setMsg(txt(e?.message || e)); }
   };
+  const uploadBaseline = (cid, kind, file) => {
+    if (!file) return;
+    const rd = new FileReader();
+    rd.onload = async () => {
+      try {
+        const b64 = String(rd.result || "").split(",").pop();
+        const r = await postJSON("/api/autopilot/baseline/" + encodeURIComponent(txt(cid)), { kind, name: file.name, b64 });
+        setMsg(r.ok ? `${file.name} is now the baseline ${kind === "cover" ? "cover letter" : "resume"} of this search.` : txt(r.detail));
+      } catch (e) { setMsg(txt(e && e.message)); }
+    };
+    rd.readAsDataURL(file);
+  };
+  const setRoute = async (mode) => {
+    try { const r = await postJSON("/api/autopilot/route", { mode });
+      setMsg(r.ok ? `Route set: ${mode === "home" ? "your home IP for every site" : mode === "server" ? "the server's IP only" : "server IP, home IP only when a site blocks it"} - the next job uses it.` : txt(r.detail));
+    } catch (e) { setMsg(txt(e && e.message)); }
+  };
   const rescore = async () => {
     if (!confirm("Re-judge every job the OLD qualifier rejected? They are queued again; the ones that fit get tailored and applied.")) return;
     try { const r = await postJSON("/api/autopilot/rescore", {});
@@ -303,6 +320,14 @@ function AutopilotPanel({ runId, count, sourcesButton }) {
               : st === "off" ? "not configured"
               : <b style={{ color: "#c0392b" }}>{st === "not_home" ? "up, but NOT leaving through your PC" : st === "down" ? "down" : "unknown"}</b>; })()}
         </span>
+        <label className="page-sub" style={{ margin: 0 }} title="which address the job sites see">
+          sites see:{" "}
+          <select value={txt(s.route) || "auto"} onChange={(e) => setRoute(e.target.value)}>
+            <option value="auto">server IP (Germany) - home IP only if a site blocks it</option>
+            <option value="home">my home IP (Tailscale) for every site</option>
+            <option value="server">server IP (Germany) only - never my PC</option>
+          </select>
+        </label>
         <span className="page-sub" style={{ margin: 0 }}>worker: {worker ? (worker.alive ? `alive (${txt(worker.note) || "idle"})` : `silent for ${Number(worker.seen_s)}s`) : "never seen"}</span>
       </div>
       <div className="row" style={{ gap: 8, flexWrap: "wrap", alignItems: "center", margin: "0 0 14px" }}>
@@ -318,6 +343,20 @@ function AutopilotPanel({ runId, count, sourcesButton }) {
             <span className="page-sub" style={{ margin: 0 }}>{pct}% · scored {scored} of {total} · waiting to apply {Number(cnt.qualified) || 0} · {done} of {total} finished · applied {Number(cnt.applied) || 0} · rejected {Number(cnt.rejected) || 0} · on hold {Number(cnt.hold) || 0} · needs you {Number(cnt.needs_human) || 0} · failed {Number(cnt.failed) || 0}</span>
           </div>
           <div className="bar"><div className="bar-fill" style={{ width: `${pct}%` }} /></div>
+          {/* THE BASELINE OF THIS SEARCH (2026-12-13, his order): his own resume and cover letter; every
+              document of this search is tailored FROM them. Also asked on Telegram when the search starts. */}
+          <div className="row" style={{ gap: 10, flexWrap: "wrap", alignItems: "center", margin: "8px 0" }}>
+            <span className="page-sub" style={{ margin: 0 }}>Baseline for this search:</span>
+            {[["resume", "resume"], ["cover", "cover letter"]].map(([k, label]) => {
+              const b = (camp.baseline || {})[k];
+              return (
+                <label key={k} className="page-sub" style={{ margin: 0 }} title={`every ${label} of this search is tailored from this file`}>
+                  {label}: {b ? <b style={{ color: "#16a34a" }}>{txt(b.name)}</b> : <b style={{ color: "#c0392b" }}>none - using your profile</b>}{" "}
+                  <input type="file" accept=".pdf,.docx,.doc,.txt,.md" style={{ fontSize: 11 }}
+                    onChange={(e) => uploadBaseline(camp.id, k, e.target.files && e.target.files[0])} />
+                </label>);
+            })}
+          </div>
           <div className="row" style={{ gap: 8, margin: "8px 0" }}>
             {camp.state === "active" ? <button className="btn sm ghost" onClick={() => act(camp.id, "pause")}>Pause</button>
               : camp.state === "paused" ? <button className="btn sm ghost" onClick={() => act(camp.id, "resume")}>Resume</button> : null}

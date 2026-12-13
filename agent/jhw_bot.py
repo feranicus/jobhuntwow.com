@@ -79,7 +79,7 @@ def _send(text: str) -> None:
     # THE CONVERSATION IS THE LOG (2026-12-13, "I do not think we have this log from the jhw telegram bot"):
     # every message out is printed (redacted), so the Telegram button shows what he was told.
     try:
-        print("[chat] bot -> you: %s" % _redact(str(text)).replace("\n", " / ")[:600], flush=True)
+        print("[chat] bot -> you: %s" % _mask_secrets(str(text)).replace("\n", " / ")[:600], flush=True)
     except Exception:
         pass
     for i in range(0, max(len(text), 1), 3900):
@@ -415,6 +415,17 @@ def _looks_secret(t: str) -> bool:
             and bool(re.search(r"\d", x)) and bool(re.search(r"[^A-Za-z0-9]", x)))
 
 
+_SECRET_AFTER = re.compile(r"(?i)\b(pass(?:word|wort)?|pw|kennwort|pin|token|api[ _-]?key|secret)\b(\s*(?:is|ist|use|:|=|-)?\s*)(\S+)")
+_LONG_NUMBER = re.compile(r"\b\d[\d -]{5,}\d\b")
+
+
+def _mask_secrets(t: str) -> str:
+    """For the CHAT LOG: the words stay readable, the secrets do not - whatever follows 'password' /
+    'passwort' / 'pin' / 'token' / 'api key', and every long number (ID, passport, card)."""
+    t = _SECRET_AFTER.sub(lambda m: m.group(1) + m.group(2) + "***", str(t or ""))
+    return _LONG_NUMBER.sub(lambda m: "#" * 3 + m.group(0)[-2:], t)
+
+
 def _redact(t: str) -> str:
     return re.sub(r"\S", "*", (t or ""))[:12] + " (redacted)"
 
@@ -622,6 +633,42 @@ def _tg_file(m: dict):
     return name, data, str(m.get("caption") or "")
 
 
+BASELINE_ASK_S = 24 * 3600
+COVER_RX = re.compile(r"cover|letter|anschreiben|motivation|lettre", re.I)
+
+
+def baseline_upload(name: str, data: bytes, caption: str = "", post=None) -> str:
+    """'' unless a search asked for its baseline in the last 24 h - then the file IS that baseline."""
+    try:
+        st = json.load(open(os.path.join(OUT, "baseline_ask.json"), encoding="utf-8"))
+    except (OSError, ValueError):
+        return ""
+    if not st.get("open") or time.time() - int(st.get("ts") or 0) > BASELINE_ASK_S:
+        return ""
+    if not re.search(r"\.(pdf|docx?|txt|md)$", name, re.I):
+        return ""
+    import base64 as _b64
+    kind = "cover" if COVER_RX.search(name + " " + caption) else "resume"
+    body = {"worker": "bot", "kind": kind, "name": name, "b64": _b64.b64encode(data).decode()}
+
+    def _post(b):
+        r = httpx.post(os.getenv("JHW_AUTOPILOT_API", "https://jobhw.org").rstrip("/") + "/api/autopilot/worker/baseline",
+                       json=b, headers={"Authorization": "Bearer " + os.getenv("AUTOPILOT_TOKEN", "")}, timeout=60)
+        return r.json()
+    try:
+        r = (post or _post)(body)
+    except Exception as e:
+        _send("⚠ I could not attach %s to the search (%s) - upload it on Job Scout instead." % (name, type(e).__name__))
+        return "baseline-failed"
+    if r.get("ok"):
+        _send("📄 %s is now the BASELINE %s for the search '%s'. Every %s of that search is tailored from it."
+              % (name, "cover letter" if kind == "cover" else "resume", str(r.get("query") or "")[:60],
+                 "cover letter" if kind == "cover" else "resume"))
+        return "baseline-" + kind
+    _send("⚠ %s was not taken as the baseline: %s" % (name, str(r.get("why") or "refused")[:200]))
+    return "baseline-refused"
+
+
 def on_file(name: str, data: bytes, caption: str = "") -> str:
     """He sent a FILE. Keep it for every future form; if a question is open, it IS the answer.
     Returns what was done (for the log). Split from the download so it is testable with no Telegram."""
@@ -635,6 +682,10 @@ def on_file(name: str, data: bytes, caption: str = "") -> str:
     ans = DOCS.PREFIX + row["path"] + (("\n" + caption) if caption else "")
     pend = sorted([(p, d) for p, d in _asks() if d.get("sent") and not d.get("expired")],
                   key=lambda x: int(x[1].get("ts") or 0), reverse=True)
+    if not pend:
+        bl = baseline_upload(name, data, caption)
+        if bl:
+            return bl
     if pend:
         path, d = pend[0]
         DOCS.remember_kind(row["path"], str(d.get("q") or ""), OUT)
@@ -759,7 +810,7 @@ def main() -> None:
             if not txt:
                 continue
             try:
-                print("[chat] you -> bot: %s" % _redact(str(txt)).replace("\n", " / ")[:600], flush=True)
+                print("[chat] you -> bot: %s" % _mask_secrets(str(txt)).replace("\n", " / ")[:600], flush=True)
             except Exception:
                 pass
             try:

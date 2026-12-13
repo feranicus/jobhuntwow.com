@@ -704,6 +704,67 @@ def autopilot_control(campaign: str, action: str, user: str = Depends(require_us
     return {"ok": _ap.set_campaign_state(user, campaign, state)}
 
 
+class BaselineReq(BaseModel):
+    kind: str            # resume | cover
+    name: str
+    b64: str
+
+
+def _baseline_text(name: str, b64: str) -> str:
+    import base64 as _b64
+    from . import attach as _at
+    blob = _b64.b64decode(b64 or "", validate=False)
+    if len(blob) > 8 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="the file is larger than 8 MB")
+    text, _note = _at.extract(name, blob)
+    return text or ""
+
+
+@app.post("/api/autopilot/baseline/{campaign}")
+def autopilot_baseline(campaign: str, req: BaselineReq, user: str = Depends(require_user)):
+    """HIS baseline resume / cover letter for ONE search (Job Scout upload). The Tailor writes from it."""
+    from . import autopilot as _ap
+    if not _ap.allowed(user):
+        raise HTTPException(status_code=403, detail="the autopilot is not enabled for this account")
+    ok, why = _ap.set_baseline(user, campaign, req.kind, req.name, _baseline_text(req.name, req.b64))
+    if not ok:
+        raise HTTPException(status_code=400, detail=why)
+    return {"ok": True, "kind": req.kind, "name": req.name}
+
+
+class WorkerBaselineReq(BaseModel):
+    worker: str = "twin"
+    kind: str
+    name: str
+    b64: str
+
+
+@app.post("/api/autopilot/worker/baseline")
+def autopilot_worker_baseline(req: WorkerBaselineReq, _w: str = Depends(require_worker)):
+    """The same, for a file he sent the Telegram bot: it belongs to his NEWEST search."""
+    from . import autopilot as _ap
+    cp = _ap.latest_campaign()
+    if not cp:
+        raise HTTPException(status_code=409, detail="there is no search yet - run one on Job Scout first")
+    ok, why = _ap.set_baseline(cp["owner"], cp["id"], req.kind, req.name, _baseline_text(req.name, req.b64))
+    return {"ok": ok, "why": why, "campaign": cp["id"], "query": cp.get("query", "")}
+
+
+class RouteReq(BaseModel):
+    mode: str
+
+
+@app.post("/api/autopilot/route")
+def autopilot_route(req: RouteReq, user: str = Depends(require_user)):
+    """auto | home | server - which address the job sites see (the Job Scout switch)."""
+    from . import autopilot as _ap
+    if not _ap.allowed(user):
+        raise HTTPException(status_code=403, detail="the autopilot is not enabled for this account")
+    if not _ap.set_route(user, req.mode):
+        raise HTTPException(status_code=400, detail="mode must be one of: auto, home, server")
+    return {"ok": True, "route": req.mode}
+
+
 @app.get("/api/autopilot/item/{item_id}")
 def autopilot_item(item_id: str, user: str = Depends(require_user)):
     """The screen behind a two-word FIT / RESULT label: the full reasons, each model's vote, the job's log.
@@ -819,7 +880,13 @@ async def autopilot_tailor(req: WorkerReq, _w: str = Depends(require_worker)):
     us = reg == "US"
     note = _us.presence(req.profile if isinstance(req.profile, str) else "").get("us_cover_letter_note", "") if us else ""
     answers = {"US employer - the cover letter MUST include this, in substance, as its own short paragraph": note} if note else None
-    g = _el.GenerateReq(jd=jd, profile=req.profile, cover_format=req.cover_format or "letter", answers=answers)
+    # THE BASELINE OF THIS SEARCH (2026-12-13): his own resume leads the profile, his cover letter is the voice.
+    from . import autopilot as _ap0
+    prof, extra, evidence = _ap0.baseline_tailor_inputs(it.get("campaign", ""), req.profile)
+    if extra:
+        answers = dict(answers or {}, **extra)
+    g = _el.GenerateReq(jd=jd, profile=prof, cover_format=req.cover_format or "letter", answers=answers,
+                        evidence=evidence or None)
     out = await _el.generate(g, _user=it["owner"])
     files = []
     try:
