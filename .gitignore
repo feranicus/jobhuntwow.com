@@ -52,3 +52,6 @@ backend/app/BUILD_STAMP
 # THE RAW PLAYWRIGHT RECORDINGS hold every value he typed - including his password (2026-12-11: two of
 # them were PUBLIC on GitHub). They are compiled locally into agent/flows/knowledge/; never committed.
 playrecord/
+
+# twin snapshots taken by ship.py before it touches the twin - logs, never committed (public repo)
+/out/

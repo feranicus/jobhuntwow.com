@@ -334,7 +334,25 @@ def claim(worker: str) -> dict:
             d.update(state="working", attempts=r["attempts"] + 1,
                      phase="apply" if r["state"] == "qualified" or (resumed and r["stage"] in ("tailoring", "applying")) else "screen")
             return {"item": d}
-    return {"item": None}
+        idle = _idle_reason(c, now)
+    return {"item": None, "idle": idle}
+
+
+def _idle_reason(c, now) -> str:
+    """WHY claim() handed out nothing, in counts (2026-12-12: he pressed Resume, nothing ran, and neither
+    side could say whether the server had no work or the worker never asked). The worker logs it when
+    it changes, so 'idle' is a measured state, never a guess."""
+    try:
+        act = c.execute("SELECT COUNT(*) FROM campaigns WHERE state='active'").fetchone()[0]
+        def n(cond, *a):
+            return c.execute("SELECT COUNT(*) FROM items i JOIN campaigns cp ON cp.id=i.campaign "
+                             "WHERE cp.state='active' AND " + cond, a).fetchone()[0]
+        paused = c.execute("SELECT COUNT(*) FROM campaigns WHERE state='paused'").fetchone()[0]
+        return ("active campaigns %d (paused %d); in them: queued %d, qualified %d, working with a live lease %d"
+                % (act, paused, n("i.state='queued'"), n("i.state='qualified'"),
+                   n("i.state='working' AND i.lease_until>=?", now)))
+    except Exception as e:
+        return "idle reason unreadable: %s" % type(e).__name__
 
 
 def _improve_candidates(c, now) -> list:

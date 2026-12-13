@@ -127,6 +127,8 @@ if acq:
 gi = open(os.path.join(ROOT, "tests", "test_gate_integrity.py"), encoding="utf-8").read()
 ck("ship._twin_lock_take = lambda a: None" in gi,
    "the suite that RUNS ship.main() stubs the lock - a test must never take the real twin's lock")
+ck("_apd_snap.snapshot = lambda" in gi,
+   "...and stubs the twin snapshot - a test must never ssh the twin from his PC")
 
 print("-" * 70)
 print("%d check(s) failed" % len(FAILS))

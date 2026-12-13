@@ -1331,10 +1331,46 @@ def scrub_logs() -> int:
     return n
 
 
+LOOP_STALL_S = int(os.getenv("JHW_LOOP_STALL_S", "600"))   # the claim loop must tick at least this often
+_TICK = {"t": time.time(), "in_job": False}
+
+
+def _dump_stacks() -> str:
+    """Every thread's stack, as text - what a stuck process is actually waiting on."""
+    import traceback
+    names = {t.ident: t.name for t in threading.enumerate()}
+    out = []
+    for tid, fr in sys._current_frames().items():
+        out.append("--- thread %s (%s)" % (names.get(tid, "?"), tid))
+        out.extend(l.rstrip() for l in traceback.format_stack(fr)[-8:])
+    return "\n".join(out)
+
+
+def _loop_watchdog(stall_s=None, now=None, exit_=None, sleep=None) -> None:
+    """THE LOOP MUST TICK (2026-12-12: he pressed Resume, nothing was claimed, and the worker's log said
+    nothing for 14 minutes - stuck and idle looked the same). Outside a job the loop ticks every ~10 s;
+    if it has not ticked for LOOP_STALL_S, the stacks of EVERY thread go to the log (what it was waiting
+    on) and the process exits - docker's restart policy brings a fresh worker in seconds. A job has its
+    own no-progress watchdog, so a long application is never killed by this one."""
+    stall_s, now = stall_s or LOOP_STALL_S, now or time.time
+    exit_, sleep = exit_ or os._exit, sleep or time.sleep
+    while True:
+        sleep(30)
+        age = now() - _TICK["t"]
+        if not _TICK["in_job"] and age > stall_s:
+            log("[ERR] the claim loop has not ticked for %ds - every thread's stack follows, then a restart" % age)
+            for ln in _dump_stacks().splitlines():
+                log("  " + ln)
+            exit_(3)
+            return
+
+
 def loop() -> None:
     if not TOKEN:
         sys.exit("[ERR] AUTOPILOT_TOKEN is not set - the worker cannot talk to jobhw.org")
     t_start = time.time()
+    threading.Thread(target=_loop_watchdog, daemon=True, name="loop-watchdog").start()
+    last_idle = None
 
     def _scrub():
         # HOUSEKEEPING NEVER DELAYS THE FIRST CLAIM (2026-12-12): this reads EVERY log in full, and
@@ -1350,6 +1386,7 @@ def loop() -> None:
     threading.Thread(target=_uploader, daemon=True).start()
     backoff = IDLE_S
     while True:
+        _TICK["t"] = time.time()
         try:
             profile = open(PROFILE, encoding="utf-8").read()
             try:
@@ -1392,6 +1429,10 @@ def loop() -> None:
             continue
         item = got.get("item")
         if not item:
+            idle = str(got.get("idle") or "the server gave no reason (an older jobhw.org)")
+            if idle != last_idle:                 # logged on CHANGE: a measured idle, never 6 lines a minute
+                log("[i] nothing to claim: %s" % idle)
+                last_idle = idle
             try:
                 call("/api/autopilot/worker/heartbeat", {"worker": NAME, "note": "idle"})
             except Exception:
@@ -1400,6 +1441,8 @@ def loop() -> None:
             continue
         if item.get("phase") == "improve" and not prepare_improve(item, profile):
             continue                              # parked: waiting for HIS answers (Telegram)
+        last_idle = None
+        _TICK["in_job"] = True
         try:
             one(item, profile)
             _JOBS_DONE[0] += 1
@@ -1410,6 +1453,9 @@ def loop() -> None:
             why = "%s: %s" % (type(e).__name__, str(e)[:200])
             log("[ERR] job failed:", why)
             report(item["id"], "working", "", why, line="error, will be retried: %s" % why)
+        finally:
+            _TICK["in_job"] = False
+            _TICK["t"] = time.time()
 
 
 if __name__ == "__main__":

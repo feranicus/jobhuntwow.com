@@ -494,6 +494,9 @@ _saved = (ship.do_tests, ship.do_git, ship.do_stage, ship.do_deploy, ship.do_ver
 # A suite never takes the REAL twin lock (it would ssh the twin from his PC) - stubbed, restored below.
 _saved_twin = ship._twin_lock_take
 ship._twin_lock_take = lambda a: None
+import autopilot_deploy as _apd_snap  # noqa: E402
+_saved_snap = _apd_snap.snapshot
+_apd_snap.snapshot = lambda say, runner=None: ""      # nor photograph the real twin over ssh
 try:
     ship.do_tests = lambda: True
     ship.do_git = lambda m: True
@@ -567,6 +570,7 @@ try:
         (_apd.ensure_token, _apd.stage, _apd.worker_reached_production) = _ap_saved
 finally:
     ship._twin_lock_take = _saved_twin
+    _apd_snap.snapshot = _saved_snap
     (ship.do_tests, ship.do_git, ship.do_stage, ship.do_deploy, ship.do_verify,
      ship.pack_fingerprint, ship.tag_known_good, sys.argv) = _saved
 

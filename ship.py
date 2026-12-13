@@ -960,6 +960,10 @@ def _ship_rest(a):
         say("\n[!] STAGING GATE SKIPPED (--no-stage). This change is going to production")
         say("    UNVALIDATED: no health checks ran, it was never rebooted, and no panel read it.")
     else:
+        # THE EVIDENCE FIRST: a stuck worker is erased by this ship's own reboot (2026-12-12).
+        if os.environ.get("SHIP_GATES_OFFLINE") != "1":
+            import autopilot_deploy as _apd0
+            _apd0.snapshot(say)
         gate_res, digest = do_stage(reboot_test=not a.no_reboot)
         say("\n" + (digest or "").rstrip())
         say("\nSTAGING GATE: %s" % gate_res)

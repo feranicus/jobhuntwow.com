@@ -449,6 +449,55 @@ echo AP_GATE_END
 """
 
 
+SNAPSHOT_SH = r"""
+echo '== containers'; docker ps -a --filter name=jhw-ap --format '{{.Names}}  {{.Status}}' 2>&1
+echo '== worker'; docker inspect -f 'state={{.State.Status}} restarts={{.RestartCount}} started={{.State.StartedAt}} pid={{.State.Pid}}' jhw-ap-worker 2>&1
+P=$(docker inspect -f '{{.State.Pid}}' jhw-ap-worker 2>/dev/null)
+if [ -n "$P" ] && [ "$P" != "0" ]; then
+  echo '== worker processes (elapsed, state, what each waits on)'
+  ps -eo pid,ppid,etimes,stat,wchan:22,args --forest 2>/dev/null | awk -v p="$P" 'NR==1||$1==p||$2==p' | cut -c1-200
+  echo '== worker threads by kernel wait channel (count  thread  wchan)'
+  for t in /proc/$P/task/*; do printf '%s %s\n' "$(cat $t/comm 2>/dev/null)" "$(cat $t/wchan 2>/dev/null)"; done | sort | uniq -c
+  echo '== worker TCP connections'
+  nsenter -t "$P" -n ss -tnp 2>/dev/null | head -15
+fi
+echo '== worker log, last 40 lines'; docker logs --tail 40 jhw-ap-worker 2>&1 | cut -c1-220
+echo '== bot log, last 6 lines'; docker logs --tail 6 jhw-ap-bot 2>&1 | cut -c1-200
+echo '== reboots'; last -x reboot shutdown 2>/dev/null | head -4
+echo SNAPSHOT_END
+"""
+
+
+def snapshot(say, runner=None) -> str:
+    """THE TWIN AS IT IS, BEFORE THIS SHIP TOUCHES IT (2026-12-12: the worker went silent after he pressed
+    Resume, and the next ship's reboot would have erased the only evidence). Read-only, ONE ssh session,
+    never fatal. Saved to out/twin-before-<ts>.txt and the worker's part is printed. -> the text."""
+    try:
+        if runner is None:
+            import estate
+            sys.path.insert(0, os.path.join(HERE, "deploy", "stagegate"))
+            import gate as g
+            host = estate.staging_host()
+            if not host or estate.twin_is_production():
+                return ""
+            out, err, rc = g.ssh_script(SNAPSHOT_SH, host=host, timeout=90, retries=1)
+            text = (out or "") + (("\n[stderr] " + err[-400:]) if err and "SNAPSHOT_END" not in (out or "") else "")
+        else:
+            text = runner(SNAPSHOT_SH)
+        d = os.path.join(HERE, "out")
+        os.makedirs(d, exist_ok=True)
+        path = os.path.join(d, "twin-before-%s.txt" % time.strftime("%Y%m%d-%H%M%S"))
+        with open(path, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(text)
+        say("  twin snapshot BEFORE this ship touches it -> %s" % path)
+        for ln in text.splitlines()[:70]:
+            say("    " + ln[:200])
+        return text
+    except Exception as e:
+        say("  [!] twin snapshot not taken: %s: %s (the ship goes on)" % (type(e).__name__, str(e)[:120]))
+        return ""
+
+
 def gate_checks(say, label=""):
     """Run GATE_SH on the twin in ONE ssh session. -> (ok, checks). Missing evidence = failure."""
     import estate

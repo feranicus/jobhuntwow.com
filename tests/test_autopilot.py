@@ -1793,6 +1793,64 @@ _apd2 = open(os.path.join(ROOT, "autopilot_deploy.py"), encoding="utf-8").read()
 ck(_apd2.index("FAIL  no heartbeat") < _apd2.index("docker logs --tail 40 jhw-ap-worker"),
    "when the release check fails it prints the twin's worker state and its last lines - it names what it saw")
 
+# ====================================================== 33. RESUME AND NOTHING RAN (2026-12-12)
+# He pressed Resume; for 14 minutes the worker log said nothing and no job was claimed. Stuck and idle
+# looked identical from both ends. Now the server says WHY it hands out nothing, the worker logs it on
+# change, a loop that stops ticking dumps every thread's stack and restarts, and ship.py photographs
+# the twin BEFORE its own reboot erases the evidence.
+_r = ap.claim("w-idle")
+ck(_r["item"] is None and "active campaigns" in (_r.get("idle") or "") and "qualified" in _r["idle"],
+   "an empty claim carries WHY, in counts (active/paused campaigns, queued, qualified, leased)", _r.get("idle"))
+_wsrc = open(os.path.join(ROOT, "agent", "autopilot_worker.py"), encoding="utf-8").read()
+ck("nothing to claim: %s" in _wsrc and "if idle != last_idle" in _wsrc,
+   "the worker logs the server's idle reason when it CHANGES (a measured idle, not silence)")
+_said, _exits = [], []
+_old_log, w.log = w.log, (lambda *a: _said.append(" ".join(str(x) for x in a)))
+try:
+    w._TICK.update(t=1000.0, in_job=False)
+    w._loop_watchdog(stall_s=600, now=lambda: 1000.0 + 700, exit_=_exits.append, sleep=lambda s: None)
+    ck(_exits == [3] and any("has not ticked for 700s" in x for x in _said) and any("--- thread" in x for x in _said),
+       "a claim loop silent for 700 s dumps EVERY thread's stack to the log and exits for docker to restart it", _said[:1])
+    _said.clear(); _exits.clear()
+    w._TICK.update(t=1000.0, in_job=True)
+    _n = {"i": 0}
+    def _sl(sec):
+        _n["i"] += 1
+        if _n["i"] > 3:
+            w._TICK["in_job"] = False
+            w._TICK["t"] = 1000.0 + 10_000
+    w._loop_watchdog(stall_s=600, now=lambda: 1000.0 + 10_000 + (700 if _n["i"] > 4 else 0), exit_=_exits.append, sleep=_sl)
+    ck(_exits == [3] and _n["i"] > 4, "...but never during a job: an application has its own no-progress watchdog", _n["i"])
+finally:
+    w.log = _old_log
+    w._TICK.update(t=time.time(), in_job=False)
+import ast as _ast33  # noqa: E402
+_loopfn = [n for n in _ast33.parse(_wsrc).body if isinstance(n, _ast33.FunctionDef) and n.name == "loop"][0]
+_wh = [n for n in _ast33.walk(_loopfn) if isinstance(n, _ast33.While)
+       and isinstance(n.test, _ast33.Constant) and n.test.value is True][0]
+_first = _ast33.unparse(_wh.body[0]) if _wh.body else ""
+_starts = any(isinstance(n, _ast33.Call) and "_loop_watchdog" in _ast33.unparse(n) for n in _ast33.walk(_loopfn))
+ck(_first.replace("'", '"') == '_TICK["t"] = time.time()' and _starts,
+   "WIRED: the FIRST statement of every loop pass is the tick, and loop() starts the watchdog", _first)
+sys.path.insert(0, ROOT)
+import autopilot_deploy as _apd_s  # noqa: E402
+_tmp_out = []
+_txt = _apd_s.snapshot(_tmp_out.append, runner=lambda sh: "== containers\njhw-ap-worker Up\nSNAPSHOT_END\n")
+ck("jhw-ap-worker Up" in _txt and any("twin snapshot BEFORE" in x for x in _tmp_out),
+   "ship.py's twin snapshot is saved and printed", _tmp_out[:1])
+for _f in os.listdir(os.path.join(ROOT, "out")):
+    if _f.startswith("twin-before-") and "jhw-ap-worker Up" in open(os.path.join(ROOT, "out", _f), encoding="utf-8").read():
+        os.remove(os.path.join(ROOT, "out", _f))
+ck(all(k in _apd_s.SNAPSHOT_SH for k in ("wchan", "ss -tnp", "docker logs --tail 40 jhw-ap-worker", "SNAPSHOT_END")),
+   "the snapshot reads what the worker WAITS on (kernel wait channel per thread, its TCP connections) and its last lines")
+_crash = _apd_s.snapshot(_tmp_out.append, runner=lambda sh: 1 / 0)
+ck(_crash == "", "a snapshot that fails never stops the ship")
+_ship = open(os.path.join(ROOT, "ship.py"), encoding="utf-8").read()
+ck(_ship.index("_apd0.snapshot(say)") < _ship.index("gate_res, digest = do_stage("),
+   "WIRED: ship.py takes the snapshot BEFORE its own staging gate reboots the twin")
+ck(".gitignore" and "/out/" in open(os.path.join(ROOT, ".gitignore"), encoding="utf-8").read(),
+   "the snapshots (twin logs) are gitignored - the repo is public")
+
 print("-" * 78)
 print("%d check(s) failed" % len(FAILS))
 sys.exit(1 if FAILS else 0)
