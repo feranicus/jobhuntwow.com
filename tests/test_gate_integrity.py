@@ -756,6 +756,47 @@ check("AL_0F=" in _al and _al.index("AL_0F=") < _al.index("for PP in") and "AL_N
       and "AL_N=$(( ${AL_1:-0} - ${AL_0D:-0} ))" in _al,
       "security_alert_fires counts BEFORE the probes and passes only on the DIFFERENCE, from either source")
 
+# ============================================================== 15  the CI panel's 2026-12-13 halt, acted on
+# kimi + gpt-oss (HALT): character counts pass filler text; engine_fresh cannot see the container came from
+# the image just built; data_persists never measured the container REPLACEMENT a deploy does.
+print("\n[15] what the documents SAY, which image runs, and data across the recreate")
+import subprocess as _sp15, tempfile as _tf15  # noqa: E402
+_d15 = _tf15.mkdtemp()
+_vp = os.path.join(_d15, "v.py")
+io.open(_vp, "w", encoding="utf-8").write(gate.VERDICT_PY)
+io.open(os.path.join(_d15, "m.json"), "w").write('{"files":["a","b","c","d"],"job_id":"J","models":{"resume":"a","auditor":"b"}}')
+io.open(os.path.join(_d15, "sz.txt"), "w").write("resume_x.docx 40000\ncover_x.docx 40000\nresume_x.pdf 3000\ncover_x.pdf 3000\n")
+io.open(os.path.join(_d15, "ch.txt"), "w").write("resume_x.docx 1900\ncover_x.docx 1500\nresume_x.pdf 1900\ncover_x.pdf 1500\n")
+
+
+def _verdict15(says):
+    p = os.path.join(_d15, "says.txt")
+    io.open(p, "w").write(says)
+    r = _sp15.run([sys.executable, _vp, "200", os.path.join(_d15, "m.json"), os.path.join(_d15, "sz.txt"),
+                   os.path.join(_d15, "ch.txt"), p], capture_output=True, text=True)
+    return [ln for ln in r.stdout.splitlines() if ln.startswith("job_artifacts_rendered|")][0]
+
+
+_good = "".join("%s name presales,sase\n" % f for f in ("resume_x.docx", "cover_x.docx", "resume_x.pdf", "cover_x.pdf"))
+check(_verdict15(_good).startswith("job_artifacts_rendered|yes|"), "documents that name the candidate and carry job terms PASS")
+check(_verdict15(_good.replace("cover_x.docx name presales,sase", "cover_x.docx NONAME NOTERMS")).startswith("job_artifacts_rendered|no|"),
+      "a document of filler text (XXXX...) - no name, no job term - FAILS, whatever its character count")
+check(_verdict15("").startswith("job_artifacts_rendered|no|"), "documents whose content could not be read are NOT a pass")
+check(gate.self_contradictory({"ok": True, "detail": _verdict15(_good).split("|", 2)[2]}) == "",
+      "the PASS detail survives the gate's own demoter")
+_al15 = HEALTH
+check("chk image_is_current yes" in _al15 and "docker image inspect -f '{{.Id}}' \"$IMG_REF\"" in _al15
+      and '[ "$IMG_RUN" = "$IMG_TAG" ]' in _al15, "image_is_current compares the container's image id with the tag this deploy built")
+_pre = _al15.split("THE REPLACEMENT, NOT ONLY THE REBOOT", 1)[1].split("# ---- A REAL JOB", 1)[0]
+check("PREVIOUS release's job" in _pre and "a redeploy loses data" in _pre and "VAGE" in _pre,
+      "pre-reboot data_persists needs the PREVIOUS release's job through the recreated container (or a volume NEW this deploy)")
+_py15 = HEALTH[HEALTH.index("$IN python -c \"\nimport os, sys"):]
+_py15 = _py15[len("$IN python -c \""):_py15.index("\" > /tmp/jhw_pdftext.txt")]
+check('"' not in _py15, "the in-container document reader holds NO double quote (it lives inside a shell \"...\" string - one in a comment broke it)")
+_q15 = io.open(os.path.join(SG, "quorum.py"), encoding="utf-8").read()
+check(all(n in _q15 for n in ("image_is_current", "replacement, not only reboot", "filler text fails")),
+      "the panel's briefing says what the three checks now measure")
+
 # ============================================================== THE GATE (LAST STATEMENT)
 print("\n%s\n%d checks run, %d failed" % ("=" * 74, RUN[0], len(FAILS)))
 for f in FAILS:

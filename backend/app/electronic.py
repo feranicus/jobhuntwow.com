@@ -186,7 +186,9 @@ def _contacts_from_text(text: str) -> dict:
     Without this the header rendered as "Candidate" with an empty contact line — the documents
     were unusable no matter how good the prose was.
     """
-    out, head = {}, [l.strip() for l in (text or "").splitlines() if l.strip()][:12]
+    # A MARKDOWN profile (2026-12-13, the staging fixture "# Jane Gate"): the heading marks are not part of
+    # the name - the header rendered "# Jane Gate" and a "### Acme ..." heading became the LOCATION.
+    out, head = {}, [l.strip().lstrip("#").strip() for l in (text or "").splitlines() if l.strip().lstrip("#").strip()][:12]
     blob = "\n".join(head)
 
     m = _RE_EMAIL.search(blob)
@@ -233,8 +235,11 @@ def _contacts_from_text(text: str) -> dict:
             if "@" not in nxt and not _RE_PHONE.search(nxt) and 3 < len(nxt) < 140:
                 out.setdefault("headline", nxt.strip())
     # Location = the contact line minus phone/email/links (usually "City, Street, ZIP, Country").
+    def _real_phone(line):
+        m = _RE_PHONE.search(line)
+        return bool(m) and len(re.sub(r"\D", "", m.group(0))) >= 9     # "(2019-2026)" is not a phone
     for line in head:
-        if _RE_EMAIL.search(line) or _RE_PHONE.search(line):
+        if _RE_EMAIL.search(line) or _real_phone(line):
             part = line
             for k in ("email", "phone", "linkedin", "website"):
                 if out.get(k):

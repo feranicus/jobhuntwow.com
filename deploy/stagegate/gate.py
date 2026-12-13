@@ -175,6 +175,7 @@ EXPECTED = [
     "job_artifacts_rendered",
     "auditor_not_author",
     "engine_fresh",
+    "image_is_current",
     "frontend_fresh",
     "events_written",
     # The alert chain, fired for real against the twin. See the ALERTCHAIN block in HEALTH.
@@ -393,7 +394,21 @@ elif [ "__POST_REBOOT__" = "1" ]; then
     chk data_persists yes "the job written before the reboot ($PJID) still has $PN file(s) on /data ($MNT), marker from boot ${PBID:0:8} read under boot ${BID:0:8}"
   fi
 else
-  chk data_persists yes "/data is a mounted volume ($MNT); the post-reboot pass checks it kept this pass's job and marker"
+  # THE REPLACEMENT, NOT ONLY THE REBOOT (2026-12-13, gpt-oss on the CI panel: "data_persists only validates
+  # persistence across a kernel reboot, not across container replacement which is the actual deploy path").
+  # This deploy just did `up -d --force-recreate`. The previous release's last pass left its marker and its
+  # job on /data: both must still be here, read through the NEW container.
+  PN=0
+  [ -n "$PJID" ] && PN=$($IN sh -c "cd /data 2>/dev/null && find . -path '*$PJID*' -type f | wc -l" 2>/dev/null | tr -d ' ')
+  VNAME=$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Name}}{{end}}{{end}}' "$C" 2>/dev/null)
+  VAGE=$(( $(date +%s) - $(date -d "$(docker volume inspect -f '{{.CreatedAt}}' "$VNAME" 2>/dev/null)" +%s 2>/dev/null || echo 0) ))
+  if [ -n "$PJID" ] && [ "${PN:-0}" -ge 4 ]; then
+    chk data_persists yes "/data is a mounted volume ($MNT) and the PREVIOUS release's job ($PJID, $PN file(s)) is still on it, read through the container this deploy just RECREATED; the post-reboot pass checks the reboot"
+  elif [ -z "$PREV" ] && [ -n "$VNAME" ] && [ "$VAGE" -lt 1800 ]; then
+    chk data_persists yes "/data is a NEW volume ($VNAME, created ${VAGE}s ago) - the first release on it has nothing to carry over; the post-reboot pass checks the reboot"
+  else
+    chk data_persists no "the container was recreated and the previous release's data is not on /data (marker='${PREV:-none}', its job has ${PN:-0} file(s), volume ${VNAME:-?} is ${VAGE}s old) - a redeploy loses data"
+  fi
 fi
 
 # ---- A REAL JOB, END TO END, AND WE READ THE OUTPUT. "The endpoint returned 200" is not "the job
@@ -470,7 +485,9 @@ fi
 # (attach.py reads uploaded PDFs with it), so this costs nothing and answers the question the byte
 # count was only standing in for. A file the reader cannot open prints -1: UNKNOWN, never zero.
 : > /tmp/jhw_pdftext.txt
+: > /tmp/jhw_doc_says.txt
 if [ -n "$JID" ]; then
+  $IN rm -f /tmp/jhw_doc_says.txt >/dev/null 2>&1
   $IN python -c "
 import os, sys
 try:
@@ -492,15 +509,41 @@ for root, _d, fs in os.walk('/data'):
                 import docx
                 txt = ' '.join(par.text for par in docx.Document(os.path.join(root, f)).paragraphs)
             n = len(' '.join(txt.split()))
+            low_t = ' '.join(txt.split()).lower()
+            # WHAT IT SAYS, not only how much (2026-12-13, kimi: XXXX repeated 1297 times would pass).
+            # NO DOUBLE QUOTE in this block: it lives inside a shell double-quoted python -c string.
+            # The fixture's candidate is Jane Gate, a presales architect: every document must name her and
+            # carry at least one term of the job and her record.
+            terms = [t for t in ('presales', 'sase', 'ztna', 'meddicc', 'rfp') if t in low_t]
+            with open('/tmp/jhw_doc_says.txt', 'a') as fh:
+                fh.write('%s %s %s\\n' % (f, 'name' if 'jane gate' in low_t else 'NONAME', ','.join(terms) or 'NOTERMS'))
         except Exception:
             n = -1
         print(f, n)
 " > /tmp/jhw_pdftext.txt 2>/dev/null
+  docker cp "$C":/tmp/jhw_doc_says.txt /tmp/jhw_doc_says.txt >/dev/null 2>&1 || : > /tmp/jhw_doc_says.txt
+  $IN rm -f /tmp/jhw_doc_says.txt >/dev/null 2>&1
 fi
-python3 /tmp/jhw_verdict.py "$GC" /tmp/jhw_gen_out.json /tmp/jhw_sizes.txt /tmp/jhw_pdftext.txt > /tmp/jhw_gen_verdicts.txt 2>&1
+python3 /tmp/jhw_verdict.py "$GC" /tmp/jhw_gen_out.json /tmp/jhw_sizes.txt /tmp/jhw_pdftext.txt /tmp/jhw_doc_says.txt > /tmp/jhw_gen_verdicts.txt 2>&1
 while IFS='|' read -r n o d; do
   [ -n "$n" ] && chk "$n" "$o" "$d"
 done < /tmp/jhw_gen_verdicts.txt
+
+# ---- THE CONTAINER RUNS THE IMAGE THIS DEPLOY BUILT (2026-12-13, kimi on the CI panel: engine_fresh hashes
+# ---- backend/app/*.py only - "a stale or tampered deploy could run old code while those match"). The build
+# ---- INPUTS (Dockerfile.web, docker-compose.web.yml, frontend, backend) are the shipped fingerprint the
+# ---- release already guards end to end; what was unmeasured is whether the running container came from the
+# ---- image those inputs just produced. Compare the container's image id with the tag's.
+IMG_RUN=$(docker inspect -f '{{.Image}}' "$C" 2>/dev/null)
+IMG_REF=$(docker inspect -f '{{.Config.Image}}' "$C" 2>/dev/null)
+IMG_TAG=$(docker image inspect -f '{{.Id}}' "$IMG_REF" 2>/dev/null)
+if [ -z "$IMG_RUN" ] || [ -z "$IMG_TAG" ]; then
+  chk image_is_current no "could not read the image ids (container=${IMG_RUN:-none}, ${IMG_REF:-?}=${IMG_TAG:-none}) - the check could not see its subject"
+elif [ "$IMG_RUN" = "$IMG_TAG" ]; then
+  chk image_is_current yes "the container runs ${IMG_REF} as it stands now (${IMG_RUN:7:12}) - recreated from the image this deploy built from the shipped Dockerfile.web and compose file"
+else
+  chk image_is_current no "STALE CONTAINER: it runs ${IMG_RUN:7:12} but ${IMG_REF} is now ${IMG_TAG:7:12} - it was not recreated from the image this deploy built"
+fi
 
 # ---- THE DEPLOY PROOF. A liveness probe is not a deploy proof: a three-day-old container answers
 # ---- /api/health and 401s /api/me perfectly happily. Compare the sha256 of every backend python
@@ -723,13 +766,28 @@ if len(sys.argv) > 4:
 # -1 means the reader itself could not run: unknown, never scored as empty (absence of evidence).
 thin = sorted(k for k, v in chars.items() if 0 <= v < 400)
 unread = sorted(k for k, v in chars.items() if v < 0)
+# WHAT EACH DOCUMENT SAYS: the fixture candidate's NAME and at least one term of the job and her record.
+says = {}
+if len(sys.argv) > 5:
+    try:
+        for ln in open(sys.argv[5], encoding="utf-8", errors="replace"):
+            parts = ln.split()
+            if len(parts) >= 3:
+                says[" ".join(parts[:-2])] = (parts[-2], parts[-1])
+    except Exception:
+        pass
+wrong = sorted(k for k, (nm, tm) in says.items() if nm != "name" or tm == "NOTERMS")
+blind = not says and bool(chars)
 if sizes:
-    out("job_artifacts_rendered", (not small) and (not thin) and len(sizes) >= 4,
-        "on disk: %s | text read back out of each document (PDF and DOCX opened, not weighed): %s%s%s%s"
+    out("job_artifacts_rendered", (not small) and (not thin) and (not wrong) and (not blind) and len(sizes) >= 4,
+        "on disk: %s | text read back out of each document (PDF and DOCX opened, not weighed): %s | content: %s%s%s%s%s%s"
         % (sorted("%s=%dB" % (k, int(v)) for k, v in sizes.items()),
            (sorted("%s=%dchars" % (k, v) for k, v in chars.items() if v >= 0) or "not measured"),
+           (sorted("%s names the candidate=%s, job terms=%s" % (k, v[0] == "name", v[1]) for k, v in says.items()) or "not read"),
            (" UNDER ITS FORMAT FLOOR: %s" % small) if small else "",
            (" CARRIES ALMOST NO TEXT: %s" % thin) if thin else "",
+           (" DOES NOT SAY WHO OR WHAT (no candidate name, or no term of the job): %s" % wrong) if wrong else "",
+           (" the content could not be read at all - not a pass" if blind else ""),
            (" (the reader could not open: %s - unknown, not scored)" % unread) if unread else ""))
 else:
     out("job_artifacts_rendered", False,

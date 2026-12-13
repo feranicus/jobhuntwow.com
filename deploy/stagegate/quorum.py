@@ -298,6 +298,12 @@ WHAT EACH CHECK ALREADY MEASURES (one line each - do not ask for what is already
   * deploy / compose        the twin is deployed with the SAME compose file and the SAME
                             `up -d --force-recreate` production uses; a compose error fails the
                             deploy before any check runs.
+  * image_is_current        the container's image id equals the jhw-web tag's id: it was RECREATED from
+                            the image this deploy just built (build inputs = the shipped fingerprint).
+  * data_persists (pre)     the PREVIOUS release's job is still on /data, read through the container this
+                            deploy just recreated - replacement, not only reboot (a NEW volume says so).
+  * job_artifacts_rendered  also checks what each document SAYS: the fixture candidate's name and at least
+                            one term of the job (presales/SASE/ZTNA/MEDDICC/RFP) - filler text fails.
   * events_written          a request carrying a fresh nonce is made in THIS pass and that nonce
                             must appear in EVENTS_LOG - the shared log's history cannot pass it. On staging
                             no promtail/Loki exists, so this proves the WRITE, not the pipeline.

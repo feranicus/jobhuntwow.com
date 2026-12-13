@@ -2366,6 +2366,11 @@ _jsx41 = open(os.path.join(ROOT, "frontend", "src", "pages", "Scout.jsx"), encod
 ck("Finish it myself in the live browser" in _jsx41 and "I submitted it" in _jsx41 and 'res.tone) === "warn"' in _jsx41,
    "Job Scout: the button on every job's screen, his two buttons while it waits, and amber for 'Site only'")
 
+from app import electronic as _el42  # noqa: E402
+_b42 = _el42._basics("# Jane Gate\nPresales Solutions Architect, Frankfurt.\n\n## Experience\n### Acme Networks - Senior Presales Engineer (2019-2026)\n")
+ck(_b42.get("name") == "Jane Gate" and "location" not in _b42,
+   "a markdown profile's '# Name' is the name without the '#', and a '### Employer (2019-2026)' heading is never the location", _b42)
+
 print("-" * 78)
 print("%d check(s) failed" % len(FAILS))
 sys.exit(1 if FAILS else 0)
