@@ -535,11 +535,17 @@ EL=$($IN sh -c 'printenv EVENTS_LOG' 2>/dev/null)
 if [ -z "$EL" ]; then
   chk events_written no "EVENTS_LOG is not set in the container - structured events have nowhere to go"
 else
-  EN=$($IN sh -c "grep -c 'jhw-web' \"$EL\" 2>/dev/null" | tr -d ' ')
+  # THIS PASS, NOT HISTORY (2026-12-13, kimi on the panel): the log is SHARED and keeps every earlier
+  # run, so "N lines tagged jhw-web" passed even for an app that had stopped writing. One request with
+  # a fresh nonce in its path must come back as a line in the log - written now, by this container.
+  NONCE="gate-$(date +%s)-$$"
+  $IN curl -s -o /dev/null --max-time 10 "http://127.0.0.1:8000/api/$NONCE" >/dev/null 2>&1
+  sleep 1
+  EN=$($IN sh -c "grep -c '$NONCE' \"$EL\" 2>/dev/null" | tr -d ' ')
   if [ "${EN:-0}" -ge 1 ]; then
-    chk events_written yes "$EN line(s) tagged jhw-web in $EL (proves the WRITE; on the twin there is no promtail/Loki, so it does NOT prove the pipeline)"
+    chk events_written yes "the request made by THIS pass (/api/$NONCE) is in $EL ($EN line) - written now, not history (proves the WRITE; on the twin there is no promtail/Loki, so it does NOT prove the pipeline)"
   else
-    chk events_written no "no jhw-web lines in $EL - the app cannot append (the shared volume is root-owned and the app is uid 10001)"
+    chk events_written no "the request made by THIS pass (/api/$NONCE) is not in $EL - the app is not appending now, whatever older lines the shared log holds"
   fi
 fi
 
@@ -560,6 +566,11 @@ fi
 # delivery is a different failure and asserting it would mean messaging the operator every release.
 echo "#### ALERTCHAIN"
 PIP=203.0.113.77
+# BASELINE FIRST (2026-12-13, kimi on the panel): the events log is shared and cumulative, so counting
+# every security_alert ever written passed on history. Only alerts written AFTER this line count.
+EL2=$($IN sh -c 'printenv EVENTS_LOG' 2>/dev/null)
+AL_0F=$($IN sh -c "grep security_alert \"$EL2\" 2>/dev/null | grep -c jhw-web" | tr -d ' ')
+AL_0D=$(docker logs "$C" 2>&1 | grep security_alert | grep -c jhw-web)
 P404=0; P200=0; PCODES=""
 for PP in /.env /wp-login.php /phpmyadmin/ /.git/config /.aws/credentials /admin.php; do
   PRC=$($IN curl -s -o /dev/null -w '%{http_code}' --max-time 25 -H "X-Forwarded-For: $PIP" "http://127.0.0.1:8000$PP" 2>/dev/null)
@@ -582,20 +593,21 @@ sleep 1
 # append to the shared volume is not a failure to detect - but the two are different facts and a
 # check that does not say which one it read sends the next investigation down the wrong road.
 AL_SRC="none"; AL_N=0
-EL2=$($IN sh -c 'printenv EVENTS_LOG' 2>/dev/null)
 if [ -n "$EL2" ]; then
-  AL_N=$($IN sh -c "grep security_alert \"$EL2\" 2>/dev/null | grep -c jhw-web" | tr -d ' ')
-  [ "${AL_N:-0}" -gt 0 ] && AL_SRC="$EL2"
+  AL_1=$($IN sh -c "grep security_alert \"$EL2\" 2>/dev/null | grep -c jhw-web" | tr -d ' ')
+  AL_N=$(( ${AL_1:-0} - ${AL_0F:-0} ))
+  [ "$AL_N" -gt 0 ] && AL_SRC="$EL2 (${AL_0F:-0} before the probes, ${AL_1:-0} after)"
 fi
-if [ "${AL_N:-0}" -eq 0 ]; then
-  AL_N=$(docker logs "$C" 2>&1 | grep security_alert | grep -c jhw-web)
-  [ "${AL_N:-0}" -gt 0 ] && AL_SRC="docker logs $C (stdout; the shared events volume had none)"
+if [ "${AL_N:-0}" -le 0 ]; then
+  AL_1=$(docker logs "$C" 2>&1 | grep security_alert | grep -c jhw-web)
+  AL_N=$(( ${AL_1:-0} - ${AL_0D:-0} ))
+  [ "$AL_N" -gt 0 ] && AL_SRC="docker logs $C (stdout, ${AL_0D:-0} before, ${AL_1:-0} after; the shared events volume had none new)"
 fi
 AL_RULE=$($IN sh -c "grep security_alert \"$EL2\" 2>/dev/null | tail -1" | sed 's/.*"rule": *"\([a-z_]*\)".*/\1/')
 if [ "${AL_N:-0}" -ge 1 ]; then
-  chk security_alert_fires yes "$AL_N security_alert event(s) tagged jhw-web after 6 probe paths, read from $AL_SRC (last rule: ${AL_RULE:-unparsed}). Proves DETECTION and the event write; delivery is suppressed on the twin by ALERT_DELIVERY=0"
+  chk security_alert_fires yes "$AL_N NEW security_alert event(s) tagged jhw-web written by THIS pass's 6 probe paths, read from $AL_SRC (last rule: ${AL_RULE:-unparsed}). Proves DETECTION and the event write; delivery is suppressed on the twin by ALERT_DELIVERY=0"
 else
-  chk security_alert_fires no "SIX probe paths produced NO security_alert tagged jhw-web, in ${EL2:-no EVENTS_LOG} or on stdout. The rules are in observability.Alerts.observe_http and are fed by install_middleware; either the probes were not 404s (see probe_paths_are_refused), the middleware is not installed, or ALERTS_ENABLED=0"
+  chk security_alert_fires no "SIX probe paths produced NO NEW security_alert tagged jhw-web (counted before and after them), in ${EL2:-no EVENTS_LOG} or on stdout. The rules are in observability.Alerts.observe_http and are fed by install_middleware; either the probes were not 404s (see probe_paths_are_refused), the middleware is not installed, or ALERTS_ENABLED=0"
 fi
 
 DF=$(df -P / | awk 'NR==2{print $4}')

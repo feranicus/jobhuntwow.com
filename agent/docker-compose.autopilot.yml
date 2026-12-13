@@ -92,6 +92,9 @@ services:
     - JHW_ASK_TIMEOUT=180
     - PYTHONUNBUFFERED=1
     command: ["python3", "/agent/autopilot_worker.py"]
+    # ZOMBIES (2026-12-13 twin snapshot): python is PID 1 and never reaps, so every finished engine left
+    # a <defunct> node/chrome/cat behind - 40 of them after 4 hours. docker's init reaps them.
+    init: true
     volumes:
     - ./out:/agent/out
     - ./agent.py:/agent/agent.py:ro

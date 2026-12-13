@@ -1794,7 +1794,9 @@ ck("threading.Thread(target=_scrub, daemon=True).start()" in _lp2 and "scrub_log
    "the log scrub runs BESIDE the loop - reading every log in full can never delay the first claim again")
 ck("first claim reached jobhw.org" in _lp2, "the worker logs how many seconds its first claim took (measured, not assumed)")
 _apd2 = open(os.path.join(ROOT, "autopilot_deploy.py"), encoding="utf-8").read().split("def worker_reached_production", 1)[1]
-ck(_apd2.index("FAIL  no heartbeat") < _apd2.index("docker logs --tail 40 jhw-ap-worker"),
+# 2026-12-13: the evidence moved into WORKER_EVIDENCE (one home, bash -n checked); the doctrine is
+# unchanged - after the FAIL line it prints the worker's state and its last lines.
+ck(_apd2.index("FAIL  no heartbeat") < _apd2.index("WORKER_EVIDENCE") and "docker logs --tail 40 jhw-ap-worker" in sys.modules["autopilot_deploy"].WORKER_EVIDENCE,
    "when the release check fails it prints the twin's worker state and its last lines - it names what it saw")
 
 # ====================================================== 33. RESUME AND NOTHING RAN (2026-12-12)
@@ -2166,6 +2168,45 @@ import choose as _CH38  # noqa: E402
 ck(_CH38.rule("Are you Hispanic or Latino?", ["Yes", "No", "Decline to self identify"], {"hispanic_latino": "No"}) == "No"
    and _CH38.rule("What is your race?", ["White", "Asian"], {"race": "White"}) == "White",
    "his written race / Hispanic answers are used (the parser's `hispanic_latino` key never matched the question before)")
+
+# ====================================================== 39. THE RELEASE CHECK LEFT THE WORKER EXITED (2026-12-13)
+# ship.py `docker restart`ed jhw-ap-worker to cut a back-off short; the release ended with the worker
+# EXITED and "Temporary failure in name resolution" - no autopilot until the next ship. Now: the back-off
+# is capped, the check STARTS a stopped worker and never restarts a running one, the watchdog restarts
+# what lives in the browser's network namespace with it, and an init reaps the zombies.
+import time as _time39  # noqa: E402
+_apd = sys.modules["autopilot_deploy"]   # the name `_apd` was reused for a source string above
+_calls39, _gate39 = [], type(sys)("gate")
+_gate39.ssh_script = lambda script, host=None, timeout=None: (_calls39.append(script) or ("worker state=running\n", "", 0))
+_saved39 = (sys.modules.get("gate"), _apd.subprocess.run, _time39.sleep)
+sys.modules["gate"] = _gate39
+_apd.subprocess.run = lambda *a, **k: type("R", (), {"stdout": b"AP_SEEN 3 w-twin idle", "returncode": 0})()
+_time39.sleep = lambda s: None
+_say39 = []
+try:
+    _ok39 = _apd.worker_reached_production(_say39.append)
+finally:
+    (_g0, _apd.subprocess.run, _time39.sleep) = _saved39
+    if _g0 is not None:
+        sys.modules["gate"] = _g0
+    else:
+        sys.modules.pop("gate", None)
+ck(_ok39 and _calls39 and all("docker restart" not in c for c in _calls39)
+   and "up -d --no-deps jhw-autopilot" in _calls39[0],
+   "the release check STARTS a stopped worker (compose up --no-deps) and never `docker restart`s it", _calls39[:1])
+_apsrc39 = open(os.path.join(ROOT, "autopilot_deploy.py"), encoding="utf-8").read().split("def worker_reached_production")[1]
+ck("docker restart" not in _apsrc39 and "dns in %s" in _apd.WORKER_EVIDENCE and "exit={{.State.ExitCode}}" in _apd.WORKER_EVIDENCE,
+   "on failure it names why the worker stopped (exit code, error) and where DNS fails: worker, browser or host")
+_wd39 = _apd.WATCHDOG
+ck(_wd39.index("docker restart jhw-ap-browser") < _wd39.index("docker restart jhw-ap-stagehand jhw-ap-worker"),
+   "the watchdog restarts the worker and stagehand AFTER the browser - they live in its network namespace")
+_lp39 = open(os.path.join(ROOT, "agent", "autopilot_worker.py"), encoding="utf-8").read().split("def loop() -> None:", 1)[1]
+ck(w.BACKOFF_MAX_S <= 60 and "backoff = min(backoff * 2, BACKOFF_MAX_S)" in _lp39 and "900)" not in _lp39.split("jobhw.org unreachable")[1][:400],
+   "an outage back-off is capped at 60 s - the worker cannot sleep through the 240 s release check", w.BACKOFF_MAX_S)
+import yaml as _y39  # noqa: E402
+_cmp39 = _y39.safe_load(open(os.path.join(ROOT, "agent", "docker-compose.autopilot.yml"), encoding="utf-8"))
+ck(_cmp39["services"]["jhw-autopilot"].get("init") is True,
+   "the worker runs under an init that reaps its children (40 <defunct> chrome/node measured on the twin)")
 
 print("-" * 78)
 print("%d check(s) failed" % len(FAILS))

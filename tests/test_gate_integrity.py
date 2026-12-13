@@ -742,6 +742,20 @@ check(_hosts.target(_dom.CANON, "/") is None,
 check(_hosts.target("evil.example", "/") is None,
       "a hostname we do not own is served, never bounced on its own say-so (no open redirect)")
 
+# ============================================================== 14  history cannot pass a check
+# 2026-12-13, kimi on the CI panel (it HALTED the release, rightly): events_written and
+# security_alert_fires counted lines in a SHARED, cumulative log, so an app that stopped writing
+# passed on the lines of earlier runs. Both must now measure what THIS pass wrote.
+print("\n[14] events_written and security_alert_fires measure THIS pass, not the log's history")
+_ev = HEALTH.split("chk events_written no \"EVENTS_LOG is not set", 1)[1].split("# THE ALERT CHAIN", 1)[0]
+check("NONCE=" in _ev and "grep -c '$NONCE'" in _ev and "grep -c 'jhw-web'" not in _ev
+      and _ev.index("curl") < _ev.index("grep -c '$NONCE'"),
+      "events_written makes a request with a fresh nonce and finds THAT line - a count of old lines cannot pass it")
+_al = HEALTH.split("#### ALERTCHAIN", 1)[1]
+check("AL_0F=" in _al and _al.index("AL_0F=") < _al.index("for PP in") and "AL_N=$(( ${AL_1:-0} - ${AL_0F:-0} ))" in _al
+      and "AL_N=$(( ${AL_1:-0} - ${AL_0D:-0} ))" in _al,
+      "security_alert_fires counts BEFORE the probes and passes only on the DIFFERENCE, from either source")
+
 # ============================================================== THE GATE (LAST STATEMENT)
 print("\n%s\n%d checks run, %d failed" % ("=" * 74, RUN[0], len(FAILS)))
 for f in FAILS:

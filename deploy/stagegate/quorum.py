@@ -290,14 +290,16 @@ WHAT EACH CHECK ALREADY MEASURES (one line each - do not ask for what is already
                             more than half the claims invented is refused and the draft stands, and
                             the person is told to read it. The flagged claims are printed beside it.
   * job_artifacts_rendered  each DOCX and PDF is OPENED and its text counted (not weighed).
-  * security_alert_fires    probe paths are fired at the twin and the security_alert EVENT must be
-                            written. Delivery (Telegram/e-mail) is DELIBERATELY off on the twin
+  * security_alert_fires    probe paths are fired at the twin and a NEW security_alert EVENT must be
+                            written: the shared log is counted BEFORE and AFTER the probes, so
+                            history cannot pass it. Delivery (Telegram/e-mail) is DELIBERATELY off on the twin
                             (ALERT_DELIVERY=0) so a release never pages the operator; 429s on some
                             probes are the rate limiter working, not a defect.
   * deploy / compose        the twin is deployed with the SAME compose file and the SAME
                             `up -d --force-recreate` production uses; a compose error fails the
                             deploy before any check runs.
-  * events_written          the app appended at least one JSON line to its EVENTS_LOG. On staging
+  * events_written          a request carrying a fresh nonce is made in THIS pass and that nonce
+                            must appear in EVENTS_LOG - the shared log's history cannot pass it. On staging
                             no promtail/Loki exists, so this proves the WRITE, not the pipeline.
   * disk / memory           free space and available RAM on the host.
   * reboot_recovery         /proc/sys/kernel/random/boot_id CHANGED. Waiting for ssh to answer is

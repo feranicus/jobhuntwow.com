@@ -67,6 +67,7 @@ _JOBS_DONE = [0]
 # 60 s idle meant his Start waited up to a minute for the first claim (2026-12-11: 56 s measured).
 # A claim is one tiny authenticated POST; 10 s costs nothing.
 IDLE_S = int(os.getenv("AUTOPILOT_IDLE_S", "10"))
+BACKOFF_MAX_S = int(os.getenv("AUTOPILOT_BACKOFF_MAX_S", "60"))
 UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36"
 
 
@@ -1654,7 +1655,9 @@ def loop() -> None:
         except Exception as e:
             log("[warn] jobhw.org unreachable:", type(e).__name__, str(e)[:100], "- retrying in", backoff, "s")
             time.sleep(backoff)
-            backoff = min(backoff * 2, 900)
+            # CAPPED AT 60 s (2026-12-13): it grew to 900, so a worker that met ONE outage could sleep
+            # through the whole 240 s release check - which is why that check used to `docker restart` it.
+            backoff = min(backoff * 2, BACKOFF_MAX_S)
             continue
         item = got.get("item")
         if item:

@@ -138,8 +138,11 @@ fi
 N=$(( $(cat "$STATE" 2>/dev/null || echo 0) + 1 )); echo "$N" > "$STATE"
 logger -t jhw-ap-watchdog "browser not answering CDP ($N/3)"
 if [ "$N" -ge 3 ]; then
-  logger -t jhw-ap-watchdog "restarting jhw-ap-browser and jhw-ap-stagehand"
-  docker restart jhw-ap-browser jhw-ap-stagehand >/dev/null 2>&1
+  logger -t jhw-ap-watchdog "restarting jhw-ap-browser, then stagehand and the worker (they live in its network namespace)"
+  docker restart jhw-ap-browser >/dev/null 2>&1
+  # SHARED NETNS (2026-12-13): stagehand and the worker use network_mode service:jhw-browser. A browser
+  # restart gives it a NEW namespace; containers still in the old one have no network and no DNS.
+  docker restart jhw-ap-stagehand jhw-ap-worker >/dev/null 2>&1
   echo 0 > "$STATE"
 fi
 """.replace("__ORPHANS__", ORPHANS)
@@ -598,12 +601,33 @@ def stage(say, reboot_test=True) -> bool:
     return ok
 
 
+# THE WORKER IS STARTED, NEVER `docker restart`ed (2026-12-13). This check used to restart it "to cut
+# a long back-off short"; that release ended with jhw-ap-worker EXITED (restarts=0, still showing the
+# StartedAt of the boot) and its last lines "Temporary failure in name resolution" - the twin had no
+# autopilot until the next ship. The back-off is now capped at 60 s, so nothing needs interrupting:
+# `compose up -d --no-deps` STARTS a stopped worker, leaves a running one alone, and never touches the
+# browser whose network namespace the worker lives in.
+ENSURE_WORKER = ("cd %s && docker compose -f docker-compose.autopilot.yml up -d --no-deps jhw-autopilot 2>&1 | tail -3; "
+                 "docker inspect -f 'worker state={{.State.Status}}' jhw-ap-worker 2>&1" % REMOTE)
+# EVIDENCE when it still fails: why the container stopped, and whether name resolution works in the
+# worker, in the browser that owns its network namespace, and on the host - three answers that name
+# three different repairs (recreate the worker / the browser / the twin's resolver).
+WORKER_EVIDENCE = ("docker inspect -f 'state={{.State.Status}} restarts={{.RestartCount}} started={{.State.StartedAt}} "
+                   "finished={{.State.FinishedAt}} exit={{.State.ExitCode}} oom={{.State.OOMKilled}} error={{.State.Error}}' "
+                   "jhw-ap-worker 2>&1; "
+                   "for c in jhw-ap-worker jhw-ap-browser; do "
+                   "printf 'dns in %s: ' $c; docker exec $c getent hosts jobhw.org 2>&1 | head -1 || true; echo; done; "
+                   "printf 'dns on the host: '; getent hosts jobhw.org | head -1; "
+                   "echo '--- watchdog (last 15 min)'; journalctl -t jhw-ap-watchdog --since '-15min' --no-pager 2>&1 | tail -8; "
+                   "echo '--- worker log'; docker logs --tail 40 jhw-ap-worker 2>&1 | tail -40")
+
+
 def worker_reached_production(say, wait_s=240) -> bool:
     """AFTER the production deploy: the twin's worker must reach jobhw.org with its token.
 
     Positive evidence only - the heartbeat row the WORKER wrote into production's autopilot.sqlite,
-    younger than this check. Before the release jobhw.org did not have the worker routes, so the
-    worker may be in a long back-off; it is restarted first so the answer comes in seconds.
+    younger than this check. The worker is STARTED if it is not running (never restarted), and once
+    more half-way through if it still has not been seen.
     """
     import estate
     sys.path.insert(0, os.path.join(HERE, "deploy", "stagegate"))
@@ -611,12 +635,21 @@ def worker_reached_production(say, wait_s=240) -> bool:
     import deploy_direct as dd
     import time as _t
     t0 = _t.time()
-    g.ssh_script("docker restart jhw-ap-worker >/dev/null 2>&1; echo restarted", host=estate.staging_host(), timeout=120)
+
+    def ensure():
+        try:
+            out, err, rc = g.ssh_script(ENSURE_WORKER, host=estate.staging_host(), timeout=120)
+            st = [ln for ln in (out or "").splitlines() if ln.startswith("worker state=")]
+            say("    worker on the twin: %s" % (st[-1][len("worker "):] if st else "unread (ssh rc=%s)" % rc))
+        except Exception as e:
+            say("    worker on the twin: could not ask (%s)" % type(e).__name__)
+
+    ensure()
     probe = ("docker exec jhw-web python -c \"import sqlite3,time,os; "
              "p=os.path.join(os.getenv('DATA_DIR','/data'),'autopilot.sqlite'); "
              "c=sqlite3.connect(p); r=c.execute('SELECT name, seen, note FROM workers ORDER BY seen DESC LIMIT 1').fetchone(); "
              "print('AP_SEEN', (round(time.time()-r[1]) if r else 'none'), (r[0] if r else ''), (r[2] if r else ''))\" 2>&1")
-    last = ""
+    last, again = "", False
     while _t.time() - t0 < wait_s:
         _t.sleep(20)
         r = subprocess.run(dd.SSH + [dd.TGT, probe], capture_output=True, timeout=60)
@@ -628,17 +661,16 @@ def worker_reached_production(say, wait_s=240) -> bool:
                     say("    ap_worker_reaches_jobhw_org        OK    production saw worker %s %ss ago (%s)"
                         % (ln.split()[2] if len(ln.split()) > 2 else "?", age, " ".join(ln.split()[3:])))
                     return True
+        if not again and _t.time() - t0 >= wait_s / 2:
+            again = True
+            ensure()                          # a worker that stopped meanwhile is started, once
     say("    ap_worker_reaches_jobhw_org        FAIL  no heartbeat newer than this check after %ds - last read: %s"
         % (wait_s, last[:200] or "nothing"))
-    # NAME WHAT WAS SEEN (2026-12-12: this failed with nothing from the twin side). The worker's own state
-    # and its last lines say whether it is stuck before its first claim, crash-looping or unable to resolve.
+    # NAME WHAT WAS SEEN (2026-12-12: this failed with nothing from the twin side).
     try:
-        out, err, rc = g.ssh_script("docker inspect -f 'state={{.State.Status}} restarts={{.RestartCount}} "
-                                    "started={{.State.StartedAt}}' jhw-ap-worker 2>&1; "
-                                    "docker logs --tail 40 jhw-ap-worker 2>&1 | tail -40",
-                                    host=estate.staging_host(), timeout=60)
+        out, err, rc = g.ssh_script(WORKER_EVIDENCE, host=estate.staging_host(), timeout=60)
         say("    --- the twin's worker, as it is now ---")
-        for ln in (out or err or "(no output, ssh rc=%s)" % rc).splitlines()[-42:]:
+        for ln in (out or err or "(no output, ssh rc=%s)" % rc).splitlines()[-60:]:
             say("      " + ln[:200])
     except Exception as e:
         say("    (could not read the twin's worker: %s)" % type(e).__name__)
