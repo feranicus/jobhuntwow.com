@@ -1867,7 +1867,7 @@ def loop() -> None:
             _ROUTE["mode"] = _rt
             log("[i] route: %s (Job Scout switch)" % {"auto": "server address, your home IP only for sites that refuse it",
                                                       "home": "your home IP (Tailscale) for every site",
-                                                      "server": "the server's address only"}[item["route"]])
+                                                      "server": "the server's address only"}[_rt])
         try:
             apply_chrome_route()             # BETWEEN jobs only: a route change restarts the live browser
         except Exception as e:

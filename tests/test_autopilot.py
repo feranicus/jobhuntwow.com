@@ -2371,6 +2371,55 @@ _b42 = _el42._basics("# Jane Gate\nPresales Solutions Architect, Frankfurt.\n\n#
 ck(_b42.get("name") == "Jane Gate" and "location" not in _b42,
    "a markdown profile's '# Name' is the name without the '#', and a '### Employer (2019-2026)' heading is never the location", _b42)
 
+# ====================================================== 42. AN IDLE CLAIM WITH A NEW ROUTE CRASH-LOOPED THE WORKER (2026-12-13)
+# Section 40 read the route from idle claims too, but the log line still indexed item["route"] - None on an
+# idle claim -> TypeError, docker restarted the worker 27 times, the autopilot gate went NO-GO. Section 40
+# checked the source; this RUNS loop() through exactly that claim.
+class _Stop42(BaseException):
+    pass
+
+
+_pf42 = os.path.join(tempfile.mkdtemp(), "candidate.md")
+open(_pf42, "w").write("# x")
+_calls42, _logs42 = [], []
+_saved42 = {k: getattr(w, k) for k in ("call", "report_home", "process_followups", "live_confirm", "postmortem",
+                                         "apply_chrome_route", "PROFILE", "TOKEN", "log", "_uploader", "_loop_watchdog", "scrub_logs")}
+_sleep42, _mode42 = time.sleep, w._ROUTE["mode"]
+
+
+def _call42(path, body=None, **k):
+    _calls42.append(path)
+    if path.endswith("/claim") and len([c for c in _calls42 if c.endswith("/claim")]) == 1:
+        return {"item": None, "idle": "nothing queued", "route": "home" if _mode42 != "home" else "server"}
+    raise _Stop42()
+
+
+def _sleep_stop(sec):
+    raise _Stop42()
+
+
+try:
+    w.call, w.report_home, w.process_followups = _call42, (lambda: None), (lambda: 0)
+    w.live_confirm, w.postmortem, w.apply_chrome_route = (lambda: 0), (lambda: 0), (lambda: "unchanged")
+    w.PROFILE, w.TOKEN, w.log = _pf42, "t" * 40, (lambda *a: _logs42.append(" ".join(str(x) for x in a)))
+    w._uploader, w._loop_watchdog, w.scrub_logs = (lambda: None), (lambda *a, **k: None), (lambda: 0)
+    time.sleep = _sleep_stop
+    _err42 = ""
+    try:
+        w.loop()
+    except _Stop42:
+        pass
+    except Exception as e:
+        _err42 = "%s: %s" % (type(e).__name__, e)
+finally:
+    time.sleep = _sleep42
+    for k, v in _saved42.items():
+        setattr(w, k, v)
+    _new42 = w._ROUTE["mode"]
+    w._ROUTE["mode"] = _mode42
+ck(not _err42 and _new42 != _mode42 and any("route:" in l for l in _logs42),
+   "an IDLE claim carrying a new route switches the mode and logs it - the worker does not crash", _err42 or _logs42[-2:])
+
 print("-" * 78)
 print("%d check(s) failed" % len(FAILS))
 sys.exit(1 if FAILS else 0)
