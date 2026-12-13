@@ -2222,6 +2222,10 @@ import yaml as _y39  # noqa: E402
 _cmp39 = _y39.safe_load(open(os.path.join(ROOT, "agent", "docker-compose.autopilot.yml"), encoding="utf-8"))
 ck(_cmp39["services"]["jhw-autopilot"].get("init") is True,
    "the worker runs under an init that reaps its children (40 <defunct> chrome/node measured on the twin)")
+_bs39 = _apd.BUILD_SH
+ck("up -d --no-deps --force-recreate jhw-autopilot" in _bs39
+   and _bs39.index("--build") < _bs39.index("--force-recreate jhw-autopilot") < _bs39.index("sleep 20"),
+   "every deploy RECREATES the worker after the build - its code is bind-mounted, so otherwise it keeps the old code and the old crash loop's restart count")
 
 # ====================================================== 40. 'HOME IP FOR EVERY SITE' DID NOTHING TO HIS noVNC TABS (2026-12-13)
 # He set the switch to home, opened whatismyip in noVNC and saw 165.245.244.174: only the engine's own

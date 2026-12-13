@@ -193,6 +193,12 @@ cd %(remote)s
     missing=""; for n in %(svc)s; do docker inspect "$n" >/dev/null 2>&1 || missing="$missing $n"; done
   fi
   if [ -n "$missing" ]; then echo "[build] STILL MISSING:$missing"; [ "$rc" = 0 ] && rc=3; else echo "[build] all services present: %(svc)s"; fi
+  # THE WORKER RUNS BIND-MOUNTED CODE (2026-12-13): its image rarely changes, so `up` leaves the OLD
+  # container running - a healthy worker keeps the previous release's code in memory, and a crash-looped
+  # one keeps the previous release's RestartCount (ap_no_restarts read worker=10 on a fixed worker).
+  # Recreate it every deploy, so the code AND the restart count belong to THIS release.
+  echo "[build] recreating the worker so it runs this release's code with a fresh restart count"
+  docker compose -f docker-compose.autopilot.yml up -d --no-deps --force-recreate jhw-autopilot 2>&1
   sleep 20
   docker ps --filter name=jhw-ap- --format '{{.Names}} {{.Status}}'
   echo '== worker log (last 15) =='
