@@ -197,6 +197,22 @@ function AutopilotPanel({ runId, count, sourcesButton }) {
   const [open, setOpen] = useState(true);
   const [page, setPage] = useState(0);            // the results table, 50 a page
   const [filter, setFilter] = useState("");       // "" = every final state
+  // THE SCREEN BEHIND A TWO-WORD LABEL (2026-12-13): ?item=<id> opens it, the browser's Back closes it
+  const [openItem, setOpenItem] = useState(() => new URLSearchParams(window.location.search).get("item") || "");
+  useEffect(() => {
+    const onPop = () => setOpenItem(new URLSearchParams(window.location.search).get("item") || "");
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, []);
+  const openJob = (id) => {
+    window.history.pushState({}, "", "?item=" + encodeURIComponent(txt(id)));
+    setOpenItem(txt(id));
+    window.scrollTo(0, 0);
+  };
+  const closeJob = () => {
+    if (new URLSearchParams(window.location.search).get("item")) window.history.back();
+    setOpenItem("");
+  };
   const [view, setView] = useState("live");       // what the live window shows ("live" = the event feed)
   const [viewText, setViewText] = useState("");
   const pageRef = useRef(0), filterRef = useRef("");
@@ -334,18 +350,74 @@ function AutopilotPanel({ runId, count, sourcesButton }) {
             <span className="page-sub" style={{ margin: 0 }}>page {Number(s.recent_page || 0) + 1} / {Number(s.recent_pages) || 1} · {Number(s.recent_total) || 0} job(s)</span>
             <button className="btn sm ghost" disabled={!(Number(s.recent_page || 0) + 1 < Number(s.recent_pages || 1))} onClick={() => setPage(page + 1)}>Next →</button>
           </div>
-          {(s.recent || []).length > 0 && (
+          {openItem ? <JobDetail id={openItem} onBack={closeJob} /> : (s.recent || []).length > 0 && (
             <table style={{ width: "100%", fontSize: 12, borderCollapse: "collapse", marginTop: 8 }}>
-              <thead><tr style={{ textAlign: "left" }}><th>Job</th><th>Result</th><th>Why</th></tr></thead>
-              <tbody>{s.recent.map((r) => (
+              <thead><tr style={{ textAlign: "left" }}><th>Job</th><th title="did the job qualify for you, and the reason in two words">Fit</th>
+                <th title="what happened when we applied, in two words">Result</th></tr></thead>
+              <tbody>{s.recent.map((r) => {
+                const f = r.fit || {}, res = r.result || {};
+                return (
                 <tr key={txt(r.id)} style={{ borderTop: "1px solid #e2e8f0" }}>
                   <td><a href={/^https?:\/\//.test(txt(r.url)) ? txt(r.url) : "#"} target="_blank" rel="noopener noreferrer">{txt(r.title)}</a> - {txt(r.company)}</td>
-                  <td><span className="tag" style={{ color: "#fff", background: AP_STATE[txt(r.state)] || "#64748b" }}>{txt(r.state)}</span></td>
-                  <td>{txt(r.why)}</td></tr>))}</tbody>
+                  <td style={{ whiteSpace: "nowrap" }}><Label color={FIT_COLOR[txt(f.verdict)]} word={txt(f.short) || "-"}
+                    tip={txt(f.why)} onClick={() => openJob(r.id)} /></td>
+                  <td style={{ whiteSpace: "nowrap" }}><Label color={AP_STATE[txt(r.state)]} word={txt(res.short) || "-"}
+                    tip={txt(res.why)} onClick={() => openJob(r.id)} /></td></tr>);
+              })}</tbody>
             </table>)}
         </div>)}
     </>
   );
+}
+
+const FIT_COLOR = { qualified: "#0d9488", rejected: "#64748b", hold: "#b45309" };
+
+function Label({ color, word, tip, onClick }) {
+  return (
+    <button type="button" className="tag" title={tip ? tip + " - click for the details" : "click for the details"} onClick={onClick}
+      style={{ color: "#fff", background: color || "#94a3b8", border: 0, cursor: "pointer" }}>{word}</button>);
+}
+
+// ONE JOB, IN FULL: what the two words stand for - each model's vote, the rule, and the job's own log
+function JobDetail({ id, onBack }) {
+  const [d, setD] = useState(null);
+  useEffect(() => {
+    let gone = false;
+    setD(null);
+    getJSON("/api/autopilot/item/" + encodeURIComponent(id)).then((x) => { if (!gone) setD(x); })
+      .catch((e) => { if (!gone) setD({ known: false, error: txt(e && e.message) }); });
+    return () => { gone = true; };
+  }, [id]);
+  if (!d) return <div className="card" style={{ marginTop: 8 }}>loading the job…</div>;
+  if (!d.known) return (
+    <div className="card" style={{ marginTop: 8 }}>
+      <button className="btn sm ghost" onClick={onBack}>← Back to results</button>
+      <p>This job is not in your autopilot (or it was removed). {txt(d.error)}</p></div>);
+  const f = d.fit || {}, res = d.result || {};
+  const when = (t) => (t ? new Date(Number(t) * 1000).toLocaleString() : "");
+  return (
+    <div className="card" style={{ marginTop: 8, fontSize: 13 }}>
+      <button className="btn sm ghost" onClick={onBack}>← Back to results</button>
+      <h3 style={{ margin: "10px 0 4px" }}>
+        <a href={/^https?:\/\//.test(txt(d.url)) ? txt(d.url) : "#"} target="_blank" rel="noopener noreferrer">{txt(d.title)}</a> - {txt(d.company)}</h3>
+      <div className="page-sub" style={{ margin: 0 }}>state {txt(d.state)}{d.stage ? ` · stage ${txt(d.stage)}` : ""} · attempts {txt(d.attempts)}
+        {d.improve ? ` · improvement rounds ${txt(d.improve)}` : ""} · last change {when(d.updated)}</div>
+      <h4 style={{ margin: "14px 0 4px" }}>Fit: <Label color={FIT_COLOR[txt(f.verdict)]} word={txt(f.short) || "not scored yet"} /></h4>
+      <div>{txt(f.why) || "not scored yet"}</div>
+      {d.rule ? <div className="page-sub" style={{ margin: "4px 0" }}>rule: {txt(d.rule)}</div> : null}
+      {(d.votes || []).length > 0 && (
+        <table style={{ width: "100%", fontSize: 12, borderCollapse: "collapse", marginTop: 6 }}>
+          <thead><tr style={{ textAlign: "left" }}><th>Model</th><th>Score</th><th>Its reason</th></tr></thead>
+          <tbody>{d.votes.map((v, i) => (
+            <tr key={i} style={{ borderTop: "1px solid #e2e8f0" }}><td>{txt(v.model)}</td><td>{txt(v.score)}</td><td>{txt(v.why)}</td></tr>))}</tbody>
+        </table>)}
+      <h4 style={{ margin: "14px 0 4px" }}>Result: <Label color={AP_STATE[txt(d.state)]} word={txt(res.short) || "-"} /></h4>
+      <div>{txt(res.why) || txt(d.why) || "-"}</div>
+      <h4 style={{ margin: "14px 0 4px" }}>What happened, newest first</h4>
+      <pre style={{ background: "#0b1020", color: "#d7e3ff", padding: 10, borderRadius: 8, maxHeight: 360, overflow: "auto",
+        fontSize: 12, whiteSpace: "pre-wrap", margin: 0 }}>
+        {(d.events || []).map((e) => `${when(e.ts)}  ${txt(e.line)}`).join("\n") || "no events recorded for this job"}</pre>
+    </div>);
 }
 
 function SourcesPanel({ s }) {

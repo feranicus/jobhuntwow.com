@@ -1851,6 +1851,60 @@ ck(_ship.index("_apd0.snapshot(say)") < _ship.index("gate_res, digest = do_stage
 ck(".gitignore" and "/out/" in open(os.path.join(ROOT, ".gitignore"), encoding="utf-8").read(),
    "the snapshots (twin logs) are gitignored - the repo is public")
 
+# ====================================================== 34. FIT AND RESULT, TWO WORDS EACH (2026-12-13)
+# His screenshot: the qualification ("Fits: Banking payments...") was EATEN by the later state
+# ("needs_human - filled to the Review page...") because both lived in one `why`, and the long why left
+# no room. FIT comes from the stored SCORE (the votes survive every step), RESULT from the state; each is
+# at most two words, and a click opens the job's full screen. /api/health: liveness for all, detail for
+# the signed-in, the model table for an administrator.
+for _t, _w in [("Electrical role, not tech", "Electrical role"), ("Fits: Banking payments process-automation PM, his field", "Banking payments"),
+               ("Unrelated to technology (tech PM p=0.51)", "Unrelated"), ("No tech in the posting - not his field", "No tech")]:
+    ck(ap.short2(_t) == _w and len(ap.short2(_t).split()) <= 2, "two words at most: %r -> %r" % (_t, _w), ap.short2(_t))
+for _st, _w, _lab in [("needs_human", "filled to the Review page; the site did not confirm a submission", "Not confirmed"),
+                      ("hold", "Stuck: no progress for 4 min on jobs.ashbyhq.com - moved on", "Stuck"),
+                      ("hold", "Skipped: only listed on himalayas.app - the employer's own posting was not found", "Board only"),
+                      ("failed", "FAILED after 3 attempts: TimeoutError", "Gave up"),
+                      ("applied", "the site confirmed the submission", "Confirmed"), ("rejected", "Electrical role, not tech", "Not applied")]:
+    ck(ap.result_of(_st, _w)["short"] == _lab, "result %s -> %r" % (_st, _lab), ap.result_of(_st, _w)["short"])
+_owner = "feranicus@gmail.com"
+_now = int(time.time())
+with ap._con() as _c:
+    _c.execute("INSERT INTO campaigns(id, owner, created, query, params, state) VALUES('cp-fit', ?, ?, 'x', '{}', 'paused')", (_owner, _now))
+    _c.execute("INSERT INTO items(id, campaign, owner, url, url_key, title, company, state, stage, why, score, created, updated) "
+               "VALUES('it-fit', 'cp-fit', ?, 'https://x.example/j', 'k-fit', 'Principal PM', 'Capital One', 'needs_human', 'applying', "
+               "'filled to the Review page; the site did not confirm a submission', ?, ?, ?)",
+               (_owner, json.dumps({"votes": [{"model": "deepseek", "score": 8, "why": "Banking payments PM, his field"},
+                                              {"model": "mistral", "score": 7, "why": "Payments delivery fit"}],
+                                    "rule": "quorum: 2 of 2 models scored >= 6"}), _now, _now + 999))
+    _c.execute("INSERT INTO events(item, campaign, ts, line) VALUES('it-fit', 'cp-fit', ?, 'NEEDS_HUMAN/applying: Principal PM')", (_now,))
+_rows = ap.status(_owner, page=0, state="needs_human")["recent"]
+_row = [r for r in _rows if r["id"] == "it-fit"]
+ck(_row and _row[0]["fit"]["verdict"] == "qualified" and _row[0]["fit"]["short"] == "Banking payments",
+   "a job that later needed you STILL shows why it qualified - FIT is read from the votes, not the overwritten why",
+   _row and _row[0]["fit"])
+ck(_row and _row[0]["result"]["short"] == "Not confirmed" and "score" not in _row[0],
+   "...RESULT says what the apply did, and the raw score never reaches the page", _row and _row[0]["result"])
+_d = json.loads(call("GET", "/api/autopilot/item/it-fit", cookie=session(_owner))["body"])
+ck(_d.get("known") and len(_d.get("votes") or []) == 2 and _d["events"] and "did not confirm" in _d["result"]["why"],
+   "the screen behind the label: full reasons, every model's vote, the job's own log", list(_d)[:8])
+ck(json.loads(call("GET", "/api/autopilot/item/it-fit", cookie=session("other@example.com"))["body"]) == {"known": False},
+   "another account learns nothing about the job, not even that it exists")
+ck(call("GET", "/api/autopilot/item/it-fit")["status"] == 401, "...and an anonymous caller is refused")
+_h = json.loads(call("GET", "/api/health")["body"])
+ck(_h == {"ok": True}, "/api/health tells a stranger ONLY that it is alive - no build, no model table", _h)
+_h2 = json.loads(call("GET", "/api/health", cookie=session("other@example.com"))["body"])
+ck(_h2.get("ok") and _h2.get("build") and "models" not in _h2, "a signed-in cabinet gets the build stamp (the sidebar), not the models", sorted(_h2))
+_h3 = json.loads(call("GET", "/api/health", cookie=session("feranicus@s4biz.io"))["body"])
+ck(_h3.get("models"), "an administrator still sees the model routing table", sorted(_h3))
+_jsx = open(os.path.join(ROOT, "frontend", "src", "pages", "Scout.jsx"), encoding="utf-8").read()
+ck("<th title=\"did the job qualify" in _jsx and ">Fit</th>" in _jsx and "Result</th>" in _jsx and "<th>Why</th>" not in _jsx,
+   "Job Scout's table is Job | Fit | Result - the long Why column is gone")
+ck("onClick={() => openJob(r.id)}" in _jsx and "/api/autopilot/item/" in _jsx and "Back to results" in _jsx,
+   "every two-word label opens the job's own screen, and Back returns to the results")
+_wsrc34 = open(os.path.join(ROOT, "agent", "autopilot_worker.py"), encoding="utf-8").read()
+ck('"verdict": q.get("verdict", ""), "why": q.get("why", "")' in _wsrc34,
+   "the worker stores the qualify verdict and reason IN the score, so nothing later can overwrite them")
+
 print("-" * 78)
 print("%d check(s) failed" % len(FAILS))
 sys.exit(1 if FAILS else 0)

@@ -260,8 +260,8 @@ def status(owner: str, events: int = 60, page: int = 0, state: str = "") -> dict
         total = c.execute("SELECT COUNT(*) FROM items WHERE " + where, [owner] + states).fetchone()[0]
         pages = max(1, (total + RECENT_PAGE - 1) // RECENT_PAGE)
         page = min(max(0, int(page or 0)), pages - 1)
-        out["recent"] = [dict(r) for r in c.execute(
-            "SELECT id, title, company, url, state, why, job_id, updated FROM items WHERE " + where +
+        out["recent"] = [with_labels(dict(r)) for r in c.execute(
+            "SELECT id, title, company, url, state, stage, why, score, job_id, updated FROM items WHERE " + where +
             " ORDER BY updated DESC LIMIT ? OFFSET ?", [owner] + states + [RECENT_PAGE, page * RECENT_PAGE])]
         out["recent_total"], out["recent_page"], out["recent_pages"] = total, page, pages
         out["recent_state"] = state if state in FINAL_VIEW else ""
@@ -269,6 +269,119 @@ def status(owner: str, events: int = 60, page: int = 0, state: str = "") -> dict
             "SELECT state, COUNT(*) FROM items WHERE owner=? AND state IN (%s) GROUP BY state"
             % ",".join("?" * len(FINAL_VIEW)), [owner] + list(FINAL_VIEW))}
     return out
+
+
+# ----------------------------------------------------------- FIT and RESULT, two words each (2026-12-13)
+# His order: the qualification was being EATEN by the later states ("needs_human", "Stuck ...") because
+# both lived in one `why` column, and a long why left no room. Now FIT (did it qualify, and the two-word
+# reason) and RESULT (what happened when we applied, two words) are separate; the full text is one click
+# away (item_detail). FIT is read from the item's SCORE - the votes survive every later step - and never
+# from `why`, which the apply steps overwrite. Pure functions, deterministic, no model.
+_STOP = {"to", "of", "the", "a", "an", "and", "for", "in", "on", "at", "with", "his", "her", "is", "not"}
+
+
+def short2(text: str) -> str:
+    """At most TWO words: the first clause of a reason, without a 'Fits:'-style lead or a trailing stopword."""
+    t = re.sub(r"^\s*(fits|fit|rejected|qualified|hold|failed|skipped|stuck|blocked)\s*[:\-]\s*", "", str(text or ""), flags=re.I)
+    t = re.split(r"\s*(?:[,;(]|\s-\s|\.\s|:)\s*", t.strip(), maxsplit=1)[0]
+    words = [w for w in t.split() if w][:2]
+    while words and words[-1].lower() in _STOP:
+        words.pop()
+    out = " ".join(words)
+    return (out[:1].upper() + out[1:])[:28] if out else ""
+
+
+def fit_of(score, state: str = "", why: str = "") -> dict:
+    """{verdict, why, short}. From the stored score: its own verdict/why when the worker recorded them, else
+    rebuilt from the votes (the vote that agrees with the verdict). '' verdict = not scored yet."""
+    try:
+        sc = json.loads(score) if isinstance(score, str) else (score or {})
+    except (ValueError, TypeError):
+        sc = {}
+    if not isinstance(sc, dict):
+        sc = {}
+    verdict, fwhy = str(sc.get("verdict") or ""), str(sc.get("why") or "")
+    rule = str(sc.get("rule") or "")
+    if not verdict:
+        if state in ("qualified", "rejected"):
+            verdict = state
+        elif rule.startswith("quorum"):
+            verdict = "qualified"
+        elif "below" in rule:
+            verdict = "rejected"
+        elif sc.get("votes"):
+            verdict = "qualified" if state in ("applied", "needs_human", "hold", "failed", "working") else ""
+    if not fwhy:
+        if state in ("qualified", "rejected") and why:
+            fwhy = why
+        else:
+            votes = [v for v in (sc.get("votes") or []) if isinstance(v, dict) and v.get("why")]
+            if votes:
+                pick = max if verdict == "qualified" else min
+                fwhy = str(pick(votes, key=lambda v: int(v.get("score") or 0) if str(v.get("score") or "").lstrip("-").isdigit() else 0).get("why") or "")
+    return {"verdict": verdict, "why": fwhy, "short": short2(fwhy) or ({"qualified": "Good fit", "rejected": "Not a fit"}.get(verdict, ""))}
+
+
+_RESULT_RULES = (
+    (r"site confirmed|confirmed the submission", "Confirmed"),
+    (r"did not confirm|review page", "Not confirmed"),
+    (r"captcha|human check|tick", "Captcha"),
+    (r"waiting for \d+ answer|answer\(s\) from you|only you", "Your answer"),
+    (r"only listed on", "Board only"),
+    (r"blocked|refuses this server", "Site blocked"),
+    (r"failed after \d+ attempt", "Gave up"),
+    (r"stuck|no progress", "Stuck"),
+    (r"models? unavailable|models down", "Models down"),
+    (r"not eligible", "Not eligible"),
+    (r"skipped by you", "You skipped"),
+    (r"paused", "Paused"),
+)
+
+
+def result_of(state: str, why: str = "", stage: str = "") -> dict:
+    """{state, why, short}: what happened when we APPLIED. A job still at the fit stage has no result yet."""
+    state = str(state or "")
+    if state == "rejected":
+        return {"state": "", "why": "", "short": "Not applied"}
+    if state == "qualified":
+        return {"state": "waiting", "why": "qualified - waiting for its turn to be applied", "short": "Waiting"}
+    if state in ("queued", "working"):
+        return {"state": state, "why": why, "short": (stage or state).capitalize()[:28]}
+    w = str(why or "")
+    for rx, label in _RESULT_RULES:
+        if re.search(rx, w, re.I):
+            return {"state": state, "why": w, "short": label}
+    return {"state": state, "why": w, "short": short2(w) or state.replace("_", " ").capitalize()}
+
+
+def with_labels(r: dict) -> dict:
+    """A results row with FIT and RESULT attached; the raw score never goes to the page."""
+    sc = r.pop("score", None)
+    r["fit"] = fit_of(sc, r.get("state", ""), r.get("why", ""))
+    r["result"] = result_of(r.get("state", ""), r.get("why", ""), r.get("stage", ""))
+    return r
+
+
+def item_detail(owner: str, item_id: str) -> dict:
+    """Everything about ONE job, for the screen behind a two-word label. Owner-checked: another account
+    gets {known: False}, never a hint that the item exists."""
+    with _lock, _con() as c:
+        r = c.execute("SELECT * FROM items WHERE id=? AND owner=?", (str(item_id), owner)).fetchone()
+        if not r:
+            return {"known": False}
+        d = dict(r)
+        try:
+            sc = json.loads(d.get("score") or "{}") or {}
+        except (ValueError, TypeError):
+            sc = {}
+        ev = [dict(e) for e in c.execute("SELECT ts, line FROM events WHERE item=? ORDER BY ts DESC LIMIT 80", (str(item_id),))]
+    keep = {k: d.get(k) for k in ("id", "title", "company", "url", "state", "stage", "why", "attempts",
+                                  "job_id", "created", "updated", "improve") if k in d}
+    return dict(keep, known=True, fit=fit_of(sc, d.get("state", ""), d.get("why", "")),
+                result=result_of(d.get("state", ""), d.get("why", ""), d.get("stage", "")),
+                votes=[{"model": str(v.get("model", "")), "score": v.get("score"), "why": str(v.get("why", ""))}
+                       for v in (sc.get("votes") or []) if isinstance(v, dict)],
+                rule=str(sc.get("rule") or ""), domain=sc.get("domain") or [], events=ev)
 
 
 # ------------------------------------------------------------------------------- the worker's side

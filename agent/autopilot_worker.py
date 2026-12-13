@@ -708,7 +708,10 @@ def n_qualify(s):
         return {"score": c["score"], "why": c.get("why", "")}
     report(it["id"], "working", "qualifying")
     q = call("/api/autopilot/worker/qualify", dict(worker=NAME, item=it["id"], jd_text=s["jd"], profile=s["profile"]), timeout=240)
-    score = {"votes": q.get("votes"), "domain": q.get("domain"), "rule": q.get("rule", ""), "qv": q.get("qv", 1)}
+    # verdict + why travel IN the score: the item's `why` is overwritten by every later step, and Job
+    # Scout's FIT column must still say why it qualified after the apply said "not confirmed" (2026-12-13)
+    score = {"votes": q.get("votes"), "domain": q.get("domain"), "rule": q.get("rule", ""), "qv": q.get("qv", 1),
+             "verdict": q.get("verdict", ""), "why": q.get("why", "")}
     if q.get("verdict") != "qualified":
         return {"outcome": "rejected" if q.get("verdict") == "rejected" else "hold", "outcome_why": q.get("why", ""), "score": score}
     if it.get("phase") == "screen":

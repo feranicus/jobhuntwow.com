@@ -462,11 +462,24 @@ BUILD = _build_stamp()
 
 
 @app.get("/api/health")
-def health():
-    # `build` is here so the page can show WHICH CODE IT IS. Without it, "I do not see the feature
-    # you built" and "I am looking at an older build" are indistinguishable from the browser.
-    return {"ok": True, "build": BUILD, "qwen_configured": qwen.configured(),
-            "models": llm.routing_table()}
+def health(request: Request):
+    """LIVENESS FOR EVERYONE, DETAIL FOR THE SIGNED IN (2026-12-13, his question: "why is this accessible
+    to all?"). Every probe - docker's healthcheck, the deploy verify, the staging gate, the uptime
+    check - reads only `"ok":true`, so that is ALL an anonymous caller gets. The build stamp (which
+    commit is live) is for a signed-in cabinet's sidebar; the model routing table (which vendors and
+    model ids we pay for) is an administrator's - publishing it told a stranger exactly what to name
+    on the paid proxy (the open-wallet incident, 2026-09)."""
+    from .auth import current_user, is_admin
+    try:
+        email = current_user(request)
+    except Exception:
+        email = None                       # an unreadable session is anonymous - fails CLOSED
+    if not email:
+        return {"ok": True}
+    d = {"ok": True, "build": BUILD, "qwen_configured": qwen.configured()}
+    if is_admin(email):
+        d["models"] = llm.routing_table()
+    return d
 
 @app.get("/api/models")
 async def models(user: str = Depends(require_user)):
@@ -689,6 +702,14 @@ def autopilot_control(campaign: str, action: str, user: str = Depends(require_us
     if not state:
         raise HTTPException(status_code=404, detail="unknown action")
     return {"ok": _ap.set_campaign_state(user, campaign, state)}
+
+
+@app.get("/api/autopilot/item/{item_id}")
+def autopilot_item(item_id: str, user: str = Depends(require_user)):
+    """The screen behind a two-word FIT / RESULT label: the full reasons, each model's vote, the job's log.
+    Owner-checked in item_detail - another account learns nothing, not even that the id exists."""
+    from . import autopilot as _ap
+    return _ap.item_detail(user, item_id)
 
 
 @app.post("/api/autopilot/item/{item_id}/skip")
