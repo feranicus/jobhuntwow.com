@@ -557,6 +557,12 @@ def api_logout(request: Request, response: Response):
     clear_session_cookie(response, request)
     if email:
         log(evt="auth", action="logout", result="ok", email=email)
+        # LOG OUT = HIS STANDBY SLOT IS WIPED (pool.py): nothing of his may wait there for the next user
+        try:
+            from . import pool as _pool
+            _pool.release_owner(email, "logged out")
+        except Exception as e:
+            log(evt="pool_release_failed", email=email, err=type(e).__name__)
     return {"ok": True}
 
 

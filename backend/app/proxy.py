@@ -13,6 +13,7 @@ Auth: the agent must send `Authorization: Bearer <AGENT_PROXY_TOKEN>` (a per-dep
 token, NOT the DO key). Set AGENT_PROXY_TOKEN in the droplet env.
 """
 import json
+import hmac
 import os
 
 import re
@@ -32,12 +33,23 @@ AGENT_PROXY_TOKEN = os.getenv("AGENT_PROXY_TOKEN", "")
 ROLE_ALIASES = {f"jhw-{r}": r for r in DEFAULT_MODELS}
 
 
-def _check_auth(authorization: str | None):
+def _check_auth(authorization: str | None, ip: str = "") -> str:
+    """-> WHO is charged. His agent's token: "proxy:<ip>" as before. A standby slot's own token
+    (pool.slot_proxy_token): the slot's CURRENT leaseholder, on their own per-user budget - a pool user
+    can never spend his allowance, and a slot between leases (wiping/free) spends nothing."""
     if not AGENT_PROXY_TOKEN:
         raise HTTPException(503, "AGENT_PROXY_TOKEN not configured on server")
     token = (authorization or "").removeprefix("Bearer ").strip()
-    if token != AGENT_PROXY_TOKEN:
+    if token and hmac.compare_digest(token.encode(), AGENT_PROXY_TOKEN.encode()):
+        return "proxy:" + (ip or "unknown")
+    from . import pool as _pool
+    slot = _pool.proxy_slot(token)
+    if not slot:
         raise HTTPException(401, "bad agent token")
+    owner = _pool.owner_for(slot)
+    if not owner:
+        raise HTTPException(403, "this standby slot has no user right now")
+    return owner
 
 
 def _resolve_model(requested: str) -> str:
@@ -114,11 +126,11 @@ def _client_ip(request: Request) -> str:
 
 @router.post("/chat/completions")
 async def chat_completions(request: Request, authorization: str | None = Header(default=None)):
-    _check_auth(authorization)
+    ip = _client_ip(request)
+    who = _check_auth(authorization, ip)
     payload = await request.json()
     requested = payload.get("model", "jhw-driver")
     payload["model"] = await _resolve_model_checked(requested)
-    ip = _client_ip(request)
     if payload["model"] not in _allowed_models():
         # REFUSED, RECORDED, AND ALERTED. The refusal line is the evidence -- who asked, from
         # where, for what -- and it is the single event this whole investigation has been waiting
@@ -132,7 +144,7 @@ async def chat_completions(request: Request, authorization: str | None = Header(
         try:
             from . import llm_events
             llm_events.record(payload["model"], None, caller="proxy.REFUSED", status="403",
-                              user=ip)
+                              user=who)
         except Exception:
             pass
         try:
@@ -155,7 +167,7 @@ async def chat_completions(request: Request, authorization: str | None = Header(
     from . import llm_meter as _meter
     try:
         _meter.gate(caller="proxy.chat_completions", model=payload.get("model"),
-                    user="proxy:" + (ip or "unknown"), ip=ip)
+                    user=who, ip=ip)
     except _meter.BudgetExceeded as _e:
         return JSONResponse({"error": {"message": str(_e), "type": "rate_limit_exceeded"}},
                             status_code=429, headers={"Retry-After": "3600"})
@@ -211,13 +223,13 @@ async def chat_completions(request: Request, authorization: str | None = Header(
             llm_events.record(payload.get("model"), (_body or {}).get("usage"),
                               caller="proxy.chat_completions",
                               ms=int((time.time() - _t0) * 1000),
-                              status=str(r.status_code), user=ip)
+                              status=str(r.status_code), user=who)
         except Exception:
             pass
         # ITS OWN try: the ledger must never be able to skip the budget write.
         _meter.record("proxy.chat_completions", payload.get("model"),
                       (_body or {}).get("usage"), ms=int((time.time() - _t0) * 1000),
-                      status=str(r.status_code), user="proxy:" + (ip or "unknown"))
+                      status=str(r.status_code), user=who)
         return JSONResponse(_body, status_code=r.status_code)
 
     async def gen():
@@ -241,7 +253,7 @@ async def chat_completions(request: Request, authorization: str | None = Header(
         try:
             from . import llm_events
             llm_events.record(payload.get("model"), None, caller="proxy.chat_completions.stream",
-                              ms=int((time.time() - _t0) * 1000), status="stream", user=ip)
+                              ms=int((time.time() - _t0) * 1000), status="stream", user=who)
         except Exception:
             pass
         # UNKNOWN TOKENS STILL COST, AND IN THEIR OWN try. A stream carries no usage block, so
@@ -249,7 +261,7 @@ async def chat_completions(request: Request, authorization: str | None = Header(
         # the actor did -- and a raise in the ledger above must not take it with it.
         _meter.record("proxy.chat_completions.stream", payload.get("model"), None,
                       ms=int((time.time() - _t0) * 1000), status="stream",
-                      user="proxy:" + (ip or "unknown"))
+                      user=who)
     return StreamingResponse(gen(), media_type="text/event-stream")
 
 
@@ -260,7 +272,7 @@ async def chat_completions(request: Request, authorization: str | None = Header(
 # sends only typed questions over his answer KEYS; it never receives his key or another model.
 @router.post("/systemone")
 async def systemone(request: Request, authorization: str | None = Header(default=None)):
-    _check_auth(authorization)
+    who = _check_auth(authorization, _client_ip(request))
     import asyncio
     from . import jev as _jev, llm_meter as _meter
     if not _jev.enabled():
@@ -270,7 +282,7 @@ async def systemone(request: Request, authorization: str | None = Header(default
     if not isinstance(questions, dict) or not questions or len(questions) > 64:
         raise HTTPException(400, "questions: 1-64 typed questions")
     ip = _client_ip(request)
-    _meter.set_current_user("proxy:" + (ip or "unknown"))
+    _meter.set_current_user(who)
     try:
         answers = await asyncio.to_thread(_jev.system_one, body.get("state") or "", questions, "proxy.systemone")
     except _meter.BudgetExceeded as e:

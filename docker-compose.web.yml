@@ -47,6 +47,12 @@ services:
       # be turned off with a container restart and no deploy if it ever refuses a real page.
       - JHW_PROBE_404=1
       - EVER_JOBS_URL=http://ever-jobs:3001
+      # THE EMPLOYER'S EMAIL IS THE PROOF (2026-12-13): an autopilot card is green "Confirmed" only when a
+      # mail from the employer is filed against it. Read-only (gmail.readonly via the existing service
+      # account's domain-wide delegation), both mailboxes the forms use. If the Workspace admin has not
+      # granted gmail.readonly, Job Scout says so on every card instead of pretending.
+      - JHW_MAIL_READ=1
+      - JHW_MAIL_BOXES=feranicus@s4biz.io,evgeny@s4biz.io
       # What this project serves, DECLARED. A declaration is available on the first request; a
       # learned route is not. Mirrors spa_guard.CLIENT_ROUTES, which mirrors frontend/src/App.jsx.
       - PERSEUS_OUR_ROUTES=/,/login,/signup,/scout,/pipeline,/electronic,/tailor,/hermes,/connections,/security,/users,/credits

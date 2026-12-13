@@ -28,7 +28,22 @@ for i in {1..40}; do
 done
 sleep 3
 
+# THE ROUTE SWITCH (2026-12-13): 'my home IP for every site' on Job Scout = the worker writes the
+# Tailscale proxy here and restarts Chrome; every tab, his own in noVNC included, then leaves through
+# his PC. Empty/absent = direct. CDP and loopback never go through it.
+PROXY_ARGS=()
+PF=/agent/out/route/chrome_proxy
+if [ -s "$PF" ]; then
+  PX=$(head -c 200 "$PF" | tr -d '\r\n ')
+  case "$PX" in
+    http://*|socks5://*) PROXY_ARGS=(--proxy-server="$PX" "--proxy-bypass-list=<-loopback>")
+                         echo "[chrome] every page leaves through $PX (route: home)";;
+    *) echo "[chrome] ignored an unexpected proxy value in $PF";;
+  esac
+fi
+
 exec /usr/bin/google-chrome-stable \
+  "${PROXY_ARGS[@]}" \
   --no-sandbox \
   --disable-gpu \
   --disable-dev-shm-usage \

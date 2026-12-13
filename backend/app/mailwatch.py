@@ -63,7 +63,7 @@ def run_once(fetch=None, rows=None, messages=None, tell=None, now=None) -> dict:
         if not gm.configured() and fetch is None:
             out["note"] = gm.status()["note"]
             return out
-        messages, out["note"] = gm.fetch_recent(days=LOOKBACK_DAYS, fetch=fetch)
+        messages, out["note"] = gm.fetch_all(days=LOOKBACK_DAYS, fetch=fetch)
     out["read"] = len(messages or [])
     if rows is None:
         try:

@@ -34,6 +34,11 @@ import time
 SENDER = os.environ.get("GMAIL_SENDER", "")
 SA_B64 = os.environ.get("GMAIL_SA_B64", "")
 SCOPE = "https://www.googleapis.com/auth/gmail.readonly"
+# EVERY MAILBOX AN APPLICATION MAY ANSWER TO (2026-12-13): forms carry feranicus@s4biz.io (his resume) and
+# ATS accounts are registered with evgeny@s4biz.io. One delegated credential reads each (subject=box).
+# Addresses are not secrets; committing them makes "which mailboxes are read" auditable.
+BOXES = [b.strip() for b in os.environ.get("JHW_MAIL_BOXES", ",".join(x for x in (SENDER, "evgeny@s4biz.io") if x)).split(",")
+         if "@" in b.strip()]
 API = "https://gmail.googleapis.com/gmail/v1/users/%s"
 # What we ask Gmail for. Narrow on purpose: this reads a job-hunt mailbox, not a life.
 DEFAULT_QUERY = os.environ.get(
@@ -65,14 +70,14 @@ def status() -> dict:
     }
 
 
-def _token():
+def _token(box=""):
     """A bearer token for the READ scope, impersonating the mailbox owner. Same pattern as the send
     path, one scope different -- so a token minted here can never send anything."""
     from google.auth.transport.requests import Request as GRequest
     from google.oauth2 import service_account
     info = json.loads(base64.b64decode(SA_B64))
     creds = service_account.Credentials.from_service_account_info(
-        info, scopes=[SCOPE], subject=SENDER)
+        info, scopes=[SCOPE], subject=box or SENDER)
     creds.refresh(GRequest())
     return creds.token
 
@@ -153,7 +158,17 @@ def parse_message(d: dict) -> dict:
     }
 
 
-def fetch_recent(days=None, query=None, limit=None, fetch=None, token=None) -> tuple:
+def fetch_all(days=None, fetch=None) -> tuple:
+    """Every mailbox in BOXES -> (messages, note). One box failing never loses another's mail."""
+    msgs, notes = [], []
+    for box in (BOXES or [SENDER]):
+        m, n = fetch_recent(days=days, fetch=fetch, box=box)
+        msgs += m
+        notes.append("%s: %s" % (box, n))
+    return msgs, "; ".join(notes)
+
+
+def fetch_recent(days=None, query=None, limit=None, fetch=None, token=None, box="") -> tuple:
     """(messages, note). Reads the last `days` of the mailbox. NEVER raises: a mail fault must not
     touch the pipeline, and an empty list with a stated reason is an honest answer."""
     if not configured() and fetch is None:
@@ -163,11 +178,11 @@ def fetch_recent(days=None, query=None, limit=None, fetch=None, token=None) -> t
     q = "%s newer_than:%dd" % (query or DEFAULT_QUERY, max(1, days))
     http = _http(fetch)
     try:
-        tok = token or (_token() if fetch is None else "test")
+        tok = token or (_token(box) if fetch is None else "test")
     except Exception as e:
         return [], "the mail credentials were refused: %r" % (e,)
     hdr = {"Authorization": "Bearer %s" % tok}
-    base = API % (SENDER or "me")
+    base = API % (box or SENDER or "me")
     try:
         code, data = http(base + "/messages", headers=hdr,
                           params={"q": q, "maxResults": limit})

@@ -620,16 +620,32 @@ class WorkerReq(BaseModel):
 
 
 def require_worker(request: Request) -> str:
-    from . import autopilot as _ap
-    if not _ap.token_ok(request.headers.get("authorization", "")):
+    """-> 'main' (his worker, the master token) or 'slot1'.. (a standby slot, its OWN derived token)."""
+    from . import pool as _pool
+    ident = _pool.identity(request.headers.get("authorization", ""))
+    if not ident:
         raise HTTPException(status_code=401, detail="worker token required")
-    return "worker"
+    return ident
 
 
-def _ap_item_held(req: "WorkerReq") -> dict:
-    from . import autopilot as _ap
-    it = _ap.item_owner(req.item)
-    if not it or it.get("state") != "working" or it.get("worker") != req.worker[:60]:
+def _main_worker_only(ident: str) -> None:
+    """His Telegram, his logs, his learned answers, his home bridge: never a standby slot's business."""
+    if ident != "main":
+        raise HTTPException(status_code=403, detail="not for a standby slot")
+
+
+def _ap_scoped(ident: str, item_id: str) -> dict:
+    """The item, if this worker may touch it at all: his worker his items, a slot its leaseholder's."""
+    from . import autopilot as _ap, pool as _pool
+    it = _ap.item_owner(item_id)
+    if not it or not _pool.scope_ok(ident, it.get("owner", "")):
+        raise HTTPException(status_code=409, detail="this worker does not hold that item")
+    return it
+
+
+def _ap_item_held(req: "WorkerReq", ident: str = "main") -> dict:
+    it = _ap_scoped(ident, req.item)
+    if it.get("state") != "working" or it.get("worker") != req.worker[:60]:
         raise HTTPException(status_code=409, detail="this worker does not hold that item")
     return it
 
@@ -648,6 +664,7 @@ class WorkerLogReq(BaseModel):
 
 @app.post("/api/autopilot/worker/logs")
 def autopilot_worker_logs(req: WorkerLogReq, _w: str = Depends(require_worker)):
+    _main_worker_only(_w)
     import base64 as _b64
     from . import autopilot as _ap
     try:
@@ -659,10 +676,10 @@ def autopilot_worker_logs(req: WorkerLogReq, _w: str = Depends(require_worker)):
 
 @app.get("/api/autopilot/logs/{kind}")
 def autopilot_log_download(kind: str, tail: int = 0, user: str = Depends(require_user)):
-    """One button per log on Job Scout. Only the autopilot's own account may read them."""
+    """One button per log on Job Scout. Only HIS account may read them - they are his stack's logs."""
     from fastapi.responses import Response as _Resp
     from . import autopilot as _ap
-    if not _ap.allowed(user):
+    if not _ap.is_main(user):
         raise HTTPException(status_code=403, detail="the autopilot is not enabled for this account")
     if kind not in _ap.LOG_KINDS:
         raise HTTPException(status_code=404, detail="unknown log")
@@ -683,7 +700,11 @@ def autopilot_start(req: AutopilotStartReq, user: str = Depends(require_user)):
     res = _sr.results(req.run_id, user)
     if not run or not res.get("known"):
         raise HTTPException(status_code=409, detail="that search is no longer in memory (the server restarted) - run it again")
-    return _ap.start(user, res.get("jobs") or [], query=str(run["params"].get("query") or ""), params=run["params"])
+    out = _ap.start(user, res.get("jobs") or [], query=str(run["params"].get("query") or ""), params=run["params"])
+    if out.get("ok"):
+        from . import pool as _pool
+        out["pool"] = _pool.acquire(user)       # his own stack, a standby slot, or a place in the queue
+    return out
 
 
 @app.post("/api/autopilot/rescore")
@@ -701,7 +722,14 @@ def autopilot_control(campaign: str, action: str, user: str = Depends(require_us
     state = {"pause": "paused", "resume": "active", "stop": "stopped"}.get(action)
     if not state:
         raise HTTPException(status_code=404, detail="unknown action")
-    return {"ok": _ap.set_campaign_state(user, campaign, state)}
+    ok = _ap.set_campaign_state(user, campaign, state)
+    from . import pool as _pool
+    if ok and state == "active":
+        _pool.acquire(user)
+    elif ok and not any(cp["state"] == "active" for cp in _ap.status(user).get("campaigns", [])):
+        # nothing of theirs is running any more: the standby slot is WIPED and goes back to the pool
+        _pool.release_owner(user, "paused/stopped by the user")
+    return {"ok": ok}
 
 
 class BaselineReq(BaseModel):
@@ -742,8 +770,9 @@ class WorkerBaselineReq(BaseModel):
 @app.post("/api/autopilot/worker/baseline")
 def autopilot_worker_baseline(req: WorkerBaselineReq, _w: str = Depends(require_worker)):
     """The same, for a file he sent the Telegram bot: it belongs to his NEWEST search."""
+    _main_worker_only(_w)
     from . import autopilot as _ap
-    cp = _ap.latest_campaign()
+    cp = next((_ap.latest_campaign(u) for u in sorted(_ap.USERS) if _ap.latest_campaign(u)), {})
     if not cp:
         raise HTTPException(status_code=409, detail="there is no search yet - run one on Job Scout first")
     ok, why = _ap.set_baseline(cp["owner"], cp["id"], req.kind, req.name, _baseline_text(req.name, req.b64))
@@ -756,9 +785,10 @@ class RouteReq(BaseModel):
 
 @app.post("/api/autopilot/route")
 def autopilot_route(req: RouteReq, user: str = Depends(require_user)):
-    """auto | home | server - which address the job sites see (the Job Scout switch)."""
+    """auto | home | server - which address the job sites see (the Job Scout switch). HIS only: the
+    home address is his PC, and a standby slot never uses it."""
     from . import autopilot as _ap
-    if not _ap.allowed(user):
+    if not _ap.is_main(user):
         raise HTTPException(status_code=403, detail="the autopilot is not enabled for this account")
     if not _ap.set_route(user, req.mode):
         raise HTTPException(status_code=400, detail="mode must be one of: auto, home, server")
@@ -782,23 +812,47 @@ def autopilot_skip(item_id: str, user: str = Depends(require_user)):
     return {"ok": _ap.request_skip(user, item_id)}
 
 
+@app.post("/api/autopilot/item/{item_id}/handoff")
+def autopilot_handoff(item_id: str, user: str = Depends(require_user)):
+    """'Finish it in the live browser': refill this job, stop before Submit, keep it open, wait for him."""
+    from . import autopilot as _ap
+    if not _ap.allowed(user):
+        raise HTTPException(status_code=403, detail="the autopilot is not enabled for this account")
+    out = _ap.request_handoff(user, item_id)
+    if out.get("ok") and not _ap.is_main(user):
+        from . import pool as _pool
+        out["pool"] = _pool.acquire(user)          # a pool user needs their browser for it
+    return out
+
+
+@app.post("/api/autopilot/item/{item_id}/handoff/{outcome}")
+def autopilot_handoff_end(item_id: str, outcome: str, user: str = Depends(require_user)):
+    """His 'I submitted it' / 'Give up' while the filled form waits for him in the live browser."""
+    from . import autopilot as _ap
+    if outcome not in ("submitted", "gave_up"):
+        raise HTTPException(status_code=404, detail="unknown outcome")
+    return {"ok": _ap.end_handoff(user, item_id, outcome)}
+
+
 @app.post("/api/autopilot/worker/resolve")
 def autopilot_resolve(req: WorkerReq, _w: str = Depends(require_worker)):
     """The employer's OWN posting for a job a board listed - from our ATS index (resolve.py)."""
     from . import resolve as _rs
-    it = _ap_item_held(req)
+    it = _ap_item_held(req, _w)
     return _rs.employer_posting(it.get("title", ""), it.get("company", ""))
 
 
 @app.post("/api/autopilot/worker/pause")
 def autopilot_worker_pause(req: WorkerReq, _w: str = Depends(require_worker)):
     from . import autopilot as _ap
+    _ap_scoped(_w, req.item)
     return {"ok": _ap.worker_pause(req.worker, req.item, req.why)}
 
 
 @app.get("/api/autopilot/worker/answers")
 def autopilot_worker_answers(_w: str = Depends(require_worker)):
     """What the autopilot has LEARNED (uploaded by the twin) - `python ship.py` merges it into candidate.md."""
+    _main_worker_only(_w)
     import json as _json
     from . import autopilot as _ap
     try:
@@ -811,6 +865,7 @@ def autopilot_worker_answers(_w: str = Depends(require_worker)):
 def autopilot_worker_requeue(req: WorkerReq, _w: str = Depends(require_worker)):
     """A parked job continues once his answers have arrived (snapshot.py: save -> learn -> continue)."""
     from . import autopilot as _ap
+    _ap_scoped(_w, req.item)
     return {"ok": _ap.requeue(req.worker, req.item, req.why)}
 
 
@@ -818,14 +873,21 @@ def autopilot_worker_requeue(req: WorkerReq, _w: str = Depends(require_worker)):
 def autopilot_worker_confirm(req: WorkerReq, _w: str = Depends(require_worker)):
     """The postmortem: a saved page shows the SITE's confirmation -> the card is APPLIED (worker token only)."""
     from . import autopilot as _ap
+    _ap_scoped(_w, req.item)
     return {"ok": _ap.confirm_applied(req.worker, req.item, req.why)}
 
 
 @app.post("/api/autopilot/worker/claim")
 def autopilot_claim(req: WorkerReq, _w: str = Depends(require_worker)):
-    from . import autopilot as _ap
-    _ap.heartbeat(req.worker, note="claiming")
-    return _ap.claim(req.worker)
+    from . import autopilot as _ap, pool as _pool
+    # WHOSE JOBS is decided by the TOKEN, not by anything the worker says (2026-12-13, the standby pool)
+    name = req.worker[:60]
+    if (_w != "main") != name.startswith("slot") or (_w != "main" and not name.startswith(_w + ":")):
+        # a slot's worker NAME carries its slot (slot1:twin), so a release can re-queue exactly its jobs
+        raise HTTPException(status_code=400, detail="worker name must be %s" % ("'<slot>:<name>'" if _w != "main" else "not slot-prefixed"))
+    _ap.heartbeat(name, note="claiming")
+    owners = sorted(_ap.USERS) if _w == "main" else [o for o in [_pool.owner_for(_w)] if o]
+    return _ap.claim(name, owners=owners)
 
 
 @app.post("/api/autopilot/worker/heartbeat")
@@ -838,6 +900,7 @@ def autopilot_heartbeat(req: WorkerReq, _w: str = Depends(require_worker)):
 @app.post("/api/autopilot/worker/home")
 def autopilot_home(req: WorkerReq, _w: str = Depends(require_worker)):
     """The twin's measurement of the home bridge (Tailscale through his PC) - shown on Job Scout."""
+    _main_worker_only(_w)
     from . import autopilot as _ap
     _ap.home_bridge(req.worker, req.home or {})
     return {"ok": True}
@@ -846,6 +909,7 @@ def autopilot_home(req: WorkerReq, _w: str = Depends(require_worker)):
 @app.post("/api/autopilot/worker/report")
 def autopilot_report(req: WorkerReq, _w: str = Depends(require_worker)):
     from . import autopilot as _ap
+    _ap_scoped(_w, req.item)
     return _ap.report(req.worker, req.item, req.state, req.stage, req.why, req.score, req.job_id, req.line)
 
 
@@ -853,8 +917,8 @@ def autopilot_report(req: WorkerReq, _w: str = Depends(require_worker)):
 async def autopilot_qualify(req: WorkerReq, _w: str = Depends(require_worker)):
     """The DECISION is made here, deterministically, from the models' scores (qualify.py)."""
     from . import qualify as _q, llm_meter as _lm
-    it = _ap_item_held(req)
-    _lm.set_current_user(it.get("owner", ""))     # every model call is his - the LLM log finds them
+    it = _ap_item_held(req, _w)
+    _lm.set_current_user(it.get("owner", ""))     # every model call is the item OWNER's - his, or a pool user's own budget
     return await _q.qualify(it.get("title", ""), it.get("company", ""), req.jd_text, req.profile)
 
 
@@ -862,7 +926,7 @@ async def autopilot_qualify(req: WorkerReq, _w: str = Depends(require_worker)):
 async def autopilot_tailor(req: WorkerReq, _w: str = Depends(require_worker)):
     """The SAME Tailor he uses, for the item's owner: the documents and the Pipeline row are his."""
     from . import electronic as _el, llm_meter as _lm
-    it = _ap_item_held(req)
+    it = _ap_item_held(req, _w)
     _lm.set_current_user(it.get("owner", ""))
     # THE POSTING'S OWN IDENTITY GOES WITH IT (2026-12-11): the Tailor was handed bare text, so the
     # documents came out "employer not named, role -" from a 511-char scrape. Title, employer and
@@ -910,8 +974,8 @@ def autopilot_attach(req: WorkerAttachReq, _w: str = Depends(require_worker)):
     """The proof, ON THE CARD: the final screen and the engine's log of what it answered."""
     import base64 as _b64
     from . import attach as _att, autopilot as _ap, electronic as _el, tracker as _tr
-    it = _ap.item_owner(req.item)
-    if not it or not it.get("job_id") or it.get("worker") != req.worker[:60]:
+    it = _ap_scoped(_w, req.item)
+    if not it.get("job_id") or it.get("worker") != req.worker[:60]:
         raise HTTPException(status_code=409, detail="this worker does not hold a tailored item by that id")
     try:
         blob = _b64.b64decode(req.b64, validate=True)
@@ -924,10 +988,40 @@ def autopilot_attach(req: WorkerAttachReq, _w: str = Depends(require_worker)):
 @app.get("/api/autopilot/worker/artifact/{item}/{filename}")
 def autopilot_artifact(item: str, filename: str, _w: str = Depends(require_worker)):
     from . import autopilot as _ap, electronic as _el
-    it = _ap.item_owner(item)
-    if not it or not it.get("job_id"):
+    it = _ap_scoped(_w, item)
+    if not it.get("job_id"):
         raise HTTPException(status_code=404, detail="no documents for that item")
     return _el.artifact(it["job_id"], filename, email=it["owner"])
+
+
+# ============================================================== THE STANDBY POOL (pool.py, 2026-12-13)
+@app.get("/api/autopilot/worker/kit")
+def autopilot_worker_kit(_w: str = Depends(require_worker)):
+    """A standby slot asks: whom do I work for, with which facts? Only that leaseholder's own data."""
+    from . import pool as _pool
+    if _w == "main":
+        raise HTTPException(status_code=403, detail="his worker reads candidate.md, not a kit")
+    return _pool.kit(_w)
+
+
+@app.get("/api/autopilot/pool/desired")
+def autopilot_pool_desired(_w: str = Depends(require_worker)):
+    """The twin's host agent (master token only): which slots to run, which to WIPE. No e-mail addresses."""
+    _main_worker_only(_w)
+    from . import pool as _pool
+    return {"slots": _pool.desired()}
+
+
+class PoolWipedReq(BaseModel):
+    slot: str
+
+
+@app.post("/api/autopilot/pool/wiped")
+def autopilot_pool_wiped(req: PoolWipedReq, _w: str = Depends(require_worker)):
+    """The host agent removed that slot's containers, volumes and files - only now may it be reused."""
+    _main_worker_only(_w)
+    from . import pool as _pool
+    return {"ok": _pool.wiped(req.slot)}
 
 
 # THE LIVE BROWSER (novnc.py): /novnc/* -> the autopilot's Chromium on the twin, over the VPC,

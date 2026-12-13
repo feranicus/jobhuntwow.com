@@ -232,3 +232,23 @@ on the twin, `teamlock.TWIN_LOCK` = `/opt/jobhuntwow/.staging.lock`:
   while your ship runs; that is the lock working.
 - A lock older than 90 minutes is stale and broken automatically (a killed run cannot clean up).
 - An unreachable twin fails OPEN, out loud. Nothing to run by hand. `tests/test_twin_lock.py`.
+
+## The standby pool - the autopilot for other users (2026-12-13)
+
+Any signed-in account can now press **Start Qualifying & Applying**. His account keeps its own stack
+(`jhw-ap-*`). Everyone else gets one of two **standby slots** on the twin (`jhw-ap-slot1-*`,
+`jhw-ap-slot2-*`: Chrome + noVNC + worker), or a place in a queue when both are taken.
+
+- **Asleep until leased.** The slots are compose services behind profile `pool`: `python ship.py
+  --autopilot` installs them but starts nothing. `pool_agent.py` (systemd `jhw-ap-pool.timer`, every
+  30 s, on the twin itself) asks jobhw.org which slots are leased and starts only those.
+- **Wiped between users.** Pause/Stop with nothing else running, log out, 10 minutes with nothing
+  left to do, or a 2-hour lease while someone waits: the slot goes to `wiping`. The agent removes the
+  containers, the browser-profile volume and every slot folder, measures that nothing is left, and only
+  then reports `wiped`. A slot that will not wipe stays out of service.
+- **Isolated by construction.** Each slot holds its own HMAC-derived tokens (never the master ones):
+  it can claim only its leaseholder's jobs, its model calls are charged to that user's own budget, and
+  it never gets his Telegram, his home IP (Tailscale), his candidate.md, his templates or his ATS
+  password. Each user's noVNC shows only their own slot (VPC ports 9091 / 9092).
+- **Check it:** `journalctl -u jhw-ap-pool` on the twin; the gate's `ap_pool_ready` check.
+  Tests: `tests/test_pool.py`.

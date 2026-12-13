@@ -29,7 +29,8 @@ AGENT = os.path.join(HERE, "agent")
 REMOTE = "/opt/jhw-autopilot"
 SHIP = ["agent.py", "autopilot_worker.py", "ask.py", "obs.py", "tailor.py", "stealth.py", "jhw_bot.py",
         "Dockerfile", "requirements.txt", "supervisord.conf", "run-chrome.sh", "docker-compose.autopilot.yml",
-        "flows", "templates", "userdata", "bot", "stagehand-svc"]
+        "flows", "templates", "userdata", "bot", "stagehand-svc",
+        "pool_agent.py"]   # THE STANDBY POOL's host agent (runs on the twin itself, systemd, every 30 s)
 OUT_FILES = ["ats_accounts.json", "learned_answers.json"]
 SKIP_EXT = (".old", ".bak", ".rar", ".pyc", ".zip")
 ENV_FROM_AGENT = ["TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID", "JHW_WORKDAY_EMAIL", "JHW_WORKDAY_PASSWORD",
@@ -251,7 +252,7 @@ def script(b64: str, env: str) -> str:
         "tar -xzf /tmp/ap.tgz -C %s && rm -f /tmp/ap.tgz" % REMOTE,
         # root-owned, 600: the worker runs as root WITHOUT capabilities (cap_drop ALL), so it can read
         # files it OWNS and nothing else - a chown to another uid would lock it out of its own data
-        "mkdir -p out out/asks && chown -R 0:0 out userdata && (chmod 600 out/*.json 2>/dev/null || true)",
+        "mkdir -p out out/asks out/route && chown -R 0:0 out userdata && chmod 755 out/route && (chmod 600 out/*.json 2>/dev/null || true)",  # out/route: the browser reads the route switch (ro)
         "echo '== autopilot.env (chmod 600) =='",
         "cat > autopilot.env <<'ENV'", env.rstrip("\n"), "ENV",
         "chmod 600 autopilot.env",
@@ -273,6 +274,14 @@ def script(b64: str, env: str) -> str:
         "printf '[Unit]\\nDescription=jhw autopilot browser watchdog\\n[Service]\\nType=oneshot\\nExecStart=/usr/local/bin/jhw-ap-watchdog.sh\\n' > /etc/systemd/system/jhw-ap-watchdog.service",
         "printf '[Unit]\\nDescription=run the jhw autopilot watchdog every minute\\n[Timer]\\nOnBootSec=3min\\nOnUnitActiveSec=60s\\n[Install]\\nWantedBy=timers.target\\n' > /etc/systemd/system/jhw-ap-watchdog.timer",
         "systemctl daemon-reload && systemctl enable --now jhw-ap-watchdog.timer >/dev/null 2>&1 && echo '  watchdog timer armed (every 60 s)'",
+        # THE STANDBY POOL (2026-12-13): two more Chrome+worker stacks for OTHER users, defined but asleep
+        # (profile `pool`, no containers = no CPU, no RAM). jobhw.org leases them; this agent starts a
+        # leased one and WIPES a released one (containers, volume, folders) before it is reused.
+        "echo '== standby pool: 2 sleeping slots + the host agent that starts and wipes them =='",
+        "mkdir -p slots/slot1 slots/slot2 && chmod 700 slots && touch slots/slot1/slot.env slots/slot2/slot.env && chmod 600 slots/*/slot.env",
+        "printf '[Unit]\\nDescription=jhw standby pool agent (start leased slots, wipe released ones)\\n[Service]\\nType=oneshot\\nExecStart=/usr/bin/python3 %s/pool_agent.py\\n' > /etc/systemd/system/jhw-ap-pool.service" % REMOTE,
+        "printf '[Unit]\\nDescription=run the jhw standby pool agent every 30 s\\n[Timer]\\nOnBootSec=2min\\nOnUnitActiveSec=30s\\n[Install]\\nWantedBy=timers.target\\n' > /etc/systemd/system/jhw-ap-pool.timer",
+        "systemctl daemon-reload && systemctl enable --now jhw-ap-pool.timer >/dev/null 2>&1 && echo '  pool agent armed (every 30 s); slots asleep until a user leases one'",
         "echo '== build + start (own project: jhw-autopilot) - DETACHED, so a dropped ssh cannot kill it =='",
         "cat > build.sh <<'BUILD'",
         BUILD_SH.rstrip("\n"),
@@ -406,7 +415,7 @@ def deploy() -> int:
 GATE_NAMES = ["ap_browser_healthy", "ap_stagehand_healthy", "ap_worker_running", "ap_bot_running",
               "ap_no_restarts", "ap_cdp_answers", "ap_stagehand_health", "ap_novnc_local",
               "ap_novnc_vpc", "ap_novnc_not_public", "ap_worker_has_token", "ap_worker_graph_builds",
-              "ap_engine_imports", "ap_tailscale_up"]
+              "ap_engine_imports", "ap_tailscale_up", "ap_pool_ready"]
 
 GATE_SH = r"""set +e
 chk(){ printf 'CHECK|%s|%s|%s\n' "$1" "$2" "$(printf '%s' "$3" | tr '\n|' '  ' | cut -c1-400)"; }
@@ -458,6 +467,16 @@ except Exception: print("unreadable")' 2>&1)
   [ "$TB" = Running ] && chk ap_tailscale_up yes "jhw-ap-tailscale is logged in to the tailnet (BackendState=Running)" || chk ap_tailscale_up no "jhw-ap-tailscale BackendState=${TB:-container not running}; log: $(docker logs --tail 5 jhw-ap-tailscale 2>&1)"
 else
   chk ap_tailscale_up yes "home bridge not configured (no TS_AUTHKEY) - nothing to check"
+fi
+# THE STANDBY POOL: the slots are DEFINED (compose parses them), the agent's timer is armed, and the slots
+# hold nothing of a previous user unless they are leased (a running slot is a lease, not a leak).
+PSV=$(cd /opt/jhw-autopilot && docker compose -f docker-compose.autopilot.yml --profile pool config --services 2>&1 | grep -c '^jhw-slot[0-9]*-\(browser\|worker\)$')
+PTM=$(systemctl is-active jhw-ap-pool.timer 2>&1)
+PRUN=$(docker ps --format '{{.Names}}' | grep -c '^jhw-ap-slot' || true)
+if [ "${PSV:-0}" -ge 4 ] && [ "$PTM" = active ]; then
+  chk ap_pool_ready yes "$PSV slot services defined, pool agent timer $PTM, $PRUN slot container(s) running (leased; 0 = all asleep)"
+else
+  chk ap_pool_ready no "standby pool not ready: slot services defined=${PSV:-0} (want 4), agent timer=$PTM"
 fi
 echo AP_GATE_END
 """

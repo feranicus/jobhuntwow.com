@@ -111,7 +111,14 @@ ck(q.parse_vote("nothing here") == (None, "no JSON in the answer") and q.parse_v
 jobs = [{"url": "https://jobs.lever.co/planettechnologies/91cc", "role": "Senior IT Project Manager", "company": "planettechnologies", "ats": "lever"},
         {"url": "https://apply.workable.com/maker-lab/j/7ADC", "role": "Project Manager (Creative & Social)", "company": "Maker Lab", "ats": "workable"},
         {"url": "javascript:alert(1)", "role": "x"}]
-ck(not ap.start("someone@else.com", jobs)["ok"], "only the enabled account can start the autopilot")
+# DOCTRINE CHANGED 2026-12-13 (his order: every feature for ANY user, on standby slots - pool.py).
+# Was: "only the enabled account can start the autopilot" (ap.start refused anyone else). Now that holds
+# only with the pool switched off; with it on, another account may start, and runs on a standby slot.
+os.environ["AUTOPILOT_POOL"] = "0"
+ck(not ap.start("someone@else.com", jobs)["ok"], "with the pool OFF, only his account can start the autopilot")
+os.environ["AUTOPILOT_POOL"] = "1"
+ck(ap.allowed("someone@else.com") and not ap.is_main("someone@else.com") and ap.is_main("feranicus@gmail.com"),
+   "with the pool ON, any signed-in account may start - but only his is 'main' (his stack, Telegram, home IP, logs)")
 s = ap.start("feranicus@gmail.com", jobs, query="project manager")
 ck(s["ok"] and s["queued"] == 2 and s["no_link"] == 1, "a search becomes a campaign; a non-http link is not queued", s)
 s2 = ap.start("feranicus@gmail.com", jobs[:1], query="again")
@@ -214,10 +221,15 @@ r = call("POST", "/api/autopilot/worker/claim", {"worker": "x"}, token="t" * 40)
 ck(r["status"] == 200 and "item" in json.loads(r["body"]), "the right token claims (the campaign route does not swallow worker/claim)", r["status"])
 ck(call("GET", "/api/autopilot/status")["status"] == 401, "his status page needs a session")
 other = json.loads(call("GET", "/api/autopilot/status", cookie=session("other@example.com"))["body"])
-ck(other.get("allowed") is False and not other.get("campaigns"), "another account sees no autopilot at all")
+# 2026-12-13 (pool): another account is now ALLOWED a search of its own, but sees none of his: no campaigns,
+# no home bridge, no route, no workers of his.
+ck(other.get("main") is False and not other.get("campaigns") and "home" not in other and "route" not in other
+   and not other.get("workers"), "another account sees nothing of his autopilot - not his runs, bridge, route or worker")
 mine = json.loads(call("GET", "/api/autopilot/status", cookie=session("feranicus@gmail.com"))["body"])
 ck(mine.get("allowed") and mine.get("campaigns"), "his account sees its campaigns")
-ck(call("POST", "/api/autopilot/start", {"run_id": "x"}, cookie=session("other@example.com"))["status"] == 403, "start is refused for any other account")
+# 2026-12-13 (pool): was 403 for any other account; now another account reaches the same checks he does
+ck(call("POST", "/api/autopilot/start", {"run_id": "x"}, cookie=session("other@example.com"))["status"] == 409,
+   "another account may start a search of its own (here: refused only because that search is not in memory)")
 ck(call("POST", "/api/autopilot/start", {"run_id": "gone"}, cookie=session("feranicus@gmail.com"))["status"] == 409,
    "a search the server no longer holds is a clear 409, not an empty campaign")
 ck(call("POST", "/api/autopilot/worker/qualify", {"worker": "nobody", "item": "it-x", "jd_text": "x"}, token="t" * 40)["status"] == 409,
@@ -977,8 +989,10 @@ with ap._con() as _c:
     _st = {r["id"]: r["state"] for r in _c.execute("SELECT id, state FROM items WHERE id LIKE 'it-rs%'")}
 ck(int(_rs.get("queued") or 0) >= 2 and _st == {"it-rs0": "queued", "it-rs1": "queued", "it-rs2": "rejected", "it-rs3": "rejected"},
    "Re-score queues every OLD rejection again; his Skip and a current-rules rejection stay put", (_rs, _st))
-ck(call("POST", "/api/autopilot/rescore", {}, cookie=session("other@example.com"))["status"] == 403
-   and "Re-score old rejections" in _jsx, "only his account can re-score, and the button is on Job Scout")
+# 2026-12-13 (pool): was 403 for another account; now it may re-score ITS OWN rejections - and has none of his
+_rso = call("POST", "/api/autopilot/rescore", {}, cookie=session("other@example.com"))
+ck(_rso["status"] == 200 and int(json.loads(_rso["body"]).get("queued") or 0) == 0
+   and "Re-score old rejections" in _jsx, "another account's re-score touches only its own jobs (none of his), and the button is on Job Scout")
 ck(all(w.is_board(u) for u in ("https://jobsbylevel.com/jobs/pm-at-open-cosmos", "https://www.arbeitsagentur.de/jobsuche/x",
                                  "https://www.linkedin.com/jobs/view/4472877018"))
    and not w.is_board("https://job-boards.greenhouse.io/acme/jobs/1"),
@@ -2092,7 +2106,8 @@ ck(_rt == {"auto": (False, True), "home": (True, True), "server": (False, False)
    "auto = home IP only for a blocking site; home = always; server = never; no bridge = never", _rt)
 _w37 = open(os.path.join(ROOT, "agent", "autopilot_worker.py"), encoding="utf-8").read()
 ck('JHW_BROWSER_PROXY=HOME_PROXY if route_home(bool(item.get("via_home")))' in _w37 and "if route_home(bool(BLOCK_RX.search" in _w37
-   and 'item.get("route") in ("auto", "home", "server")' in _w37.split("def loop()")[1],
+   # 2026-12-13: the route is now read from EVERY claim (idle ones too, section 40), not only a job's
+   and '_rt = (item or got).get("route")' in _w37.split("def loop()")[1],
    "WIRED: every claimed job carries the route, and both the posting fetch and the engine's browser obey it")
 ap.set_route("feranicus@gmail.com", "auto")
 # the baseline per search
@@ -2207,6 +2222,149 @@ import yaml as _y39  # noqa: E402
 _cmp39 = _y39.safe_load(open(os.path.join(ROOT, "agent", "docker-compose.autopilot.yml"), encoding="utf-8"))
 ck(_cmp39["services"]["jhw-autopilot"].get("init") is True,
    "the worker runs under an init that reaps its children (40 <defunct> chrome/node measured on the twin)")
+
+# ====================================================== 40. 'HOME IP FOR EVERY SITE' DID NOTHING TO HIS noVNC TABS (2026-12-13)
+# He set the switch to home, opened whatismyip in noVNC and saw 165.245.244.174: only the engine's own
+# job windows were proxied, and an idle worker never even heard of the switch. Now the server sends the
+# route with an idle claim, and the worker restarts the live Chrome with the proxy (between jobs).
+_out40 = tempfile.mkdtemp()
+_saved40 = (w.CHROME_PROXY_FILE, w.HOME_PROXY, dict(w._ROUTE))
+w.CHROME_PROXY_FILE = os.path.join(_out40, "route", "chrome_proxy")
+w.HOME_PROXY = "http://jhw-tailscale:1055"
+_closed40 = []
+try:
+    w._ROUTE["mode"] = "home"
+    r1 = w.apply_chrome_route(close=lambda: _closed40.append(1))
+    f1 = open(w.CHROME_PROXY_FILE).read()
+    r2 = w.apply_chrome_route(close=lambda: _closed40.append(1))
+    w._ROUTE["mode"] = "auto"
+    r3 = w.apply_chrome_route(close=lambda: _closed40.append(1))
+    f3 = open(w.CHROME_PROXY_FILE).read()
+    w.HOME_PROXY = ""
+    w._ROUTE["mode"] = "home"
+    r4 = w.apply_chrome_route(close=lambda: _closed40.append(1))
+finally:
+    w.CHROME_PROXY_FILE, w.HOME_PROXY = _saved40[0], _saved40[1]
+    w._ROUTE.clear(); w._ROUTE.update(_saved40[2])
+ck((r1, f1, r2, r3, f3, r4, len(_closed40)) == ("restarted", "http://jhw-tailscale:1055", "unchanged", "restarted", "", "unchanged", 2),
+   "home: the live Chrome is restarted ONCE with the Tailscale proxy; auto turns it off again; no bridge = never proxied",
+   (r1, r2, r3, r4, len(_closed40)))
+_rc40 = open(os.path.join(ROOT, "agent", "run-chrome.sh"), encoding="utf-8").read()
+ck('--proxy-server="$PX"' in _rc40 and "<-loopback>" in _rc40 and '"${PROXY_ARGS[@]}"' in _rc40
+   and _rc40.index("PROXY_ARGS=()") < _rc40.index("exec /usr/bin/google-chrome-stable"),
+   "run-chrome.sh launches Chrome with that proxy for every page (CDP and loopback excluded)")
+_cmp40 = _y39.safe_load(open(os.path.join(ROOT, "agent", "docker-compose.autopilot.yml"), encoding="utf-8"))
+ck("./out/route:/agent/out/route:ro" in _cmp40["services"]["jhw-browser"]["volumes"]
+   and "out/route" in open(os.path.join(ROOT, "autopilot_deploy.py"), encoding="utf-8").read(),
+   "the browser container reads the switch file the worker writes (read-only), and the deploy creates its folder")
+_lp40 = open(os.path.join(ROOT, "agent", "autopilot_worker.py"), encoding="utf-8").read().split("def loop() -> None:", 1)[1]
+ck('_rt = (item or got).get("route")' in _lp40 and _lp40.index("apply_chrome_route()") < _lp40.index("if not item:")
+   and _lp40.index("apply_chrome_route()") < _lp40.index('_TICK["in_job"] = True'),
+   "WIRED: the switch is read from EVERY claim, idle ones too, and applied BEFORE a job starts - never inside one")
+_r40 = ap.claim("w-idle-route")
+ck(_r40.get("item") is None and _r40.get("route") in ("auto", "home", "server"),
+   "an idle claim carries his route, so the switch works with nothing queued", _r40)
+
+# ====================================================== 41. GREEN ONLY WITH THE EMPLOYER'S EMAIL; FINISH IT YOURSELF (2026-12-13)
+# His words: "some are classified as result confirmed which is bullshit. Every time a job is indeed sent it needs
+# to send an email to feranicus@s4biz.io or evgeny@s4biz.io ... I don't see those emails then nothing is sent".
+# And: "click every link of each job and it needs to open inside the docker chrome with the state of what was
+# filled ... then explicitly wait for me till I confirm that I applied".
+from app import tracker as _tr41, gmail_read as _gm41  # noqa: E402
+_m0 = ap.result_of("applied", "the site confirmed the submission", "", {"n": 0, "checked": True, "why": ""})
+_m1 = ap.result_of("applied", "the site confirmed the submission", "", {"n": 1, "checked": True, "subject": "Thank you for applying"})
+_m2 = ap.result_of("applied", "the site confirmed the submission", "", {"n": 0, "checked": False, "why": "reading is off"})
+ck(_m0["short"] == "Site only" and _m0["tone"] == "warn" and _m1["short"] == "Confirmed" and _m1["tone"] == "ok"
+   and "NOT being read" in _m2["why"] and _m2["short"] == "Site only",
+   "a thank-you page alone is 'Site only' (amber); green 'Confirmed' needs the employer's email; a mailbox not read says so",
+   (_m0["short"], _m1["short"], _m2["short"]))
+_tr41.record_mail({"id": "mail-41", "from": "jobs@acme.example", "subject": "Thank you for applying to Acme", "ts": time.time()},
+                  {"job_id": "job-41", "score": 9, "evidence": ["employer named"]}, "acknowledgement")
+ck(ap.mail_proof("job-41")["n"] == 1 and ap.mail_proof("job-none")["n"] == 0,
+   "the proof is a mail FILED against that application (mailwatch/mailmatch), not any mail")
+_wl = [ap.with_labels({"id": "x", "state": "applied", "why": "the site confirmed the submission", "job_id": j, "score": None})["result"]["short"]
+       for j in ("job-41", "job-none")]
+ck(_wl == ["Confirmed", "Site only"], "WIRED: every results row on Job Scout is labelled through the mail proof", _wl)
+_subj = []
+import types as _ty  # noqa: E402
+_g = {n: _ty.ModuleType(n) for n in ("google", "google.auth", "google.auth.transport", "google.auth.transport.requests", "google.oauth2", "google.oauth2.service_account")}
+_g["google.auth.transport.requests"].Request = lambda: None
+_g["google.oauth2.service_account"].Credentials = type("C", (), {"from_service_account_info": staticmethod(
+    lambda info, scopes=None, subject=None: _subj.append(subject) or type("T", (), {"refresh": lambda self, r: None, "token": "t"})())})
+_saved_g = {n: sys.modules.get(n) for n in _g}
+sys.modules.update(_g)
+_sa0 = _gm41.SA_B64
+_gm41.SA_B64 = __import__("base64").b64encode(b"{}").decode()
+try:
+    _gm41._token("evgeny@s4biz.io")
+finally:
+    _gm41.SA_B64 = _sa0
+    for n, m in _saved_g.items():
+        if m is None:
+            sys.modules.pop(n, None)
+        else:
+            sys.modules[n] = m
+ck(_subj == ["evgeny@s4biz.io"], "the read token impersonates THE mailbox being read, not always the sender", _subj)
+_cmpw = yaml.safe_load(open(os.path.join(ROOT, "docker-compose.web.yml"), encoding="utf-8"))
+_envw = _cmpw["services"]["jhw-web"]["environment"]
+ck("JHW_MAIL_BOXES=feranicus@s4biz.io,evgeny@s4biz.io" in _envw and "evgeny@s4biz.io" in _gm41.BOXES,
+   "both mailboxes the forms use are read: his resume address and the ATS-account address", _gm41.BOXES)
+ck("JHW_MAIL_READ=1" in _envw, "mail reading is ON in production (read-only scope)")
+_fetched = []
+_msgs, _note = _gm41.fetch_all(days=1, fetch=lambda url, headers=None, params=None, timeout=20: _fetched.append(url) or (200, {"messages": []}))
+ck(any("feranicus@" in u for u in _fetched) is ("feranicus@s4biz.io" in _gm41.BOXES) and any("evgeny@s4biz.io" in u for u in _fetched),
+   "fetch_all reads EACH mailbox with its own impersonation (one failing never loses another's mail)", _fetched)
+_s41 = ap.start("feranicus@gmail.com", [{"url": "https://jobs.lever.co/acme41/1", "role": "PM", "company": "Acme41"}])
+_i41 = ap.claim("w41")["item"]
+with ap._con() as _c:
+    _c.execute("UPDATE items SET state='needs_human', worker='', lease_until=0 WHERE id=?", (_i41["id"],))
+ck(call("POST", "/api/autopilot/item/%s/handoff" % _i41["id"], {}, cookie=session("other@example.com"))["status"] == 200
+   and not json.loads(call("POST", "/api/autopilot/item/%s/handoff" % _i41["id"], {}, cookie=session("other@example.com"))["body"]).get("ok"),
+   "another account cannot hand off HIS job (owner-checked)")
+ck(json.loads(call("POST", "/api/autopilot/item/%s/handoff" % _i41["id"], {}, cookie=session("feranicus@gmail.com"))["body"]).get("ok"),
+   "'Finish it myself in the live browser' queues his job")
+ap.set_campaign_state("feranicus@gmail.com", _s41["campaign"], "paused")
+_h = ap.claim("w41", owners=["feranicus@gmail.com"])["item"]
+ck(_h and _h["id"] == _i41["id"] and _h["phase"] == "handoff", "it is handed out FIRST, even with its search paused", _h and _h.get("phase"))
+_r1 = ap.report("w41", _i41["id"], "working", "applying")
+ck(_r1.get("go") and not _r1.get("stop"), "a running hand-off is not stopped by the paused search")
+ck(json.loads(call("POST", "/api/autopilot/item/%s/handoff/submitted" % _i41["id"], {}, cookie=session("feranicus@gmail.com"))["body"]).get("ok")
+   and ap.report("w41", _i41["id"], "working", "applying").get("stop") == "handoff:submitted",
+   "his 'I submitted it' reaches the waiting worker at its next report")
+# THE WORKER SIDE: documents back, engine never submits, the page is held, his button ends it
+_runs, _tells, _reps = [], [], []
+_saved41 = (w.report, w.tell, w.place_documents, w.graph, w.call_quiet)
+w.report = lambda item, state="working", stage="", why="", **k: _reps.append((state, why, k.get("line", ""))) or (
+    {"ok": True, "go": True, "stop": "handoff:submitted"} if len(_reps) >= 3 else {"ok": True, "go": True, "stop": ""})
+w.tell = lambda t: _tells.append(t)
+w.place_documents = lambda item, files: _runs.append(("docs", tuple(files))) or True
+w.graph = lambda: type("G", (), {"get_state": lambda self, cfg: type("S", (), {"values": {"files": ["resume_a.pdf", "cover_a.pdf"], "apply_url": "https://jobs.lever.co/acme41/1/apply"}})()})()
+try:
+    _res = w.handoff({"id": "it-41", "url": "https://jobs.lever.co/acme41/1", "title": "PM", "company": "Acme41"},
+                     wait_s=120, sleep=lambda s: None, pages=lambda: [],
+                     run=lambda job: _runs.append(("engine", job.get("autosubmit"), job["url"])) or ("needs_human", "filled to the Review page"))
+finally:
+    w.report, w.tell, w.place_documents, w.graph, w.call_quiet = _saved41
+ck(("docs", ("resume_a.pdf", "cover_a.pdf")) in _runs and ("engine", "0", "https://jobs.lever.co/acme41/1/apply") in _runs,
+   "the hand-off puts the tailored documents back and runs the engine with Submit DISABLED on the apply page", _runs)
+ck(_res == ("applied", "you submitted it yourself in the live browser") and any("READY FOR YOU" in t and "novnc/live" in t for t in _tells),
+   "he gets ONE Telegram line with the live-browser link, and his 'I submitted it' ends it as applied", (_res, _tells[:1]))
+_reps2 = []
+w.report = lambda item, state="working", stage="", why="", **k: _reps2.append(state) or {"ok": True, "go": True, "stop": ""}
+w.tell, w.place_documents, w.graph = (lambda t: None), (lambda i, f: True), (lambda: type("G", (), {"get_state": lambda self, cfg: None})())
+try:
+    _res2 = w.handoff({"id": "it-42", "url": "https://jobs.lever.co/acme41/2", "title": "PM", "company": "Acme41"},
+                      wait_s=1, sleep=lambda s: time.sleep(0.6), pages=lambda: [("https://jobs.lever.co/acme41/2/thanks", "<p>Thank you for applying!</p>")],
+                      run=lambda job: ("needs_human", "filled"))
+finally:
+    w.report, w.tell, w.place_documents, w.graph, w.call_quiet = _saved41
+ck(_res2[0] == "applied" and "live page" in _res2[1], "the site's own thank-you on THAT tab ends the wait by itself", _res2)
+_w41 = open(os.path.join(ROOT, "agent", "autopilot_worker.py"), encoding="utf-8").read()
+ck('if item.get("autosubmit") == "0":\n        env["JHW_AUTOSUBMIT"] = "0"' in _w41 and 'handoff(item)                     # his own finish' in _w41,
+   "WIRED: the loop runs a hand-off instead of the graph, and the engine gets JHW_AUTOSUBMIT=0")
+_jsx41 = open(os.path.join(ROOT, "frontend", "src", "pages", "Scout.jsx"), encoding="utf-8").read()
+ck("Finish it myself in the live browser" in _jsx41 and "I submitted it" in _jsx41 and 'res.tone) === "warn"' in _jsx41,
+   "Job Scout: the button on every job's screen, his two buttons while it waits, and amber for 'Site only'")
 
 print("-" * 78)
 print("%d check(s) failed" % len(FAILS))

@@ -27,14 +27,35 @@ router = APIRouter()
 _PASS_HEADERS = ("content-type", "cache-control", "last-modified", "etag")
 
 
+SLOT_PORT_BASE = int(os.getenv("NOVNC_SLOT_PORT_BASE", "9090"))     # slot1 -> 9091, slot2 -> 9092
+
+
+def upstream_for(user: str) -> str:
+    """WHOSE browser (2026-12-13, the standby pool): his account -> his Chrome; a pool user -> ONLY the
+    slot they lease right now; anyone else -> '' (refused). Never decided by the URL, always by the session."""
+    if autopilot.is_main(user):
+        return UPSTREAM
+    try:
+        from . import pool
+        v = pool.view(user)
+    except Exception:
+        return ""
+    if v.get("mode") != "slot" or not str(v.get("slot", "")).startswith("slot"):
+        return ""
+    n = int(str(v["slot"])[4:] or 0)
+    host = UPSTREAM.rsplit(":", 1)[0]
+    return "%s:%d" % (host, SLOT_PORT_BASE + n)
+
+
 def _allowed_or_403(user: str) -> str:
-    if not autopilot.allowed(user):
-        raise HTTPException(status_code=403, detail="the live browser is only for autopilot accounts")
-    return user
+    up = upstream_for(user)
+    if not up:
+        raise HTTPException(status_code=403, detail="you have no live browser right now (start a search first)")
+    return up
 
 
-def _ws_url() -> str:
-    return UPSTREAM.replace("http://", "ws://", 1).replace("https://", "wss://", 1) + "/websockify"
+def _ws_url(up: str = "") -> str:
+    return (up or UPSTREAM).replace("http://", "ws://", 1).replace("https://", "wss://", 1) + "/websockify"
 
 
 LIVE = "/novnc/vnc.html?autoconnect=1&resize=scale&reconnect=1&path=novnc/websockify"
@@ -42,7 +63,7 @@ LIVE = "/novnc/vnc.html?autoconnect=1&resize=scale&reconnect=1&path=novnc/websoc
 
 @router.get("/novnc/{path:path}")
 async def novnc_file(path: str, request: Request, user: str = Depends(require_user)):
-    _allowed_or_403(user)
+    up = _allowed_or_403(user)
     if path in ("", "live"):                         # the page the button opens, already connecting
         return Response(status_code=307, headers={"location": LIVE})
     if ".." in path or path.startswith("/") or "\\" in path:
@@ -50,11 +71,11 @@ async def novnc_file(path: str, request: Request, user: str = Depends(require_us
     qs = str(request.url.query or "")
     try:
         async with httpx.AsyncClient(timeout=15) as c:
-            r = await c.get("%s/%s%s" % (UPSTREAM, path, ("?" + qs) if qs else ""))
+            r = await c.get("%s/%s%s" % (up, path, ("?" + qs) if qs else ""))
     except Exception as e:
         return HTMLResponse("<h2>The live browser is not reachable</h2><p>jobhw.org could not reach the autopilot's "
                             "browser on the staging twin at %s (%s). It is down, restarting, or not deployed yet "
-                            "(<code>python ship.py --autopilot</code>).</p>" % (UPSTREAM, type(e).__name__),
+                            "(<code>python ship.py --autopilot</code>).</p>" % (up, type(e).__name__),
                             status_code=502)
     hdrs = {k: v for k, v in r.headers.items() if k.lower() in _PASS_HEADERS}
     return Response(content=r.content, status_code=r.status_code, headers=hdrs)
@@ -63,7 +84,8 @@ async def novnc_file(path: str, request: Request, user: str = Depends(require_us
 @router.websocket("/novnc/websockify")
 async def novnc_stream(ws: WebSocket):
     user = read_session(ws.cookies.get(SESSION_COOKIE, "") or "")
-    if not user or not autopilot.allowed(user):
+    up_http = upstream_for(user) if user else ""
+    if not up_http:
         await ws.close(code=4401)
         return
     try:
@@ -71,7 +93,7 @@ async def novnc_stream(ws: WebSocket):
             from websockets.asyncio.client import connect
         except ImportError:                          # older websockets
             from websockets import connect
-        up = await connect(_ws_url(), subprotocols=["binary"], max_size=None, open_timeout=10)
+        up = await connect(_ws_url(up_http), subprotocols=["binary"], max_size=None, open_timeout=10)
     except Exception as e:
         await ws.accept()
         await ws.close(code=1011, reason=("twin unreachable: %s" % type(e).__name__)[:120])

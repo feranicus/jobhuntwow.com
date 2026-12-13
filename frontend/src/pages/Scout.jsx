@@ -258,7 +258,9 @@ function AutopilotPanel({ runId, count, sourcesButton }) {
     if (!runId) return;
     if (!confirm(`Hand all ${Number(count) || 0} jobs of this search to the autopilot? It qualifies each one against your profile and APPLIES to the ones that fit, 24/7.`)) return;
     try { const r = await postJSON("/api/autopilot/start", { run_id: runId });
-      setMsg(r.ok ? `Queued ${r.queued} job(s)${Number(r.requeued) ? ` (${Number(r.requeued)} retried under the new rules)` : ""}; ${r.duplicate} were already done in an earlier run.` : txt(r.detail || r.why));
+      setMsg(r.ok ? `Queued ${r.queued} job(s)${Number(r.requeued) ? ` (${Number(r.requeued)} retried under the new rules)` : ""}; ${r.duplicate} were already done in an earlier run.${(() => { const p = r.pool || {};
+        return txt(p.slot) && txt(p.slot) !== "main" ? ` Your private browser (${txt(p.slot)}) is starting - give it a minute.`
+          : txt(p.state) === "waiting" ? ` All browsers are busy: you are number ${Number(p.position) || 0} in the queue, it starts by itself.` : ""; })()}` : txt(r.detail || r.why));
       setS(await getJSON(statusUrl())); setOpen(true);
     } catch (e) { setMsg(txt(e?.message || e)); }
   };
@@ -276,7 +278,7 @@ function AutopilotPanel({ runId, count, sourcesButton }) {
   };
   const setRoute = async (mode) => {
     try { const r = await postJSON("/api/autopilot/route", { mode });
-      setMsg(r.ok ? `Route set: ${mode === "home" ? "your home IP for every site" : mode === "server" ? "the server's IP only" : "server IP, home IP only when a site blocks it"} - the next job uses it.` : txt(r.detail));
+      setMsg(r.ok ? `Route set: ${mode === "home" ? "your home IP for every site" : mode === "server" ? "the server's IP only" : "server IP, home IP only when a site blocks it"}${mode === "home" ? " - the live browser restarts on it within a minute (between jobs), your own noVNC tabs included" : " - the live browser follows within a minute, between jobs"}.` : txt(r.detail));
     } catch (e) { setMsg(txt(e && e.message)); }
   };
   const rescore = async () => {
@@ -314,27 +316,35 @@ function AutopilotPanel({ runId, count, sourcesButton }) {
         <a className="btn sm ghost" href="/novnc/live" target="_blank" rel="noopener noreferrer">NoVNC Live Browser</a>
         {camp && <button className="btn sm ghost" onClick={() => setOpen(!open)}>{open ? "Hide" : "Show"} applying progress</button>}
         <button className="btn sm ghost" onClick={rescore} title="re-judge every job an older qualifier rejected - each gets the current rules and a plain one-line reason (your Skips stay skipped)">Re-score old rejections</button>
-        <span className="page-sub" style={{ margin: 0 }} title={txt((s.home || {}).why)}>
+        {/* THE STANDBY POOL (2026-12-13): another user's search runs on a sleeping Chrome slot, wiped
+            when they pause, stop or log out. The home bridge, the route and the logs below are HIS. */}
+        {!s.main && (() => { const p = s.pool || {}; const m = txt(p.mode);
+          return <span className="page-sub" style={{ margin: 0 }}>
+            browser: {m === "slot" ? <b style={{ color: "#16a34a" }}>your private browser ({txt(p.slot)}) is {txt(p.state) === "active" ? "working" : "starting"}</b>
+              : m === "waiting" ? <b style={{ color: "#b45309" }}>all {Number(p.slots) || 0} browsers are busy - you are number {Number(p.position) || 0} in the queue</b>
+              : "none yet - press Start to get one"} · everything in it is deleted when you pause, stop or log out
+          </span>; })()}
+        {s.main && <span className="page-sub" style={{ margin: 0 }} title={txt((s.home || {}).why)}>
           home bridge: {(() => { const h = s.home || {}; const st = txt(h.state);
             return st === "on" ? <b style={{ color: "#16a34a" }}>active · exit IP {txt(h.ip)}</b>
               : st === "off" ? "not configured"
               : <b style={{ color: "#c0392b" }}>{st === "not_home" ? "up, but NOT leaving through your PC" : st === "down" ? "down" : "unknown"}</b>; })()}
-        </span>
-        <label className="page-sub" style={{ margin: 0 }} title="which address the job sites see">
+        </span>}
+        {s.main && <label className="page-sub" style={{ margin: 0 }} title="which address the job sites see">
           sites see:{" "}
           <select value={txt(s.route) || "auto"} onChange={(e) => setRoute(e.target.value)}>
             <option value="auto">server IP (Germany) - home IP only if a site blocks it</option>
             <option value="home">my home IP (Tailscale) for every site</option>
             <option value="server">server IP (Germany) only - never my PC</option>
           </select>
-        </label>
+        </label>}
         <span className="page-sub" style={{ margin: 0 }}>worker: {worker ? (worker.alive ? `alive (${txt(worker.note) || "idle"})` : `silent for ${Number(worker.seen_s)}s`) : "never seen"}</span>
       </div>
-      <div className="row" style={{ gap: 8, flexWrap: "wrap", alignItems: "center", margin: "0 0 14px" }}>
+      {s.main && <div className="row" style={{ gap: 8, flexWrap: "wrap", alignItems: "center", margin: "0 0 14px" }}>
         <span className="page-sub" style={{ margin: 0 }}>Download logs:</span>
         {AP_LOGS.map(([k, label, hint]) => (
           <a key={k} className="btn sm ghost" href={`/api/autopilot/logs/${k}`} download title={hint}>{label}</a>))}
-      </div>
+      </div>}
       {msg && <p className="page-sub">{msg}</p>}
       {open && camp && (
         <div className="card" style={{ marginBottom: 14 }}>
@@ -367,7 +377,7 @@ function AutopilotPanel({ runId, count, sourcesButton }) {
             <span className="page-sub" style={{ margin: 0 }}>Live window:</span>
             {/* EVERY LOG IS BOTH: shown in the window AND downloadable as a FILE (2026-12-12, his words: "I need
                 files for better trouble shooting"). The label shows it live; the arrow beside it downloads the whole file. */}
-            {[["live", "Live events"], ...AP_LOGS.map(([k, label]) => [k, label])].map(([k, label]) => (
+            {[["live", "Live events"], ...(s.main ? AP_LOGS.map(([k, label]) => [k, label]) : [])].map(([k, label]) => (
               <span key={k} style={{ display: "inline-flex", gap: 2 }}>
                 <button className={`btn sm ${view === k ? "" : "ghost"}`} onClick={() => setView(k)} title={`show the ${label} log in the window`}>{label}</button>
                 {k === "live"
@@ -401,7 +411,7 @@ function AutopilotPanel({ runId, count, sourcesButton }) {
                   <td><a href={/^https?:\/\//.test(txt(r.url)) ? txt(r.url) : "#"} target="_blank" rel="noopener noreferrer">{txt(r.title)}</a> - {txt(r.company)}</td>
                   <td style={{ whiteSpace: "nowrap" }}><Label color={FIT_COLOR[txt(f.verdict)]} word={txt(f.short) || "-"}
                     tip={txt(f.why)} onClick={() => openJob(r.id)} /></td>
-                  <td style={{ whiteSpace: "nowrap" }}><Label color={AP_STATE[txt(r.state)]} word={txt(res.short) || "-"}
+                  <td style={{ whiteSpace: "nowrap" }}><Label color={txt(res.tone) === "warn" ? "#b45309" : AP_STATE[txt(r.state)]} word={txt(res.short) || "-"}
                     tip={txt(res.why)} onClick={() => openJob(r.id)} /></td></tr>);
               })}</tbody>
             </table>)}
@@ -421,13 +431,32 @@ function Label({ color, word, tip, onClick }) {
 // ONE JOB, IN FULL: what the two words stand for - each model's vote, the rule, and the job's own log
 function JobDetail({ id, onBack }) {
   const [d, setD] = useState(null);
+  const [hmsg, setHmsg] = useState("");
+  const [tick, setTick] = useState(0);
   useEffect(() => {
     let gone = false;
-    setD(null);
     getJSON("/api/autopilot/item/" + encodeURIComponent(id)).then((x) => { if (!gone) setD(x); })
       .catch((e) => { if (!gone) setD({ known: false, error: txt(e && e.message) }); });
     return () => { gone = true; };
-  }, [id]);
+  }, [id, tick]);
+  // while a hand-off runs the screen follows it (every 10 s) so his buttons match what the worker does
+  useEffect(() => {
+    if (!d || !d.handoff) return undefined;
+    const t = setInterval(() => setTick((n) => n + 1), 10000);
+    return () => clearInterval(t);
+  }, [d && d.handoff]);
+  // FINISH IT YOURSELF (2026-12-13): the worker refills this job in the live browser, never presses Submit,
+  // leaves it open and waits for HIS 'I submitted it' / 'Give up'.
+  const handoff = async (what) => {
+    try {
+      const r = await postJSON("/api/autopilot/item/" + encodeURIComponent(id) + "/handoff" + (what ? "/" + what : ""), {});
+      setHmsg(r.ok ? (what === "submitted" ? "Recorded: you submitted it. It turns green when the employer's email arrives."
+        : what === "gave_up" ? "Recorded: given up - the worker moves on."
+        : "Queued first: the live browser refills it within a minute. Open NoVNC Live Browser and finish it there.")
+        : txt(r.why || r.detail || "refused"));
+      setTick((n) => n + 1);
+    } catch (e) { setHmsg(txt(e && e.message)); }
+  };
   if (!d) return <div className="card" style={{ marginTop: 8 }}>loading the job…</div>;
   if (!d.known) return (
     <div className="card" style={{ marginTop: 8 }}>
@@ -451,8 +480,23 @@ function JobDetail({ id, onBack }) {
           <tbody>{d.votes.map((v, i) => (
             <tr key={i} style={{ borderTop: "1px solid #e2e8f0" }}><td>{txt(v.model)}</td><td>{txt(v.score)}</td><td>{txt(v.why)}</td></tr>))}</tbody>
         </table>)}
-      <h4 style={{ margin: "14px 0 4px" }}>Result: <Label color={AP_STATE[txt(d.state)]} word={txt(res.short) || "-"} /></h4>
+      <h4 style={{ margin: "14px 0 4px" }}>Result: <Label color={txt(res.tone) === "warn" ? "#b45309" : AP_STATE[txt(d.state)]} word={txt(res.short) || "-"} /></h4>
       <div>{txt(res.why) || txt(d.why) || "-"}</div>
+      <div className="row" style={{ gap: 8, flexWrap: "wrap", alignItems: "center", margin: "12px 0 4px" }}>
+        {d.handoff && txt(d.state) === "working"
+          ? <>
+              <b>Filled in the live browser and waiting for you:</b>
+              <a className="btn sm" href="/novnc/live" target="_blank" rel="noopener noreferrer">Open the live browser</a>
+              <button className="btn sm" onClick={() => handoff("submitted")}>I submitted it</button>
+              <button className="btn sm ghost" onClick={() => handoff("gave_up")}>Give up</button>
+            </>
+          : d.handoff
+            ? <span className="page-sub" style={{ margin: 0 }}>Queued: the live browser refills it next.</span>
+            : txt(d.state) !== "working" && txt(d.state) !== "rejected" &&
+              <button className="btn sm" title="the worker opens this job in the live browser, fills in everything we know, does NOT press Submit, and waits for you"
+                onClick={() => handoff("")}>Finish it myself in the live browser</button>}
+        {hmsg && <span className="page-sub" style={{ margin: 0 }}>{hmsg}</span>}
+      </div>
       <h4 style={{ margin: "14px 0 4px" }}>What happened, newest first</h4>
       <pre style={{ background: "#0b1020", color: "#d7e3ff", padding: 10, borderRadius: 8, maxHeight: 360, overflow: "auto",
         fontSize: 12, whiteSpace: "pre-wrap", margin: 0 }}>

@@ -34,6 +34,8 @@ services:
     cpus: 1.0
     volumes:
     - ap_browser_profile:/home/chrome-user/chrome-data
+    # the route switch: the worker writes out/route/chrome_proxy, run-chrome.sh reads it at launch
+    - ./out/route:/agent/out/route:ro
     restart: unless-stopped
     healthcheck:
       test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:9222/json/version >/dev/null"]
@@ -178,6 +180,158 @@ services:
       retries: 3
       start_period: 30s
     logging: {driver: json-file, options: {max-size: 10m, max-file: "3"}}
+  # ---- STANDBY SLOT 1 (pool.py + pool_agent.py, 2026-12-13): for ANOTHER user. Profile `pool` = never
+  # started by `up`; the host agent starts it for a lease and REMOVES it (and its volume and folders)
+  # when the lease ends. Own tokens (slot.env, derived), none of his secrets, no Telegram, no home IP.
+  jhw-slot1-browser:
+    image: jhw-agent:twin
+    container_name: jhw-ap-slot1-browser
+    profiles: ["pool"]
+    shm_size: 512mb
+    environment:
+    - DISPLAY=:0
+    - CHROME_EXTRA_FLAGS=--disable-dev-shm-usage --disable-gpu --disable-extensions --disable-background-networking
+    ports:
+    - 127.0.0.1:9091:9090
+    - ${AP_PRIVATE_IP:-127.0.0.2}:9091:9090
+    security_opt:
+    - no-new-privileges:true
+    mem_limit: 1024m
+    cpus: 0.75
+    volumes:
+    - slot1_profile:/home/chrome-user/chrome-data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:9222/json/version >/dev/null"]
+      interval: 20s
+      timeout: 5s
+      retries: 6
+      start_period: 40s
+    logging: {driver: json-file, options: {max-size: 5m, max-file: "2"}}
+  jhw-slot1-worker:
+    image: jhw-agent:twin
+    container_name: jhw-ap-slot1-worker
+    profiles: ["pool"]
+    depends_on:
+      jhw-slot1-browser:
+        condition: service_healthy
+    network_mode: service:jhw-slot1-browser
+    init: true
+    env_file:
+    - path: slots/slot1/slot.env
+      required: false
+    environment:
+    - JHW_CDP_URL=http://127.0.0.1:9222
+    - JHW_OUT=/agent/out
+    - JHW_PROFILE=/agent/userdata/candidate.md
+    - JHW_DATA=/agent/templates/resume_data.json
+    - JHW_ASK_CHANNEL=none
+    - JHW_SLOT=slot1
+    - JHW_STAGEHAND=0
+    - JHW_AUTOPILOT=1
+    - PYTHONUNBUFFERED=1
+    command: ["python3", "/agent/autopilot_worker.py"]
+    volumes:
+    - ./slots/slot1/out:/agent/out
+    - ./slots/slot1/userdata:/agent/userdata
+    - ./slots/slot1/templates:/agent/templates
+    - ./agent.py:/agent/agent.py:ro
+    - ./autopilot_worker.py:/agent/autopilot_worker.py:ro
+    - ./ask.py:/agent/ask.py:ro
+    - ./obs.py:/agent/obs.py:ro
+    - ./tailor.py:/agent/tailor.py:ro
+    - ./stealth.py:/agent/stealth.py:ro
+    - ./flows:/agent/flows:ro
+    cap_drop: [ALL]
+    security_opt:
+    - no-new-privileges:true
+    mem_limit: 512m
+    cpus: 0.5
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "python3 -c 'import sys; sys.path.insert(0,\"/agent/flows\"); import conduct'"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+    logging: {driver: json-file, options: {max-size: 5m, max-file: "2"}}
+  # ---- STANDBY SLOT 2 (pool.py + pool_agent.py, 2026-12-13): for ANOTHER user. Profile `pool` = never
+  # started by `up`; the host agent starts it for a lease and REMOVES it (and its volume and folders)
+  # when the lease ends. Own tokens (slot.env, derived), none of his secrets, no Telegram, no home IP.
+  jhw-slot2-browser:
+    image: jhw-agent:twin
+    container_name: jhw-ap-slot2-browser
+    profiles: ["pool"]
+    shm_size: 512mb
+    environment:
+    - DISPLAY=:0
+    - CHROME_EXTRA_FLAGS=--disable-dev-shm-usage --disable-gpu --disable-extensions --disable-background-networking
+    ports:
+    - 127.0.0.1:9092:9090
+    - ${AP_PRIVATE_IP:-127.0.0.2}:9092:9090
+    security_opt:
+    - no-new-privileges:true
+    mem_limit: 1024m
+    cpus: 0.75
+    volumes:
+    - slot2_profile:/home/chrome-user/chrome-data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:9222/json/version >/dev/null"]
+      interval: 20s
+      timeout: 5s
+      retries: 6
+      start_period: 40s
+    logging: {driver: json-file, options: {max-size: 5m, max-file: "2"}}
+  jhw-slot2-worker:
+    image: jhw-agent:twin
+    container_name: jhw-ap-slot2-worker
+    profiles: ["pool"]
+    depends_on:
+      jhw-slot2-browser:
+        condition: service_healthy
+    network_mode: service:jhw-slot2-browser
+    init: true
+    env_file:
+    - path: slots/slot2/slot.env
+      required: false
+    environment:
+    - JHW_CDP_URL=http://127.0.0.1:9222
+    - JHW_OUT=/agent/out
+    - JHW_PROFILE=/agent/userdata/candidate.md
+    - JHW_DATA=/agent/templates/resume_data.json
+    - JHW_ASK_CHANNEL=none
+    - JHW_SLOT=slot2
+    - JHW_STAGEHAND=0
+    - JHW_AUTOPILOT=1
+    - PYTHONUNBUFFERED=1
+    command: ["python3", "/agent/autopilot_worker.py"]
+    volumes:
+    - ./slots/slot2/out:/agent/out
+    - ./slots/slot2/userdata:/agent/userdata
+    - ./slots/slot2/templates:/agent/templates
+    - ./agent.py:/agent/agent.py:ro
+    - ./autopilot_worker.py:/agent/autopilot_worker.py:ro
+    - ./ask.py:/agent/ask.py:ro
+    - ./obs.py:/agent/obs.py:ro
+    - ./tailor.py:/agent/tailor.py:ro
+    - ./stealth.py:/agent/stealth.py:ro
+    - ./flows:/agent/flows:ro
+    cap_drop: [ALL]
+    security_opt:
+    - no-new-privileges:true
+    mem_limit: 512m
+    cpus: 0.5
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "python3 -c 'import sys; sys.path.insert(0,\"/agent/flows\"); import conduct'"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+    logging: {driver: json-file, options: {max-size: 5m, max-file: "2"}}
 volumes:
   ap_browser_profile: {}
+  slot1_profile: {}
+  slot2_profile: {}
   ap_tailscale_state: {}

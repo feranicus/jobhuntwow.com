@@ -50,6 +50,10 @@ import urllib.request
 API = os.getenv("JHW_AUTOPILOT_API", "https://jobhw.org").rstrip("/")
 TOKEN = os.getenv("AUTOPILOT_TOKEN", "")
 NAME = os.getenv("AUTOPILOT_WORKER", "twin")
+# A STANDBY SLOT (2026-12-13, pool.py): this worker runs for ANOTHER user. It has none of his things - no
+# Telegram, no home IP, no log uploads into his store, no candidate.md of his; it writes its leaseholder's
+# facts (the kit) into its own, wiped-after-use folders. '' = his own worker, exactly as before.
+SLOT = os.getenv("JHW_SLOT", "").strip()
 PROFILE = os.getenv("JHW_PROFILE", "/agent/userdata/candidate.md")
 PORTFOLIO = os.getenv("JHW_PORTFOLIO", os.path.join(os.path.dirname(PROFILE), "project_portfolio.md"))
 OUT = os.getenv("JHW_OUT", "/agent/out")
@@ -120,6 +124,8 @@ def call_quiet(path: str, body: dict) -> dict:
 
 def tell(text: str) -> None:
     """One Telegram line per finished job (applied / needs you). Best-effort: never stops the run."""
+    if SLOT:
+        return                                   # HIS Telegram: never a pool user's job, never his business
     try:
         import asyncio
         import ask
@@ -280,7 +286,7 @@ def _adblock():
 # Tailscale node beside this worker, whose traffic leaves through HIS PC (the exit node). It is
 # MEASURED, never assumed: an IP echo fetched directly and through the bridge must DIFFER, or the
 # bridge is not carrying traffic home (a userspace node can silently ignore its exit node).
-HOME_PROXY = os.getenv("JHW_HOME_PROXY", "")
+HOME_PROXY = "" if SLOT else os.getenv("JHW_HOME_PROXY", "")   # his PC's address is never a slot's
 HOME_CHECK_S = int(os.getenv("JHW_HOME_CHECK_S", "300"))
 IP_ECHO = os.getenv("JHW_IP_ECHO", "https://api.ipify.org")
 _HOME = {"ts": 0.0, "state": {}}
@@ -374,6 +380,8 @@ def home_state(force: bool = False, fetch=None) -> dict:
 
 
 def report_home() -> None:
+    if SLOT:
+        return
     st = home_state()
     call_quiet("/api/autopilot/worker/home", {"worker": NAME, "home": st})
 
@@ -410,8 +418,8 @@ def ask_baseline_once(item: dict, say=None) -> bool:
     """A NEW SEARCH ASKS FOR ITS BASELINE (2026-12-13, his order): once per campaign, on Telegram. The bot
     routes the next resume / cover letter files he sends to that search (OUT/baseline_ask.json)."""
     cid = str(item.get("campaign") or "")
-    if not cid:
-        return False
+    if not cid or SLOT:
+        return False                             # a pool user uploads on their own Job Scout page
     path = os.path.join(OUT, "baseline_ask.json")
     try:
         st = json.load(open(path, encoding="utf-8"))
@@ -435,6 +443,61 @@ def ask_baseline_once(item: dict, say=None) -> bool:
 
 
 _ROUTE = {"mode": "auto"}      # auto | home | server - his switch on Job Scout, carried by every claimed job
+
+
+CHROME_PROXY_FILE = os.path.join(OUT, "route", "chrome_proxy")   # read by run-chrome.sh at every launch
+
+
+def chrome_proxy_wanted() -> str:
+    """'home' = EVERY page in the live browser leaves through his PC, the tabs he opens in noVNC too
+    (2026-12-13: he set 'home for every site', opened whatismyip in noVNC and saw the twin's address -
+    only the engine's own job windows were proxied). auto/server = Chrome goes out directly."""
+    return HOME_PROXY if (_ROUTE.get("mode") == "home" and HOME_PROXY) else ""
+
+
+def apply_chrome_route(close=None) -> str:
+    """Write what Chrome must use; when it CHANGED, close Chrome over CDP - supervisord starts it again
+    and run-chrome.sh reads the file. Called only between jobs, never inside one. -> what was done."""
+    want = chrome_proxy_wanted()
+    try:
+        have = open(CHROME_PROXY_FILE, encoding="utf-8").read().strip()
+    except OSError:
+        have = ""
+    if want == have:
+        return "unchanged"
+    os.makedirs(os.path.dirname(CHROME_PROXY_FILE), exist_ok=True)
+    with open(CHROME_PROXY_FILE + ".part", "w", encoding="utf-8") as fh:
+        fh.write(want)
+    os.replace(CHROME_PROXY_FILE + ".part", CHROME_PROXY_FILE)
+    try:
+        (close or _close_chrome)()
+    except Exception as e:
+        log("[warn] could not restart the live browser for the new route: %s: %s" % (type(e).__name__, str(e)[:100]))
+        return "written, restart failed"
+    log("[i] live browser restarted: %s" % ("EVERY tab now leaves through your home IP (Tailscale)" if want
+                                           else "it goes out from the server's address again"))
+    return "restarted"
+
+
+def _close_chrome(wait_s=60):
+    """Browser.close over CDP, then wait until CDP answers again (supervisord relaunches Chrome)."""
+    import urllib.request
+    from playwright.sync_api import sync_playwright
+    with sync_playwright() as p:
+        b = p.chromium.connect_over_cdp(CDP)
+        try:
+            b.new_browser_cdp_session().send("Browser.close")
+        except Exception:
+            pass                                 # the socket drops as Chrome exits - that is the success
+    t0 = time.time()
+    time.sleep(3)
+    while time.time() - t0 < wait_s:
+        try:
+            urllib.request.urlopen(CDP + "/json/version", timeout=5).read()
+            return
+        except Exception:
+            time.sleep(2)
+    raise TimeoutError("Chrome did not come back within %ds" % wait_s)
 
 
 def route_home(blocked: bool) -> bool:
@@ -617,6 +680,8 @@ def apply(item: dict) -> tuple:
                # PHASE 3: the fix plan for this round (flows/fixplan.py) - seeded into the ladder's table
                JHW_FILL_PLAN=str(item.get("fill_plan") or ""),
                JHW_ELECTRONIC_EMAIL="", PYTHONUNBUFFERED="1")   # the website records the application
+    if item.get("autosubmit") == "0":
+        env["JHW_AUTOSUBMIT"] = "0"           # FINISH-IT-YOURSELF: fill everything, NEVER press Submit
     lines, last, prog = [], [time.time()], [time.time()]
     host = urllib.parse.urlparse(item["url"]).netloc or item["url"][:60]
     p = subprocess.Popen([sys.executable, AGENT, "apply", item["url"]], stdout=subprocess.PIPE,
@@ -1404,6 +1469,82 @@ def live_confirm(pages=None, confirm=None) -> int:
     return moved
 
 
+HANDOFF_WAIT_S = int(os.getenv("AUTOPILOT_HANDOFF_WAIT_S", str(45 * 60)))
+
+
+def handoff(item: dict, wait_s: int = 0, sleep=None, pages=None, run=None) -> tuple:
+    """FINISH IT YOURSELF (2026-12-13, his words: "open inside the docker chrome with the state of what was
+    filled ... then explicitly wait for me till I confirm that I applied and finished captcha").
+      1 the documents tailored for this job are put back (never re-tailored if they exist),
+      2 the engine fills EVERYTHING it knows - and never presses Submit (JHW_AUTOSUBMIT=0),
+      3 the page STAYS OPEN in the live browser; he gets one Telegram line with the link,
+      4 the worker WAITS - no other job touches the browser - until he presses 'I submitted it' or
+        'Give up' on the job screen, the site's own thank-you appears on that tab, or wait_s passes.
+    -> (state, why) as reported. Never raises past the loop's own guard."""
+    wait_s, sleep = wait_s or HANDOFF_WAIT_S, sleep or time.sleep
+    st = None
+    try:
+        st = graph().get_state({"configurable": {"thread_id": item["id"]}})
+    except Exception as e:
+        log("[warn] handoff: no earlier state for this job (%s)" % type(e).__name__)
+    v = dict(getattr(st, "values", None) or {}) if st else {}
+    report(item["id"], "working", "applying", line="FINISH-IT-YOURSELF: putting this job's documents back and refilling the form")
+    if v.get("files"):
+        place_documents(item, v["files"])
+    target = v.get("apply_url") or item["url"]
+    if is_board(target):
+        u, _how = employer_posting(item)
+        target = u or target
+    remember_job(item, target)
+    job = dict(item, url=target, region=v.get("region", ""), via_home=v.get("via_home", ""), autosubmit="0")
+    state, why = (run or apply)(job)
+    if state == "applied":                       # the site confirmed while filling (he ticked + sent meanwhile)
+        report(item["id"], "applied", "applying", why=why)
+        return "applied", why
+    tell("READY FOR YOU: %s - %s\nEverything we know is filled in. Finish it (captcha, anything missing, Submit) in the live "
+         "browser:\nhttps://jobhw.org/novnc/live\nThen press 'I submitted it' on the job's screen. I wait %d min and touch "
+         "nothing else meanwhile." % (item.get("title", ""), item.get("company", ""), wait_s // 60))
+    _flows()
+    import confirm as CF
+    t0, outcome = time.time(), ""
+    last_ask = -1e9
+    while time.time() - t0 < wait_s:
+        r = {}
+        if time.time() - last_ask >= 20:          # his buttons are read every 20 s
+            last_ask = time.time()
+            r = report(item["id"], "working", "applying", line="waiting for you in the live browser (%d min left)"
+                       % max(0, (wait_s - (time.time() - t0)) // 60))
+        stop = str((r or {}).get("stop") or "")
+        if stop.startswith("handoff:"):
+            outcome = stop.split(":", 1)[1]
+            break
+        if stop == "skipped":
+            outcome = "gave_up"
+            break
+        try:
+            for url, html in (pages() if pages else _live_pages()):
+                if _item_for(url) == item["id"]:
+                    hit, ev = CF.page_confirmed(html, url)
+                    if hit:
+                        outcome, why = "site", "the site confirmed it on the live page: %s" % ev[:100]
+                        break
+        except Exception as e:
+            log("[warn] handoff: could not read the live page (%s)" % type(e).__name__)
+        if outcome:
+            break
+        sleep(10)
+    if outcome in ("submitted", "site"):
+        why = why if outcome == "site" else "you submitted it yourself in the live browser"
+        report(item["id"], "applied", "applying", why=why)
+        log("[handoff] %s: APPLIED (%s)" % (item["id"], why))
+        return "applied", why
+    why = "you gave up on it in the live browser" if outcome == "gave_up" else \
+        "nobody finished it in the live browser within %d min - the filled form was left open" % (wait_s // 60)
+    report(item["id"], "needs_human", "applying", why=why)
+    log("[handoff] %s: %s" % (item["id"], why))
+    return "needs_human", why
+
+
 def one(item: dict, profile: str) -> None:
     """Run - or RESUME - this job's graph. A thread interrupted mid-way (crash, reboot) continues at
     the node it was in; a finished thread starts again from the top (a re-claimed failed attempt)."""
@@ -1589,6 +1730,63 @@ def _loop_watchdog(stall_s=None, now=None, exit_=None, sleep=None) -> None:
             return
 
 
+KIT_OWNER = os.path.join(OUT, "kit_owner")
+
+
+def write_kit(k: dict, out=None, userdata=None, templates=None) -> str:
+    """A slot's leaseholder facts -> candidate.md + resume_data.json in the slot's OWN folders. ONE person
+    per container life: a kit for a different owner than the one already written REFUSES (the host
+    agent wipes the slot between leases, so a second owner here means the wipe did not happen).
+    -> 'written' | 'same' | 'none' | 'refused'."""
+    out = out or OUT
+    userdata = userdata or os.path.dirname(PROFILE)
+    templates = templates or os.path.dirname(os.getenv("JHW_DATA", "/agent/templates/resume_data.json"))
+    owner = str((k or {}).get("owner") or "")
+    if not owner:
+        return "none"
+    mark = os.path.join(out, "kit_owner")
+    try:
+        prev = open(mark, encoding="utf-8").read().strip()
+    except OSError:
+        prev = ""
+    if prev and prev != owner:
+        return "refused"
+    if prev == owner and os.path.isfile(os.path.join(userdata, "candidate.md")):
+        return "same"
+    name = str(k.get("name") or "").strip()
+    first, _, last = name.partition(" ")
+    os.makedirs(userdata, exist_ok=True)
+    os.makedirs(templates, exist_ok=True)
+    with open(os.path.join(userdata, "candidate.md"), "w", encoding="utf-8") as fh:
+        fh.write("# Candidate profile - written by the standby pool from THIS user's own upload\n\n"
+                 "## contact\nname: %s\nemail: %s\n\n## baseline_resume\n%s\n" % (name, k.get("email", ""), k.get("resume", "")))
+        if k.get("cover"):
+            fh.write("\n## baseline_cover_letter\n%s\n" % k["cover"])
+    data = {"meta": {"source": "standby pool kit"},
+            "basics": {"name": name, "legal_name": name, "first": first, "last": last, "email": k.get("email", "")},
+            "summary": "", "skills": [], "experience": [], "education": [], "certifications": []}
+    with open(os.path.join(templates, "resume_data.json"), "w", encoding="utf-8") as fh:
+        json.dump(data, fh)
+    with open(mark, "w", encoding="utf-8") as fh:
+        fh.write(owner)
+    return "written"
+
+
+def sync_kit(fetch=None) -> str:
+    """Slots only: fetch the leaseholder's kit and write it. A refused kit stops this process - docker
+    does not get to reuse it for someone else; the host agent wipes it."""
+    if not SLOT:
+        return "main"
+    k = (fetch or (lambda: call("/api/autopilot/worker/kit")))()
+    r = write_kit(k)
+    if r == "refused":
+        log("[ERR] this slot already worked for another user and was not wiped - refusing to continue")
+        os._exit(5)
+    if r == "written":
+        log("[i] standby slot %s: working for a new user (their own resume, nothing of anyone else's)" % SLOT)
+    return r
+
+
 def loop() -> None:
     if not TOKEN:
         sys.exit("[ERR] AUTOPILOT_TOKEN is not set - the worker cannot talk to jobhw.org")
@@ -1607,7 +1805,8 @@ def loop() -> None:
         report_home()                         # once at start, so Job Scout can say "not configured" too
     except Exception as e:
         log("[warn] home bridge report failed: %s" % type(e).__name__)
-    threading.Thread(target=_uploader, daemon=True).start()
+    if not SLOT:                                  # a slot never writes into HIS log store
+        threading.Thread(target=_uploader, daemon=True).start()
     backoff = IDLE_S
     while True:
         _TICK["t"] = time.time()
@@ -1647,6 +1846,7 @@ def loop() -> None:
             except Exception as e:
                 log("[warn] home bridge report failed: %s" % type(e).__name__)
         try:
+            sync_kit()
             got = call("/api/autopilot/worker/claim", {"worker": NAME})
             backoff = IDLE_S
             if t_start:
@@ -1662,11 +1862,16 @@ def loop() -> None:
         item = got.get("item")
         if item:
             ask_baseline_once(item)
-        if item and item.get("route") in ("auto", "home", "server") and item["route"] != _ROUTE["mode"]:
-            _ROUTE["mode"] = item["route"]
+        _rt = (item or got).get("route")
+        if _rt in ("auto", "home", "server") and _rt != _ROUTE["mode"]:
+            _ROUTE["mode"] = _rt
             log("[i] route: %s (Job Scout switch)" % {"auto": "server address, your home IP only for sites that refuse it",
                                                       "home": "your home IP (Tailscale) for every site",
                                                       "server": "the server's address only"}[item["route"]])
+        try:
+            apply_chrome_route()             # BETWEEN jobs only: a route change restarts the live browser
+        except Exception as e:
+            log("[warn] live browser route: %s: %s" % (type(e).__name__, str(e)[:100]))
         if not item:
             idle = str(got.get("idle") or "the server gave no reason (an older jobhw.org)")
             if idle != last_idle:                 # logged on CHANGE: a measured idle, never 6 lines a minute
@@ -1683,6 +1888,9 @@ def loop() -> None:
         last_idle = None
         _TICK["in_job"] = True
         try:
+            if item.get("phase") == "handoff":
+                handoff(item)                     # his own finish: refill, hold the page, wait for HIM
+                continue
             one(item, profile)
             _JOBS_DONE[0] += 1
             if RECYCLE_EVERY and _JOBS_DONE[0] % RECYCLE_EVERY == 0:

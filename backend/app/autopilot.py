@@ -87,13 +87,28 @@ CREATE TABLE IF NOT EXISTS skips(item TEXT PRIMARY KEY, ts REAL);
 CREATE TABLE IF NOT EXISTS bridge(worker TEXT PRIMARY KEY, ts REAL, state TEXT);
 CREATE TABLE IF NOT EXISTS settings(owner TEXT, key TEXT, value TEXT, PRIMARY KEY(owner, key));
 CREATE TABLE IF NOT EXISTS baselines(campaign TEXT, kind TEXT, name TEXT, text TEXT, ts REAL, PRIMARY KEY(campaign, kind));""")
-    if "improve" not in [r[1] for r in c.execute("PRAGMA table_info(items)").fetchall()]:
+    cols = [r[1] for r in c.execute("PRAGMA table_info(items)").fetchall()]
+    if "improve" not in cols:
         c.execute("ALTER TABLE items ADD COLUMN improve INTEGER DEFAULT 0")   # phase-3 rounds used
+    if "handoff" not in cols:
+        c.execute("ALTER TABLE items ADD COLUMN handoff INTEGER DEFAULT 0")   # he finishes it in the live browser
+    c.execute("CREATE TABLE IF NOT EXISTS handoffs(item TEXT PRIMARY KEY, outcome TEXT, ts REAL)")
     return c
 
 
-def allowed(email: str) -> bool:
+def is_main(email: str) -> bool:
+    """HIS account(s): his own stack, his Telegram, his home IP, his logs."""
     return str(email or "").strip().lower() in USERS
+
+
+def allowed(email: str) -> bool:
+    """May this signed-in account START an autopilot search? His, always; anybody else through the
+    standby pool (pool.py) unless AUTOPILOT_POOL=0. Everything that is HIS (logs, route, Telegram,
+    his live browser) is gated on is_main(), never on this."""
+    e = str(email or "").strip().lower()
+    if is_main(e):
+        return True
+    return bool(e) and "@" in e and os.getenv("AUTOPILOT_POOL", "1") == "1"
 
 
 def token_ok(header: str) -> bool:
@@ -246,12 +261,24 @@ def status(owner: str, events: int = 60, page: int = 0, state: str = "") -> dict
                                      "state": cp["state"], "counts": counts, "total": sum(counts.values()),
                                      "working": cur, "baseline": bl})
         now = time.time()
+        out["main"] = is_main(owner)
+        try:
+            from . import pool as _pool
+            pv = _pool.view(owner)
+        except Exception as e:
+            pv = {"mode": "unknown", "why": type(e).__name__}
+        out["pool"] = pv
+        # ANOTHER USER SEES ONLY THEIR OWN WORKER: never his workers' names/notes, his home IP or his route
+        mine = ("%s:" % pv.get("slot")) if pv.get("mode") == "slot" else None
         out["workers"] = [{"name": r["name"], "seen_s": int(now - r["seen"]), "item": r["item"], "note": r["note"],
-                           "alive": now - r["seen"] < 180} for r in c.execute("SELECT * FROM workers ORDER BY seen DESC")]
-        b = c.execute("SELECT * FROM bridge ORDER BY ts DESC LIMIT 1").fetchone()
-        # NEVER RENDER "I COULD NOT LOOK" AS "OFF": no row = the twin never reported; old row = stale, said so
-        out["home"] = dict(json.loads(b["state"]), age_s=int(now - b["ts"])) if b else {"state": "unknown", "why": "the twin has not reported the home bridge yet"}
-        out["route"] = _route(c, owner)
+                           "alive": now - r["seen"] < 180} for r in c.execute("SELECT * FROM workers ORDER BY seen DESC")
+                          if out["main"] and not any(str(r["name"]).startswith("slot%d:" % i) for i in range(1, 10))
+                          or (mine and str(r["name"]).startswith(mine))]
+        if out["main"]:
+            b = c.execute("SELECT * FROM bridge ORDER BY ts DESC LIMIT 1").fetchone()
+            # NEVER RENDER "I COULD NOT LOOK" AS "OFF": no row = the twin never reported; old row = stale, said so
+            out["home"] = dict(json.loads(b["state"]), age_s=int(now - b["ts"])) if b else {"state": "unknown", "why": "the twin has not reported the home bridge yet"}
+            out["route"] = _route(c, owner)
         ids = [cp["id"] for cp in out["campaigns"]]
         if ids:
             out["events"] = [{"ts": r["ts"], "item": r["item"], "line": r["line"]} for r in c.execute(
@@ -432,9 +459,42 @@ _RESULT_RULES = (
 )
 
 
-def result_of(state: str, why: str = "", stage: str = "") -> dict:
-    """{state, why, short}: what happened when we APPLIED. A job still at the fit stage has no result yet."""
+def mail_proof(job_id: str) -> dict:
+    """THE EMPLOYER'S OWN EMAIL (2026-12-13, his rule: "every time a job is indeed sent it needs to send an
+    email to feranicus@s4biz.io or evgeny@s4biz.io - if I don't see those emails then nothing is sent").
+    -> {"n": mails filed against this application, "subject", "checked": is the mailbox being read at all,
+    "why": the reason when it is not}. A mail is filed by mailwatch/mailmatch (arithmetic, never a model)."""
+    out = {"n": 0, "subject": "", "checked": False, "why": ""}
+    try:
+        from . import gmail_read as _gm
+        out["checked"] = bool(_gm.configured())
+        out["why"] = "" if out["checked"] else (_gm.status().get("note") or "mail reading is off")
+    except Exception as e:
+        out["why"] = "mail check unavailable: %s" % type(e).__name__
+    if job_id:
+        try:
+            from . import tracker as _tr
+            ms = _tr.mails_for(job_id, limit=5)
+            out["n"], out["subject"] = len(ms), (ms[0].get("subject", "") if ms else "")
+        except Exception as e:
+            out["why"] = out["why"] or "the mail table could not be read: %s" % type(e).__name__
+    return out
+
+
+def result_of(state: str, why: str = "", stage: str = "", mail: dict | None = None) -> dict:
+    """{state, why, short, tone}: what happened when we APPLIED. A job still at the fit stage has no result yet.
+    APPLIED IS GREEN ONLY WITH THE EMPLOYER'S EMAIL (2026-12-13): a thank-you page alone is 'Site only' (amber)
+    - he got no emails for several 'Confirmed' cards, so the page alone is not proof he accepts."""
     state = str(state or "")
+    if state == "applied" and mail is not None:
+        w = str(why or "")
+        if mail.get("n"):
+            return {"state": state, "why": "%s | the employer's email arrived: %s" % (w, mail.get("subject", "")),
+                    "short": "Confirmed", "tone": "ok"}
+        return {"state": state, "tone": "warn", "short": "Site only",
+                "why": "%s | NO email from the employer yet - %s" % (
+                    w, "not proven sent until one arrives in feranicus@ / evgeny@" if mail.get("checked")
+                    else "and the mailbox is NOT being read (%s), so it cannot be proven" % mail.get("why", ""))}
     if state == "rejected":
         return {"state": "", "why": "", "short": "Not applied"}
     if state == "qualified":
@@ -452,7 +512,8 @@ def with_labels(r: dict) -> dict:
     """A results row with FIT and RESULT attached; the raw score never goes to the page."""
     sc = r.pop("score", None)
     r["fit"] = fit_of(sc, r.get("state", ""), r.get("why", ""))
-    r["result"] = result_of(r.get("state", ""), r.get("why", ""), r.get("stage", ""))
+    r["result"] = result_of(r.get("state", ""), r.get("why", ""), r.get("stage", ""),
+                            mail_proof(r.get("job_id", "")) if r.get("state") == "applied" else None)
     return r
 
 
@@ -470,9 +531,10 @@ def item_detail(owner: str, item_id: str) -> dict:
             sc = {}
         ev = [dict(e) for e in c.execute("SELECT ts, line FROM events WHERE item=? ORDER BY ts DESC LIMIT 80", (str(item_id),))]
     keep = {k: d.get(k) for k in ("id", "title", "company", "url", "state", "stage", "why", "attempts",
-                                  "job_id", "created", "updated", "improve") if k in d}
+                                  "job_id", "created", "updated", "improve", "handoff") if k in d}
     return dict(keep, known=True, fit=fit_of(sc, d.get("state", ""), d.get("why", "")),
-                result=result_of(d.get("state", ""), d.get("why", ""), d.get("stage", "")),
+                result=result_of(d.get("state", ""), d.get("why", ""), d.get("stage", ""),
+                                 mail_proof(d.get("job_id", "")) if d.get("state") == "applied" else None),
                 votes=[{"model": str(v.get("model", "")), "score": v.get("score"), "why": str(v.get("why", ""))}
                        for v in (sc.get("votes") or []) if isinstance(v, dict)],
                 rule=str(sc.get("rule") or ""), domain=sc.get("domain") or [], events=ev)
@@ -500,21 +562,48 @@ def best_score(score) -> int:
         return -1
 
 
-def claim(worker: str) -> dict:
+def _owner_sql(owners) -> tuple:
+    """None = every owner (the old single-worker behaviour, tests); a list = only these owners' jobs."""
+    if owners is None:
+        return "", []
+    owners = [str(o).lower() for o in owners if o]
+    if not owners:
+        return " AND 0", []
+    return " AND i.owner IN (%s)" % ",".join("?" * len(owners)), owners
+
+
+def claim(worker: str, owners=None) -> dict:
     """Abandoned work first (its lease expired), then SCREENING (every queued job of every active run is
     scored before anything is applied), then APPLYING the qualified ones, best score first.
     An item that has used MAX_ATTEMPTS fails with its last reason instead of looping forever."""
     now = int(time.time())
+    # WHOSE JOBS (2026-12-13, the standby pool): his worker claims only his accounts' jobs, a slot worker
+    # only its leaseholder's - decided HERE, by the route that knows which token called, never by the worker.
+    osql, oargs = _owner_sql(owners)
     with _lock, _con() as c:
+        # HE ASKED TO FINISH ONE HIMSELF (2026-12-13): it jumps the queue, whatever its campaign's state
+        ho = c.execute("SELECT i.* FROM items i WHERE i.handoff=1 AND i.state='qualified'" + osql +
+                       " ORDER BY i.updated LIMIT 1", oargs).fetchone()
+        if ho:
+            c.execute("UPDATE items SET state='working', worker=?, lease_until=?, attempts=1, updated=? WHERE id=?",
+                      (str(worker)[:60], now + LEASE_S, now, ho["id"]))
+            c.execute("DELETE FROM handoffs WHERE item=?", (ho["id"],))
+            _event(c, ho["id"], ho["campaign"], "FINISH-IT-YOURSELF: refilling %s - %s in the live browser, then waiting for you"
+                   % (ho["title"], ho["company"]))
+            d = dict(ho)
+            d.update(state="working", attempts=1, phase="handoff")
+            d["route"] = _route(c, ho["owner"]) if is_main(ho["owner"]) else "server"
+            return {"item": d}
         rows = c.execute("SELECT i.* FROM items i JOIN campaigns cp ON cp.id=i.campaign "
-                         "WHERE cp.state='active' AND (i.state='queued' OR (i.state='working' AND i.lease_until<?)) "
-                         "ORDER BY CASE WHEN i.state='working' THEN 0 ELSE 1 END, i.created LIMIT 20", (now,)).fetchall()
+                         "WHERE cp.state='active' AND (i.state='queued' OR (i.state='working' AND i.lease_until<?))" + osql +
+                         " ORDER BY CASE WHEN i.state='working' THEN 0 ELSE 1 END, i.created LIMIT 20", [now] + oargs).fetchall()
         if not rows:
             waiting = c.execute("SELECT i.* FROM items i JOIN campaigns cp ON cp.id=i.campaign "
-                                "WHERE cp.state='active' AND i.state='qualified'").fetchall()
+                                "WHERE cp.state='active' AND i.state='qualified'" + osql, oargs).fetchall()
             rows = sorted(waiting, key=lambda r: (-best_score(r["score"]), r["created"]))[:20]
         if not rows:
-            imp = _improve_candidates(c, now)
+            imp = [r for r in _improve_candidates(c, now)
+                   if owners is None or str(r["owner"]).lower() in [str(o).lower() for o in owners]]
             if imp:
                 r = imp[0]
                 rnd = int(r["improve"] or 0) + 1
@@ -524,7 +613,7 @@ def claim(worker: str) -> dict:
                     rnd, IMPROVE_ROUNDS, r["title"], r["company"], (r["why"] or "")[:160]))
                 d = dict(r)
                 d.update(state="working", attempts=1, improve=rnd, phase="improve")
-                d["route"] = _route(c, r["owner"])
+                d["route"] = _route(c, r["owner"]) if is_main(r["owner"]) else "server"
                 return {"item": d}
         for r in rows:
             # an ABANDONED job first: it was already in progress, and it may be half-applied
@@ -541,10 +630,17 @@ def claim(worker: str) -> dict:
             d = dict(r)
             d.update(state="working", attempts=r["attempts"] + 1,
                      phase="apply" if r["state"] == "qualified" or (resumed and r["stage"] in ("tailoring", "applying")) else "screen")
-            d["route"] = _route(c, r["owner"])
+            d["route"] = _route(c, r["owner"]) if is_main(r["owner"]) else "server"
             return {"item": d}
+        if owners is not None and not all(is_main(o) for o in owners):
+            # a slot's log never sees anyone else's counts, and a slot never uses his home IP
+            return {"item": None, "idle": "nothing left to do for this search", "route": "server"}
         idle = _idle_reason(c, now)
-    return {"item": None, "idle": idle}
+        # THE SWITCH REACHES AN IDLE WORKER TOO (2026-12-13): the route travelled only on a claimed job,
+        # so his "home IP for every site" did nothing to the live browser while no job was handed out.
+        # One autopilot account (USERS); with several, the first one's switch is the one applied.
+        route = _route(c, sorted(USERS)[0]) if USERS else "auto"
+    return {"item": None, "idle": idle, "route": route}
 
 
 def _idle_reason(c, now) -> str:
@@ -618,7 +714,15 @@ def report(worker: str, item_id: str, state: str = "working", stage: str = "", w
         # browsing Jobicy for 15 minutes). Every report the worker sends gets the answer "keep going?"
         cp = c.execute("SELECT state FROM campaigns WHERE id=?", (r["campaign"],)).fetchone()
         skipped = c.execute("SELECT 1 FROM skips WHERE item=?", (item_id,)).fetchone()
-        stop = "skipped" if skipped else ("" if (cp and cp["state"] == "active") else "paused")
+        hd = c.execute("SELECT outcome FROM handoffs WHERE item=?", (item_id,)).fetchone()
+        if r["handoff"]:
+            # a handoff runs whatever its campaign's state; only HIS buttons on the job screen end it
+            stop = ("handoff:" + hd["outcome"]) if hd else ("skipped" if skipped else "")
+            if state != "working":
+                c.execute("UPDATE items SET handoff=0 WHERE id=?", (item_id,))
+                c.execute("DELETE FROM handoffs WHERE item=?", (item_id,))
+        else:
+            stop = "skipped" if skipped else ("" if (cp and cp["state"] == "active") else "paused")
         jid = job_id or r["job_id"] or ""
     if state == "applied":
         try:
@@ -672,6 +776,43 @@ def requeue(worker: str, item_id: str, why: str = "") -> bool:
         c.execute("UPDATE campaigns SET state='active' WHERE id=? AND state='stopped'", (r["campaign"],))
         _event(c, item_id, r["campaign"], "CONTINUING: %s - %s (%s)" % (r["title"], r["company"], why or "your answers arrived"))
     _log(evt="autopilot_requeue", item=item_id, why=str(why)[:160])
+    return True
+
+
+HANDOFF_FROM = ("needs_human", "hold", "failed", "applied", "qualified", "queued")
+
+
+def request_handoff(owner: str, item_id: str) -> dict:
+    """FINISH IT YOURSELF (2026-12-13, his words: "click every link of each job and it needs to open inside
+    the docker chrome with the state of what was filled ... then explicitly wait for me till I confirm").
+    The job jumps the queue; the worker refills the form with everything we know (stops BEFORE Submit),
+    leaves it open in the live browser and waits for his 'I submitted it' / 'Give up'. Owner-checked."""
+    now = int(time.time())
+    with _lock, _con() as c:
+        r = c.execute("SELECT * FROM items WHERE id=? AND owner=?", (str(item_id), str(owner or "").lower())).fetchone()
+        if not r:
+            return {"ok": False, "why": "no such job on this account"}
+        if r["state"] not in HANDOFF_FROM:
+            return {"ok": False, "why": "it is %s right now - wait until the current run on it ends" % r["state"]}
+        c.execute("UPDATE items SET state='qualified', handoff=1, attempts=0, lease_until=0, worker='', updated=? WHERE id=?",
+                  (now, item_id))
+        c.execute("DELETE FROM handoffs WHERE item=?", (item_id,))
+        c.execute("DELETE FROM skips WHERE item=?", (item_id,))
+        _event(c, item_id, r["campaign"], "you asked to finish this one yourself - it is next for the live browser")
+    _log(evt="autopilot_handoff", item=item_id)
+    return {"ok": True}
+
+
+def end_handoff(owner: str, item_id: str, outcome: str) -> bool:
+    """His button while the form waits for him: 'submitted' (he sent it) or 'gave_up'."""
+    if outcome not in ("submitted", "gave_up"):
+        return False
+    with _lock, _con() as c:
+        r = c.execute("SELECT campaign FROM items WHERE id=? AND owner=? AND handoff=1", (str(item_id), str(owner or "").lower())).fetchone()
+        if not r:
+            return False
+        c.execute("INSERT OR REPLACE INTO handoffs VALUES (?,?,?)", (item_id, outcome, time.time()))
+        _event(c, item_id, r["campaign"], "you pressed: %s" % ("I submitted it" if outcome == "submitted" else "Give up"))
     return True
 
 
