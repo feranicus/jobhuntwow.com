@@ -96,6 +96,13 @@ def sync(path: str = CAND, fetcher=None, say=print) -> int:
         about = MEM._about_employer
     except Exception:
         about = None
+    try:
+        import learned as _LN2
+        _about0 = about or (lambda q: False)
+        about = lambda q: bool(_about0(q) or _LN2.is_junk(q, ""))   # noqa: E731
+        answers = [a for a in answers if not _LN2.is_junk(str(a.get("question") or ""), str(a.get("answer") or ""))]
+    except Exception:
+        pass
     md = open(path, encoding="utf-8").read()
     new, added = merge(md, answers, is_secret, about)
     if added:

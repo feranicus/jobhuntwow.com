@@ -185,7 +185,8 @@ const AP_LOGS = [
   ["llm", "LLM calls", "every model call: model, tokens, cost, status"],
   ["stagehand", "Stagehand", "the AI browser service"],
   ["chromium", "Chromium", "the browser container: supervisord, Chrome, noVNC"],
-  ["telegram", "Telegram", "the bridge: questions sent, answers received"],
+  ["telegram", "Telegram", "the whole conversation: what the bot sent you and what you replied"],
+  ["tailscale", "Tailscale", "the home bridge, checked every 5 min: reachable, exit node, the address traffic leaves from, and the fix"],
   // THE SELF-IMPROVEMENT LOOP, 2026-12-12, his order: what improved, how many times, by which tool or model
   ["improve", "Self-improvement", "every save, learn and continue cycle: what was missing, which tool or model filled it - Jev, PlayJev, the LLM driver, your answers, your files - and what was learned"],
   ["improve_jobs", "Improvement per job", "one row per job: how many improvement cycles it took, runs, fields filled per tool, answers learned, the result"],

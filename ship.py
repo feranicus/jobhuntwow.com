@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 import os
 import subprocess
 import sys
@@ -740,12 +741,21 @@ def _public_ok() -> bool:
                 landed = (r.geturl() or url)
                 host = landed.split("//", 1)[-1].split("/")[0].split(":")[0].lower()
                 on_us = host == canon
-                good = r.status == want and len(body) > 200 and on_us
+                # /api/health answers a stranger with exactly {"ok":true} (11 bytes) since 2026-12-13 - it is
+                # judged by its JSON; a page is still judged by having a real body.
+                if path == "/api/health":
+                    try:
+                        body_ok = json.loads(body.decode("utf-8", "replace")).get("ok") is True
+                    except Exception:
+                        body_ok = False
+                else:
+                    body_ok = len(body) > 200
+                good = r.status == want and body_ok and on_us
                 note = ""
                 if not on_us:
                     note = "   <-- LANDED ON %s, NOT OURS" % host
-                elif len(body) <= 200:
-                    note = "   <-- EMPTY BODY"
+                elif not body_ok:
+                    note = "   <-- NOT {\"ok\": true}" if path == "/api/health" else "   <-- EMPTY BODY"
                 say("  %-38s %s  %d bytes%s" % (url, r.status, len(body), note))
                 allok = allok and good
         except Exception as e:

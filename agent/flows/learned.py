@@ -89,6 +89,35 @@ def _save(d: dict) -> None:
         pass
 
 
+# WHAT MUST NEVER BE LEARNED (2026-12-13, his candidate.md had grown "textbox :: what is the question?",
+# "Select :: 130000", "Type your response :: what about filling my salary" and - from two questions open
+# at once - "Verfügbar ab :: 02/08/1980", his BIRTH DATE as the start date). ONE home, used by the store
+# (memory.remember), the reader (intents.learned_answers) and the candidate.md sync (learned_sync).
+WIDGET_RX = re.compile(r"^\s*(textbox|text box|select|select\.\.\.|please select|bitte (aus)?w(a|ä)hlen|"
+                       r"type your response|type here|combobox|input|dropdown|choose|choose\.\.\.|search|"
+                       r"answer|your answer|q)\s*[:*]?\s*$", re.I)
+START_DATE_RX = re.compile(r"verf(ü|u|ue)gbar ab|verf(ü|u|ue)gbarkeit|eintrittsdatum|fr(ü|u|ue)hest\w* (eintritt|start)|"
+                           r"available (from|to start)|availability date|start date|earliest start|when can you start|"
+                           r"date de disponibilit|disponible (à|a) partir", re.I)
+ID_DOC_RX = re.compile(r"passport|reisepass|personalausweis|\bid\s*(no|number|nr|card)\b|identity (card|number)|"
+                       r"national (id|insurance)|social security|\bssn\b|steuer-?id|tax (id|number)", re.I)
+QUESTION_BACK_RX = re.compile(r"\?\s*$|^\s*(what|why|how|which|where|who|wo|was|wie|warum)\b", re.I)
+
+
+def is_junk(question: str, answer: str = "") -> str:
+    """'' when the pair may be learned, else the REASON it may not (said in logs, never silent)."""
+    q, a = str(question or "").strip(), str(answer or "").strip()
+    if not q or len(_norm(q)) < 3 or WIDGET_RX.match(q):
+        return "the label is a widget word, not a question"
+    if START_DATE_RX.search(q):
+        return "a start date is computed (today + 30 days) on every form, never remembered"
+    if ID_DOC_RX.search(q):
+        return "an identity-document number is never stored or filled automatically"
+    if a and QUESTION_BACK_RX.search(a) and len(a) < 120:
+        return "the reply was a question back, not an answer"
+    return ""
+
+
 def is_secret(question: str, answer: str = "") -> bool:
     a = (answer or "").strip()
     return bool(_SECRET_Q.search(question or "")) or bool(

@@ -291,6 +291,70 @@ def _opener(proxy: str = ""):
     return urllib.request.build_opener(urllib.request.ProxyHandler({"http": proxy, "https": proxy}))
 
 
+def bridge_probe(proxy=None, fetch=None, connect=None) -> dict:
+    """THE HOME BRIDGE, STEP BY STEP (2026-12-13: Job Scout said "down" and nothing more, while the Tailscale
+    console showed both machines online). Three different faults look identical from one failed fetch:
+      1. the worker cannot reach the jhw-tailscale container at all   (container / network / profile)
+      2. the proxy answers but nothing comes back through it          (exit node: perseus1 off, not approved)
+      3. traffic comes back from the TWIN's own address               (no exit node in use)
+    Each step is measured and the first that fails is NAMED with its repair. Never raises."""
+    proxy = HOME_PROXY if proxy is None else proxy
+    out = {"proxy": proxy or "", "tcp": "", "direct": "", "via": "", "verdict": "", "diagnosis": ""}
+    if not proxy:
+        out.update(verdict="off", diagnosis="no TS_AUTHKEY in agent/.env - the home bridge is not configured")
+        return out
+    if connect is not None or fetch is None:
+        import socket as _sock
+        u = urllib.parse.urlparse(proxy)
+        conn = connect or (lambda h, p: _sock.create_connection((h, p), timeout=5).close())
+        try:
+            conn(u.hostname, u.port or 1055)
+            out["tcp"] = "open"
+        except Exception as e:
+            out["tcp"] = "%s: %s" % (type(e).__name__, str(e)[:80])
+            out.update(verdict="down", diagnosis="step 1 failed: the worker cannot open %s:%s (%s) - the jhw-ap-tailscale "
+                       "container is not running or not on the worker's network; check the 'home' profile / ap_tailscale_up"
+                       % (u.hostname, u.port or 1055, out["tcp"]))
+            return out
+
+    def _echo(px):
+        req = urllib.request.Request(IP_ECHO, headers={"User-Agent": UA})
+        with _opener(px).open(req, timeout=20) as r:
+            return r.read(200).decode("ascii", "replace").strip()
+    fetch = fetch or _echo
+    try:
+        out["direct"] = fetch("")
+    except Exception as e:
+        out["direct"] = "unknown (%s)" % type(e).__name__
+    try:
+        out["via"] = fetch(proxy)
+    except Exception as e:
+        out["via"] = "%s: %s" % (type(e).__name__, str(e)[:100])
+        out.update(verdict="down", diagnosis="step 2 failed: the proxy answers but nothing comes back through it (%s) - is "
+                   "perseus1 on and in Tailscale, is 'Use as exit node' APPROVED for it in the Tailscale admin, and is "
+                   "JHW_EXIT_NODE set in agent/.env?" % out["via"])
+        return out
+    if out["via"] and out["via"] != out["direct"]:
+        out.update(verdict="on", diagnosis="traffic for blocked sites leaves through your PC (%s)" % out["via"])
+    else:
+        out.update(verdict="not_home", diagnosis="step 3: the bridge answers but leaves from the twin's own address (%s) - "
+                   "no exit node in use: set JHW_EXIT_NODE=100.101.229.78 (perseus1) in agent/.env and approve it as an "
+                   "exit node in the Tailscale admin" % out["via"])
+    return out
+
+
+def _bridge_log(p: dict) -> None:
+    """One line per check into logs/tailscale.log - the Job Scout 'Tailscale' button."""
+    try:
+        os.makedirs(LOGS, exist_ok=True)
+        with open(os.path.join(LOGS, "tailscale.log"), "a", encoding="utf-8") as fh:
+            fh.write("%s  %-8s tcp=%s direct=%s via=%s | %s\n" % (
+                time.strftime("%Y-%m-%d %H:%M:%S"), p.get("verdict"), p.get("tcp") or "-", p.get("direct") or "-",
+                p.get("via") or "-", p.get("diagnosis")))
+    except OSError:
+        pass
+
+
 def home_state(force: bool = False, fetch=None) -> dict:
     """{state: on|off|down|not_home, ip, direct, why}. Never raises; cached HOME_CHECK_S.
     `fetch(proxy) -> ip text` is the seam the tests use."""
@@ -299,25 +363,11 @@ def home_state(force: bool = False, fetch=None) -> dict:
     if not force and _HOME["state"] and time.time() - _HOME["ts"] < HOME_CHECK_S:
         return _HOME["state"]
 
-    def _echo(proxy):
-        req = urllib.request.Request(IP_ECHO, headers={"User-Agent": UA})
-        with _opener(proxy).open(req, timeout=20) as r:
-            return r.read(200).decode("ascii", "replace").strip()
-    fetch = fetch or _echo
-    try:
-        direct = fetch("")
-    except Exception as e:
-        direct = "unknown (%s)" % type(e).__name__
-    try:
-        ip = fetch(HOME_PROXY)
-    except Exception as e:
-        st = {"state": "down", "direct": direct, "why": "the bridge did not answer: %s: %s - is your PC on and Tailscale connected?"
-              % (type(e).__name__, str(e)[:100])}
-    else:
-        st = ({"state": "on", "ip": ip, "direct": direct, "why": "traffic for blocked sites leaves through your PC"}
-              if ip and ip != direct else
-              {"state": "not_home", "ip": ip, "direct": direct,
-               "why": "the bridge answers but leaves from the twin's own address - the exit node is not in use"})
+    p = bridge_probe(HOME_PROXY, fetch=fetch)
+    _bridge_log(p)
+    st = {"state": p["verdict"], "direct": p["direct"], "why": p["diagnosis"]}
+    if p["verdict"] in ("on", "not_home"):
+        st["ip"] = p["via"]
     _HOME.update(ts=time.time(), state=st)
     return st
 
@@ -1184,9 +1234,93 @@ def graph():
     return _GRAPH["app"]
 
 
+_RECENT = {}                  # url prefix -> (item id, when the worker last ran it)
+LIVE_EVERY_S = int(os.getenv("JHW_LIVE_CONFIRM_S", "20"))
+_LIVE = {"ts": 0.0, "done": set()}
+
+
+def remember_job(item: dict, *urls) -> None:
+    """This job ran here: its posting URL (and apply target) map back to it for the live confirmation."""
+    now = time.time()
+    for u in (item.get("url"),) + urls:
+        u = str(u or "").split("#")[0].split("?")[0].rstrip("/")
+        if u.startswith("http"):
+            _RECENT[u] = (item["id"], now)
+    for k in [k for k, (_, t) in _RECENT.items() if now - t > 6 * 3600]:
+        _RECENT.pop(k, None)
+
+
+def _item_for(url: str) -> str:
+    """The job a browser URL belongs to: the LONGEST recent posting URL it equals or extends."""
+    u = str(url or "").split("#")[0].split("?")[0].rstrip("/")
+    best, hit = "", ""
+    for pre, (iid, _) in _RECENT.items():
+        if (u == pre or u.startswith(pre + "/")) and len(pre) > len(best):
+            best, hit = pre, iid
+    return hit
+
+
+def _live_pages() -> list:
+    """[(url, html)] of the pages open in the shared browser - only those that belong to a recent job."""
+    with urllib.request.urlopen(CDP + "/json/list", timeout=5) as r:
+        tabs = json.loads(r.read().decode("utf-8", "replace"))
+    want = [t.get("url", "") for t in tabs if t.get("type") == "page" and _item_for(t.get("url", ""))]
+    if not want:
+        return []
+    from playwright.sync_api import sync_playwright
+    out = []
+    with sync_playwright() as p:
+        b = p.chromium.connect_over_cdp(CDP)
+        for ctx in b.contexts:
+            for pg in ctx.pages:
+                if pg.url in want:
+                    try:
+                        out.append((pg.url, pg.content()))
+                    except Exception:
+                        pass
+    return out
+
+
+def live_confirm(pages=None, confirm=None) -> int:
+    """HE FINISHED IT BY HAND (2026-12-13, Primus): the engine gave up after a model timeout, he ticked the
+    captcha and pressed send in noVNC, the site said "Vielen Dank" - and the card never moved, because the
+    postmortem reads SAVED pages and nobody looked at the live one. Every ~20 s the open tabs that belong
+    to a job this worker ran are read; the SITE's thank-you (confirm.py, form gone) moves that card to
+    APPLIED on jobhw.org. -> cards moved. Never raises."""
+    if pages is None and time.time() - _LIVE["ts"] < LIVE_EVERY_S:
+        return 0
+    _LIVE["ts"] = time.time()
+    try:
+        pages = _live_pages() if pages is None else pages
+    except Exception as e:
+        log("[warn] live confirmation: %s" % type(e).__name__)
+        return 0
+    moved = 0
+    _flows()
+    import confirm as CF
+    for url, html in pages:
+        iid = _item_for(url)
+        if not iid or iid in _LIVE["done"]:
+            continue
+        hit, ev = CF.page_confirmed(html, url)
+        if not hit:
+            continue
+        ok = (confirm or (lambda item, why: call_quiet("/api/autopilot/worker/confirm",
+                                                       {"worker": NAME, "item": item, "why": why}).get("ok")))(
+            iid, "the site confirmed it on the live page (you finished it in the browser): %s" % ev[:100])
+        log("[live] %s: the open page shows the site's confirmation (%s) -> %s" % (
+            iid, ev[:80], "APPLIED" if ok else "not moved (the server refused - already final?)"))
+        if ok:
+            _LIVE["done"].add(iid)
+            _improve({"id": iid}, "confirmed", evidence=ev, afterwards=True)
+            moved += 1
+    return moved
+
+
 def one(item: dict, profile: str) -> None:
     """Run - or RESUME - this job's graph. A thread interrupted mid-way (crash, reboot) continues at
     the node it was in; a finished thread starts again from the top (a re-claimed failed attempt)."""
+    remember_job(item, _APPLY_TARGET.get(item.get("url", ""), ""))
     app = graph()
     cfg = {"configurable": {"thread_id": item["id"]}, "recursion_limit": 40}
     log("[job]", item["title"], "-", item["company"], item["url"])
@@ -1216,7 +1350,7 @@ def reusable(st, item=None) -> dict:
 
 
 UPLOAD_KINDS = ("worker", "graph", "engine", "events", "chromium", "stagehand", "telegram", "all", "answers", "answers_json",
-                "improve", "improve_jobs")
+                "improve", "improve_jobs", "tailscale")
 # where each one lives inside this container (the host watchdog writes chromium/stagehand/telegram/all)
 _LOG_PATH = {"events": lambda: os.getenv("EVENTS_LOG", os.path.join(OUT, "events.jsonl"))}
 UPLOAD_EVERY_S = int(os.getenv("AUTOPILOT_LOG_UPLOAD_S", "60"))
@@ -1408,6 +1542,12 @@ def loop() -> None:
                 log("[i] answers arrived for a parked job - it is back in the queue")
         except Exception as e:
             log("[warn] follow-ups: %s: %s" % (type(e).__name__, str(e)[:100]))
+        try:
+            n_live = live_confirm()           # a form he finished himself in noVNC (the live page's thank-you)
+            if n_live:
+                log("[i] live: %d card(s) moved to APPLIED - you finished them in the browser" % n_live)
+        except Exception as e:
+            log("[warn] live confirmation: %s: %s" % (type(e).__name__, str(e)[:100]))
         try:
             n_pm = postmortem()               # every saved page re-read once for the site's thank-you
             if n_pm:

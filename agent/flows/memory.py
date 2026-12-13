@@ -212,6 +212,8 @@ def remember(question: str, answer: str, scope: str = "global", source: str = "h
         import learned as LN
         if LN.is_secret(q, a):
             return False
+        if LN.is_junk(q, a):
+            return False
     except Exception:
         # FAIL CLOSED on the credential test. If we cannot ask, do not store.
         if re.search(r"password|passwort|secret|token|api[_ -]?key|\bpin\b", q, re.I):

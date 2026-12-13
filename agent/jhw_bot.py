@@ -76,6 +76,12 @@ def _llm(messages: list, max_tokens: int = MAXTOK) -> str:
 
 
 def _send(text: str) -> None:
+    # THE CONVERSATION IS THE LOG (2026-12-13, "I do not think we have this log from the jhw telegram bot"):
+    # every message out is printed (redacted), so the Telegram button shows what he was told.
+    try:
+        print("[chat] bot -> you: %s" % _redact(str(text)).replace("\n", " / ")[:600], flush=True)
+    except Exception:
+        pass
     for i in range(0, max(len(text), 1), 3900):
         try:
             with httpx.Client(timeout=25) as c:
@@ -301,6 +307,16 @@ def humanize_ask(raw: str, llm=None, cur: dict | None = None) -> str:
     return "🤖 " + out + _ASK_TAIL
 
 
+def _open_unanswered(exclude: str = "", now=None) -> bool:
+    """True while a question he has been SENT is neither answered nor expired (and is under 10 min old)."""
+    now = now or time.time()
+    for p, d in _asks():
+        if p != exclude and d.get("sent") and not d.get("answered") and not d.get("expired") \
+                and now - int(d.get("ts") or 0) < 600:
+            return True
+    return False
+
+
 def _pump_asks() -> None:
     """Relay unsent apply-engine questions into Telegram.
 
@@ -311,6 +327,12 @@ def _pump_asks() -> None:
     """
     for path, d in _asks():
         if not d.get("sent"):
+            # ONE OPEN QUESTION AT A TIME (2026-12-13): b4dynamics asked "Geburtsdatum" and "Verfügbar ab" a
+            # second apart; his "02/08/1980" was the birth date and was routed to the NEWER question, so his
+            # birth date was learned as his start date. A second question waits until the first is answered
+            # or the engine stops waiting for it - then it goes out. One question on screen = no misroute.
+            if _open_unanswered(exclude=path):
+                continue
             # CLAIM IT FIRST (2026-12-12): the engine waits 10 s for `sent`, then sends the raw question
             # itself. Rewriting it in human words takes a model call, so the file is marked before the
             # rewrite - one message, not two.
@@ -736,6 +758,10 @@ def main() -> None:
             txt = m.get("text")
             if not txt:
                 continue
+            try:
+                print("[chat] you -> bot: %s" % _redact(str(txt)).replace("\n", " / ")[:600], flush=True)
+            except Exception:
+                pass
             try:
                 t = txt.strip()
                 if t == "/cancel":

@@ -403,7 +403,7 @@ def deploy() -> int:
 GATE_NAMES = ["ap_browser_healthy", "ap_stagehand_healthy", "ap_worker_running", "ap_bot_running",
               "ap_no_restarts", "ap_cdp_answers", "ap_stagehand_health", "ap_novnc_local",
               "ap_novnc_vpc", "ap_novnc_not_public", "ap_worker_has_token", "ap_worker_graph_builds",
-              "ap_engine_imports"]
+              "ap_engine_imports", "ap_tailscale_up"]
 
 GATE_SH = r"""set +e
 chk(){ printf 'CHECK|%s|%s|%s\n' "$1" "$2" "$(printf '%s' "$3" | tr '\n|' '  ' | cut -c1-400)"; }
@@ -445,6 +445,17 @@ echo "$G" | grep -q GRAPH_OK && chk ap_worker_graph_builds yes "the LangGraph st
 # on line 13 for every application - a check this cheap would have stopped that release.
 E=$(docker exec jhw-ap-worker sh -c 'cd /agent && python3 -c "import agent, importlib.metadata as m; print(\"ENGINE_IMPORT_OK browser-use\", m.version(\"browser-use\"), \"playwright\", m.version(\"playwright\"))"' 2>&1 | tail -3)
 echo "$E" | grep -q ENGINE_IMPORT_OK && chk ap_engine_imports yes "$(echo "$E" | grep ENGINE_IMPORT_OK)" || chk ap_engine_imports no "agent.py does not import in the worker: $E"
+# THE HOME BRIDGE NODE ITSELF (2026-12-13): when it is configured it must be RUNNING and LOGGED IN to the
+# tailnet - that is deterministic and does not depend on his PC being awake (the exit node does, so the
+# exit node is printed as evidence, never failed on).
+if grep -q '^TS_AUTHKEY=.' /opt/jhw-autopilot/autopilot.env 2>/dev/null; then
+  TB=$(docker exec jhw-ap-tailscale tailscale --socket=/tmp/tailscaled.sock status --json 2>/dev/null | python3 -c 'import json,sys
+try: print(json.load(sys.stdin).get("BackendState",""))
+except Exception: print("unreadable")' 2>&1)
+  [ "$TB" = Running ] && chk ap_tailscale_up yes "jhw-ap-tailscale is logged in to the tailnet (BackendState=Running)" || chk ap_tailscale_up no "jhw-ap-tailscale BackendState=${TB:-container not running}; log: $(docker logs --tail 5 jhw-ap-tailscale 2>&1)"
+else
+  chk ap_tailscale_up yes "home bridge not configured (no TS_AUTHKEY) - nothing to check"
+fi
 echo AP_GATE_END
 """
 
@@ -464,6 +475,7 @@ fi
 echo '== worker log, last 40 lines'; docker logs --tail 40 jhw-ap-worker 2>&1 | cut -c1-220
 echo '== bot log, last 6 lines'; docker logs --tail 6 jhw-ap-bot 2>&1 | cut -c1-200
 echo '== reboots'; last -x reboot shutdown 2>/dev/null | head -4
+echo '== tailscale log, last 15 lines'; docker logs --tail 15 jhw-ap-tailscale 2>&1 | cut -c1-200
 echo SNAPSHOT_END
 """
 
@@ -480,7 +492,8 @@ def snapshot(say, runner=None) -> str:
             host = estate.staging_host()
             if not host or estate.twin_is_production():
                 return ""
-            out, err, rc = g.ssh_script(SNAPSHOT_SH, host=host, timeout=90, retries=1)
+            out, err, rc = g.ssh_script(SNAPSHOT_SH.replace("echo SNAPSHOT_END", BRIDGE_SH + "\necho SNAPSHOT_END"),
+                                        host=host, timeout=90, retries=1)
             text = (out or "") + (("\n[stderr] " + err[-400:]) if err and "SNAPSHOT_END" not in (out or "") else "")
         else:
             text = runner(SNAPSHOT_SH)
@@ -498,14 +511,40 @@ def snapshot(say, runner=None) -> str:
         return ""
 
 
+BRIDGE_SH = r"""
+if docker ps --format '{{.Names}}' | grep -qx jhw-ap-tailscale; then
+  TJ=$(docker exec jhw-ap-tailscale tailscale --socket=/tmp/tailscaled.sock status --json 2>/dev/null)
+  echo "$TJ" | python3 -c 'import json,sys
+try:
+    d=json.load(sys.stdin)
+except Exception as e:
+    print("BRIDGE|tailscale status unreadable:", type(e).__name__); sys.exit(0)
+ex=d.get("ExitNodeStatus") or {}
+peers=[p for p in (d.get("Peer") or {}).values()]
+print("BRIDGE|tailscale backend:", d.get("BackendState"), "| this node:", (d.get("Self") or {}).get("HostName"),
+      "| exit node in use:", (ex.get("TailscaleIPs") or ["NONE"])[0], "online" if ex.get("Online") else ("OFFLINE" if ex else ""))
+for p in peers:
+    print("BRIDGE|peer", p.get("HostName"), (p.get("TailscaleIPs") or ["?"])[0], "online" if p.get("Online") else "OFFLINE",
+          "exit-node-capable" if p.get("ExitNodeOption") else "NOT offered as exit node")'
+  P=$(docker exec jhw-ap-worker python3 -c 'import sys,json;sys.path.insert(0,"/agent");import autopilot_worker as w;print(json.dumps(w.bridge_probe()))' 2>&1 | tail -1)
+  echo "BRIDGE|worker probe: $P"
+else
+  echo "BRIDGE|home bridge not running (no TS_AUTHKEY in agent/.env, so the 'home' profile is off)"
+fi
+"""
+
+
 def gate_checks(say, label=""):
     """Run GATE_SH on the twin in ONE ssh session. -> (ok, checks). Missing evidence = failure."""
     import estate
     sys.path.insert(0, os.path.join(HERE, "deploy", "stagegate"))
     import gate as g
-    out, err, rc = g.ssh_script(GATE_SH, host=estate.staging_host(), timeout=600)
+    out, err, rc = g.ssh_script(GATE_SH.replace("echo AP_GATE_END\n", BRIDGE_SH + "echo AP_GATE_END\n"),
+                                host=estate.staging_host(), timeout=600)
     checks = {}
     for ln in out.splitlines():
+        if ln.startswith("BRIDGE|"):
+            say("    home bridge  %s" % ln[7:][:220])          # evidence, never a verdict: his PC may be asleep
         if ln.startswith("CHECK|"):
             parts = ln.split("|", 3)
             if len(parts) == 4 and parts[1] in GATE_NAMES:

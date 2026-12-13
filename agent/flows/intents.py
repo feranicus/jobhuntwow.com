@@ -198,7 +198,12 @@ def learned_answers(db: str | None = None, limit: int = 150) -> list:
         seen, out = set(), []
         for q, a in md_learned() + [(str(q), str(a)) for q, a in rows]:
             k = mem_key(q) if q else ""
-            if q and a and k not in seen and not about(str(q)):
+            try:
+                import learned as _LN
+                junk = _LN.is_junk(str(q), str(a))
+            except Exception:
+                junk = ""
+            if q and a and k not in seen and not about(str(q)) and not junk:
                 seen.add(k)
                 out.append((str(q), str(a)))
         return out[:limit]

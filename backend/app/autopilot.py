@@ -543,7 +543,10 @@ def confirm_applied(worker: str, item_id: str, why: str = "") -> bool:
     now = int(time.time())
     with _lock, _con() as c:
         r = c.execute("SELECT * FROM items WHERE id=?", (item_id,)).fetchone()
-        if not r or r["state"] not in ("hold", "needs_human", "failed"):
+        # + queued (2026-12-13): a failed ATTEMPT goes back to the queue, and that is exactly the Primus case -
+        # the engine timed out, he finished the form himself in noVNC, the site said "Vielen Dank". The
+        # evidence is the SITE's own page on the job's own URL; applied/rejected/skipped stay final.
+        if not r or r["state"] not in ("hold", "needs_human", "failed", "queued"):
             return False
         c.execute("UPDATE items SET state='applied', lease_until=0, worker='', why=?, updated=? WHERE id=?",
                   (str(why or "the site confirmed it - seen on the saved page")[:500], now, item_id))
@@ -624,7 +627,8 @@ LOG_KINDS = {
     "models": "The 4 models: working or not (per-model calls, failures, latency, last error)",
     "graph": "LangGraph (every node entered, left, retried, failed)",
     "events": "Engine events (events.jsonl - every structured step of every driver)",
-    "telegram": "Telegram bridge (questions sent, answers received)",
+    "telegram": "Telegram: the whole conversation (what the bot sent you, what you replied), plus the bridge lines",
+    "tailscale": "Tailscale home bridge: every check - can the worker reach it, does traffic come back, through which address, and the repair",
     "all": "Everything (docker compose logs of all four containers, interleaved)",
     "answers": "Learned answers: everything you answered on Telegram (and every answer a site accepted), used on every form after candidate.md",
     "answers_json": "Learned answers as JSON (read by python ship.py to keep candidate.md up to date)",

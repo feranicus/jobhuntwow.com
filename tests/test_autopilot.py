@@ -546,8 +546,9 @@ _gl = open(os.path.join(w.LOGS, "graph.log"), encoding="utf-8").read()
 ck("RAISED it-raise  ConnectionError: jobhw.org 502" in _gl, "...and a node that RAISED (what the retry policy retries) is in it, with the error", _gl[-200:])
 # 2026-12-12: + improve / improve_jobs (the self-improvement buttons). The list stays EXPLICIT: a new
 # upload kind must be named here on purpose, so a log nobody can download never ships silently.
+# 2026-12-13: + tailscale (the home bridge's own log, his request).
 ck(set(w.UPLOAD_KINDS) == {"worker", "graph", "engine", "events", "chromium", "stagehand", "telegram", "all", "answers", "answers_json",
-                           "improve", "improve_jobs"}
+                           "improve", "improve_jobs", "tailscale"}
    and all(k in ap.LOG_KINDS for k in w.UPLOAD_KINDS) and all(k in ap.LOG_KINDS for k in ap.COMPUTED_LOGS),
    "every log the twin uploads has a download button's kind on the server, and vice versa", (w.UPLOAD_KINDS, sorted(ap.LOG_KINDS)))
 
@@ -1904,6 +1905,151 @@ ck("onClick={() => openJob(r.id)}" in _jsx and "/api/autopilot/item/" in _jsx an
 _wsrc34 = open(os.path.join(ROOT, "agent", "autopilot_worker.py"), encoding="utf-8").read()
 ck('"verdict": q.get("verdict", ""), "why": q.get("why", "")' in _wsrc34,
    "the worker stores the qualify verdict and reason IN the score, so nothing later can overwrite them")
+
+# ====================================================== 35. WHAT 2026-12-13 MORNING TAUGHT (his logs)
+# (a) junk was LEARNED: "textbox :: what is the question?", "Select :: 130000", and his birth date as
+#     "Verfuegbar ab" because two questions were open at once; (b) ONE model timeout ended the Primus
+#     application ("llm error: " - a ReadTimeout prints as nothing); (c) the home bridge said "down" with
+#     no way to tell which of three faults; (d) ship's verify called the new 11-byte /api/health EMPTY.
+sys.path.insert(0, os.path.join(ROOT, "agent", "flows"))
+import learned as _LN  # noqa: E402
+for _q, _a, _bad in [("textbox", "what is the question?", True), ("Select", "130000", True),
+                     ("Type your response", "what about filling my salary", True),
+                     ("Verfügbar ab* (erforderlich)", "02/08/1980", True), ("ID no. / Passport no. *", "X123", True),
+                     ("Sprechen Sie sehr gutes Deutsch?* (erforderlich)", "ja", False),
+                     ("What are your salary expectations per annum?", "EUR 150.000", False)]:
+    ck(bool(_LN.is_junk(_q, _a)) == _bad, "%s: %r -> %s" % ("never learned" if _bad else "kept", _q, _LN.is_junk(_q, _a) or "keep"))
+import learned_sync as _LS  # noqa: E402
+_md = "# x\n## learned_answers\n- Old :: yes\n"
+_n, _added = _LS.merge(_md, [{"question": "Verfügbar ab* (erforderlich)", "answer": "02/08/1980"}],
+                       about=lambda q: bool(_LN.is_junk(q, "")))
+ck(not _added, "the candidate.md sync never writes a start date (or any junk) back into his file", _added)
+_cand = open(os.path.join(ROOT, "agent", "userdata", "candidate.md"), encoding="utf-8").read()
+ck("02/08/1980" not in _cand.split("## learned_answers")[1] and "- textbox ::" not in _cand and "- Select ::" not in _cand,
+   "the junk already in candidate.md was removed (his birth date is no longer his start date)")
+_msrc = open(os.path.join(ROOT, "agent", "flows", "memory.py"), encoding="utf-8").read()
+_isrc = open(os.path.join(ROOT, "agent", "flows", "intents.py"), encoding="utf-8").read()
+_ssrc = open(os.path.join(ROOT, "learned_sync.py"), encoding="utf-8").read()
+ck("LN.is_junk(q, a)" in _msrc and "_LN.is_junk(str(q), str(a))" in _isrc and "_LN2.is_junk" in _ssrc,
+   "WIRED: the store refuses junk, the reader skips it, the sync filters it - one rule, three doors")
+# (b) one timeout never ends an application
+import asyncio as _aio  # noqa: E402
+import llm_driver as _LD  # noqa: E402
+_tried = []
+
+
+class _FakeResp:
+    def __init__(self, ok):
+        self.ok = ok
+
+    def raise_for_status(self):
+        pass
+
+    def json(self):
+        return {"choices": [{"message": {"content": '{"action":"done"}'}}]}
+
+
+class _FakeClient:
+    def __init__(self, timeout=None):
+        pass
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *a):
+        return False
+
+    async def post(self, url, headers=None, json=None):
+        _tried.append(json["model"])
+        if len(_tried) == 1:
+            import httpx as _hx
+            raise _hx.ReadTimeout("")
+        return _FakeResp(True)
+
+
+_real_ac = _LD.httpx.AsyncClient
+_LD.httpx.AsyncClient = _FakeClient
+try:
+    _got = _aio.new_event_loop().run_until_complete(_LD._llm([{"role": "user", "content": "x"}]))
+finally:
+    _LD.httpx.AsyncClient = _real_ac
+ck(_got == '{"action":"done"}' and _tried == [_LD.DRIVER_LADDER[0], _LD.DRIVER_LADDER[1]] and len(_LD.DRIVER_LADDER) >= 3,
+   "a model that TIMES OUT hands the step to the next vendor - the application goes on (Primus died on one timeout)", _tried)
+import httpx as _hx2  # noqa: E402
+ck(_LD._errname(_hx2.ReadTimeout("")) == "ReadTimeout", "...and an error that prints as nothing is still NAMED", _LD._errname(_hx2.ReadTimeout("")))
+# (c) the bridge names WHICH step failed
+_p1 = w.bridge_probe("http://jhw-tailscale:1055", connect=lambda h, p: (_ for _ in ()).throw(OSError("Name or service not known")))
+ck(_p1["verdict"] == "down" and "step 1" in _p1["diagnosis"] and "jhw-ap-tailscale" in _p1["diagnosis"],
+   "bridge step 1: the worker cannot reach the Tailscale container - named, with the repair", _p1["diagnosis"][:90])
+_p2 = w.bridge_probe("http://x:1055", connect=lambda h, p: None,
+                     fetch=lambda px: (_ for _ in ()).throw(TimeoutError("timed out")) if px else "165.245.244.174")
+ck(_p2["verdict"] == "down" and "step 2" in _p2["diagnosis"] and "exit node" in _p2["diagnosis"],
+   "bridge step 2: the proxy answers but nothing comes back - points at perseus1 / the exit-node approval", _p2["diagnosis"][:90])
+_p3 = w.bridge_probe("http://x:1055", connect=lambda h, p: None, fetch=lambda px: "165.245.244.174")
+ck(_p3["verdict"] == "not_home" and "JHW_EXIT_NODE" in _p3["diagnosis"], "bridge step 3: no exit node in use - says which setting", _p3["diagnosis"][:90])
+_p4 = w.bridge_probe("http://x:1055", connect=lambda h, p: None, fetch=lambda px: "84.1.2.3" if px else "165.245.244.174")
+ck(_p4["verdict"] == "on", "bridge on: traffic leaves from his PC", _p4)
+w._bridge_log(_p2)
+_tl = open(os.path.join(w.LOGS, "tailscale.log"), encoding="utf-8").read()
+ck("step 2 failed" in _tl and "tailscale" in w.UPLOAD_KINDS and "tailscale" in ap.LOG_KINDS
+   and '["tailscale", "Tailscale"' in open(os.path.join(ROOT, "frontend", "src", "pages", "Scout.jsx"), encoding="utf-8").read(),
+   "every check is a line in the Tailscale log, uploaded, served, and a button on Job Scout")
+import autopilot_deploy as _apd35  # noqa: E402
+ck("ap_tailscale_up" in _apd35.GATE_NAMES and "chk ap_tailscale_up" in _apd35.GATE_SH
+   and "BRIDGE_SH" in open(os.path.join(ROOT, "autopilot_deploy.py"), encoding="utf-8").read().split("def gate_checks")[1],
+   "the gate FAILS a configured Tailscale node that is not logged in, and PRINTS the exit node / peers / worker probe as evidence")
+# (d) one question at a time in Telegram
+import jhw_bot as _JB  # noqa: E402
+_ab = tempfile.mkdtemp()
+_real_dir = _JB.ASK_DIR
+_JB.ASK_DIR = _ab
+try:
+    json.dump({"q": "Geburtsdatum?", "ts": int(time.time()), "sent": True}, open(os.path.join(_ab, "a1.json"), "w"))
+    json.dump({"q": "Verfügbar ab?", "ts": int(time.time()), "sent": False}, open(os.path.join(_ab, "a2.json"), "w"))
+    ck(_JB._open_unanswered(exclude=os.path.join(_ab, "a2.json")),
+       "while one question is open and unanswered, the next one WAITS (his birth date went to the wrong question)")
+    d1 = json.load(open(os.path.join(_ab, "a1.json")))
+    d1.update(answered=True, answer="02.08.1980")
+    json.dump(d1, open(os.path.join(_ab, "a1.json"), "w"))
+    ck(not _JB._open_unanswered(exclude=os.path.join(_ab, "a2.json")), "...and goes out as soon as the first is answered")
+finally:
+    _JB.ASK_DIR = _real_dir
+_bsrc = open(os.path.join(ROOT, "agent", "jhw_bot.py"), encoding="utf-8").read()
+ck("if _open_unanswered(exclude=path):" in _bsrc.split("def _pump_asks")[1][:1200]
+   and "[chat] bot -> you" in _bsrc and "[chat] you -> bot" in _bsrc,
+   "WIRED: the relay holds the second question, and the Telegram log carries both sides of the chat (redacted)")
+# (e) ship's verify reads /api/health as JSON
+_shp = open(os.path.join(ROOT, "ship.py"), encoding="utf-8").read()
+ck('json.loads(body.decode("utf-8", "replace")).get("ok") is True' in _shp and "import json" in _shp,
+   "ship's verify judges /api/health by {ok:true}, not by size - 11 bytes is the CORRECT answer for a stranger now")
+
+# ====================================================== 36. HE FINISHED IT IN noVNC (Primus, 2026-12-13)
+# The engine gave up on one model timeout; he ticked the captcha and pressed send himself; the SITE said
+# "Vielen Dank" - and the card never moved, because nobody looked at the LIVE page.
+w._RECENT.clear(); w._LIVE["done"].clear()
+w.remember_job({"id": "it-primus", "url": "https://primus-solutions.jobs.personio.com/job/1899423"})
+_thanks = ("<html><body><h1>(Senior) Project Manager Oracle</h1><p>Vielen Dank.</p>"
+           "<p>Wir haben deine Bewerbung erhalten und werden uns in Kürze melden!</p></body></html>")
+_moved = []
+_n36 = w.live_confirm(pages=[("https://primus-solutions.jobs.personio.com/job/1899423/apply", _thanks),
+                             ("https://edition.cnn.com/", _thanks),
+                             ("https://other.jobs.personio.com/job/1/apply", "<form><input name=a></form>")],
+                      confirm=lambda item, why: _moved.append((item, why)) or True)
+ck(_n36 == 1 and _moved and _moved[0][0] == "it-primus" and "live page" in _moved[0][1],
+   "the open page's thank-you on HIS job's URL moves that card to APPLIED - a page of no job of ours (CNN) is ignored", _moved)
+ck(w.live_confirm(pages=[("https://primus-solutions.jobs.personio.com/job/1899423/apply", _thanks)],
+                  confirm=lambda item, why: _moved.append(item) or True) == 0, "...once: the same card is not reported twice")
+ck(w._item_for("https://primus-solutions.jobs.personio.com/job/18994230") == "",
+   "a DIFFERENT posting whose id merely starts the same is not this job (prefix on a path boundary)")
+with ap._con() as _c36:
+    _c36.execute("INSERT INTO items(id, campaign, owner, url, url_key, title, company, state, stage, why, created, updated) "
+                 "VALUES('it-q36', 'cp-fit', 'feranicus@gmail.com', 'https://p.example/j', 'k-q36', 'PM', 'Primus', 'queued', "
+                 "'applying', 'attempt failed: llm error', ?, ?)", (int(time.time()), int(time.time())))
+ck(ap.confirm_applied("w", "it-q36", "live page"), "the server accepts it from 'queued' - a failed ATTEMPT is queued again, the Primus case")
+ck(not ap.confirm_applied("w", "it-q36", "again"), "...and an applied card stays final")
+_w36 = open(os.path.join(ROOT, "agent", "autopilot_worker.py"), encoding="utf-8").read()
+ck("n_live = live_confirm()" in _w36.split("def loop()")[1] and "remember_job(item" in _w36.split("def one(")[1][:600],
+   "WIRED: every job is remembered by URL, and the loop reads the live tabs every pass (throttled to ~20 s)")
 
 print("-" * 78)
 print("%d check(s) failed" % len(FAILS))

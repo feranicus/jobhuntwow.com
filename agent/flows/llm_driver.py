@@ -578,13 +578,34 @@ def _parse(raw: str) -> dict:
         return {}
 
 
+def _errname(e) -> str:
+    """An exception in words. httpx.ReadTimeout prints as '' - Primus died on 'llm error: ' (2026-12-13)."""
+    s = str(e)
+    return type(e).__name__ + (": " + s[:140] if s else "")
+
+
+DRIVER_LADDER = [MODEL] + [m.strip() for m in os.getenv("JHW_LLMDRIVER_FALLBACKS", "jhw-driver2,jhw-driver3").split(",")
+                           if m.strip() and m.strip() != MODEL]
+
+
 async def _llm(messages) -> str:
-    async with httpx.AsyncClient(timeout=90) as c:
-        r = await c.post(f"{PROXY}/chat/completions",
-                         headers={"Authorization": f"Bearer {TOKEN}", "Content-Type": "application/json"},
-                         json={"model": MODEL, "messages": messages, "temperature": 0.1})
-        r.raise_for_status()
-        return r.json()["choices"][0]["message"]["content"]
+    """ONE TIMEOUT NEVER ENDS AN APPLICATION (2026-12-13): the Primus form was filled and one model call
+    timed out at step 27 - the run broke and the page was abandoned. The next vendor is asked instead;
+    only when every model in the ladder fails does the error reach the caller, named."""
+    last = None
+    for i, m in enumerate(DRIVER_LADDER):
+        try:
+            async with httpx.AsyncClient(timeout=60 if i == 0 else 45) as c:
+                r = await c.post(f"{PROXY}/chat/completions",
+                                 headers={"Authorization": f"Bearer {TOKEN}", "Content-Type": "application/json"},
+                                 json={"model": m, "messages": messages, "temperature": 0.1})
+                r.raise_for_status()
+                return r.json()["choices"][0]["message"]["content"]
+        except Exception as e:
+            last = e
+            print(f"[llm_driver] model {m} failed: {_errname(e)}"
+                  + (" - asking the next one" if i + 1 < len(DRIVER_LADDER) else ""), flush=True)
+    raise last
 
 
 async def _connect(pw):
@@ -2335,8 +2356,8 @@ async def run(facts: str, resume_path: str = "",
             try:
                 act = act or _parse(await _llm(msg))
             except Exception as e:
-                r["note"] = f"llm error: {e}"
-                print(f"[llm_driver] EXIT step {step + 1}: LLM call failed: {str(e)[:140]}", flush=True)
+                r["note"] = f"llm error: {_errname(e)}"
+                print(f"[llm_driver] EXIT step {step + 1}: every model failed, last: {_errname(e)}", flush=True)
                 break
             a = (act.get("action") or "").lower()
             r["actions"].append(a + (f":{act.get('i')}" if "i" in act else ""))
