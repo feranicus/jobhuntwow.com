@@ -83,7 +83,9 @@ def _con():
     c = ap._con()
     c.executescript("""
 CREATE TABLE IF NOT EXISTS slots(slot TEXT PRIMARY KEY, owner TEXT, state TEXT, since REAL, reason TEXT, seen REAL);
-CREATE TABLE IF NOT EXISTS waitlist(owner TEXT PRIMARY KEY, since REAL);""")
+CREATE TABLE IF NOT EXISTS waitlist(owner TEXT PRIMARY KEY, since REAL);
+CREATE TABLE IF NOT EXISTS restarts(id TEXT PRIMARY KEY, what TEXT, ts REAL, requested_by TEXT, state TEXT,
+  ok INTEGER, out TEXT, done_ts REAL);""")
     for s in SLOTS:
         c.execute("INSERT OR IGNORE INTO slots VALUES (?,?,?,?,?,?)", (s, "", "free", 0, "", 0))
     return c
@@ -203,6 +205,53 @@ def desired() -> dict:
             if r["slot"] in SLOTS:
                 out[r["slot"]] = {"state": r["state"], "lease": hashlib.sha1(("%s:%s" % (r["slot"], r["since"])).encode()).hexdigest()[:12]}
     return out
+
+
+# ------------------------------------------------------------------ HIS RESTART BUTTON (2026-12-14)
+# "make a restart button for those containers or processes". The website cannot touch docker - the twin's
+# host agent (pool_agent.py, every 30 s, master token) can. So the button stores ONE pending request, the
+# agent picks it up from /pool/desired, runs it and reports back through /pool/restarted.
+RESTART_WHAT = ("worker", "browser", "all")
+
+
+def request_restart(what: str, by: str) -> dict:
+    """ONE pending request at a time: a second press while one waits returns the pending one, never a queue."""
+    if what not in RESTART_WHAT:
+        return {"ok": False, "why": "unknown restart target"}
+    import uuid as _uuid
+    with ap._lock, _con() as c:
+        p = c.execute("SELECT * FROM restarts WHERE state='pending' ORDER BY ts DESC LIMIT 1").fetchone()
+        if p:
+            return {"ok": True, "id": p["id"], "what": p["what"], "state": "pending", "already": True}
+        rid = "rs-" + _uuid.uuid4().hex[:10]
+        c.execute("INSERT INTO restarts VALUES (?,?,?,?,?,?,?,?)", (rid, what, time.time(), str(by)[:120], "pending", None, "", None))
+    ap._log(evt="restart_requested", id=rid, what=what)
+    return {"ok": True, "id": rid, "what": what, "state": "pending"}
+
+
+def pending_restart():
+    with ap._lock, _con() as c:
+        p = c.execute("SELECT id, what FROM restarts WHERE state='pending' ORDER BY ts LIMIT 1").fetchone()
+    return {"id": p["id"], "what": p["what"]} if p else None
+
+
+def restarted(rid: str, ok: bool, out: str = "") -> bool:
+    with ap._lock, _con() as c:
+        n = c.execute("UPDATE restarts SET state='done', ok=?, out=?, done_ts=? WHERE id=? AND state='pending'",
+                      (1 if ok else 0, str(out or "")[-4000:], time.time(), str(rid))).rowcount
+    if n:
+        ap._log(evt="restart_done", id=rid, ok=bool(ok))
+    return bool(n)
+
+
+def restart_view() -> dict:
+    """For his Job Scout: the newest request - pending, done ok, or failed - with the host's last lines."""
+    with ap._lock, _con() as c:
+        r = c.execute("SELECT * FROM restarts ORDER BY ts DESC LIMIT 1").fetchone()
+    if not r:
+        return {}
+    st = "pending" if r["state"] == "pending" else ("ok" if r["ok"] else "failed")
+    return {"id": r["id"], "what": r["what"], "state": st, "ts": r["ts"], "done_ts": r["done_ts"], "out": r["out"] or ""}
 
 
 def wiped(slot: str) -> bool:

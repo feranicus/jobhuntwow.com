@@ -186,3 +186,183 @@ def r_worker_ask(req: WorkerAskReq, ident: str = Depends(_worker)):
 def r_worker_answers(item: str, ident: str = Depends(_worker)):
     _scoped(ident, item)
     return {"answers": answers_for(item)}
+
+
+# ============================================================================ THE CONVERSATION (2026-12-14)
+# His screenshots: the chat on his PC and on his phone showed DIFFERENT histories (it lived in each browser's
+# memory), and on the phone he wrote "OK just skip the job" and the model answered "Done - marked as skipped"
+# while NOTHING was skipped: the widget only ever streamed /api/chat - there was no action path at all.
+#   1. every message is stored HERE, per user, and every device loads the same conversation;
+#   2. 'skip / pause / resume / stop' are parsed DETERMINISTICALLY before any model and really performed
+#      (autopilot.find_items + skip_item - the same functions Telegram uses); the reply says what was done
+#      only AFTER it ran;
+#   3. a model reply that CLAIMS an action in a turn where none ran is rewritten - a claimed side effect that
+#      never happened is the worst answer this chat can give.
+import re as _re2
+CHAT_CAP = 500                     # messages kept per user; the oldest go first
+CHAT_MAX = 4000
+
+SKIP_RX = _re2.compile(r"\b(skip|reject|drop|withdraw|cancel)\b|\bdon'?t apply\b|\bdo not apply\b|\bnot interested\b|"
+                       r"\bshould be (rejected|skipped)\b|\bremove (it|this|the job|that job)\b", _re2.I)
+QUESTION_RX = _re2.compile(r"\?\s*$|^\s*(why|what|how|did|was|were|when|which|who)\b", _re2.I)
+CAMPAIGN_RX = _re2.compile(r"^\s*(please\s+)?(pause|stop|resume|continue|restart)\b(\s+(the\s+)?(search|applying|applications?|"
+                           r"electronic|it|everything|all))?\s*[.!]*\s*$", _re2.I)
+# what a model says when it PRETENDS to have acted
+CLAIM_RX = _re2.compile(r"\bmarked (it |this( one)? |the job |that job )?(as )?(skipped|rejected|withdrawn|done|passed)\b|"
+                        r"\bi(?:'ve| have| just)? (skipped|rejected|withdrawn|paused|stopped|resumed|removed|cancelled|"
+                        r"marked)\b|\b(has|have) been (skipped|rejected|withdrawn|paused|stopped|marked|removed)\b|"
+                        r"^\s*done\b", _re2.I | _re2.M)
+NO_CLAIM = ("Nothing was changed - I cannot act from a chat reply on my own. When you ask in plain words I do it "
+            "and then say exactly what I did: write 'skip <company or job title>', 'pause' or 'resume'.")
+
+
+def _chat_con():
+    c = _con()
+    c.execute("""CREATE TABLE IF NOT EXISTS chat_msgs(id INTEGER PRIMARY KEY AUTOINCREMENT, owner TEXT, role TEXT,
+      content TEXT, choices TEXT, action TEXT, ts REAL)""")
+    c.execute("CREATE INDEX IF NOT EXISTS chat_msgs_owner ON chat_msgs(owner, id)")
+    return c
+
+
+def chat_add(owner: str, role: str, content: str, choices=None, action=None) -> dict:
+    owner = str(owner or "").strip().lower()
+    with _lock(), _chat_con() as c:
+        cur = c.execute("INSERT INTO chat_msgs(owner, role, content, choices, action, ts) VALUES (?,?,?,?,?,?)",
+                        (owner, role if role in ("user", "assistant") else "assistant", _txt(content, CHAT_MAX),
+                         json.dumps(choices or []), json.dumps(action) if action else "", time.time()))
+        mid = cur.lastrowid
+        c.execute("DELETE FROM chat_msgs WHERE owner=? AND id NOT IN (SELECT id FROM chat_msgs WHERE owner=? "
+                  "ORDER BY id DESC LIMIT ?)", (owner, owner, CHAT_CAP))
+    return {"id": mid, "role": role, "content": _txt(content, CHAT_MAX), "choices": choices or [],
+            "action": action or None, "ts": time.time()}
+
+
+def chat_history(owner: str, after: int = 0, limit: int = 200) -> list:
+    owner = str(owner or "").strip().lower()
+    with _lock(), _chat_con() as c:
+        rows = c.execute("SELECT * FROM (SELECT * FROM chat_msgs WHERE owner=? AND id>? ORDER BY id DESC LIMIT ?) "
+                         "ORDER BY id", (owner, int(after or 0), int(limit))).fetchall()
+    out = []
+    for r in rows:
+        try:
+            ch = json.loads(r["choices"] or "[]")
+        except ValueError:
+            ch = []
+        try:
+            ac = json.loads(r["action"]) if r["action"] else None
+        except ValueError:
+            ac = None
+        out.append({"id": r["id"], "role": r["role"], "content": r["content"], "choices": ch, "action": ac, "ts": r["ts"]})
+    return out
+
+
+def _label(it: dict) -> str:
+    return "%s - %s (%s)" % (_txt(it.get("title"), 80), _txt(it.get("company"), 60), _txt(it.get("state"), 20))
+
+
+def act(owner: str, text: str, history: list | None = None) -> dict | None:
+    """THE DETERMINISTIC TURN. Returns {"reply", "choices", "action"} when the sentence asks for an action this
+    code can PERFORM (and performs it), or None - then the model may talk, but never claim to have acted."""
+    from . import autopilot as _ap
+    t = str(text or "").strip()
+    if not t:
+        return None
+    m = CAMPAIGN_RX.match(t)
+    if m:
+        verb = m.group(2).lower()
+        action = {"pause": "pause", "stop": "stop", "resume": "resume", "continue": "resume", "restart": "resume"}[verb]
+        cp = _ap.latest_campaign(str(owner).lower())
+        if not cp:
+            return {"reply": "You have no search running, so there is nothing to %s." % action, "choices": [], "action": None}
+        try:
+            from .main import autopilot_control       # the SAME path as the Pause/Resume/Stop buttons (pool slot included)
+            ok = bool(autopilot_control(cp["id"], action, user=str(owner).lower()).get("ok"))
+        except Exception as e:
+            ok = False
+            print("[electronic_chat] campaign %s failed: %s" % (action, type(e).__name__), flush=True)
+        done = {"pause": "paused", "stop": "stopped", "resume": "resumed"}[action]
+        return {"reply": ("Done: your search '%s' is %s." % (_txt(cp.get("query"), 80) or cp["id"], done)) if ok
+                else "I could not %s the search - nothing was changed." % action,
+                "choices": [], "action": {"type": action, "campaign": cp["id"], "ok": ok}}
+    if not SKIP_RX.search(t) or QUESTION_RX.search(t):
+        return None
+    hits = _ap.find_items(owner, t)
+    if not hits:
+        # "OK just skip the job": no job words - the job is the one this conversation was just about
+        for h in reversed((history or [])[-6:]):
+            back = _ap.find_items(owner, str(h.get("content") or ""))
+            if len(back) == 1:
+                hits = back
+                break
+    if not hits:
+        return {"reply": "I could not tell which job you mean - nothing was skipped. Write the company or the job "
+                         "title, e.g. 'skip 87seconds'.", "choices": [], "action": {"type": "skip", "ok": False}}
+    if len(hits) > 1:
+        return {"reply": "%d of your jobs match - which one should I skip? Nothing was skipped yet." % len(hits),
+                "choices": [{"id": h["id"], "label": _label(h), "send": "skip #%s" % h["id"]} for h in hits],
+                "action": {"type": "skip", "ok": False, "ambiguous": len(hits)}}
+    it = hits[0]
+    out = _ap.skip_item(owner, it["id"], via="Electronic chat")
+    if out.get("ok"):
+        reply = "Done: %s - %s is skipped (%s)." % (_txt(it.get("title"), 80), _txt(it.get("company"), 60), out.get("why"))
+    else:
+        reply = "Not skipped: %s - %s - %s." % (_txt(it.get("title"), 80), _txt(it.get("company"), 60), out.get("why"))
+    return {"reply": reply, "choices": [], "action": {"type": "skip", "item": it["id"], "ok": bool(out.get("ok"))}}
+
+
+def guard_claim(reply: str, acted: bool) -> str:
+    """A model reply that claims an action in a turn where NOTHING was performed is replaced, never shown."""
+    if not acted and CLAIM_RX.search(str(reply or "")):
+        return NO_CLAIM
+    return str(reply or "")
+
+
+SYSTEM = ("You are Electronic, the user's job-application agent on jobhw.org. Answer in short, plain words. "
+          "Give honest feedback on their applications using ONLY the job list below; if a job is not in it, say you do "
+          "not see it. Never invent an employer, a result or a date. YOU CANNOT PERFORM ANY ACTION: you cannot skip, "
+          "reject, withdraw, pause, send or mark anything, and you must NEVER say you did. If the user wants a job "
+          "skipped, tell them to write 'skip <company or job title>' (the system does it and confirms). Never answer "
+          "a form question for the user (salary, gender, race, veteran or disability status, passwords): tell them "
+          "to answer it in the Questions tab.")
+
+
+async def _model_reply(owner: str, history: list) -> str:
+    from . import qwen
+    jobs = recent_jobs(owner, 25)
+    ctx = "\n".join("- %s - %s: %s" % (_txt(j.get("title"), 80), _txt(j.get("company"), 60),
+                                       _txt((j.get("result") or {}).get("short") or j.get("state"), 40)) for j in jobs)
+    msgs = [{"role": "system", "content": SYSTEM + "\n\nTHEIR RECENT JOBS:\n" + (ctx or "(none yet)")}]
+    msgs += [{"role": h["role"], "content": h["content"]} for h in history[-20:] if h.get("role") in ("user", "assistant")]
+    out = ""
+    async for chunk in qwen.chat_stream(msgs, user=owner):
+        out += str(chunk)
+    return out.strip() or "I could not reach the model just now - try again in a minute."
+
+
+class SayReq(BaseModel):
+    text: str
+
+
+@router.get("/history")
+def r_history(after: int = 0, user: str = Depends(require_user)):
+    """The SAME conversation on every device: the PC and the phone read this, never their own memory."""
+    return {"messages": chat_history(user, after)}
+
+
+@router.post("/say")
+async def r_say(req: SayReq, user: str = Depends(require_user)):
+    text = _txt(req.text, CHAT_MAX).strip()
+    if not text:
+        raise HTTPException(status_code=400, detail="empty message")
+    hist = chat_history(user, 0, 40)
+    um = chat_add(user, "user", text)
+    done = act(user, text, hist)
+    if done is not None:
+        am = chat_add(user, "assistant", done["reply"], done.get("choices"), done.get("action"))
+        return {"messages": [um, am], "action": done.get("action")}
+    try:
+        reply = await _model_reply(user, hist + [um])
+    except Exception as e:
+        reply = "I could not reach the model just now (%s) - try again in a minute." % type(e).__name__
+    am = chat_add(user, "assistant", guard_claim(reply, acted=False))
+    return {"messages": [um, am], "action": None}

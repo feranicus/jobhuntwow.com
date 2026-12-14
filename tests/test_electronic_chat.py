@@ -186,9 +186,15 @@ eff = wsrc.split("POLL ONLY WHILE OPEN", 1)[1].split("useEffect(() => { if (body
 ck("if (!open) return" in eff and "setInterval(load" in eff and "clearInterval" in eff and "[open]" in eff,
    "the poll effect starts only when open and is torn down on close")
 ck(wsrc.count("setInterval(") == 1, "no other timer anywhere in the widget")
-ck("/api/electronic-chat/questions" in wsrc and "/api/electronic-chat/jobs" in wsrc and "/api/chat" not in wsrc and "chatStream(" in wsrc,
-   "it reads its own routes and talks through the existing chat stream")
-ck("Never answer a form question for the user" in wsrc, "the model is told it never answers a form question")
+# DOCTRINE REWRITTEN 2026-12-14: the widget used to stream /api/chat straight from the browser, so each device
+# kept its own history and the model could CLAIM an action ('marked as skipped') that nothing performed. The
+# conversation now goes through the server (/say, /history), which acts first and guards every reply.
+ck("/api/electronic-chat/questions" in wsrc and "/api/electronic-chat/jobs" in wsrc and "/api/electronic-chat/say" in wsrc
+   and "/api/electronic-chat/history" in wsrc and "/api/chat" not in wsrc.replace("/api/electronic-chat", "") and "chatStream(" not in wsrc,
+   "it reads its own routes, and every sentence goes through the server (one history, actions before words)")
+from app import electronic_chat as _ECs  # noqa: E402
+ck("Never answer a form question for the user" in _ECs.SYSTEM and "YOU CANNOT PERFORM ANY ACTION" in _ECs.SYSTEM,
+   "the model is told it never answers a form question and can never claim an action")
 _css = open(os.path.join(ROOT, "frontend", "src", "components", "ElectronicChat.css"), encoding="utf-8").read()
 _mob = re.search(r"@media \(max-width:(\d+)px\)\{(.*?)\n\}", _css, re.S)
 ck(_mob and int(_mob.group(1)) >= 768 and re.search(r"\.ec-panel\{inset:0[^}]*width:100%", _mob.group(2))

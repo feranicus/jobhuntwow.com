@@ -72,7 +72,7 @@ print("[3] the chat opens from anywhere, and polls only while open")
 ck(re.search(r'window\.addEventListener\("electronic:open", onOpen\)', w) and re.search(r'window\.removeEventListener\("electronic:open", onOpen\)', w),
    "ElectronicChat listens for electronic:open (and stops listening on unmount)")
 ck(re.search(r'mode === "profile" \? "profile"', w), "...and electronic:open {mode:'profile'} lands on the Profile tab")
-ck(w.count("setInterval(") == 1 and re.search(r"if \(!open\) return undefined;[\s\S]{0,900}profileGet\(\)[\s\S]{0,900}setInterval\(load, POLL_MS\)", w),
+ck(w.count("setInterval(") == 1 and re.search(r"if \(!open\) return undefined;[\s\S]{0,900}profileGet\(\)[\s\S]{0,2500}setInterval\(load, POLL_MS\)", w),
    "the profile is re-read by the ONE poll, which runs only while the panel is open")
 ck("setInterval" not in bn, "the banners read the profile once - they never poll")
 

@@ -757,6 +757,87 @@ def _standing_rule(t: str) -> bool:
     return True
 
 
+# REJECTING A JOB FROM THE CHAT (2026-12-14). He wrote "this job should be rejected its in French" while the
+# 87seconds form was open; the bot answered "Passed to the apply engine" - his reject became GUIDANCE for the
+# form agent, and the job stayed. A reject names the job on screen ("this job") or another job by its company
+# or title ("reject 87seconds", "skip the Del Oro job"); a named one is matched by jobhw.org, never guessed.
+# NOT "decline" (an EEO answer is "Decline to self-identify") and NOT "not interested in relocation": an answer
+# to an open form question must never become a reject
+REJECT_RX = re.compile(r"(?i)\b(reject(ed)?|(don'?t|do not|never) apply|"
+                       r"skip (the|this|that)\b|(cancel|drop) (the|this|that) (job|application|one|position|role))")
+_JOBWORD_RX = re.compile(r"(?i)\b(job|jobs|position|role|posting|application|stelle)\b")
+_FILLER = set("""a an the this that it its it's is was be been should please pls just ok okay and or to for of
+on in at job jobs one position role posting application stelle reject rejected decline declined not interested
+don't dont do never apply skip cancel drop communicate back tell them they say that's thats so also with
+what we are doing here i you me my it him her - , . ! ? speak spoken u told times now""".split())
+
+
+def _reject_target(t: str, langs=()) -> str:
+    """PURE. The words that NAME the job ('87 seconds technical project manager'), '' for 'this job'."""
+    words = re.findall(r"[\w'&.-]+", str(t or "").lower())
+    lw = set()
+    for l in langs:
+        lw |= {l, l.capitalize().lower()}
+    keep = [w for w in words if w not in _FILLER and w not in lw and not re.fullmatch(r"(in)?french|fran(ç|c)ais", w)]
+    return " ".join(keep).strip()
+
+
+def _skip_by_text(text: str, post=None) -> dict:
+    """jobhw.org matches the job he named among HIS jobs and skips it only on ONE match."""
+    def _post(b):
+        r = httpx.post(os.getenv("JHW_AUTOPILOT_API", "https://jobhw.org").rstrip("/") + "/api/autopilot/worker/skip-by-text",
+                       json=b, headers={"Authorization": "Bearer " + os.getenv("AUTOPILOT_TOKEN", "")}, timeout=30)
+        r.raise_for_status()
+        return r.json()
+    try:
+        return (post or _post)({"text": str(text)[:300]}) or {}
+    except Exception as e:
+        return {"matched": [], "skipped": None, "why": "jobhw.org did not answer (%s)" % type(e).__name__}
+
+
+def _reject(t: str, post=None) -> bool:
+    """True = handled. The job on screen is skipped by the worker; a NAMED job by jobhw.org. A language in
+    the complaint ('it's in French') is stored as a standing rule too - and never chatted about."""
+    try:
+        import standing as ST
+        langs = [l for l in ST.mentioned_languages(t) if l in ST.not_spoken() or REJECT_RX.search(t)]
+    except Exception:
+        ST, langs = None, []
+    complaint = bool(langs) and bool(_JOBWORD_RX.search(t) or REJECT_RX.search(t))
+    if not REJECT_RX.search(t) and not complaint:
+        return False
+    if re.search(r"(?i)\b(question|field|step|box)\b", t):
+        return False                        # "skip this question" belongs to the form, not the job
+    if ST is not None and ST.parse_instruction(t):
+        return False                        # "never apply to French jobs" = a standing rule (_standing_rule)
+    for l in langs:
+        if ST is not None and ST.remember_language(l, t):
+            _send("📌 Saved as a standing rule: Electronic never applies to a job in %s or that requires it." % l.capitalize())
+    name = _reject_target(t, langs)
+    cur = _current()
+    if len(name) < 3:                       # "this job" / "reject it" -> the job on screen
+        if cur:
+            _send("⏭ Rejected: %s - %s." % (cur.get("title", ""), cur.get("company", "")))
+            _control("skip")
+        elif not langs:
+            _send("No job is running right now - tell me which one, e.g. 'reject <company>'.")
+        return True
+    r = _skip_by_text(name, post)
+    m, sk = r.get("matched") or [], r.get("skipped")
+    if sk:
+        j = next((x for x in m if x.get("id") == sk), (m[0] if m else {}))
+        _send("⏭ Skipped: %s - %s. It will not be applied to." % (j.get("title", ""), j.get("company", "")))
+        if cur and str(cur.get("company", "")).lower() and str(cur.get("company", "")).lower() in name:
+            _control("skip")                # it is the one on screen right now
+    elif len(m) > 1:
+        _send("Which one? I found %d jobs matching '%s':\n%s\nReply e.g. 'reject <company> <title>'."
+              % (len(m), name, "\n".join("%d. %s - %s (%s)" % (i + 1, x.get("title", ""), x.get("company", ""), x.get("state", ""))
+                                       for i, x in enumerate(m[:8]))))
+    else:
+        _send("I found no job of yours matching '%s'%s - nothing was skipped." % (name, (" (%s)" % r["why"]) if r.get("why") else ""))
+    return True
+
+
 def _control_word(t: str) -> str:
     """PURE. 'skip' / 'pause' for a bare command word (case, punctuation and an emoji ignored), else ''."""
     w = re.sub(r"[^\w/ ]", "", str(t or "").lower()).strip()
@@ -855,6 +936,10 @@ def main() -> None:
                 cmd = _control_word(t)
                 if cmd:
                     _control(cmd)
+                    continue
+                # A REJECT ("reject 87seconds", "this job should be rejected its in French") is acted on -
+                # never handed to the form agent as guidance (it was, 2026-12-14)
+                if not t.startswith("/") and _reject(t):
                     continue
                 # a STANDING RULE ("never apply to French jobs") is stored and enforced - never handed to
                 # the form agent as guidance, never answered by a chat model's promise

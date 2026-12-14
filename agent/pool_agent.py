@@ -175,6 +175,60 @@ def reconcile(desired: dict, env: dict, run=sh, post=None) -> list:
     return acts
 
 
+# THE RESTART BUTTON (2026-12-14, his words: "make a restart button for those containers or processes").
+# jobhw.org puts {"id", "what"} into /pool/desired; this agent - the only thing on the twin that runs as root
+# with docker - executes it ONCE per id and reports the outcome. The main stack, never the pool profile, and
+# never --remove-orphans (that would delete the slots and the neighbours).
+MAIN = ["docker", "compose", "-f", os.path.join(ROOT, "docker-compose.autopilot.yml")]
+RESTART_DONE = os.path.join(ROOT, "out", ".restarts_done.json")
+
+
+def restart_cmds(what: str) -> list:
+    if what == "worker":
+        return [MAIN + ["up", "-d", "--no-deps", "--force-recreate", "jhw-autopilot"]]
+    if what == "browser":
+        # stagehand and the worker live in the browser's network namespace: browser FIRST (the watchdog's order)
+        return [["docker", "restart", "jhw-ap-browser"], ["docker", "restart", "jhw-ap-stagehand", "jhw-ap-worker"]]
+    if what == "all":
+        return [MAIN + ["up", "-d", "--force-recreate"]]
+    return []
+
+
+def do_restart(req, env: dict, run=sh, post=None, done_path: str = "") -> tuple:
+    """-> ('restart', what, ok) or None. Runs each id ONCE - the id is recorded BEFORE the docker commands,
+    so a crash mid-restart never restarts the stack every 30 s."""
+    if not isinstance(req, dict) or not req.get("id"):
+        return None
+    rid, what = str(req["id"])[:80], str(req.get("what") or "")
+    path = done_path or RESTART_DONE
+    try:
+        done = json.load(open(path, encoding="utf-8"))
+        done = done if isinstance(done, list) else []
+    except (OSError, ValueError):
+        done = []
+    if rid in done:
+        return None
+    cmds = restart_cmds(what)
+    try:
+        os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+        tmp = path + ".tmp"
+        json.dump((done + [rid])[-50:], open(tmp, "w", encoding="utf-8"))
+        os.replace(tmp, path)
+    except OSError as e:
+        log(evt="pool_restart", id=rid, result="could not record the id - not run", err=type(e).__name__)
+        return None
+    ok, out = bool(cmds), "" if cmds else "unknown restart '%s' - nothing run" % what
+    for c in cmds:
+        rc, o = run(c, 300)
+        out += o
+        ok = ok and rc == 0
+        if rc != 0:
+            break
+    log(evt="pool_restart", id=rid, what=what, ok=ok, out=out[-300:])
+    (post or _post)("/api/autopilot/pool/restarted", {"id": rid, "ok": ok, "out": out[-1500:]}, env)
+    return ("restart", what, ok)
+
+
 def _req(path: str, env: dict, body=None) -> dict:
     api = env.get("JHW_AUTOPILOT_API", "https://jobhw.org").rstrip("/")
     req = urllib.request.Request(api + path, data=json.dumps(body).encode() if body is not None else None,
@@ -199,11 +253,15 @@ def main() -> int:
         log(evt="pool_agent", result="no AUTOPILOT_TOKEN in autopilot.env - nothing done")
         return 0
     try:
-        desired = _req("/api/autopilot/pool/desired", env).get("slots") or {}
+        got = _req("/api/autopilot/pool/desired", env)
+        desired = got.get("slots") or {}
     except Exception as e:
         # jobhw.org unreachable: change NOTHING - a running lease keeps running, nothing is wiped on a guess
         log(evt="pool_agent", result="jobhw.org unreachable, nothing changed", err=type(e).__name__)
         return 0
+    a = do_restart(got.get("restart"), env)
+    if a:
+        log(evt="pool_action", action=a[0], slot=a[1], ok=a[2])
     for a in reconcile(desired, env):
         log(evt="pool_action", action=a[0], slot=a[1], ok=a[2])
     return 0

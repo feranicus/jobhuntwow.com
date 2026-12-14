@@ -201,6 +201,25 @@ def is_board(url: str) -> bool:
     return any(b in urllib.parse.urlparse(url or "").netloc.lower() for b in BOARD_HOSTS)
 
 
+_URL_IN_LINE = re.compile(r"https?://([A-Za-z0-9.-]+)")
+
+
+def board_redirect(line: str, job_url: str) -> str:
+    """The BOARD host an engine line shows the application landed on, when the job itself is NOT on that
+    board, else ''. MEASURED 2026-12-14: 87secondsgroup.hire.trakstar.com's 'Apply' went to
+    ?apply_with_indeed=true -> secure.indeed.com/auth, and the engine typed his e-mail into Indeed's sign-in
+    (then held him 45 min on it). An employer that only takes Indeed Apply is a board-only job. PURE."""
+    if "navigated to" not in line and '"url":' not in line and "ATS = " not in line:
+        return ""
+    if is_board(job_url):
+        return ""
+    for h in _URL_IN_LINE.findall(line or ""):
+        if is_board("https://" + h) and h.lower() not in (urllib.parse.urlparse(job_url).netloc or "").lower():
+            return h.lower()
+    m = re.search(r"ATS = '(indeed|glassdoor|stepstone|xing)'", line or "")
+    return (m.group(1) + ".com") if m else ""
+
+
 def _words(t: str) -> list:
     t = re.sub(r"\((?:m/w/d|w/m/d|f/h|h/f|h/f/x|m/f/d|all genders)\)", " ", str(t or "").lower())
     return re.findall(r"[a-z0-9\u00c0-\u024f]{2,}", t)
@@ -699,6 +718,9 @@ def apply(item: dict) -> tuple:
                 flags.pop("captcha_at", None)           # he ticked it: the form moved on
             if CAPTCHA.search(ln):
                 flags.setdefault("captcha_at", last[0])
+            b = board_redirect(ln, item["url"])
+            if b:
+                flags.setdefault("board", b)
     threading.Thread(target=reader, daemon=True).start()
     t0, sent, beat, out_state, why_killed = time.time(), 0, time.time(), "", ""
     while p.poll() is None:
@@ -716,6 +738,9 @@ def apply(item: dict) -> tuple:
         c = control()
         if c in ("skip", "pause"):
             out_state, why_killed = ("skipped", "Skipped by you (Telegram)") if c == "skip" else ("paused", "Paused by you (Telegram)")
+        elif flags.get("board"):
+            out_state, why_killed = "board_only", ("Skipped: %s sends applicants to %s to sign in - Electronic never signs "
+                                                   "in to a job board" % (host, flags["board"]))
         elif flags.get("captcha_at"):
             if not flags.get("told"):
                 flags["told"] = True
@@ -1561,7 +1586,10 @@ def live_confirm(pages=None, confirm=None) -> int:
     return moved
 
 
-HANDOFF_WAIT_S = int(os.getenv("AUTOPILOT_HANDOFF_WAIT_S", str(45 * 60)))
+# 2026-12-14: 45 min of "waiting for you in the live browser" held the whole worker - it kept counting after he
+# pressed Stop, and the next job he handed off sat "Queued" behind it. 15 min, never more.
+HANDOFF_WAIT_MAX_S = 15 * 60
+HANDOFF_WAIT_S = min(int(os.getenv("AUTOPILOT_HANDOFF_WAIT_S", str(HANDOFF_WAIT_MAX_S))), HANDOFF_WAIT_MAX_S)
 
 
 def handoff(item: dict, wait_s: int = 0, sleep=None, pages=None, run=None, resume=None) -> tuple:
@@ -1574,6 +1602,15 @@ def handoff(item: dict, wait_s: int = 0, sleep=None, pages=None, run=None, resum
         'Give up' on the job screen, the site's own thank-you appears on that tab, or wait_s passes.
     -> (state, why) as reported. Never raises past the loop's own guard."""
     wait_s, sleep = wait_s or HANDOFF_WAIT_S, sleep or time.sleep
+    # HIS STANDING RULES HOLD HERE TOO (2026-12-14: the French Tomco job was handed off and refilled - the
+    # language veto only ran in qualify). A job that breaks one is rejected, not opened.
+    lv = _language_veto(item.get("title", ""), "")
+    if lv:
+        why = "%s - not opened (your standing rule)" % lv
+        report(item["id"], "rejected", "qualifying", why=why)
+        tell("Not opening %s - %s: %s." % (item.get("title", ""), item.get("company", ""), why))
+        log("[handoff] %s: %s" % (item["id"], why))
+        return "rejected", why
     st = None
     try:
         st = graph().get_state({"configurable": {"thread_id": item["id"]}})
@@ -1605,26 +1642,44 @@ def handoff(item: dict, wait_s: int = 0, sleep=None, pages=None, run=None, resum
         if state == "applied":                   # the site confirmed while filling (he ticked + sent meanwhile)
             report(item["id"], "applied", "applying", why=why)
             return "applied", why
+        if state in ("board_only", "skipped", "paused"):
+            # nothing for him to finish: a board's sign-in (Indeed Apply) or he said skip/stop meanwhile
+            report(item["id"], "hold" if state == "board_only" else "rejected" if state == "skipped" else "qualified",
+                   "applying", why=why)
+            tell("Not holding the live browser for %s - %s: %s" % (item.get("title", ""), item.get("company", ""), why))
+            log("[handoff] %s: ended before the wait - %s" % (item["id"], why))
+            return state, why
         how = "the saved page could not be reopened (%s), so everything we know was filled in again" % rs.get("why", "unknown")
     tell("READY FOR YOU: %s - %s\n%s. Finish it (captcha, anything missing, Submit) in the live "
          "browser:\nhttps://jobhw.org/novnc/live\nThen press 'I submitted it' on the job's screen. I wait %d min and touch "
          "nothing else meanwhile." % (item.get("title", ""), item.get("company", ""), how[0].upper() + how[1:], wait_s // 60))
     _flows()
     import confirm as CF
-    t0, outcome = time.time(), ""
+    t0, outcome, ended = time.time(), "", ""
     last_ask = -1e9
     while time.time() - t0 < wait_s:
         r = {}
         if time.time() - last_ask >= 20:          # his buttons are read every 20 s
             last_ask = time.time()
+            publish_current(item, [])             # the bot knows the job on screen ("reject this job")
             r = report(item["id"], "working", "applying", line="waiting for you in the live browser (%d min left)"
                        % max(0, (wait_s - (time.time() - t0)) // 60))
         stop = str((r or {}).get("stop") or "")
+        # EVERY WAY OUT, said in the log (2026-12-14: the wait ignored Stop and a newer hand-off)
         if stop.startswith("handoff:"):
             outcome = stop.split(":", 1)[1]
+            ended = {"submitted": "you pressed 'I submitted it'", "gave_up": "you pressed 'Stop waiting'",
+                     "superseded": "you handed off another job", "stopped": "you stopped the search"}.get(outcome, stop)
             break
-        if stop == "skipped":
-            outcome = "gave_up"
+        if stop in ("skipped", "stopped"):
+            outcome, ended = "gave_up", ("you skipped it" if stop == "skipped" else "you stopped the search")
+            break
+        if r and r.get("ok") is False:
+            outcome, ended = "gave_up", "the job is no longer this worker's (%s)" % str(r.get("why", ""))[:80]
+            break
+        c = control()
+        if c in ("skip", "pause"):
+            outcome, ended = "gave_up", ("you said skip on Telegram" if c == "skip" else "you said stop on Telegram")
             break
         try:
             for url, html in (pages() if pages else _live_pages()):
@@ -1638,12 +1693,15 @@ def handoff(item: dict, wait_s: int = 0, sleep=None, pages=None, run=None, resum
         if outcome:
             break
         sleep(10)
+    clear_current()
     if outcome in ("submitted", "site"):
         why = why if outcome == "site" else "you submitted it yourself in the live browser"
         report(item["id"], "applied", "applying", why=why)
         log("[handoff] %s: APPLIED (%s)" % (item["id"], why))
         return "applied", why
-    why = "you gave up on it in the live browser" if outcome == "gave_up" else \
+    if outcome == "gave_up" and not ended:
+        ended = "you pressed 'Stop waiting'"
+    why = ("stopped waiting: %s" % ended) if outcome and outcome != "site" else \
         "nobody finished it in the live browser within %d min - the filled form was left open" % (wait_s // 60)
     report(item["id"], "needs_human", "applying", why=why)
     log("[handoff] %s: %s" % (item["id"], why))

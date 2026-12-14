@@ -307,6 +307,36 @@ ck(all(sv[n].get("mem_limit") and sv[n].get("healthcheck") for n in slots)
 dep = open(os.path.join(ROOT, "autopilot_deploy.py"), encoding="utf-8").read()
 ck('"pool_agent.py"' in dep and "jhw-ap-pool.timer" in dep and "ap_pool_ready" in dep, "the deploy ships the agent, arms its timer, and the gate checks it")
 
+print("\n[12] the restart button: the host agent runs it ONCE per id, browser before what lives in its netns")
+_d12 = tempfile.mkdtemp(); _done12 = os.path.join(_d12, "done.json")
+_runs12, _posts12 = [], []
+_run12 = lambda c, to=300: _runs12.append(c) or (0, "restarted\n")  # noqa: E731
+_post12 = lambda path, body, env: _posts12.append((path, body)) or {"ok": True}  # noqa: E731
+_a12 = pa.do_restart({"id": "r1", "what": "browser"}, {}, run=_run12, post=_post12, done_path=_done12)
+ck(_a12 == ("restart", "browser", True) and _runs12 == [["docker", "restart", "jhw-ap-browser"],
+                                                       ["docker", "restart", "jhw-ap-stagehand", "jhw-ap-worker"]],
+   "browser: the browser first, then stagehand + worker (they live in its network namespace)", _runs12)
+ck(_posts12 and _posts12[0][0] == "/api/autopilot/pool/restarted" and _posts12[0][1]["id"] == "r1" and _posts12[0][1]["ok"] is True,
+   "the outcome is reported to jobhw.org with its id", _posts12)
+_n12 = len(_runs12)
+ck(pa.do_restart({"id": "r1", "what": "browser"}, {}, run=_run12, post=_post12, done_path=_done12) is None and len(_runs12) == _n12,
+   "the SAME id is never run twice (the agent runs every 30 s)")
+pa.do_restart({"id": "r2", "what": "worker"}, {}, run=_run12, post=_post12, done_path=_done12)
+pa.do_restart({"id": "r3", "what": "all"}, {}, run=_run12, post=_post12, done_path=_done12)
+ck(_runs12[-2][-4:] == ["up", "-d", "--no-deps", "--force-recreate"] + [] or _runs12[-2][-5:] == ["up", "-d", "--no-deps", "--force-recreate", "jhw-autopilot"],
+   "worker: only the worker is recreated", _runs12[-2])
+ck(_runs12[-1][-3:] == ["up", "-d", "--force-recreate"] and "--profile" not in _runs12[-1] and not any("--remove-orphans" in c for c in _runs12),
+   "all: the main stack is recreated - never the pool profile, never --remove-orphans", _runs12[-1])
+_f12 = lambda c, to=300: (1, "Error: no such container")  # noqa: E731
+_posts12.clear()
+ck(pa.do_restart({"id": "r4", "what": "worker"}, {}, run=_f12, post=_post12, done_path=_done12) == ("restart", "worker", False)
+   and _posts12[-1][1]["ok"] is False and "no such container" in _posts12[-1][1]["out"], "a failed restart is reported as failed, with docker's words")
+ck(pa.do_restart({"id": "r5", "what": "rm -rf"}, {}, run=_run12, post=_post12, done_path=_done12) == ("restart", "rm -rf", False)
+   and pa.do_restart(None, {}, run=_run12, post=_post12, done_path=_done12) is None,
+   "an unknown 'what' runs nothing; no request does nothing")
+_src12 = open(os.path.join(ROOT, "agent", "pool_agent.py"), encoding="utf-8").read().split("def main()", 1)[1]
+ck("do_restart(got.get(\"restart\"), env)" in _src12, "WIRED: every pass reads 'restart' from /pool/desired and runs it")
+
 print("-" * 78)
 print("%d check(s) failed" % len(FAILS))
 sys.exit(1 if FAILS else 0)

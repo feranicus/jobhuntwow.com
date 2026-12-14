@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { chatStream, getJSON, profileGet, profileAnswer, profileSkip, profileDelete, PROFILE_MD_URL } from "../api.js";
+import { getJSON, postJSON, profileGet, profileAnswer, profileSkip, profileDelete, PROFILE_MD_URL } from "../api.js";
 import "./ElectronicChat.css";
 
 /* ELECTRONIC IN THE SITE (2026-12-14). A floating robot that opens a chat with Electronic, the job-search
@@ -47,18 +47,14 @@ function groupAnswers(answers) {
   return out;
 }
 
-function jobLine(j) {
-  const head = [txt(j.title), txt(j.company)].filter(Boolean).join(" at ");
-  const fit = txt(j.fit && j.fit.short);
-  const res = txt(j.result && j.result.short);
-  return head + " - " + ([fit, res].filter(Boolean).join(" / ") || txt(j.state)) + (j.why ? " (" + txt(j.why) + ")" : "");
-}
 
 export default function ElectronicChat() {
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState("chat");
-  const [model, setModel] = useState("");
-  const [msgs, setMsgs] = useState([{ role: "assistant", content: "Hi, I'm Electronic. I apply to jobs for you. Ask me how any application went, or answer my questions in the Questions tab." }]);
+  // THE CONVERSATION LIVES ON THE SERVER (2026-12-14: his PC and his phone showed different histories).
+  // Every device reads /api/electronic-chat/history; the greeting is shown only while it is empty.
+  const [msgs, setMsgs] = useState([]);
+  const lastId = useRef(0);
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
   const [questions, setQuestions] = useState([]);
@@ -119,40 +115,45 @@ export default function ElectronicChat() {
         const j = await getJSON("/api/electronic-chat/jobs");
         if (alive) setJobs(Array.isArray(j && j.jobs) ? j.jobs : []);
       } catch { if (alive) setNote("jobs could not be loaded"); }
+      await loadChat();       // the conversation rides the SAME poll - one timer, only while open
+    }
+    async function loadChat() {
+      try {
+        const h = await getJSON("/api/electronic-chat/history?after=" + encodeURIComponent(lastId.current));
+        const add = Array.isArray(h && h.messages) ? h.messages : [];
+        if (alive && add.length) mergeMsgs(add);
+      } catch { if (alive) setNote("the conversation could not be loaded"); }
     }
     load();
     const t = setInterval(load, POLL_MS);
-    if (!model) getJSON("/api/models").then(d => { if (alive) setModel(txt(d && d.default)); }).catch(() => {});
     return () => { alive = false; clearInterval(t); };
   }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => { if (bodyRef.current) bodyRef.current.scrollTop = bodyRef.current.scrollHeight; }, [msgs, tab]);
 
-  async function send() {
-    const text = input.trim();
+  // merge server messages by id - a poll and a send can return the same row, and the order is the server's
+  function mergeMsgs(add) {
+    setMsgs((cur) => {
+      const seen = new Set(cur.map((m) => m.id));
+      const next = cur.concat(add.filter((m) => m && !seen.has(m.id)));
+      next.sort((a, b) => Number(a.id) - Number(b.id));
+      if (next.length) lastId.current = Math.max(lastId.current, Number(next[next.length - 1].id) || 0);
+      return next;
+    });
+  }
+
+  // ONE path for a sentence: the SERVER decides whether it is an action (skip / pause / resume / stop) and
+  // performs it before any model speaks - the reply only says it happened when it did.
+  async function send(override) {
+    const text = txt(typeof override === "string" ? override : input).trim();
     if (!text || busy) return;
-    const context = jobs.slice(0, 25).map(jobLine).join("\n");
-    const system = {
-      role: "system",
-      content: "You are Electronic, the user's job-application agent on jobhw.org. Answer in short, plain words. " +
-        "Give honest feedback on their applications using ONLY the job list below; if a job is not in it, say you do not see it. " +
-        "Never invent an employer, a result or a date. Never answer a form question for the user (salary, gender, race, " +
-        "veteran or disability status, passwords or anything else the form asks): tell them to answer it in the Questions tab.\n\n" +
-        "THEIR RECENT JOBS:\n" + (context || "(none yet)"),
-    };
-    const next = [...msgs, { role: "user", content: text }];
-    setMsgs([...next, { role: "assistant", content: "" }]);
     setInput(""); setBusy(true);
     try {
-      await chatStream([system, ...next], model, (chunk) => {
-        setMsgs((cur) => {
-          const copy = cur.slice();
-          copy[copy.length - 1] = { role: "assistant", content: copy[copy.length - 1].content + txt(chunk) };
-          return copy;
-        });
-      });
-    } catch {
-      setMsgs((cur) => [...cur.slice(0, -1), { role: "assistant", content: "I could not reach the model just now - try again in a minute." }]);
+      const r = await postJSON("/api/electronic-chat/say", { text });
+      mergeMsgs(Array.isArray(r && r.messages) ? r.messages : []);
+    } catch (e) {
+      setNote("not sent: " + txt(e && e.message) + " - nothing was changed");
+      setInput(text);
     } finally { setBusy(false); }
   }
 
@@ -239,11 +240,19 @@ export default function ElectronicChat() {
           {tab === "chat" && (
             <>
               <div className="ec-body" ref={bodyRef}>
-                {msgs.map((m, i) => (
-                  <div key={i} className={"ec-msg " + (m.role === "user" ? "me" : "bot")}>
-                    {txt(m.content) || (busy && i === msgs.length - 1 ? "…" : "")}
+                {msgs.length === 0 && (
+                  <div className="ec-msg bot">Hi, I'm Electronic. I apply to jobs for you. Ask me how any application went,
+                    or tell me "skip &lt;company&gt;", "pause" or "resume" - I do it and say exactly what I did.</div>)}
+                {msgs.map((m) => (
+                  <div key={txt(m.id)} className={"ec-msg " + (m.role === "user" ? "me" : "bot")}>
+                    {txt(m.content)}
+                    {Array.isArray(m.choices) && m.choices.length > 0 && (
+                      <div className="ec-choices">{m.choices.map((c, j) => (
+                        <button key={j} className="ec-chip" disabled={busy}
+                          onClick={() => send(txt(c && c.send))}>{j + 1}. {txt(c && c.label)}</button>))}</div>)}
                   </div>
                 ))}
+                {busy && <div className="ec-msg bot">…</div>}
               </div>
               <div className="ec-input">
                 <input placeholder="Ask Electronic…" value={input} onChange={e => setInput(e.target.value)}

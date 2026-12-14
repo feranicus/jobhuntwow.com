@@ -1083,7 +1083,8 @@ def autopilot_pool_desired(_w: str = Depends(require_worker)):
     """The twin's host agent (master token only): which slots to run, which to WIPE. No e-mail addresses."""
     _main_worker_only(_w)
     from . import pool as _pool
-    return {"slots": _pool.desired()}
+    # + HIS restart button (2026-12-14): {"id","what"} for the host agent to run, or null
+    return {"slots": _pool.desired(), "restart": _pool.pending_restart()}
 
 
 class PoolWipedReq(BaseModel):
@@ -1096,6 +1097,68 @@ def autopilot_pool_wiped(req: PoolWipedReq, _w: str = Depends(require_worker)):
     _main_worker_only(_w)
     from . import pool as _pool
     return {"ok": _pool.wiped(req.slot)}
+
+
+class PoolRestartedReq(BaseModel):
+    id: str
+    ok: bool
+    out: str = ""
+
+
+@app.post("/api/autopilot/pool/restarted")
+def autopilot_pool_restarted(req: PoolRestartedReq, _w: str = Depends(require_worker)):
+    """The host agent ran his restart request: ok/failed and its last output lines."""
+    _main_worker_only(_w)
+    from . import pool as _pool
+    return {"ok": _pool.restarted(req.id, req.ok, req.out)}
+
+
+class RestartReq(BaseModel):
+    what: str
+
+
+@app.post("/api/autopilot/restart")
+def autopilot_restart(req: RestartReq, user: str = Depends(require_user)):
+    """HIS restart button: worker | browser | all on the twin. His account only - checked HERE, server-side."""
+    from . import autopilot as _ap
+    if not _ap.is_main(user):
+        raise HTTPException(status_code=403, detail="only the owner of the twin may restart it")
+    from . import pool as _pool
+    out = _pool.request_restart(req.what, user)
+    if not out.get("ok"):
+        raise HTTPException(status_code=400, detail=out.get("why") or "refused")
+    return out
+
+
+@app.get("/api/autopilot/restart")
+def autopilot_restart_view(user: str = Depends(require_user)):
+    from . import autopilot as _ap
+    if not _ap.is_main(user):
+        raise HTTPException(status_code=403, detail="only the owner of the twin may restart it")
+    from . import pool as _pool
+    return {"restart": _pool.restart_view()}
+
+
+class SkipTextReq(BaseModel):
+    text: str
+
+
+@app.post("/api/autopilot/worker/skip-by-text")
+def autopilot_worker_skip_text(req: SkipTextReq, ident: str = Depends(require_worker)):
+    """'skip the 87seconds job' typed on TELEGRAM: the bot (worker token) resolves it against the token's
+    owner's OWN jobs with the SAME autopilot.find_items the web chat uses, and skips only on ONE match.
+    -> {"matched":[{id,title,company,state}], "skipped": id|null, "why"}"""
+    from . import autopilot as _ap, pool as _pool
+    owners = sorted(_ap.USERS) if ident == "main" else [o for o in [_pool.owner_for(ident)] if o]
+    if not owners:
+        return {"matched": [], "skipped": None, "why": "this stack has no user right now"}
+    hits = [(o, x) for o in owners for x in _ap.find_items(o, req.text)]
+    m = [x for _o, x in hits]
+    if len(m) != 1:
+        return {"matched": m, "skipped": None,
+                "why": "no job of yours matches those words" if not m else "%d jobs match - say which one" % len(m)}
+    out = _ap.skip_item(hits[0][0], m[0]["id"], via="Telegram")
+    return {"matched": m, "skipped": m[0]["id"] if out["ok"] else None, "why": out["why"]}
 
 
 # THE LIVE BROWSER (novnc.py): /novnc/* -> the autopilot's Chromium on the twin, over the VPC,

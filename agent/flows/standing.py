@@ -106,10 +106,27 @@ def written_in(text: str, lang: str = "french") -> bool:
     return sum(1 for x in w if x in FR_WORDS) / len(w) >= 0.12
 
 
+# A FRENCH JOB TITLE (2026-12-14, measured on the twin): "Consultant Confirmé - Chef de projet Numérique F/H"
+# (Tomco, welcometothejungle) - its page answered a 662-char WAF stub, so the posting could not be read and
+# the title never NAMED the language. French postings carry the gender marker H/F or F/H and French role words.
+FR_TITLE = re.compile(r"(?i)(\(?\b[hf]\s*/\s*[fh](\s*/\s*x)?\b\)?|\bchef(fe)? de (projet|programme|produit)\b|"
+                      r"\bcharg(é|e)e? (de|d')|\bconfirm(é|e)e?\b|\bresponsable (de|d'|du|des)\b|\bing(é|e)nieur\b|"
+                      r"\bdirect(eur|rice) de\b|\bgestionnaire de\b|\bstage\b.*\bh/f\b)")
+
+
+def title_in_french(title: str) -> bool:
+    return bool(FR_TITLE.search(str(title or "")))
+
+
 def language_veto(title: str, jd: str = "", avoid: list | None = None) -> str:
     """'' or the short WHY ('Requires French'). PURE given `avoid`."""
     avoid = not_spoken() if avoid is None else avoid
     t, j = str(title or ""), re.sub(r"\s+", " ", str(jd or ""))
+    for lang in avoid:
+        if re.search(r"(?i)\b(%s)\b" % _rx(lang), t):
+            return "Requires %s" % lang.capitalize()
+    if "french" in avoid and title_in_french(t):
+        return "Posting in French"
     for lang in avoid:
         name = _rx(lang)
         if re.search(r"(?i)\b(%s)\b" % name, t):
@@ -204,9 +221,20 @@ def load_rules(path: str = "") -> dict:
         return {}
 
 
-def remember_instruction(text: str, path: str = "") -> dict:
+def mentioned_languages(text: str) -> list:
+    """Every language the message names (never English) - 'this job is in French' -> ['french']."""
+    t = str(text or "")
+    return [l for l in LANGS if l != "english" and re.search(r"(?i)\b(%s)" % _rx(l), t)]
+
+
+def remember_language(lang: str, text: str = "", path: str = "") -> dict:
+    """STORE 'never apply to <lang> jobs' directly (his complaint names the language but not the word 'never')."""
+    return remember_instruction(text, path, rule={"avoid_language": str(lang).lower()})
+
+
+def remember_instruction(text: str, path: str = "", rule: dict | None = None) -> dict:
     """Parse + STORE. Returns the rule stored ({} if the text is not a standing rule). Atomic write."""
-    r = parse_instruction(text)
+    r = rule or parse_instruction(text)
     if not r:
         return {}
     path = path or RULES_FILE
@@ -362,6 +390,13 @@ def _selftest() -> int:
     ck(format_date("2027-01-13", "Verfügbar ab* (erforderlich)") == "13.01.2027", "German label -> dd.mm.yyyy")
     ck(format_date("2027-01-13", "Start date", "MM/DD/YYYY") == "01/13/2027", "placeholder MM/DD/YYYY")
     ck(format_date("2027-01-13", "Start date") == "2027-01-13", "English, no placeholder -> ISO")
+    ck(language_veto("Consultant Confirmé - Chef de projet Numérique F/H", "x" * 662, ["french"]) == "Posting in French",
+       "his Tomco job (2026-12-14, page unreadable): a French TITLE is a French posting")
+    ck(language_veto("Chef de projet Salesforce H/F", "", ["french"]) and language_veto("Stage Project manager Flexibilité - Data & Analytics H/F", "", ["french"]),
+       "H/F and 'Chef de projet' titles are French postings")
+    ck(language_veto("Technical Project Manager", "", ["french"]) == "" and language_veto("Chef de projet IT", "", []) == "",
+       "an English title passes; with French not avoided a French title passes too")
+    ck(mentioned_languages("this job should be rejected its in French") == ["french"], "his complaint names French")
     ck(start_date(date(2026, 12, 14), notice="") == date(2027, 1, 13), "no notice written -> today + 30 days")
     ck(start_date(date(2026, 12, 14), notice="2 weeks") == date(2026, 12, 28), "2 weeks notice -> today + 14")
     ck(start_date(date(2026, 12, 14), notice="3 months") == date(2027, 3, 14), "3 months notice -> today + 90")

@@ -26,9 +26,26 @@ class LearnedReq(BaseModel):
     rules: list = []
 
 
+def _view(user: str) -> dict:
+    """HIS account is not onboarded here (2026-12-14: he saw 'Set up your profile (0 of 38)' and the robot's '!'
+    although his candidate.md has existed for months). His profile IS candidate.md on the twin - it answers
+    every form, and Job Scout's 'candidate.md' button downloads it. The Q&A is for OTHER users."""
+    v = P.state(user)
+    try:
+        from . import autopilot as _ap
+        main = _ap.is_main(user)
+    except Exception:
+        main = False
+    if main:
+        v = dict(v, complete=True, missing_required=0, next=None, main=True,
+                 note="Your profile is candidate.md on the twin - it answers every form. Download it from Job Scout "
+                      "(the candidate.md button); everything Electronic learns is added to it.")
+    return v
+
+
 @router.get("/api/profile")
 def r_profile(user: str = Depends(require_user)):
-    return P.state(user)
+    return _view(user)
 
 
 @router.post("/api/profile/answer")
@@ -41,20 +58,20 @@ def r_answer(req: AnswerReq, user: str = Depends(require_user)):
         raise HTTPException(status_code=400, detail="a bank key or a question is required")
     if not ok:
         raise HTTPException(status_code=400, detail=why)
-    return P.state(user)
+    return _view(user)
 
 
 @router.post("/api/profile/skip")
 def r_skip(req: SkipReq, user: str = Depends(require_user)):
     if not P.skip(user, req.key):
         raise HTTPException(status_code=400, detail="only an optional question can be skipped")
-    return P.state(user)
+    return _view(user)
 
 
 @router.delete("/api/profile/answer/{key}")
 def r_forget(key: str, user: str = Depends(require_user)):
     P.forget(user, key)
-    return P.state(user)
+    return _view(user)
 
 
 @router.get("/api/profile/candidate.md")

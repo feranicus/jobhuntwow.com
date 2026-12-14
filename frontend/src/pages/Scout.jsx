@@ -194,6 +194,40 @@ const AP_LOGS = [
   ["improve_jobs", "Improvement per job", "one row per job: how many improvement cycles it took, runs, fields filled per tool, answers learned, the result"],
 ];
 
+// HIS RESTART BUTTON (2026-12-14): the website cannot touch docker - it stores ONE request, the twin's host agent
+// (every 30 s) runs it and reports back. His account only, checked on the server. Polls only while one is pending.
+function RestartTwin() {
+  const [r, setR] = useState(null);
+  const [err, setErr] = useState("");
+  const load = () => getJSON("/api/autopilot/restart").then((x) => setR((x && x.restart) || {})).catch(() => {});
+  useEffect(() => { load(); }, []);
+  useEffect(() => {
+    if (!r || txt(r.state) !== "pending") return undefined;
+    const t = setInterval(load, 5000);
+    return () => clearInterval(t);
+  }, [r && r.state]); // eslint-disable-line react-hooks/exhaustive-deps
+  const go = async (what) => {
+    setErr("");
+    try { const x = await postJSON("/api/autopilot/restart", { what }); setR({ ...x, state: "pending" }); }
+    catch (e) { setErr(txt(e && e.message)); }
+  };
+  const st = txt(r && r.state);
+  return (
+    <span className="row" style={{ gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+      <button className="btn sm ghost" disabled={st === "pending"} onClick={() => go("worker")}
+        title="restart the worker container (the one that applies) - the browser and its logins stay">Restart worker</button>
+      <button className="btn sm ghost" disabled={st === "pending"} onClick={() => go("browser")}
+        title="restart Chrome + noVNC, then the worker and Stagehand that live in its network">Restart browser</button>
+      <button className="btn sm ghost" disabled={st === "pending"} onClick={() => go("all")}
+        title="restart the whole Electronic stack on the twin">Restart everything</button>
+      {st === "pending" && <span className="page-sub" style={{ margin: 0 }}>restart of {txt(r.what)} requested - the twin picks it up within 30 s…</span>}
+      {st === "ok" && <span className="page-sub" style={{ margin: 0, color: "#16a34a" }}>last restart ({txt(r.what)}) done</span>}
+      {st === "failed" && <span className="page-sub" style={{ margin: 0, color: "#b91c1c" }} title={txt(r.out)}>
+        last restart ({txt(r.what)}) FAILED: {txt(r.out).split("\n").slice(-2).join(" ")}</span>}
+      {err && <span className="page-sub" style={{ margin: 0, color: "#b91c1c" }}>{err}</span>}
+    </span>);
+}
+
 function AutopilotPanel({ runId, count, sourcesButton }) {
   const [s, setS] = useState(null);
   const [msg, setMsg] = useState("");
@@ -326,6 +360,7 @@ function AutopilotPanel({ runId, count, sourcesButton }) {
         <button className="btn sm" disabled={!runId || !(Number(count) > 0)} onClick={start}
           title={runId ? "" : "run a search first"}>Start Qualifying &amp; Applying{Number(count) > 0 ? ` (${Number(count)} jobs)` : ""}</button>
         <a className="btn sm ghost" href="/novnc/live" target="_blank" rel="noopener noreferrer">NoVNC Live Browser</a>
+        {s.main && <RestartTwin />}
         {camp && <button className="btn sm ghost" onClick={() => setOpen(!open)}>{open ? "Hide" : "Show"} applying progress</button>}
         <button className="btn sm ghost" onClick={rescore} title="re-judge every job an older qualifier rejected - each gets the current rules and a plain one-line reason (your Skips stay skipped)">Re-score old rejections</button>
         {/* THE STANDBY POOL (2026-12-13): another user's search runs on a sleeping Chrome slot, wiped
@@ -474,7 +509,7 @@ function JobDetail({ id, onBack }) {
     try {
       const r = await postJSON("/api/autopilot/item/" + encodeURIComponent(id) + "/handoff" + (what ? "/" + what : ""), {});
       setHmsg(r.ok ? (what === "submitted" ? "Recorded: you submitted it. It turns green when the employer's email arrives."
-        : what === "gave_up" ? "Recorded: given up - the worker moves on."
+        : what === "gave_up" ? "Stopped: the worker lets go of it within 20 s and moves on."
         : "Queued first: the live browser refills it within a minute. Open NoVNC Live Browser and finish it there.")
         : txt(r.why || r.detail || "refused"));
       setTick((n) => n + 1);
@@ -506,16 +541,23 @@ function JobDetail({ id, onBack }) {
       <h4 style={{ margin: "14px 0 4px" }}>Result: <Label color={txt(res.tone) === "warn" ? "#b45309" : AP_STATE[txt(d.state)]} word={txt(res.short) || "-"} /></h4>
       <div>{txt(res.why) || txt(d.why) || "-"}</div>
       <div className="row" style={{ gap: 8, flexWrap: "wrap", alignItems: "center", margin: "12px 0 4px" }}>
-        {d.handoff && txt(d.state) === "working"
+        {/* THE REAL HAND-OFF STATE (2026-12-14: it said 'Queued: the live browser refills it next' while the worker
+            had been waiting on it for 10 minutes, and nothing could stop it). The server reads it from the item. */}
+        {d.handoff
           ? <>
-              <b>Filled in the live browser and waiting for you:</b>
-              <a className="btn sm" href="/novnc/live" target="_blank" rel="noopener noreferrer">Open the live browser</a>
-              <button className="btn sm" onClick={() => handoff("submitted")}>I submitted it</button>
-              <button className="btn sm ghost" onClick={() => handoff("gave_up")}>Give up</button>
+              <b>{txt(d.handoff_state) === "waiting" ? "Filled in the live browser and waiting for you:"
+                : txt(d.handoff_state) === "refilling" ? "Being filled in the live browser right now:"
+                : txt(d.handoff_state) === "ended" ? "Ending the hand-off:" : "Queued for the live browser:"}</b>
+              <span className="page-sub" style={{ margin: 0 }}>{txt(d.handoff_note)}</span>
+              {(txt(d.handoff_state) === "waiting" || txt(d.handoff_state) === "refilling") &&
+                <a className="btn sm" href="/novnc/live" target="_blank" rel="noopener noreferrer">Open the live browser</a>}
+              {txt(d.handoff_state) === "waiting" &&
+                <button className="btn sm" onClick={() => handoff("submitted")}>I submitted it</button>}
+              {txt(d.handoff_state) !== "ended" &&
+                <button className="btn sm ghost" title="ends the hand-off now - the worker lets go of the job within 20 s"
+                  onClick={() => handoff("gave_up")}>Stop waiting</button>}
             </>
-          : d.handoff
-            ? <span className="page-sub" style={{ margin: 0 }}>Queued: the live browser refills it next.</span>
-            : txt(d.state) !== "working" && txt(d.state) !== "rejected" &&
+          : txt(d.state) !== "working" && txt(d.state) !== "rejected" &&
               <button className="btn sm" title="the worker opens this job in the live browser, fills in everything we know, does NOT press Submit, and waits for you"
                 onClick={() => handoff("")}>Finish it myself in the live browser</button>}
         {hmsg && <span className="page-sub" style={{ margin: 0 }}>{hmsg}</span>}

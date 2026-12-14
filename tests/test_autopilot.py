@@ -2685,6 +2685,136 @@ ck('["candidate", "candidate.md"' in _sc45 and 'href="/api/profile/candidate.md"
    and 'filename="candidate-%s.md"' in _mn45,
    "Job Scout: his candidate.md (the file the twin uses) is a download button; every other user downloads THEIR profile")
 
+# ====================================================== 46. THE ENDLESS LIVE-BROWSER WAIT, INDEED APPLY, FRENCH (2026-12-14)
+# MEASURED on the twin (Latest logs): 17:34:59 READY FOR YOU for "Technical Project Manager - 87seconds Group";
+# its trakstar 'Apply' went to ?apply_with_indeed=true -> secure.indeed.com/auth, the engine typed his e-mail
+# into Indeed's sign-in; then handoff() counted "waiting for you in the live browser (44 min left)" every 20 s,
+# kept counting after 17:43:37 "campaign stopped by him", and the Del Oro job he handed off sat "Queued" behind
+# it. 16:54 the FRENCH Tomco job ("Consultant Confirmé - Chef de projet Numérique F/H") was handed off and
+# refilled: the language veto ran only in qualify, and its page was a 662-char WAF stub.
+os.environ["JHW_PROFILE"] = os.path.join(ROOT, "agent", "userdata", "candidate.md")   # HIS file: French = None
+ck(w.HANDOFF_WAIT_S <= 15 * 60, "the live-browser wait is 15 min at most (was 45)", w.HANDOFF_WAIT_S)
+_saved46 = (w.report, w.tell, w.place_documents, w.graph, w.control, w.publish_current, w.clear_current)
+
+
+def _ho46(stops, title="PM", run_res=("needs_human", "filled")):
+    reps, tells, runs = [], [], []
+    it = iter(stops)
+    w.report = lambda item, state="working", stage="", why="", **k: reps.append((state, why, k.get("line", ""))) or next(it, {"ok": True, "go": True, "stop": ""})
+    w.tell = lambda x: tells.append(x)
+    w.place_documents = lambda i, f: True
+    w.graph = lambda: type("G", (), {"get_state": lambda self, cfg: None})()
+    w.control = lambda: ""
+    w.publish_current, w.clear_current = (lambda i, l: None), (lambda: None)
+    try:
+        res = w.handoff({"id": "it-46", "url": "https://deloro.breezy.hr/p/1", "title": title, "company": "Co"},
+                        wait_s=60, sleep=lambda s: None, pages=lambda: [], resume=lambda i: {"ok": False, "why": "none"},
+                        run=lambda job: runs.append(job["url"]) or run_res)
+    finally:
+        (w.report, w.tell, w.place_documents, w.graph, w.control, w.publish_current, w.clear_current) = _saved46
+    return res, reps, tells, runs
+
+
+_last = lambda reps: [r for r in reps if r[0] != "working"]  # noqa: E731
+for _stop, _txt in [("handoff:superseded", "you handed off another job"), ("stopped", "you stopped the search"),
+                    ("handoff:gave_up", "Stop waiting"), ("skipped", "you skipped it")]:
+    _r46, _reps46, _, _ = _ho46([{"ok": True}, {"ok": True}, {"ok": True, "go": False, "stop": _stop}])
+    ck(_r46[0] == "needs_human" and _txt in _r46[1] and sum(1 for r in _reps46 if "waiting for you" in r[2]) == 1,
+       "the wait ENDS at the next read when the server says %r - and says why (%s)" % (_stop, _txt), (_r46, len(_reps46)))
+_r46, _reps46, _, _ = _ho46([{"ok": True}, {"ok": True}, {"ok": False, "why": "this worker does not hold the item"}])
+ck(_r46[0] == "needs_human" and "no longer this worker" in _r46[1], "a job the server took away ends the wait", _r46)
+w.control = lambda: "skip"
+try:
+    _saved_c = w.control
+    _ctl46 = []
+    def _ho_ctl():
+        reps = []
+        w.report = lambda item, state="working", stage="", why="", **k: reps.append(state) or {"ok": True, "go": True, "stop": ""}
+        w.tell, w.place_documents = (lambda x: None), (lambda i, f: True)
+        w.graph = lambda: type("G", (), {"get_state": lambda self, cfg: None})()
+        w.publish_current, w.clear_current = (lambda i, l: None), (lambda: None)
+        return w.handoff({"id": "it-46b", "url": "https://x.example/1", "title": "PM", "company": "Co"}, wait_s=60,
+                         sleep=lambda s: None, pages=lambda: [], resume=lambda i: {"ok": False, "why": "none"},
+                         run=lambda job: ("needs_human", "filled"))
+    _rc46 = _ho_ctl()
+finally:
+    (w.report, w.tell, w.place_documents, w.graph, w.control, w.publish_current, w.clear_current) = _saved46
+ck(_rc46[0] == "needs_human" and "Telegram" in _rc46[1], "'next'/'stop' typed on Telegram ends the wait too", _rc46)
+_r46, _reps46, _t46, _run46 = _ho46([], title="Consultant Confirmé - Chef de projet Numérique F/H")
+ck(_r46[0] == "rejected" and not _run46 and not any("waiting for you" in r[2] for r in _reps46),
+   "his Tomco job: a FRENCH title handed off is rejected by his rule - never refilled, never waited on", (_r46, _run46))
+_r46, _reps46, _t46, _run46 = _ho46([], run_res=("board_only", "Skipped: x sends applicants to secure.indeed.com to sign in"))
+ck(_r46[0] == "board_only" and not any("waiting for you" in r[2] for r in _reps46) and ("hold", ) == _last(_reps46)[-1][:1],
+   "an employer page that sends him to Indeed's sign-in is parked as board-only - the live browser is not held", (_r46, _last(_reps46)))
+_ln46 = '{"evt": "driver_step", "step": 7, "action": "click", "i": 6, "label": "x", "url": "https://secure.indeed.com/auth?continue=https%3A%2F%2Fsmartapply.indeed.com"}'
+ck(w.board_redirect(_ln46, "https://87secondsgroup.hire.trakstar.com/jobs/fk0z4hl/") == "secure.indeed.com"
+   and w.board_redirect("[llm_driver] ATS = 'indeed', employer = 'beta' - knowledge: 0", "https://87secondsgroup.hire.trakstar.com/jobs/x") == "indeed.com"
+   and w.board_redirect('[llm_driver] navigated to https://87secondsgroup.hire.trakstar.com/jobs/fk0z4hl/', "https://87secondsgroup.hire.trakstar.com/jobs/fk0z4hl/") == ""
+   and w.board_redirect("[llm_driver] -> ok https://secure.indeed.com/x", "https://a.b/c") == "",
+   "the engine landing on a BOARD's sign-in (his 87seconds line) is recognised; the employer's own page and a non-navigation line are not")
+_eng46 = os.path.join(_TMP, "indeed_engine.py")
+with open(_eng46, "w") as fh:
+    fh.write("import time\nprint('[llm_driver] navigated to https://87secondsgroup.hire.trakstar.com/jobs/fk0z4hl/', flush=True)\n"
+             "print(%r, flush=True)\ntime.sleep(60)\n" % _ln46)
+_sv46 = (w.AGENT, w.STALL_S, w.report, w.call, w.control)
+w.AGENT, w.STALL_S = _eng46, 120
+w.report, w.control = (lambda *a, **k: {"ok": True, "go": True, "stop": ""}), (lambda: "")
+w.call = lambda *a, **k: {}
+_t46 = time.time()
+try:
+    _ra46 = w.__dict__["_apply_real"]({"id": "it-46c", "url": "https://87secondsgroup.hire.trakstar.com/jobs/fk0z4hl/", "title": "TPM", "company": "87seconds Group"})
+finally:
+    w.AGENT, w.STALL_S, w.report, w.call, w.control = _sv46
+ck(_ra46[0] == "board_only" and "never signs in to a job board" in _ra46[1] and time.time() - _t46 < 30,
+   "RUN: the engine is stopped within seconds of reaching Indeed's sign-in and the job is board-only", (_ra46, round(time.time() - _t46, 1)))
+
+# ====================================================== 47. REJECT A JOB FROM TELEGRAM (2026-12-14)
+# MEASURED: 17:34:06 "this job should be rejected its in French" -> "Passed to the apply engine" (his reject
+# became form guidance); 16:57:05 "This is French job what we doing with French jobs?" -> the chat model said
+# "I fill it in French". Both must SKIP the job; a NAMED job goes to jobhw.org's skip-by-text.
+import standing as _ST47  # noqa: E402
+_sv47 = (_JB._send, _JB._control, _JB._current, _ST47.RULES_FILE)
+_rf47 = os.path.join(_TMP, "rules47.json")
+
+
+def _rej47(text, cur=None, api=None):
+    sent, ctl, posted = [], [], []
+    _JB._send, _JB._control = (lambda x: sent.append(x)), (lambda a: ctl.append(a))
+    _JB._current = lambda: (cur or {})
+    _ST47.RULES_FILE = _rf47
+    try:
+        h = _JB._reject(text, post=lambda b: posted.append(b) or (api or {}))
+    finally:
+        _JB._send, _JB._control, _JB._current, _ST47.RULES_FILE = _sv47
+    return h, sent, ctl, posted
+
+
+_cur47 = {"title": "Technical Project Manager", "company": "87seconds Group", "ts": time.time()}
+_h, _s, _c, _p = _rej47("this job should be rejected its in French", cur=_cur47)
+ck(_h and _c == ["skip"] and not _p and "french" in _ST47.load_rules(_rf47).get("avoid_languages", []),
+   "'this job should be rejected its in French' SKIPS the job on screen and stores the French rule - never form guidance", (_s, _c))
+_h, _s, _c, _p = _rej47("This is French job what we doing with French jobs?", cur=_cur47)
+ck(_h and _c == ["skip"], "'This is French job what we doing with French jobs?' skips it - the chat model never answers 'I fill it in French'", _s)
+_h, _s, _c, _p = _rej47("Please communicate back that 87 seconds technical project manager should be rejected",
+                        api={"matched": [{"id": "it-87", "title": "Technical Project Manager", "company": "87seconds Group", "state": "hold"}],
+                             "skipped": "it-87", "why": ""})
+ck(_h and _p == [{"text": "87 seconds technical project manager"}] and any("Skipped: Technical Project Manager - 87seconds Group" in x for x in _s),
+   "a NAMED job goes to jobhw.org's skip-by-text with just the words that name it, and the reply names what was skipped", (_p, _s))
+_h, _s, _c, _p = _rej47("skip the Del Oro job", api={"matched": [{"id": "a", "title": "CRM PM", "company": "Del Oro"},
+                                                               {"id": "b", "title": "PM", "company": "Del Oro"}], "skipped": None, "why": "2 matches"})
+ck(_h and any("Which one?" in x and "1. CRM PM - Del Oro" in x for x in _s) and not any("Skipped:" in x for x in _s),
+   "two matches: he is asked which, and NOTHING is claimed skipped", _s)
+_h, _s, _c, _p = _rej47("reject acme corp", api={"matched": [], "skipped": None, "why": ""})
+ck(_h and any("nothing was skipped" in x for x in _s) and not any("Skipped:" in x for x in _s), "no match: said so, never claimed", _s)
+for _keep in ["Decline to self-identify", "Not interested in relocation", "skip this question please", "next",
+              "never apply to French jobs I do not speak French", "My notice period is 2 weeks"]:
+    ck(not _rej47(_keep, cur=_cur47)[0], "not a reject (goes to its own handler): %r" % _keep)
+_bsrc47 = open(os.path.join(ROOT, "agent", "jhw_bot.py"), encoding="utf-8").read()
+_mn47 = _bsrc47.split("def main()", 1)[1]
+_pos47 = [_mn47.find(x) for x in ("_control_word(t)", "_reject(t)", "_standing_rule(t)", "_answer_ask(t)", "_to_agent(t)")]
+ck(-1 not in _pos47 and _pos47 == sorted(_pos47),
+   "WIRED: a reject is caught after the bare commands and BEFORE an open question or the form agent can swallow it")
+
 print("-" * 78)
 print("%d check(s) failed" % len(FAILS))
 sys.exit(1 if FAILS else 0)

@@ -530,9 +530,10 @@ def item_detail(owner: str, item_id: str) -> dict:
         except (ValueError, TypeError):
             sc = {}
         ev = [dict(e) for e in c.execute("SELECT ts, line FROM events WHERE item=? ORDER BY ts DESC LIMIT 80", (str(item_id),))]
+        hs = handoff_state(d, c)
     keep = {k: d.get(k) for k in ("id", "title", "company", "url", "state", "stage", "why", "attempts",
                                   "job_id", "created", "updated", "improve", "handoff") if k in d}
-    return dict(keep, known=True, fit=fit_of(sc, d.get("state", ""), d.get("why", "")),
+    return dict(keep, known=True, handoff_state=hs["state"], handoff_note=hs["note"], fit=fit_of(sc, d.get("state", ""), d.get("why", "")),
                 result=result_of(d.get("state", ""), d.get("why", ""), d.get("stage", ""),
                                  mail_proof(d.get("job_id", "")) if d.get("state") == "applied" else None),
                 votes=[{"model": str(v.get("model", "")), "score": v.get("score"), "why": str(v.get("why", ""))}
@@ -716,7 +717,9 @@ def report(worker: str, item_id: str, state: str = "working", stage: str = "", w
         if r["state"] in FINAL:
             return {"ok": False, "why": "the item is already %s" % r["state"]}
         if r["worker"] != str(worker)[:60] or r["state"] != "working":
-            return {"ok": False, "why": "this worker does not hold the item"}
+            # 'go': False + a stop reason, so a worker still looping on it (a hand-off wait) ENDS instead of
+            # waiting out its 45 minutes on an item that is no longer its own
+            return {"ok": False, "go": False, "stop": "not_holder", "why": "this worker does not hold the item"}
         c.execute("UPDATE items SET state=?, stage=?, why=COALESCE(NULLIF(?,''),why), score=COALESCE(?,score), "
                   "job_id=COALESCE(NULLIF(?,''),job_id), lease_until=?, updated=?, "
                   "attempts=CASE WHEN ?='qualified' THEN 0 ELSE attempts END WHERE id=?",
@@ -732,8 +735,10 @@ def report(worker: str, item_id: str, state: str = "working", stage: str = "", w
         skipped = c.execute("SELECT 1 FROM skips WHERE item=?", (item_id,)).fetchone()
         hd = c.execute("SELECT outcome FROM handoffs WHERE item=?", (item_id,)).fetchone()
         if r["handoff"]:
-            # a handoff runs whatever its campaign's state; only HIS buttons on the job screen end it
-            stop = ("handoff:" + hd["outcome"]) if hd else ("skipped" if skipped else "")
+            # a handoff runs whatever a PAUSE says; his buttons, his Skip and his STOP end it (2026-12-14: he pressed
+            # Stop and the wait went on for 35 more minutes)
+            stop = ("handoff:" + hd["outcome"]) if hd else ("skipped" if skipped else (
+                "stopped" if (cp and cp["state"] == "stopped") else ""))
             if state != "working":
                 c.execute("UPDATE items SET handoff=0 WHERE id=?", (item_id,))
                 c.execute("DELETE FROM handoffs WHERE item=?", (item_id,))
@@ -808,8 +813,18 @@ def request_handoff(owner: str, item_id: str) -> dict:
         r = c.execute("SELECT * FROM items WHERE id=? AND owner=?", (str(item_id), str(owner or "").lower())).fetchone()
         if not r:
             return {"ok": False, "why": "no such job on this account"}
+        if r["handoff"]:
+            # 2026-12-14: a SECOND press reset the item under a worker already waiting on it - the worker lost
+            # the lease, every 'Stop' after that was refused, and it sat 'waiting for you' for 45 minutes.
+            return {"ok": False, "why": "it is already handed to the live browser (%s) - use 'Stop waiting' to end it first"
+                    % handoff_state(dict(r), c)["state"]}
         if r["state"] not in HANDOFF_FROM:
             return {"ok": False, "why": "it is %s right now - wait until the current run on it ends" % r["state"]}
+        # ONE live browser: a hand-off still running on ANOTHER of his jobs is told to let go ('handoff:superseded')
+        for o in c.execute("SELECT id, campaign FROM items WHERE owner=? AND handoff=1 AND id<>?",
+                           (str(owner or "").lower(), str(item_id))).fetchall():
+            c.execute("INSERT OR REPLACE INTO handoffs VALUES (?,?,?)", (o["id"], "superseded", time.time()))
+            _event(c, o["id"], o["campaign"], "you handed off another job - the live browser lets go of this one")
         c.execute("UPDATE items SET state='qualified', handoff=1, attempts=0, lease_until=0, worker='', updated=? WHERE id=?",
                   (now, item_id))
         c.execute("DELETE FROM handoffs WHERE item=?", (item_id,))
@@ -842,6 +857,109 @@ def request_skip(owner: str, item_id: str) -> bool:
         c.execute("INSERT OR REPLACE INTO skips VALUES (?,?)", (item_id, time.time()))
         _event(c, item_id, r["campaign"], "skip requested by him")
     return True
+
+
+def handoff_state(r: dict, c=None) -> dict:
+    """THE TRUTH ABOUT A HAND-OFF, for the job screen (2026-12-14: it said 'Queued: the live browser refills it
+    next' while the worker had been waiting on it for 10 minutes). From the item row + its newest event:
+    none | queued | refilling | waiting | ended. `c` = an open connection (caller holds _lock) or None."""
+    if not r or not r.get("handoff"):
+        return {"state": "none", "note": ""}
+    def _q(sql, args):
+        if c is not None:
+            return c.execute(sql, args).fetchone()
+        with _lock, _con() as cc:
+            return cc.execute(sql, args).fetchone()
+    hd = _q("SELECT outcome FROM handoffs WHERE item=?", (r["id"],))
+    if hd:
+        return {"state": "ended", "note": "%s - the worker lets go of it at its next step (within 20 s)"
+                % {"submitted": "you pressed 'I submitted it'", "superseded": "you handed off another job"}.get(
+                    hd["outcome"], "you pressed 'Stop waiting'")}
+    if r.get("state") != "working":
+        return {"state": "queued", "note": "queued: the live browser takes it as soon as the worker is free"}
+    ev = _q("SELECT line FROM events WHERE item=? ORDER BY ts DESC LIMIT 1", (r["id"],))
+    if ev and str(ev["line"]).startswith("waiting for you in the live browser"):
+        return {"state": "waiting", "note": str(ev["line"])}
+    return {"state": "refilling", "note": "the worker is filling it in the live browser right now"}
+
+
+# WORDS THAT ARE NOT A JOB: the request itself, never a match key
+_FIND_STOP = set("""skip reject rejected drop dont don't do not apply applying to the a an this that job jobs position
+role please ok okay just it for at with and or of in on my me i you should be them him her us from one is are was
+cancel remove withdraw no longer want any more anymore interested communicate back mark as please""".split())
+
+
+def _toks(s: str) -> set:
+    import re as _r
+    return {t for t in _r.findall(r"[a-z0-9]+", str(s or "").lower()) if len(t) > 1 and t not in _FIND_STOP}
+
+
+def find_items(owner: str, text: str, limit: int = 6) -> list:
+    """WHICH OF HIS JOBS does a sentence mean? (one home: the web chat, Telegram and any future channel).
+    Token overlap with the title + company of HIS OWN items, company tokens weighted double; an exact item
+    id ('#it-...') wins outright. Returns the best-scoring ties (several = ask him which), [] = no match."""
+    import re as _r
+    owner = str(owner or "").strip().lower()
+    want = _toks(text)
+    m = _r.search(r"#?(it-[0-9a-f]{6,})", str(text or ""))
+    with _lock, _con() as c:
+        if m:
+            r = c.execute("SELECT id, title, company, state FROM items WHERE id=? AND owner=?", (m.group(1), owner)).fetchone()
+            return [dict(r)] if r else []
+        if not want:
+            return []
+        rows = c.execute("SELECT id, title, company, state, updated FROM items WHERE owner=? ORDER BY updated DESC LIMIT 2000",
+                         (owner,)).fetchall()
+    scored = []
+    for r in rows:
+        tt, ct = _toks(r["title"]), _toks(r["company"])
+        s = len(want & tt) + 2 * len(want & ct)
+        if s >= 2:
+            scored.append((s, r))
+    if not scored:
+        return []
+    # a job that can still be skipped outranks one already sent or already rejected ('skip project manager'
+    # must not list the two he skipped a minute ago); only when nothing actionable matches are those shown
+    live = [(s, r) for s, r in scored if r["state"] not in ("applied", "rejected")]
+    scored = live or scored
+    top = max(s for s, _ in scored)
+    best = [dict(id=r["id"], title=r["title"], company=r["company"], state=r["state"]) for s, r in scored if s == top]
+    return best[:limit]
+
+
+SKIPPABLE = ("queued", "qualified", "hold", "needs_human", "failed", "rejected")
+
+
+def skip_item(owner: str, item_id: str, via: str = "chat") -> dict:
+    """HIS 'skip / don't apply to this one' from ANY channel. Never applied afterwards, never re-scored
+    (why starts 'Skipped by you', which retryable() and rescore() leave alone). A job the engine is on right
+    now is killed at its next report (request_skip); a hand-off wait ends. An APPLIED job is refused - it is sent.
+    -> {ok, state_before, why}. The caller says it happened ONLY when ok is True."""
+    owner = str(owner or "").strip().lower()
+    now = int(time.time())
+    with _lock, _con() as c:
+        r = c.execute("SELECT * FROM items WHERE id=? AND owner=?", (str(item_id), owner)).fetchone()
+        if not r:
+            return {"ok": False, "state_before": "", "why": "no such job on this account"}
+        st = r["state"]
+        if st == "applied":
+            return {"ok": False, "state_before": st, "why": "it was already sent to the employer - nothing to skip"}
+        if st == "rejected" and str(r["why"] or "").startswith("Skipped by you"):
+            return {"ok": True, "state_before": st, "why": "it was already skipped"}
+        if st == "working":
+            c.execute("INSERT OR REPLACE INTO skips VALUES (?,?)", (item_id, time.time()))
+            if r["handoff"]:
+                c.execute("INSERT OR REPLACE INTO handoffs VALUES (?,?,?)", (item_id, "gave_up", time.time()))
+            _event(c, item_id, r["campaign"], "skip requested by him (%s) - the engine stops at its next step" % via)
+            return {"ok": True, "state_before": st, "why": "the engine on it stops within 20 s and it is not applied"}
+        if st not in SKIPPABLE:
+            return {"ok": False, "state_before": st, "why": "it is %s - it cannot be skipped from here" % st}
+        c.execute("UPDATE items SET state='rejected', why=?, handoff=0, lease_until=0, worker='', updated=? WHERE id=?",
+                  ("Skipped by you (%s)" % via, now, item_id))
+        c.execute("DELETE FROM handoffs WHERE item=?", (item_id,))
+        _event(c, item_id, r["campaign"], "skipped by him (%s) - it will not be applied to" % via)
+    _log(evt="autopilot_skip", item=item_id, via=via, before=st)
+    return {"ok": True, "state_before": st, "why": "it will not be applied to"}
 
 
 def worker_pause(worker: str, item_id: str, why: str = "") -> bool:
