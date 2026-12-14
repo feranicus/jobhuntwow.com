@@ -126,7 +126,10 @@ else
   AGE=$((NOW-THEN))
   echo "HOLDER=$(cat "$D/owner" 2>/dev/null || echo unknown)"
   echo "AGE=$AGE"
-  if [ "$AGE" -gt %(stale)d ] || [ "$THEN" -eq 0 ]; then
+  if [ "%(own)s" = "1" ] && [ "$(cat "$D/owner" 2>/dev/null)" = "%(owner)s" ]; then
+    printf '%%s' "%(owner)s" > "$D/owner"; date +%%s > "$D/started"
+    echo "TOOKOVER=1"; echo "TOOK_AGE=$AGE"; echo "RESULT=acquired"
+  elif [ "$AGE" -gt %(stale)d ] || [ "$THEN" -eq 0 ]; then
     rm -rf "$D"
     if mkdir "$D" 2>/dev/null; then
       printf '%%s' "%(owner)s" > "$D/owner"; date +%%s > "$D/started"
@@ -173,12 +176,18 @@ def _parse(out: str) -> dict:
     return info
 
 
-def acquire(owner=None, runner=_ssh, stale_s=None, lock=None) -> tuple:
-    """(ok, info). FAILS OPEN: an unreachable droplet returns ok=True with RESULT=unknown."""
+def acquire(owner=None, runner=_ssh, stale_s=None, lock=None, own_takeover=False) -> tuple:
+    """(ok, info). FAILS OPEN: an unreachable droplet returns ok=True with RESULT=unknown.
+
+    own_takeover: a lock whose holder is THIS owner (same user@host) is taken over at once. A ship
+    is one process per PC; a lock it left behind (a crash, a release that came back 'unknown' over
+    a twin mid-reboot) used to make the NEXT ship wait up to 90 minutes on ITSELF (2026-12-14, it
+    waited 12). Off by default: CI and the deploy lock keep the plain rule."""
     owner = owner or who()
     try:
         rc, out = runner(_ACQUIRE % {"lock": lock or lock_path(runner), "owner": owner,
-                                     "stale": int(stale_s or STALE_S)})
+                                     "stale": int(stale_s or STALE_S),
+                                     "own": "1" if own_takeover else "0"})
     except Exception as e:
         return True, {"RESULT": "unknown", "ERROR": repr(e)[:160]}
     info = _parse(out)
@@ -208,7 +217,7 @@ def status(runner=_ssh) -> dict:
 
 
 def wait_acquire(owner=None, runner=_ssh, lock=None, stale_s=None, wait_s=2700, poll_s=20,
-                 say=print, sleep=None, clock=None) -> tuple:
+                 say=print, sleep=None, clock=None, own_takeover=False) -> tuple:
     """(ok, info). WAIT for a held lock instead of failing on it: the holder is another release of
     the same app (the operator's ship, or the pipeline), and it ends by itself. Says who holds it on
     every poll. Fails OPEN on an UNKNOWN answer like acquire(); refuses only after wait_s."""
@@ -216,11 +225,14 @@ def wait_acquire(owner=None, runner=_ssh, lock=None, stale_s=None, wait_s=2700, 
     sleep, clock = sleep or _t.sleep, clock or _t.monotonic
     t0 = clock()
     while True:
-        ok, info = acquire(owner, runner, stale_s, lock)
+        ok, info = acquire(owner, runner, stale_s, lock, own_takeover=own_takeover)
         if ok:
             if info.get("RESULT") == "unknown":
                 say("  twin lock: could not be checked (%s) - continuing, failing OPEN"
                     % (info.get("ERROR") or info.get("RC") or "?")[:100])
+            elif info.get("TOOKOVER"):
+                say("  twin lock: it was held by THIS machine's own earlier ship (%ss old, %s) - "
+                    "taken over at once" % (info.get("TOOK_AGE"), owner))
             elif info.get("BROKE"):
                 say("  twin lock: broke a STALE lock (%ss old) and took it" % info.get("BROKE_AGE"))
             else:
@@ -411,7 +423,7 @@ def _selftest() -> int:
                           clock=lambda: polls["n"] * 20)
     ck(not okt and polls["n"] == 3, "a lock held past the wait REFUSES, saying so", polls["n"])
     box.clear()
-    ck("/opt/jobhuntwow/.staging.lock" in _ACQUIRE % {"lock": TWIN_LOCK, "owner": "x", "stale": 1},
+    ck("/opt/jobhuntwow/.staging.lock" in _ACQUIRE % {"lock": TWIN_LOCK, "owner": "x", "stale": 1, "own": "0"},
        "the twin's lock path reaches the script")
     ck(TWIN_STALE_S > STALE_S, "the twin's lock outlives a long --autopilot ship (90 min)", TWIN_STALE_S)
 

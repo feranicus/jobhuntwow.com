@@ -797,6 +797,41 @@ _q15 = io.open(os.path.join(SG, "quorum.py"), encoding="utf-8").read()
 check(all(n in _q15 for n in ("image_is_current", "replacement, not only reboot", "filler text fails")),
       "the panel's briefing says what the three checks now measure")
 
+# ============================================================== 16  the CI panel's 2026-12-14 halt, acted on
+# kimi (NO-GO): from ONE source the shield answered 429 after 3 probes, so half the paths never asked
+# the app for its 404. gpt-oss (UNSURE): a 5-byte "ready" does not prove a stream. RUN the probe block
+# against a stubbed container so the verdict is measured, not grepped.
+print("\n[16] the app's 404 is asked per path from a fresh source; the chat must stream a sequence")
+_al16 = HEALTH.split("#### ALERTCHAIN", 1)[1]
+check("F404=0" in _al16 and _al16.index("F404=0") < _al16.index("P404=0; P200=0")
+      and 'FIP="198.51.100.$FO"' in _al16 and 'X-Forwarded-For: $FIP' in _al16,
+      "each probe path is first asked ONCE from its own documentation address, BEFORE the one-source alert pass")
+_a16 = _al16.index("F404=0; F200=0"); _b16 = _al16.index("fi\n", _al16.index('chk probe_paths_are_refused no "only')) + 3
+_blk16 = _al16[_a16:_b16]
+
+
+def _probe16(cases):
+    stub = ('chk(){ echo "$1|$2|$3"; }\nIN(){ url="${@: -1}"; xff=$(printf "%%s\\n" "$@" | grep X-Forwarded-For | cut -d" " -f2)\n'
+            '  case "$url" in %s esac; }\nIN=IN\n') % cases
+    import shutil as _sh16
+    if not _sh16.which("bash"):
+        return "SKIP"
+    r = _sp15.run(["bash", "-c", stub + _blk16], capture_output=True, text=True)
+    return (r.stdout.strip().splitlines() or ["?"])[-1]
+
+
+if _probe16("*) echo 404;;") != "SKIP" and os.name != "nt":
+    check(_probe16("*) echo 404;;").startswith("probe_paths_are_refused|yes|the APP answered 404 to all 6"),
+          "six app-404s from fresh sources PASS")
+    check(_probe16("*.env*) echo 200;; *) echo 404;;").startswith("probe_paths_are_refused|no|"),
+          "one 200 (the SPA catch-all) FAILS")
+    check(_probe16("*wp-login*) echo 404;; *phpmyadmin*) echo 404;; *) echo 429;;").startswith("probe_paths_are_refused|no|"),
+          "4 of 6 refused 429 from fresh sources = the app asked on only 2 paths - FAILS")
+check("Count from 1 to 12" in HEALTH and "grep -q '12'" in HEALTH and '[ "${SB:-0}" -ge 20 ]' in HEALTH,
+      "chat_stream_delivers needs the counted sequence, the word and >= 20 bytes - a 5-byte 'ready' no longer passes")
+_q16 = io.open(os.path.join(SG, "quorum.py"), encoding="utf-8").read()
+check("own fresh source" in _q16.lower() and "count 1..12" in _q16, "the panel's briefing says what the two checks now measure")
+
 # ============================================================== THE GATE (LAST STATEMENT)
 print("\n%s\n%d checks run, %d failed" % ("=" * 74, RUN[0], len(FAILS)))
 for f in FAILS:

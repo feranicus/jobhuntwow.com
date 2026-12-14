@@ -927,7 +927,8 @@ def _twin_lock_take(a):
         hr("2a/6  TWIN LOCK   (one release at a time may deploy + reboot the twin)")
         runner, owner = teamlock.runner_for(host), teamlock.who()
         ok, info = teamlock.wait_acquire(owner, runner, lock=teamlock.TWIN_LOCK,
-                                         stale_s=teamlock.TWIN_STALE_S, wait_s=3600, say=say)
+                                         stale_s=teamlock.TWIN_STALE_S, wait_s=3600, say=say,
+                                         own_takeover=True)
         if not ok:
             raise SystemExit("[X] the twin is busy with another release (%s) - nothing was pushed or "
                              "deployed; run again when it finishes" % info.get("HOLDER", "?"))
@@ -944,8 +945,21 @@ def _twin_lock_release(twin):
         return
     try:
         import teamlock
-        info = teamlock.release(twin[1], twin[0], lock=teamlock.TWIN_LOCK)
-        say("  twin lock: %s" % info.get("RESULT"))
+        # RELEASE IS IDEMPOTENT (owner-checked rm), SO IT MAY RETRY. 2026-12-14 it came back
+        # 'unknown' once and the lock sat there; say WHY, try again, and the next ship from this
+        # machine takes its own lock over anyway (own_takeover).
+        for n in range(3):
+            info = teamlock.release(twin[1], twin[0], lock=teamlock.TWIN_LOCK)
+            if info.get("RESULT") != "unknown":
+                break
+            say("  twin lock: release attempt %d unanswered (%s)%s" % (
+                n + 1, (info.get("ERROR") or "no parseable reply")[:100],
+                " - retrying in 10s" if n < 2 else ""))
+            if n < 2:
+                time.sleep(10)
+        say("  twin lock: %s" % info.get("RESULT")
+            + ("" if info.get("RESULT") != "unknown" else
+               " - left in place; the next ship from THIS machine takes it over at once"))
     except Exception as e:
         say("  [!] twin lock not released: %s - it goes stale by itself" % type(e).__name__)
 

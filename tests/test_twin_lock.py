@@ -130,6 +130,32 @@ ck("ship._twin_lock_take = lambda a: None" in gi,
 ck("_apd_snap.snapshot = lambda" in gi,
    "...and stubs the twin snapshot - a test must never ssh the twin from his PC")
 
+# 2026-12-14: his own ship's lock (feran@perseus1, release came back 'unknown') made the NEXT ship
+# wait 12 minutes on ITSELF. The REAL acquire script, run by bash on a temp dir: the same owner takes
+# it over at once when ship.py asks (own_takeover), nobody else does, and the default is unchanged.
+ck("own_takeover=True" in open(os.path.join(ROOT, "ship.py"), encoding="utf-8").read(),
+   "ship.py's twin lock asks for own_takeover")
+import shutil as _shl, subprocess as _spl, tempfile as _tfl  # noqa: E402
+if os.name != "nt" and _shl.which("bash"):
+    def _acq(holder, me, own):
+        d = _tfl.mkdtemp()
+        lk = os.path.join(d, "l")
+        os.mkdir(lk)
+        open(os.path.join(lk, "owner"), "w").write(holder)
+        open(os.path.join(lk, "started"), "w").write("%d\n" % int(__import__("time").time()))
+        sc = teamlock._ACQUIRE % {"lock": lk, "owner": me, "stale": 5400, "own": own}
+        r = _spl.run(["bash", "-s"], input=sc, capture_output=True, text=True)
+        return teamlock._parse(r.stdout), open(os.path.join(lk, "owner")).read()
+    i1, o1 = _acq("feran@perseus1", "feran@perseus1", "1")
+    ck(i1.get("RESULT") == "acquired" and i1.get("TOOKOVER") == "1" and o1 == "feran@perseus1",
+       "a fresh lock held by THIS owner is taken over at once when asked", i1)
+    i2, _ = _acq("github-actions/r/1", "feran@perseus1", "1")
+    ck(i2.get("RESULT") == "held", "a lock held by ANYONE else is still waited for", i2)
+    i3, _ = _acq("feran@perseus1", "feran@perseus1", "0")
+    ck(i3.get("RESULT") == "held", "without own_takeover (CI, the deploy lock) the old rule stands", i3)
+else:
+    print("  SKIP the bash run of _ACQUIRE (no POSIX bash here); the CI gate runs it")
+
 print("-" * 70)
 print("%d check(s) failed" % len(FAILS))
 sys.exit(1 if FAILS else 0)

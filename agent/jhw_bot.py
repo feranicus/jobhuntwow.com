@@ -795,6 +795,52 @@ def _skip_by_text(text: str, post=None) -> dict:
         return {"matched": [], "skipped": None, "why": "jobhw.org did not answer (%s)" % type(e).__name__}
 
 
+_APPLIED_TG_RX = re.compile(r"(?i)^\s*(i('ve| have)?\s+(already\s+)?(applied|submitted)|mark\b.*\bas applied\b|"
+                            r"applied (it )?(myself|manually))")
+
+
+def _applied(t: str, post=None) -> bool:
+    """'I applied to 87seconds' / 'I applied it myself' (the job on screen) -> jobhw.org marks it APPLIED by him.
+    True = handled. Only says 'Applied' when the site says it changed."""
+    if not _APPLIED_TG_RX.search(str(t or "")):
+        return False
+    # AN OPEN FORM QUESTION OWNS THE REPLY: "I have applied before" answers "Have you applied to us
+    # before?" - only an unmistakable claim (myself / manually / mark .. as applied) overrides it.
+    try:
+        _open = any(d.get("sent") and not d.get("expired") for _, d in _asks())
+    except Exception:
+        _open = False
+    if _open and not re.search(r"(?i)\b(myself|manually)\b|\bas applied\b", str(t)):
+        return False
+    words = re.sub(_APPLIED_TG_RX, "", str(t)).strip(" .!-")
+    words = re.sub(r"(?i)^(to|for|at|it|this( job)?|myself|manually)\b\s*", "", words).strip()
+    cur = _current()
+    text = words if len(words) >= 3 else ("%s - %s" % (cur.get("title", ""), cur.get("company", "")) if cur else "")
+    if not text:
+        _send("Which job did you apply to? Nothing was changed - e.g. 'I applied to 87seconds'.")
+        return True
+    def _post(b):
+        r = httpx.post(os.getenv("JHW_AUTOPILOT_API", "https://jobhw.org").rstrip("/") + "/api/autopilot/worker/applied-by-text",
+                       json=b, headers={"Authorization": "Bearer " + os.getenv("AUTOPILOT_TOKEN", "")}, timeout=30)
+        r.raise_for_status()
+        return r.json()
+    try:
+        r = (post or _post)({"text": text[:300]}) or {}
+    except Exception as e:
+        r = {"matched": [], "applied": None, "why": "jobhw.org did not answer (%s)" % type(e).__name__}
+    if r.get("applied"):
+        m = (r.get("matched") or [{}])[0]
+        if cur and len(words) < 3:
+            _control("skip")                # it was the job on screen: the engine lets go of it
+        _send("✅ Marked APPLIED (by you): %s - %s. It is in your Pipeline." % (m.get("title", ""), m.get("company", "")))
+    elif len(r.get("matched") or []) > 1:
+        _send("Which one did you apply to? Nothing was changed yet:\n" + "\n".join(
+            "%d. %s - %s" % (i + 1, h.get("title", ""), h.get("company", "")) for i, h in enumerate(r["matched"][:6])))
+    else:
+        _send("Nothing was changed: %s." % (r.get("why") or "no job matched"))
+    return True
+
+
 def _reject_by_text(body: dict, post=None) -> dict:
     """jobhw.org's ONE reject implementation (the web chat uses the same): reclassify with HIS reason."""
     def _post(b):
@@ -1031,6 +1077,9 @@ def main() -> None:
                     continue
                 # A REJECT ("reject 87seconds", "this job should be rejected its in French") is acted on -
                 # never handed to the form agent as guidance (it was, 2026-12-14)
+                # "I applied to X / I applied it myself" - he did it himself; mark it APPLIED (2026-12-14)
+                if not t.startswith("/") and _applied(t):
+                    continue
                 if not t.startswith("/") and _reject(t):
                     continue
                 # a STANDING RULE ("never apply to French jobs") is stored and enforced - never handed to

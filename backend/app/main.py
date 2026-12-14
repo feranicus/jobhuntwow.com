@@ -899,6 +899,35 @@ def autopilot_handoff(item_id: str, user: str = Depends(require_user)):
     return out
 
 
+@app.post("/api/autopilot/item/{item_id}/applied")
+def autopilot_item_applied(item_id: str, user: str = Depends(require_user)):
+    """His 'I applied it myself' - on ANY job not yet applied, owner-checked (the one server function)."""
+    from . import autopilot as _ap
+    return _ap.mark_applied_by_him(user, item_id, via="button on the job screen")
+
+
+class AppliedTextReq(BaseModel):
+    text: str = ""
+    ids: list[str] | None = None
+
+
+@app.post("/api/autopilot/worker/applied-by-text")
+def autopilot_worker_applied_text(req: AppliedTextReq, ident: str = Depends(require_worker)):
+    """'I applied to 87seconds' typed on TELEGRAM -> the same mark_applied_by_him, on ONE match only.
+    -> {"matched":[...], "applied": id|null, "why"}"""
+    from . import autopilot as _ap, pool as _pool
+    owners = sorted(_ap.USERS) if ident == "main" else [o for o in [_pool.owner_for(ident)] if o]
+    for o in owners:
+        hits = [{"id": i, "title": "", "company": "", "state": ""} for i in (req.ids or [])] or _ap.find_items(o, req.text)
+        if not hits:
+            continue
+        if len(hits) > 1 and not _ap.same_job(hits):
+            return {"matched": hits, "applied": None, "why": "%d of your jobs match - which one?" % len(hits)}
+        out = _ap.mark_applied_by_him(o, hits[0]["id"], via="Telegram")
+        return {"matched": hits[:1], "applied": hits[0]["id"] if out["ok"] else None, "why": out["why"]}
+    return {"matched": [], "applied": None, "why": "no job of yours matches those words"}
+
+
 @app.post("/api/autopilot/item/{item_id}/handoff/{outcome}")
 def autopilot_handoff_end(item_id: str, outcome: str, user: str = Depends(require_user)):
     """His 'I submitted it' / 'Give up' while the filled form waits for him in the live browser."""

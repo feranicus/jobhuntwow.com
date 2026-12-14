@@ -490,6 +490,9 @@ def result_of(state: str, why: str = "", stage: str = "", mail: dict | None = No
     APPLIED IS GREEN ONLY WITH THE EMPLOYER'S EMAIL (2026-12-13): a thank-you page alone is 'Site only' (amber)
     - he got no emails for several 'Confirmed' cards, so the page alone is not proof he accepts."""
     state = str(state or "")
+    if state == "applied" and str(why or "").startswith(APPLIED_BY_YOU) and not (mail or {}).get("n"):
+        # HIS WORD is the evidence here (he applied himself); the employer's email still turns it 'Confirmed'
+        return {"state": state, "why": str(why), "short": "Applied by you", "tone": "ok"}
     if state == "applied" and mail is not None:
         w = str(why or "")
         if mail.get("n"):
@@ -854,6 +857,38 @@ def end_handoff(owner: str, item_id: str, outcome: str) -> bool:
         c.execute("INSERT OR REPLACE INTO handoffs VALUES (?,?,?)", (item_id, outcome, time.time()))
         _event(c, item_id, r["campaign"], "you pressed: %s" % ("I submitted it" if outcome == "submitted" else "Give up"))
     return True
+
+
+APPLIED_BY_YOU = "Applied by you"
+
+
+def mark_applied_by_him(owner: str, item_id: str, via: str = "button") -> dict:
+    """HE APPLIED IT HIMSELF (2026-12-14, his words: "the I had applied button gone so if I manually applied I can't
+    progress any more and claim the job as truly applied"). Any state except applied: the job becomes APPLIED with
+    his word as the evidence, its Pipeline row is written like any applied job, a running engine or a waiting
+    hand-off lets go (worker cleared -> its next report gets stop=not_holder). -> {ok, why}."""
+    now = int(time.time())
+    owner = str(owner or "").strip().lower()
+    with _lock, _con() as c:
+        r = c.execute("SELECT * FROM items WHERE id=? AND owner=?", (str(item_id), owner)).fetchone()
+        if not r:
+            return {"ok": False, "why": "no such job of yours"}
+        if r["state"] == "applied":
+            return {"ok": False, "why": "it is already marked applied"}
+        why = "%s (%s)" % (APPLIED_BY_YOU, via)
+        c.execute("UPDATE items SET state='applied', stage='applying', lease_until=0, worker='', handoff=0, why=?, "
+                  "updated=? WHERE id=?", (why, now, item_id))
+        c.execute("DELETE FROM handoffs WHERE item=?", (item_id,))
+        _event(c, item_id, r["campaign"], "APPLIED BY YOU (%s): %s - %s" % (via, r["title"], r["company"]))
+        owner_, url, title, company, ats, jid = r["owner"], r["url"], r["title"], r["company"], r["ats"], r["job_id"] or ""
+    try:
+        from . import tracker
+        tracker.record_sent(jid or ("autopilot-" + item_id), email=owner_, url=url, employer=company,
+                            title=title, status="applied", note="applied by him: " + via, ats=ats)
+    except Exception as e:
+        _log(evt="autopilot_tracker_error", item=item_id, err="%s: %s" % (type(e).__name__, str(e)[:160]))
+    _log(evt="autopilot_applied_by_him", item=item_id, via=via)
+    return {"ok": True, "why": "marked applied - it is in your Pipeline as Applied"}
 
 
 def request_skip(owner: str, item_id: str) -> bool:

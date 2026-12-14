@@ -210,6 +210,9 @@ NO_RX = _re2.compile(r"^\s*(no|n|nein|don'?t|leave (them|it)|keep (them|it))\b",
 PENDING_S = 600
 SKIP_RX = _re2.compile(r"\b(skip|reject|drop|withdraw|cancel)\b|\bdon'?t apply\b|\bdo not apply\b|\bnot interested\b|"
                        r"\bshould be (rejected|skipped)\b|\bremove (it|this|the job|that job)\b", _re2.I)
+# "I applied to X" / "mark X as applied" / "I submitted X myself" (2026-12-14)
+APPLIED_RX = _re2.compile(r"^\s*(i('ve| have)?\s+(already\s+)?(applied|submitted)|mark\b.*\bas applied\b|"
+                          r"(it|this)\s+(is|was)\s+applied\b|applied (it )?(myself|manually))", _re2.I)
 QUESTION_RX = _re2.compile(r"\?\s*$|^\s*(why|what|how|did|was|were|when|which|who)\b", _re2.I)
 CAMPAIGN_RX = _re2.compile(r"^\s*(please\s+)?(pause|stop|resume|continue|restart)\b(\s+(the\s+)?(search|applying|applications?|"
                            r"electronic|it|everything|all))?\s*[.!]*\s*$", _re2.I)
@@ -379,6 +382,26 @@ def act(owner: str, text: str, history: list | None = None) -> dict | None:
         return {"reply": ("Done: your search '%s' is %s." % (_txt(cp.get("query"), 80) or cp["id"], done)) if ok
                 else "I could not %s the search - nothing was changed." % action,
                 "choices": [], "action": {"type": action, "campaign": cp["id"], "ok": ok}}
+    if APPLIED_RX.search(t):
+        hits = _ap.find_items(owner, t)
+        if not hits:          # "I applied it myself": the job this conversation was just about
+            for h in reversed((history or [])[-6:]):
+                back = _ap.find_items(owner, str(h.get("content") or ""))
+                if len(back) == 1 or _ap.same_job(back):
+                    hits = back[:1]
+                    break
+        if not hits:
+            return {"reply": "Which job did you apply to? Nothing was changed. Write the company or the title, "
+                             "e.g. 'I applied to 87seconds'.", "choices": [], "action": {"type": "applied", "ok": False}}
+        if len(hits) > 1 and not _ap.same_job(hits):
+            return {"reply": "%d of your jobs match - which one did you apply to? Nothing was changed yet." % len(hits),
+                    "choices": [{"id": h["id"], "label": _label(h), "send": "I applied #%s" % h["id"]} for h in hits],
+                    "action": {"type": "applied", "ok": False, "ambiguous": len(hits)}}
+        it = hits[0]
+        out = _ap.mark_applied_by_him(owner, it["id"], via="Electronic chat")
+        return {"reply": ("Done: %s - %s is marked APPLIED (by you) and is in your Pipeline." if out["ok"]
+                          else "Not changed: %s - %s - " + out["why"] + ".") % (_txt(it.get("title"), 80), _txt(it.get("company"), 60)),
+                "choices": [], "action": {"type": "applied", "item": it["id"], "ok": bool(out["ok"])}}
     if REJECT_RX.search(t) and not QUESTION_RX.search(t):
         hits = _ap.find_items(owner, t)
         if not hits:          # "OK just reject the job": the job this conversation was just about

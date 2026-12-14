@@ -520,6 +520,16 @@ function JobDetail({ id, onBack }) {
       setTick((n) => n + 1);
     } catch (e) { setHmsg(txt(e && e.message)); }
   };
+  // YOU APPLIED IT YOURSELF (2026-12-14): the only way out of a stuck hand-off used to be the
+  // live-browser buttons, which vanish once the wait stops. This records the truth from any state.
+  const appliedMyself = async () => {
+    try {
+      const r = await postJSON("/api/autopilot/item/" + encodeURIComponent(id) + "/applied", {});
+      setHmsg(r.ok ? "Marked APPLIED (by you). It is in your Pipeline as Applied; it turns Confirmed when the employer's email arrives."
+        : txt(r.why || r.detail || "refused"));
+      setTick((n) => n + 1);
+    } catch (e) { setHmsg(txt(e && e.message)); }
+  };
   if (!d) return <div className="card" style={{ marginTop: 8 }}>loading the job…</div>;
   if (!d.known) return (
     <div className="card" style={{ marginTop: 8 }}>
@@ -565,6 +575,11 @@ function JobDetail({ id, onBack }) {
           : txt(d.state) !== "working" && txt(d.state) !== "rejected" &&
               <button className="btn sm" title="the worker opens this job in the live browser, fills in everything we know, does NOT press Submit, and waits for you"
                 onClick={() => handoff("")}>Finish it myself in the live browser</button>}
+        {/* HE APPLIED IT HIMSELF (2026-12-14: the 'I submitted it' button only existed while a hand-off WAITED, so a
+            job he finished by hand could never be claimed). Always there until the job is applied. */}
+        {txt(d.state) !== "applied" &&
+          <button className="btn sm" title="you sent this application yourself - mark it APPLIED and put it in your Pipeline"
+            onClick={appliedMyself}>I applied it myself</button>}
         {hmsg && <span className="page-sub" style={{ margin: 0 }}>{hmsg}</span>}
       </div>
       <h4 style={{ margin: "14px 0 4px" }}>What happened, newest first</h4>

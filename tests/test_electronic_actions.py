@@ -360,6 +360,55 @@ ck(r.get("rejected") and _pd["why"] == "Rejected by you: wrong field", "the bot'
 r = J(call("POST", "/api/autopilot/worker/reject-by-text", {"ids": [item("Data Analyst")["id"]], "reason": "x"}, token=M))
 ck(not r.get("rejected") and item("Data Analyst")["state"] != "rejected", "his token cannot reject another user's job by id", r)
 
+print("\n[16] 'I APPLIED IT MYSELF' (2026-12-14: 'the I had applied button gone so if I manually applied I can't progress')")
+ap.start(HIS, [{"url": "https://raftlabs.example/2", "role": "Senior Delivery Lead", "company": "RaftLabs Two"},
+               {"url": "https://quokka.example/1", "role": "Head of Presales", "company": "Quokka Labs"},
+               {"url": "https://wombat.example/1", "role": "Solutions Architect", "company": "Wombat Ventures"},
+               {"url": "https://koala.example/1", "role": "Programme Director", "company": "Koala Corp"}])
+_rid = item("Senior Delivery Lead")["id"]
+with ap._lock, ap._con() as c:             # his screenshot: working, a hand-off whose wait he stopped
+    c.execute("UPDATE items SET state='working', worker='twin-1', handoff=1, lease_until=? WHERE id=?",
+              (int(__import__("time").time()) + 600, _rid))
+ck(call("POST", "/api/autopilot/item/%s/applied" % _rid, {})["status"] == 401, "anonymous 'I applied it myself' -> 401")
+ck(not J(call("POST", "/api/autopilot/item/%s/applied" % _rid, {}, cookie=CA)).get("ok") and item("Senior Delivery Lead")["state"] == "working",
+   "another user's cookie cannot mark HIS job applied")
+r = J(call("POST", "/api/autopilot/item/%s/applied" % _rid, {}, cookie=CH))
+d = item("Senior Delivery Lead")
+ck(r.get("ok") and d["state"] == "applied" and d["worker"] == "" and int(d["handoff"] or 0) == 0
+   and d["why"].startswith("Applied by you"),
+   "the button on a WORKING job with a stopped hand-off: applied, worker and hand-off released", (r, d["state"], d["why"]))
+rep = ap.report("twin-1", _rid, "working", "applying")
+ck(rep.get("stop") == "not_holder" or "already" in str(rep.get("why")),
+   "the worker that held it is told to let go at its next report", rep)
+from app import tracker as _tr  # noqa: E402
+_trows = [x for x in _tr.rows(email=HIS) if "raftlabs.example/2" in str(x.get("jd_url"))]
+ck(_trows and _trows[0].get("stage") == "applied" and int(_trows[0].get("sent_ts") or 0) > 0 and "applied by him" in _trows[0].get("note", ""),
+   "it is in his PIPELINE as applied (tracker row, sent, noted as his)", _trows[:1])
+lab = ap.with_labels(dict(item("Senior Delivery Lead")))
+ck(lab["result"]["short"] == "Applied by you", "Job Scout's Result reads 'Applied by you'", lab["result"])
+ck(not J(call("POST", "/api/autopilot/item/%s/applied" % _rid, {}, cookie=CH)).get("ok"), "a second click changes nothing (already applied)")
+r = J(call("POST", "/api/electronic-chat/say", {"text": "I applied to Quokka Labs"}, cookie=CH))
+ck(item("Head of Presales")["state"] == "applied" and "marked APPLIED" in r["messages"][-1]["content"],
+   "Electronic chat: 'I applied to Quokka Labs' marks it, and says so only after it changed", r["messages"][-1]["content"][:100])
+J(call("POST", "/api/electronic-chat/say", {"text": "skip Wombat Ventures"}, cookie=CH))
+r = J(call("POST", "/api/electronic-chat/say", {"text": "I applied it myself"}, cookie=CH2))
+ck(item("Solutions Architect")["state"] == "applied", "'I applied it myself' (from his phone) means the job the conversation was about",
+   r["messages"][-1]["content"][:100])
+ck(call("POST", "/api/autopilot/worker/applied-by-text", {"text": "Koala Corp"})["status"] == 401, "anonymous applied-by-text -> 401")
+r = J(call("POST", "/api/autopilot/worker/applied-by-text", {"text": "Programme Director - Koala Corp"}, token=M))
+ck(r.get("applied") and item("Programme Director")["state"] == "applied", "Telegram: the same function through the worker token", r)
+import jhw_bot as _jb  # noqa: E402
+_sent = []
+_jb._send, _jb._current, _jb._control = _sent.append, (lambda: None), (lambda *a: None)
+_jb._asks = lambda: []
+_posted = []
+ck(_jb._applied("I applied to Nimbus Ltd", post=lambda b: _posted.append(b) or {"matched": [{"title": "PM", "company": "Nimbus"}], "applied": "it-1"})
+   and _posted == [{"text": "Nimbus Ltd"}] and "Marked APPLIED" in _sent[-1], "the bot sends his words and confirms only on 'applied'", (_posted, _sent[-1:]))
+_jb._asks = lambda: [("/q", {"sent": 1, "q": "Have you applied to us before?"})]
+ck(not _jb._applied("I have applied before", post=lambda b: 1 / 0), "an OPEN form question owns 'I have applied before' - it is an answer, not a claim")
+ck(_jb._applied("I applied to Nimbus Ltd myself", post=lambda b: {"matched": [], "applied": None, "why": "no job of yours matches"})
+   and "Nothing was changed" in _sent[-1], "...'myself' is unmistakable even then; no match says nothing changed")
+
 print("-" * 78)
 print("%d check(s) failed" % len(FAILS))
 sys.exit(1 if FAILS else 0)

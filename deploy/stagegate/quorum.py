@@ -262,11 +262,11 @@ WHAT EACH CHECK ALREADY MEASURES (one line each - do not ask for what is already
                             is actually in the image and not a 404 from a failed npm build.
   * html_nocache            / carries Cache-Control: no-cache. Without it browsers apply HEURISTIC
                             caching and served a stale landing for over a day on this project.
-  * chat_stream_delivers    POST /api/chat SIGNED IN, asking the model to "Reply with the single word:
-                            ready", and PASSES ONLY IF the stream carries that word and none of the
-                            app's warning/refusal text. A short answer is the CORRECT answer to that
-                            prompt; byte count is not the criterion. (It used to count bytes and
-                            passed for weeks on a 30-byte "Not authenticated" - that is fixed.)
+  * chat_stream_delivers    POST /api/chat SIGNED IN, asking the model to count 1..12 and then say
+                            "ready"; PASSES ONLY IF the stream carries 12 AND ready, at least 20
+                            bytes, and none of the app's warning/refusal text - a multi-token answer,
+                            so a stream that opens and stalls after one token fails. (It once passed
+                            on a 30-byte "Not authenticated", and later on a 5-byte "ready".)
   * job_completes           POST /api/electronic/jd then /generate with a tiny JD and a tiny
                             profile, and READ THE OUTPUT: 4 rendered files in the manifest, a
                             non-empty resume, and the artifacts non-trivially sized on disk. "The
@@ -295,6 +295,11 @@ WHAT EACH CHECK ALREADY MEASURES (one line each - do not ask for what is already
                             history cannot pass it. Delivery (Telegram/e-mail) is DELIBERATELY off on the twin
                             (ALERT_DELIVERY=0) so a release never pages the operator; 429s on some
                             probes are the rate limiter working, not a defect.
+  * probe_paths_are_refused each of the 6 probe paths is FIRST asked once from its OWN fresh source
+                            address, so the shield's per-source scoring cannot answer before the app:
+                            the app's own 404 is measured per path. A 429 to a single probe from an
+                            unseen source can only be a PATH rule, which production applies too. The
+                            second, one-source pass exists to trip path_probe; 429s there are expected.
   * deploy / compose        the twin is deployed with the SAME compose file and the SAME
                             `up -d --force-recreate` production uses; a compose error fails the
                             deploy before any check runs.

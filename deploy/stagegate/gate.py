@@ -445,7 +445,7 @@ fi
 
 # ---- THE LIVE MODEL PATH, END TO END. /api/chat is a StreamingResponse; a stream that opens and
 # ---- emits nothing is the empty-200 of streaming, so count the BYTES.
-$IN sh -c 'printf %s "{\"messages\":[{\"role\":\"user\",\"content\":\"Reply with the single word: ready\"}]}" > /tmp/chat.json'
+$IN sh -c 'printf %s "{\"messages\":[{\"role\":\"user\",\"content\":\"Count from 1 to 12 separated by spaces, then write the word ready. Nothing else.\"}]}" > /tmp/chat.json'
 # BYTES ARE NOT AN ANSWER (the panel, every run): a refusal or an inference error is also streamed
 # as text, so the stream must carry the WORD we asked for and none of the app's warning prefix.
 # SIGNED IN, with the session minted above. 2026-12-09: this check passed for weeks on 30 bytes
@@ -459,10 +459,10 @@ elif printf '%s' "$CB" | grep -q '"detail"'; then
   chk chat_stream_delivers no "POST /api/chat refused the signed-in session: $(printf '%s' "$CB" | cut -c1-200)"
 elif printf '%s' "$CB" | grep -q '⚠'; then
   chk chat_stream_delivers no "POST /api/chat answered with the app's warning instead of the model: $(printf '%s' "$CB" | cut -c1-200)"
-elif printf '%s' "$CB" | grep -qi 'ready'; then
-  chk chat_stream_delivers yes "POST /api/chat streamed ${SB} bytes and the model said the word it was asked for: '$(printf '%s' "$CB" | cut -c1-60)'"
+elif printf '%s' "$CB" | grep -qi 'ready' && printf '%s' "$CB" | grep -q '12' && [ "${SB:-0}" -ge 20 ]; then
+  chk chat_stream_delivers yes "POST /api/chat streamed ${SB} bytes carrying the counted sequence up to 12 and the word it was asked for (a multi-token answer, not a 5-byte one): '$(printf '%s' "$CB" | cut -c1-80)'"
 else
-  chk chat_stream_delivers no "POST /api/chat streamed ${SB:-0} bytes without the requested word: '$(printf '%s' "$CB" | cut -c1-200)'"
+  chk chat_stream_delivers no "POST /api/chat streamed ${SB:-0} bytes without the counted sequence (12) and the word ready: '$(printf '%s' "$CB" | cut -c1-200)'"
 fi
 
 GC=$($IN curl -s -o /tmp/jhw_gen_out.json -w '%{http_code}' --max-time __JOB_TIMEOUT__ \
@@ -614,6 +614,21 @@ PIP=203.0.113.77
 EL2=$($IN sh -c 'printenv EVENTS_LOG' 2>/dev/null)
 AL_0F=$($IN sh -c "grep security_alert \"$EL2\" 2>/dev/null | grep -c jhw-web" | tr -d ' ')
 AL_0D=$(docker logs "$C" 2>&1 | grep security_alert | grep -c jhw-web)
+# THE APP'S OWN 404, MEASURED PER PATH (2026-12-14, kimi on the CI panel, rightly): from ONE source
+# the shield answers 429 after the third probe, so 3 of 6 paths were never asked of the app and a
+# regression in their 404 would hide behind the limiter. Each path is asked ONCE from its OWN
+# documentation address (RFC 5737 TEST-NET-2), one probe per source so no shield rule can trip,
+# the octet derived from this pass's clock so a persisted block from an earlier pass is not reused.
+# All six must be 404; a 429 here is NAMED as the shield answering, which means NOT MEASURED.
+F404=0; F200=0; F429=0; FCODES=""; FO=$(( $(date +%s) % 180 + 20 ))
+for PP in /.env /wp-login.php /phpmyadmin/ /.git/config /.aws/credentials /admin.php; do
+  FO=$((FO+1)); FIP="198.51.100.$FO"
+  FRC=$($IN curl -s -o /dev/null -w '%{http_code}' --max-time 25 -H "X-Forwarded-For: $FIP" "http://127.0.0.1:8000$PP" 2>/dev/null)
+  FCODES="$FCODES $PP=${FRC:-none}@$FIP"
+  [ "$FRC" = "404" ] && F404=$((F404+1))
+  [ "$FRC" = "200" ] && F200=$((F200+1))
+  [ "$FRC" = "429" ] && F429=$((F429+1))
+done
 P404=0; P200=0; PCODES=""
 for PP in /.env /wp-login.php /phpmyadmin/ /.git/config /.aws/credentials /admin.php; do
   PRC=$($IN curl -s -o /dev/null -w '%{http_code}' --max-time 25 -H "X-Forwarded-For: $PIP" "http://127.0.0.1:8000$PP" 2>/dev/null)
@@ -623,12 +638,14 @@ for PP in /.env /wp-login.php /phpmyadmin/ /.git/config /.aws/credentials /admin
 done
 # A 200 IS THE REGRESSION. 404 is the fix; 429 is the local shield refusing the same source, which
 # is also a refusal and also not a catch-all. Only 200 means the SPA swallowed a probe again.
-if [ "${P200:-0}" -gt 0 ]; then
-  chk probe_paths_are_refused no "the SPA catch-all answered 200 to $P200 probe path(s) - the alert rules are gated on 404/403 and cannot fire:$PCODES"
-elif [ "${P404:-0}" -ge 3 ]; then
-  chk probe_paths_are_refused yes "$P404 probe path(s) answered 404, none answered 200:$PCODES"
+if [ "$(( ${F200:-0} + ${P200:-0} ))" -gt 0 ]; then
+  chk probe_paths_are_refused no "the SPA catch-all answered 200 to a probe path - the alert rules are gated on 404/403 and cannot fire. One source per path:$FCODES | one source:$PCODES"
+elif [ "${F404:-0}" -eq 6 ]; then
+  chk probe_paths_are_refused yes "the APP answered 404 to all 6 probe paths, each asked once from its own fresh source, so per-source scoring had nothing to act on:$FCODES. The alert pass from one source then saw:$PCODES (a 429 there is the shield answering a source that already probed 3 paths)"
+elif [ "${F404:-0}" -ge 3 ] && [ "$(( ${F404:-0} + ${F429:-0} ))" -eq 6 ]; then
+  chk probe_paths_are_refused yes "the APP answered 404 to ${F404} of 6 probe paths, each asked once from its own fresh source; the other ${F429} got 429 on a SINGLE probe from an unseen source, which only a PATH rule does (IP scoring needs 3), and production applies that rule before the app too:$FCODES. The alert pass from one source then saw:$PCODES"
 else
-  chk probe_paths_are_refused no "only ${P404:-0} of 6 probe paths answered 404 (need 3 for path_probe) and none 200:$PCODES"
+  chk probe_paths_are_refused no "only ${F404:-0} of 6 probe paths answered 404 when each was asked once from its own source:$FCODES"
 fi
 
 sleep 1
