@@ -795,6 +795,97 @@ def _skip_by_text(text: str, post=None) -> dict:
         return {"matched": [], "skipped": None, "why": "jobhw.org did not answer (%s)" % type(e).__name__}
 
 
+def _reject_by_text(body: dict, post=None) -> dict:
+    """jobhw.org's ONE reject implementation (the web chat uses the same): reclassify with HIS reason."""
+    def _post(b):
+        r = httpx.post(os.getenv("JHW_AUTOPILOT_API", "https://jobhw.org").rstrip("/") + "/api/autopilot/worker/reject-by-text",
+                       json=b, headers={"Authorization": "Bearer " + os.getenv("AUTOPILOT_TOKEN", "")}, timeout=30)
+        r.raise_for_status()
+        return r.json()
+    try:
+        return (post or _post)(body) or {}
+    except Exception as e:
+        return {"matched": [], "rejected": [], "needs_reason": False, "why": "jobhw.org did not answer (%s)" % type(e).__name__}
+
+
+# HIS NEXT MESSAGE after "Why reject it?" or after the bulk offer belongs to that question (2026-12-14)
+_PENDING = {}
+PENDING_S = 600
+_NO_REASON_RX = re.compile(r"(?i)^\s*(no|none|no reason|nothing|-|n/?a|just reject( it)?)\s*[.!]*\s*$")
+_YES_RX = re.compile(r"(?i)^\s*(yes|y|ja|ok|okay|sure|do it|reject (them )?all|yes,? reject( them)?( all)?)\b")
+_NO_RX = re.compile(r"(?i)^\s*(no|n|nein|don'?t|leave (them|it)|keep (them|it))\b")
+
+
+def _reason_inline(t: str, langs=()) -> str | None:
+    """PURE. His reason in the same message ('... because French', a language named), or None = ask him."""
+    m = re.search(r"(?i)\b(because|since|reason\s*[:=-]?)\s+(.+)$", str(t or ""))
+    if m:
+        r = m.group(2).strip(" .!-")
+        return "" if _NO_REASON_RX.match(r) else r[:160]
+    if langs:
+        return "%s jobs" % langs[0].capitalize()
+    return None
+
+
+def _reject_result(r: dict) -> None:
+    """Say what jobhw.org DID - never more. Sets the pending question when one is needed."""
+    m = r.get("matched") or []
+    if r.get("needs_reason"):
+        _PENDING.clear()
+        _PENDING.update(kind="reason", ids=[x.get("id") for x in m], ts=time.time())
+        j = m[0] if m else {}
+        _send("Reject %s - %s? Why? (e.g. French jobs, too junior, wrong field) - or say 'no reason'. "
+              "Nothing was changed yet." % (j.get("title", ""), j.get("company", "")))
+        return
+    if not r.get("rejected"):
+        if len(m) > 1:
+            _send("Which one? I found %d jobs:\n%s\nReply e.g. 'reject <company> <title>'."
+                  % (len(m), "\n".join("%d. %s - %s (%s)" % (i + 1, x.get("title", ""), x.get("company", ""), x.get("state", ""))
+                                       for i, x in enumerate(m[:8]))))
+        else:
+            _send("Nothing was rejected - %s." % (r.get("why") or "no job of yours matches those words"))
+        return
+    j = m[0] if m else {}
+    rs = r.get("reason") or ""
+    msg = ["⛔ Rejected: %s - %s%s. It will not be applied to and is never re-scored."
+           % (j.get("title", ""), j.get("company", ""), (" (reason: %s)" % rs) if rs else " (by you)")]
+    for l in r.get("rule_saved") or []:
+        msg.append("📌 Saved as a rule: never apply to jobs that require %s." % str(l).capitalize())
+    v = r.get("vetoable") or []
+    if v:
+        msg.append("%d more of your jobs look like they need it:\n%s\nReply 'yes' to reject them all, 'no' to leave them."
+                   % (len(v), "\n".join("%d. %s - %s" % (i + 1, x.get("title", ""), x.get("company", "")) for i, x in enumerate(v[:12]))))
+        _PENDING.clear()
+        _PENDING.update(kind="bulk", ids=[i for x in v for i in (x.get("ids") or [x.get("id")])], reason=rs, ts=time.time())
+    _send("\n".join(msg))
+
+
+def _pending_reject(t: str, post=None) -> bool:
+    """True = his message answered the pending reason / bulk question. A new command cancels it."""
+    if not _PENDING or time.time() - float(_PENDING.get("ts") or 0) > PENDING_S:
+        _PENDING.clear()
+        return False
+    p = dict(_PENDING)
+    if p.get("kind") == "bulk":
+        _PENDING.clear()
+        if _YES_RX.match(t):
+            r = _reject_by_text({"ids": p.get("ids"), "reason": p.get("reason") or ""}, post)
+            n = len(r.get("rejected") or [])
+            _send("⛔ Done: %d more job(s) rejected (reason: %s)." % (n, p.get("reason") or "by you") if n
+                  else "Nothing was rejected - %s." % (r.get("why") or "those jobs could not be changed"))
+            return True
+        if _NO_RX.match(t):
+            _send("OK - those jobs stay as they are. The rule still applies to every new job.")
+            return True
+        return False
+    if REJECT_RX.search(t) or _control_word(t):
+        _PENDING.clear()
+        return False
+    _PENDING.clear()
+    _reject_result(_reject_by_text({"ids": p.get("ids"), "reason": t.strip()}, post))
+    return True
+
+
 def _reject(t: str, post=None) -> bool:
     """True = handled. The job on screen is skipped by the worker; a NAMED job by jobhw.org. A language in
     the complaint ('it's in French') is stored as a standing rule too - and never chatted about."""
@@ -815,26 +906,24 @@ def _reject(t: str, post=None) -> bool:
             _send("📌 Saved as a standing rule: Electronic never applies to a job in %s or that requires it." % l.capitalize())
     name = _reject_target(t, langs)
     cur = _current()
-    if len(name) < 3:                       # "this job" / "reject it" -> the job on screen
-        if cur:
-            _send("⏭ Rejected: %s - %s." % (cur.get("title", ""), cur.get("company", "")))
-            _control("skip")
-        elif not langs:
-            _send("No job is running right now - tell me which one, e.g. 'reject <company>'.")
-        return True
-    r = _skip_by_text(name, post)
-    m, sk = r.get("matched") or [], r.get("skipped")
-    if sk:
-        j = next((x for x in m if x.get("id") == sk), (m[0] if m else {}))
-        _send("⏭ Skipped: %s - %s. It will not be applied to." % (j.get("title", ""), j.get("company", "")))
-        if cur and str(cur.get("company", "")).lower() and str(cur.get("company", "")).lower() in name:
-            _control("skip")                # it is the one on screen right now
-    elif len(m) > 1:
-        _send("Which one? I found %d jobs matching '%s':\n%s\nReply e.g. 'reject <company> <title>'."
-              % (len(m), name, "\n".join("%d. %s - %s (%s)" % (i + 1, x.get("title", ""), x.get("company", ""), x.get("state", ""))
-                                       for i, x in enumerate(m[:8]))))
+    reason = _reason_inline(t, langs)
+    # REJECT RECLASSIFIES (2026-12-14, his words: "I choose reject and it's skipping jobs - reclassify them as
+    # rejected"): jobhw.org rewrites the verdict with HIS reason. "this job" = the job on screen, named exactly.
+    if len(name) < 3:
+        if not cur:
+            if not langs:
+                _send("No job is running right now - tell me which one, e.g. 'reject <company>'.")
+            return True
+        text = "%s - %s" % (cur.get("title", ""), cur.get("company", ""))
     else:
-        _send("I found no job of yours matching '%s'%s - nothing was skipped." % (name, (" (%s)" % r["why"]) if r.get("why") else ""))
+        text = name
+    body = {"text": text}
+    if reason is not None:
+        body["reason"] = reason
+    r = _reject_by_text(body, post)
+    if r.get("rejected") and cur and (len(name) < 3 or str(cur.get("company", "")).lower() in text.lower()):
+        _control("skip")                    # it is the one on screen right now: the engine stops
+    _reject_result(r)
     return True
 
 
@@ -932,6 +1021,9 @@ def main() -> None:
                 # COMMANDS, checked before any open question can swallow them.
                 if t.lower().startswith("/password"):
                     _set_password(t[len("/password"):].strip(), m.get("message_id"))
+                    continue
+                # the answer to "Why reject it?" / "reject them all?" - before anything can swallow it
+                if not t.startswith("/") and _pending_reject(t):
                     continue
                 cmd = _control_word(t)
                 if cmd:

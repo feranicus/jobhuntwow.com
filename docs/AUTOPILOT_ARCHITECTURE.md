@@ -1,5 +1,11 @@
 # jobhw.org 24/7 Autopilot: architecture (as built, 2026-12-11)
 
+> **Newer and complete: read [onboarding/SYSTEM-DEEP-DIVE.md](onboarding/SYSTEM-DEEP-DIVE.md).** This page describes the
+> autopilot as built on 2026-12-11. The deep dive covers the system as of 2026-12-14 (the agent is now called
+> Electronic; screen, tailor, apply and improve phases; Jev, PlayJev and jev-step; the learning loop to the profile
+> store on DO; the web chat; the standby pool; hand-off with saved state; the restart button), and every number in it
+> is traced in [onboarding/FACTS.md](onboarding/FACTS.md). Where the two disagree, the deep dive is right.
+
 ![architecture](autopilot_architecture.png)
 
 *(Vector version: `autopilot_architecture.svg`. Every box names the file that implements it.)*

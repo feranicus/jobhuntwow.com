@@ -2790,30 +2790,52 @@ def _rej47(text, cur=None, api=None):
 
 
 _cur47 = {"title": "Technical Project Manager", "company": "87seconds Group", "ts": time.time()}
-_h, _s, _c, _p = _rej47("this job should be rejected its in French", cur=_cur47)
-ck(_h and _c == ["skip"] and not _p and "french" in _ST47.load_rules(_rf47).get("avoid_languages", []),
-   "'this job should be rejected its in French' SKIPS the job on screen and stores the French rule - never form guidance", (_s, _c))
-_h, _s, _c, _p = _rej47("This is French job what we doing with French jobs?", cur=_cur47)
-ck(_h and _c == ["skip"], "'This is French job what we doing with French jobs?' skips it - the chat model never answers 'I fill it in French'", _s)
+# DOCTRINE REWRITTEN 2026-12-14 (his words: "I choose reject and its skipping jobs - I need to reclassify them as
+# rejected ... ask me the reason and I can write: French jobs"). Was: a reject SKIPPED via skip-by-text. Now a
+# reject goes to jobhw.org's reject-by-text (the SAME implementation the web chat uses) and reclassifies the job
+# with HIS reason; the bot only says what the server reports it did.
+_REJ47 = {"matched": [{"id": "it-87", "title": "Technical Project Manager", "company": "87seconds Group", "state": "hold"}],
+          "rejected": ["it-87"], "needs_reason": False, "reason": "French jobs", "rule_saved": ["french"], "vetoable": []}
+_h, _s, _c, _p = _rej47("this job should be rejected its in French", cur=_cur47, api=_REJ47)
+ck(_h and _c == ["skip"] and _p == [{"text": "Technical Project Manager - 87seconds Group", "reason": "French jobs"}]
+   and "french" in _ST47.load_rules(_rf47).get("avoid_languages", []) and any("Rejected: Technical Project Manager" in x for x in _s),
+   "'this job should be rejected its in French' REJECTS the job on screen (named exactly, reason 'French jobs'), stops it, stores the rule", (_s, _c, _p))
+_h, _s, _c, _p = _rej47("This is French job what we doing with French jobs?", cur=_cur47, api=_REJ47)
+ck(_h and _c == ["skip"] and _p and _p[0].get("reason") == "French jobs",
+   "'This is French job what we doing with French jobs?' rejects it with the reason - the chat model never answers 'I fill it in French'", _s)
 _h, _s, _c, _p = _rej47("Please communicate back that 87 seconds technical project manager should be rejected",
-                        api={"matched": [{"id": "it-87", "title": "Technical Project Manager", "company": "87seconds Group", "state": "hold"}],
-                             "skipped": "it-87", "why": ""})
-ck(_h and _p == [{"text": "87 seconds technical project manager"}] and any("Skipped: Technical Project Manager - 87seconds Group" in x for x in _s),
-   "a NAMED job goes to jobhw.org's skip-by-text with just the words that name it, and the reply names what was skipped", (_p, _s))
+                        api={"matched": _REJ47["matched"], "rejected": [], "needs_reason": True, "why": "why reject it?"})
+ck(_h and _p == [{"text": "87 seconds technical project manager"}] and any("Why?" in x for x in _s)
+   and not any("Rejected:" in x for x in _s) and _JB._PENDING.get("kind") == "reason" and _JB._PENDING.get("ids") == ["it-87"],
+   "a NAMED job with no reason: jobhw.org gets just the naming words, and he is ASKED why - nothing claimed", (_p, _s))
+_sent47, _posted47 = [], []
+_JB._send = lambda x: _sent47.append(x)
+try:
+    _hit47 = _JB._pending_reject("French jobs", post=lambda b: _posted47.append(b) or dict(_REJ47, vetoable=[
+        {"id": "it-sii", "title": "Chef de projet (F/H)", "company": "Groupe SII"}]))
+    _bulk47 = dict(_JB._PENDING)
+    _hit47b = _JB._pending_reject("yes", post=lambda b: _posted47.append(b) or {"rejected": ["it-sii"], "matched": [{"id": "it-sii"}]})
+finally:
+    _JB._send = _sv47[0]
+ck(_hit47 and _posted47[0] == {"ids": ["it-87"], "reason": "French jobs"} and any("Saved as a rule" in x for x in _sent47)
+   and _bulk47.get("kind") == "bulk" and _bulk47.get("ids") == ["it-sii"],
+   "his NEXT message is the reason; a language reason is reported as a saved rule and the other French jobs are OFFERED", (_posted47, _sent47))
+ck(_hit47b and _posted47[1] == {"ids": ["it-sii"], "reason": "French jobs"} and any("1 more job(s) rejected" in x for x in _sent47)
+   and not _JB._PENDING, "only his 'yes' rejects the offered jobs - with the same reason", (_posted47, _sent47))
 _h, _s, _c, _p = _rej47("skip the Del Oro job", api={"matched": [{"id": "a", "title": "CRM PM", "company": "Del Oro"},
-                                                               {"id": "b", "title": "PM", "company": "Del Oro"}], "skipped": None, "why": "2 matches"})
-ck(_h and any("Which one?" in x and "1. CRM PM - Del Oro" in x for x in _s) and not any("Skipped:" in x for x in _s),
-   "two matches: he is asked which, and NOTHING is claimed skipped", _s)
-_h, _s, _c, _p = _rej47("reject acme corp", api={"matched": [], "skipped": None, "why": ""})
-ck(_h and any("nothing was skipped" in x for x in _s) and not any("Skipped:" in x for x in _s), "no match: said so, never claimed", _s)
+                                                               {"id": "b", "title": "PM", "company": "Del Oro"}], "rejected": [], "why": "2 matches"})
+ck(_h and any("Which one?" in x and "1. CRM PM - Del Oro" in x for x in _s) and not any("Rejected:" in x for x in _s),
+   "two matches: he is asked which, and NOTHING is claimed rejected", _s)
+_h, _s, _c, _p = _rej47("reject acme corp", api={"matched": [], "rejected": [], "why": ""})
+ck(_h and any("Nothing was rejected" in x for x in _s) and not any("Rejected:" in x for x in _s), "no match: said so, never claimed", _s)
 for _keep in ["Decline to self-identify", "Not interested in relocation", "skip this question please", "next",
               "never apply to French jobs I do not speak French", "My notice period is 2 weeks"]:
     ck(not _rej47(_keep, cur=_cur47)[0], "not a reject (goes to its own handler): %r" % _keep)
 _bsrc47 = open(os.path.join(ROOT, "agent", "jhw_bot.py"), encoding="utf-8").read()
 _mn47 = _bsrc47.split("def main()", 1)[1]
-_pos47 = [_mn47.find(x) for x in ("_control_word(t)", "_reject(t)", "_standing_rule(t)", "_answer_ask(t)", "_to_agent(t)")]
+_pos47 = [_mn47.find(x) for x in ("and _pending_reject(t)", "_control_word(t)", "and _reject(t)", "_standing_rule(t)", "_answer_ask(t)", "_to_agent(t)")]
 ck(-1 not in _pos47 and _pos47 == sorted(_pos47),
-   "WIRED: a reject is caught after the bare commands and BEFORE an open question or the form agent can swallow it")
+   "WIRED: his answer to 'why reject it?' comes first, then the bare commands, then a reject - all BEFORE an open question or the form agent can swallow it")
 
 print("-" * 78)
 print("%d check(s) failed" % len(FAILS))

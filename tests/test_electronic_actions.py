@@ -258,6 +258,108 @@ ck("Queued: the live browser refills it next" not in S and "Stop waiting" in S a
    "the job screen shows the server's hand-off state and a Stop waiting button")
 ck("{s.main && <RestartTwin />}" in S and '"/api/autopilot/restart"' in S, "the restart buttons render for his account only")
 
+print("\n[14] REJECT RECLASSIFIES, WITH HIS REASON (2026-12-14: 'I choose reject and its skipping jobs')")
+ap.start(HIS, [{"url": "https://zbeta.example/1", "role": "Physical Security Project Manager, Design", "company": "ZBETA Consulting"},
+               {"url": "https://raft.example/1", "role": "Project Manager", "company": "RaftLabs"},
+               {"url": "https://panda.example/1", "role": "Technical Project Manager", "company": "Panda Drum"},
+               {"url": "https://delmar.example/1", "role": "CRM Project Manager", "company": "Del Mar Consulting"},
+               {"url": "https://oro.example/1", "role": "Implementation Project Manager", "company": "Oro Systems"},
+               {"url": "https://nagarro.example/1", "role": "Senior SAP Project Manager", "company": "Nagarro"},
+               {"url": "https://tomco.example/1", "role": "Consultant Confirm\u00e9 - Chef de projet Num\u00e9rique F/H", "company": "Tomco"},
+               {"url": "https://sii.example/1", "role": "Chef de projet (F/H)", "company": "Groupe SII"},
+               {"url": "https://sii.example/2", "role": "Chef de projet (F/H)", "company": "Groupe SII"}])
+_DEL = "reject CRM Implementation Project Manager - Del Oro Consulting please"
+_hits = ap.find_items(HIS, _DEL)
+ck(_hits and ap.same_job(_hits) and all(h["company"] == "Del Oro Consulting" for h in _hits),
+   "his EXACT 'title - company' sentence is decisive among 6 PM decoys (it said '6 of your jobs match')", [h["company"] for h in _hits])
+ec.pending_clear(HIS)
+r = J(call("POST", "/api/electronic-chat/say", {"text": _DEL}, cookie=CH))
+rep = r["messages"][-1]
+_d0 = item("CRM Implementation Project Manager")
+ck("Why reject it?" in rep["content"] and json.loads(_d0["score"] or "{}").get("by") != "him"
+   and [c["send"] for c in rep.get("choices") or []] == ["French jobs", "no reason"],
+   "a reject with no reason ASKS why (chips: French jobs / no reason) and changes nothing yet", rep["content"][:120])
+r = J(call("POST", "/api/electronic-chat/say", {"text": "French jobs"}, cookie=CH2))     # his PHONE answers: same server state
+rep = r["messages"][-1]
+d = item("CRM Implementation Project Manager"); sc = json.loads(d["score"] or "{}")
+ck(d["state"] == "rejected" and d["why"] == "Rejected by you: French jobs" and sc.get("by") == "him"
+   and sc.get("verdict") == "rejected" and "models_verdict" in sc,
+   "his next message is the REASON: state rejected, verdict his, the models' verdict kept for history", (d["state"], d["why"]))
+from app import profiles as _P  # noqa: E402
+ck(any(x["kind"] == "reject_language:french" for x in _P.rules(HIS)) and "Saved as a rule: never apply to jobs that require French" in rep["content"],
+   "'French jobs' becomes a STANDING RULE (the table the twin pulls into rules.json) and he is told so")
+_offer = [c["send"] for c in rep.get("choices") or []]
+_tomco = item("Consultant Confirm\u00e9 - Chef de projet Num\u00e9rique F/H")
+ck("Tomco" in rep["content"] and "Groupe SII" in rep["content"] and "Del Mar" not in rep["content"]
+   and _offer == ["yes, reject them all", "no, leave them"] and _tomco["state"] != "rejected",
+   "the OTHER French jobs are OFFERED (SII listed once), nothing rejected before his yes", rep["content"][-200:])
+r = J(call("POST", "/api/electronic-chat/say", {"text": "yes, reject them all"}, cookie=CH))
+_tomco = item("Consultant Confirm\u00e9 - Chef de projet Num\u00e9rique F/H")
+with ap._lock, ap._con() as c:
+    _sii = [dict(x) for x in c.execute("SELECT state, why FROM items WHERE company='Groupe SII'")]
+ck(_tomco["why"] == "Rejected by you: French jobs" and all(x["why"] == "Rejected by you: French jobs" for x in _sii)
+   and "more job(s) rejected" in r["messages"][-1]["content"],
+   "his YES rejects them, with the same reason (both SII duplicates)", (_tomco["why"], _sii))
+lab = ap.with_labels(dict(item("CRM Implementation Project Manager")))
+ck(lab["fit"]["short"] == "Rejected: French jobs" and lab["fit"].get("by") == "him"
+   and lab["result"]["short"] == "Rejected by you" and lab["result"].get("tone") == "bad",
+   "Job Scout labels: Fit 'Rejected: French jobs', Result 'Rejected by you' (it said 'CRM rollout' / 'Not applied')", (lab["fit"], lab["result"]))
+ap.rescore(HIS)
+ap.start(HIS, [{"url": "https://tomco.example/1", "role": "Consultant Confirm\u00e9 - Chef de projet Num\u00e9rique F/H", "company": "Tomco"}])
+ck(not ap.retryable("rejected", d["why"], d["score"]) and item("CRM Implementation Project Manager")["state"] == "rejected"
+   and item("Consultant Confirm\u00e9 - Chef de projet Num\u00e9rique F/H")["state"] == "rejected",
+   "Re-score and a new Start with the same job never resurrect his rejection",
+   (item("CRM Implementation Project Manager")["state"], item("Consultant Confirm\u00e9 - Chef de projet Num\u00e9rique F/H")["state"]))
+r = J(call("POST", "/api/electronic-chat/say", {"text": "reject Nagarro Senior SAP Project Manager because too junior"}, cookie=CH))
+n = item("Senior SAP Project Manager")
+ck(n["why"] == "Rejected by you: too junior" and "Saved as a rule" not in r["messages"][-1]["content"],
+   "a reason given INLINE is used at once; a reason that is no rule stays on the job only", n["why"])
+J(call("POST", "/api/electronic-chat/say", {"text": "reject Physical Security Project Manager, Design - ZBETA Consulting"}, cookie=CH))
+J(call("POST", "/api/electronic-chat/say", {"text": "no reason"}, cookie=CH))
+ck(item("Physical Security Project Manager, Design")["why"] == "Rejected by you", "'no reason' records 'Rejected by you'")
+J(call("POST", "/api/electronic-chat/say", {"text": "skip RaftLabs"}, cookie=CH))
+ck(item("Project Manager")["why"].startswith("Skipped by you") if item("Project Manager")["company"] == "RaftLabs" else
+   ap.find_items(HIS, "RaftLabs")[0]["state"] == "rejected", "SKIP is unchanged: 'Skipped by you', no reason asked")
+with ap._lock, ap._con() as c:
+    _rl = dict(c.execute("SELECT why FROM items WHERE company='RaftLabs'").fetchone())
+ck(_rl["why"].startswith("Skipped by you"), "...the RaftLabs row reads 'Skipped by you'", _rl)
+r = J(call("POST", "/api/electronic-chat/say", {"text": "reject Cloud Programme Manager - Sentco because wrong field"}, cookie=CH))
+ck(item("Cloud Programme Manager")["state"] == "applied" and "already sent to the employer" in r["messages"][-1]["content"],
+   "an APPLIED job is refused, with the reason", r["messages"][-1]["content"][:120])
+J(call("POST", "/api/electronic-chat/say", {"text": "reject Technical Project Manager - Panda Drum"}, cookie=CH))
+_pend = ec.pending_get(HIS)
+J(call("POST", "/api/electronic-chat/say", {"text": "pause"}, cookie=CH))
+with ap._lock, ap._con() as c:
+    _pd0 = dict(c.execute("SELECT why FROM items WHERE company='Panda Drum'").fetchone())
+ck(_pend and _pend.get("kind") == "reason" and ec.pending_get(HIS) is None and not str(_pd0["why"] or "").startswith("Rejected"),
+   "a new command ('pause') cancels the pending reason question - it is never taken as the reason", (_pend, _pd0))
+with ap._lock, ap._con() as c:
+    c.execute("UPDATE campaigns SET state='active' WHERE owner=?", (HIS,))
+_S = open(os.path.join(ROOT, "frontend", "src", "pages", "Scout.jsx"), encoding="utf-8").read()
+ck(_S.count("fitColor(f)") == 2 and _S.count("resColor(res,") == 2 and 'txt(f.by) === "him"' in _S,
+   "Job Scout (list + job screen) paints HIS rejection red with its reason - not the grey 'Not applied'")
+ap.start(HIS, [{"url": "https://adecco.example/1", "role": "Chef de projet Salesforce H/F", "company": "The Adecco Group"},
+               {"url": "https://octopus.example/1", "role": "Stage Project manager Flexibilit\u00e9 - Data & Analytics H/F", "company": "Octopus Energy France"}])
+ec.pending_clear(HIS)
+r = J(call("POST", "/api/electronic-chat/say", {"text": "reject Chef de projet Salesforce H/F - The Adecco Group because French jobs"}, cookie=CH))
+_off = "Octopus" in r["messages"][-1]["content"]
+r = J(call("POST", "/api/electronic-chat/say", {"text": "no, leave them"}, cookie=CH))
+ck(_off and item("Chef de projet Salesforce H/F")["why"] == "Rejected by you: French jobs"
+   and item("Stage Project manager Flexibilit\u00e9 - Data & Analytics H/F")["state"] != "rejected"
+   and "stay as they are" in r["messages"][-1]["content"],
+   "his NO to the offer leaves the other French jobs alone - only his yes rejects them", r["messages"][-1]["content"][:100])
+
+print("\n[15] Telegram: the SAME implementation through the worker token")
+ck(call("POST", "/api/autopilot/worker/reject-by-text", {"text": "x"})["status"] == 401, "anonymous reject-by-text -> 401")
+r = J(call("POST", "/api/autopilot/worker/reject-by-text", {"text": "Technical Project Manager - Panda Drum"}, token=M))
+ck(r.get("needs_reason") and not r.get("rejected"), "no reason -> needs_reason, nothing changed", r)
+r = J(call("POST", "/api/autopilot/worker/reject-by-text", {"ids": [x["id"] for x in r["matched"]], "reason": "wrong field"}, token=M))
+with ap._lock, ap._con() as c:
+    _pd = dict(c.execute("SELECT why FROM items WHERE company='Panda Drum'").fetchone())
+ck(r.get("rejected") and _pd["why"] == "Rejected by you: wrong field", "the bot's pending reason, sent with the ids, reclassifies it", (r, _pd))
+r = J(call("POST", "/api/autopilot/worker/reject-by-text", {"ids": [item("Data Analyst")["id"]], "reason": "x"}, token=M))
+ck(not r.get("rejected") and item("Data Analyst")["state"] != "rejected", "his token cannot reject another user's job by id", r)
+
 print("-" * 78)
 print("%d check(s) failed" % len(FAILS))
 sys.exit(1 if FAILS else 0)

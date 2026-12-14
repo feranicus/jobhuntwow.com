@@ -223,7 +223,7 @@ def retryable(state: str, why: str, score=None) -> bool:
     # qualifier is re-judged - the "first model scored 0 (< 5) - one clear no ends it" ones, the keyword
     # gate's "mentions his field 1 time(s)", and the old title vetoes (a veto costs 0 ms to redo).
     # Never: his own Skip.
-    if str(why or "").startswith(("Skipped by you", "Paused by you")):
+    if str(why or "").startswith(("Skipped by you", "Paused by you", REJECTED_BY_YOU)) or sc.get("by") == "him":
         return False
     return int(sc.get("qv") or 1) < QUALIFIER_V
 
@@ -422,6 +422,10 @@ def fit_of(score, state: str = "", why: str = "") -> dict:
     if not isinstance(sc, dict):
         sc = {}
     verdict, fwhy = str(sc.get("verdict") or ""), str(sc.get("why") or "")
+    if sc.get("by") == "him":            # HIS verdict outranks the models' (they stay in the votes)
+        rs = str((sc.get("rejected") or {}).get("reason") or "")
+        return {"verdict": "rejected", "by": "him", "why": ("Rejected by you: " + rs) if rs else "Rejected by you",
+                "short": ("Rejected: " + (short2(rs) or rs))[:28] if rs else "Rejected by you"}
     rule = str(sc.get("rule") or "")
     if not verdict:
         if state in ("qualified", "rejected"):
@@ -496,6 +500,11 @@ def result_of(state: str, why: str = "", stage: str = "", mail: dict | None = No
                     w, "not proven sent until one arrives in feranicus@ / evgeny@" if mail.get("checked")
                     else "and the mailbox is NOT being read (%s), so it cannot be proven" % mail.get("why", ""))}
     if state == "rejected":
+        w = str(why or "")
+        if w.startswith(REJECTED_BY_YOU):
+            return {"state": "rejected", "why": w, "short": "Rejected by you", "tone": "bad"}
+        if w.startswith("Skipped by you"):
+            return {"state": "rejected", "why": w, "short": "You skipped"}
         return {"state": "", "why": "", "short": "Not applied"}
     if state == "qualified":
         return {"state": "waiting", "why": "qualified - waiting for its turn to be applied", "short": "Waiting"}
@@ -894,6 +903,16 @@ def _toks(s: str) -> set:
     return {t for t in _r.findall(r"[a-z0-9]+", str(s or "").lower()) if len(t) > 1 and t not in _FIND_STOP}
 
 
+def _ntext(s: str) -> str:
+    import re as _r
+    return " ".join(_r.findall(r"[a-z0-9]+", str(s or "").lower()))
+
+
+def same_job(hits: list) -> bool:
+    """Several rows that are ONE posting (the same title + company in two searches) are one job to him."""
+    return bool(hits) and len({(_ntext(h.get("title")), _ntext(h.get("company"))) for h in hits}) == 1
+
+
 def find_items(owner: str, text: str, limit: int = 6) -> list:
     """WHICH OF HIS JOBS does a sentence mean? (one home: the web chat, Telegram and any future channel).
     Token overlap with the title + company of HIS OWN items, company tokens weighted double; an exact item
@@ -910,6 +929,15 @@ def find_items(owner: str, text: str, limit: int = 6) -> list:
             return []
         rows = c.execute("SELECT id, title, company, state, updated FROM items WHERE owner=? ORDER BY updated DESC LIMIT 2000",
                          (owner,)).fetchall()
+    # AN EXACT 'title - company' DECIDES (2026-12-14: "reject CRM Implementation Project Manager - Del Oro
+    # Consulting please" answered '6 of your jobs match'). The whole normalized title AND the whole company in his
+    # sentence is one job; token overlap is only the fallback when nothing matches exactly.
+    nt = " %s " % _ntext(text)
+    exact = [r for r in rows if _ntext(r["title"]) and _ntext(r["company"])
+             and " %s " % _ntext(r["title"]) in nt and " %s " % _ntext(r["company"]) in nt]
+    if exact:
+        live = [r for r in exact if r["state"] not in ("applied",)] or exact
+        return [dict(id=r["id"], title=r["title"], company=r["company"], state=r["state"]) for r in live][:limit]
     scored = []
     for r in rows:
         tt, ct = _toks(r["title"]), _toks(r["company"])
@@ -960,6 +988,170 @@ def skip_item(owner: str, item_id: str, via: str = "chat") -> dict:
         _event(c, item_id, r["campaign"], "skipped by him (%s) - it will not be applied to" % via)
     _log(evt="autopilot_skip", item=item_id, via=via, before=st)
     return {"ok": True, "state_before": st, "why": "it will not be applied to"}
+
+
+# ============================================================== REJECT = RECLASSIFY, WITH HIS REASON
+# 2026-12-14, his words: "I choose reject and its skipping jobs - I need to reclassify them as rejected, in this
+# case because of French ... ask me the reason and I can write: French jobs". SKIP = 'not now'. REJECT = HIS
+# verdict: state rejected, the qualify verdict rewritten as his (the models' votes kept for history), never
+# re-scored or re-queued, and a reason that is a RULE ('French jobs') is stored as one and offered on the rest.
+REJECTED_BY_YOU = "Rejected by you"
+NO_REASON_RX = re.compile(r"^\s*(no|none|no reason|nothing|skip( it| reason)?|-|n/?a|just reject( it)?)\s*[.!]*\s*$", re.I)
+_REASON_LEAD_RX = re.compile(r"\b(because|since|reason\s*[:=-]?|as (it|its|it's|they|the job) (is|are|requires?|needs?))\s+(.+)$", re.I)
+_REASON_FILLER = _FIND_STOP | set("""it's its thanks thank pls plz now""".split())
+# what a posting TITLE looks like when the job is in / requires a language (backend copy of the shapes
+# agent/flows/standing.py uses - the web image does not carry the agent; tests assert both agree on his titles)
+LANG_TITLE_RX = {
+    "french": re.compile(r"(?i)\b(f/h|h/f|chef de projet|confirm(é|e)e?|fran(ç|c)ais(e)?|french|charg(é|e) de|responsable de)\b"),
+    "german": re.compile(r"(?i)\b(m/w/d|w/m/d|deutsch|german|projektleiter(in)?)\b"),
+    "spanish": re.compile(r"(?i)\b(jefe/a|jefe de proyecto|espa(ñ|n)ol|spanish|remoto)\b"),
+    "italian": re.compile(r"(?i)\b(capo progetto|italiano|italian)\b"),
+    "dutch": re.compile(r"(?i)\b(projectleider|nederlands|dutch)\b"),
+}
+
+
+def reason_languages(reason: str) -> list:
+    """The languages a reason NAMES ('French jobs', 'it is in French', 'no French') - the rule-shaped reasons."""
+    try:
+        from .profiles import LANG_WORDS
+    except Exception:
+        LANG_WORDS = list(LANG_TITLE_RX)
+    t = str(reason or "").lower().replace("français", "french").replace("francais", "french")
+    return [l for l in LANG_WORDS if l != "english" and re.search(r"\b%s\b" % l, t)]
+
+
+def split_reason(text: str, hit: dict | None = None, exact: bool = False):
+    """His reason given INLINE, or None. 'reject X because French' / 'reject X - French jobs' (after an EXACT
+    title - company, the leftover words are the reason) / a language named anywhere. 'please' is not a reason."""
+    t = str(text or "").strip()
+    m = _REASON_LEAD_RX.search(t)
+    if m:
+        r = m.group(4).strip(" .!-")
+        return "" if NO_REASON_RX.match(r) else r[:160]
+    if hit and exact:
+        left = " %s " % _ntext(t)
+        for part in (hit.get("title"), hit.get("company")):
+            left = left.replace(" %s " % _ntext(part), "  ")
+        words = [w for w in left.split() if w not in _REASON_FILLER and not w.startswith("it-")]
+        if words:
+            return " ".join(words)[:160]
+    langs = reason_languages(t)
+    if langs:
+        return "%s jobs" % langs[0].capitalize()
+    return None
+
+
+def reject_item(owner: str, item_id: str, reason: str = "", via: str = "chat") -> dict:
+    """HIS 'reject' from ANY channel -> {ok, state_before, why}. An APPLIED job is refused (it is sent)."""
+    owner = str(owner or "").strip().lower()
+    reason = re.sub(r"\s+", " ", str(reason or "")).strip()[:160]
+    now = int(time.time())
+    why = "%s: %s" % (REJECTED_BY_YOU, reason) if reason else REJECTED_BY_YOU
+    with _lock, _con() as c:
+        r = c.execute("SELECT * FROM items WHERE id=? AND owner=?", (str(item_id), owner)).fetchone()
+        if not r:
+            return {"ok": False, "state_before": "", "why": "no such job on this account"}
+        st = r["state"]
+        if st == "applied":
+            return {"ok": False, "state_before": st, "why": "it was already sent to the employer - it cannot be rejected now"}
+        if st not in SKIPPABLE + ("working",):
+            return {"ok": False, "state_before": st, "why": "it is %s - it cannot be rejected from here" % st}
+        try:
+            sc = json.loads(r["score"] or "{}") or {}
+        except (ValueError, TypeError):
+            sc = {}
+        if not isinstance(sc, dict):
+            sc = {}
+        if sc.get("by") != "him":
+            sc["models_verdict"] = {"verdict": sc.get("verdict", ""), "why": sc.get("why", "")}
+        sc.update(verdict="rejected", why=reason or REJECTED_BY_YOU, by="him",
+                  rejected={"reason": reason, "via": via, "ts": now})
+        if st == "working":                     # the engine on it stops at its next report (no longer the holder)
+            c.execute("INSERT OR REPLACE INTO skips VALUES (?,?)", (item_id, time.time()))
+            if r["handoff"]:
+                c.execute("INSERT OR REPLACE INTO handoffs VALUES (?,?,?)", (item_id, "gave_up", time.time()))
+        c.execute("UPDATE items SET state='rejected', why=?, score=?, handoff=0, lease_until=0, worker='', updated=? "
+                  "WHERE id=?", (why, json.dumps(sc), now, item_id))
+        c.execute("DELETE FROM handoffs WHERE item=?", (item_id,))
+        _event(c, item_id, r["campaign"], "REJECTED by him (%s)%s - never applied, never re-scored"
+               % (via, (": " + reason) if reason else ""))
+    _log(evt="autopilot_reject", item=item_id, via=via, before=st, reason=reason[:80])
+    return {"ok": True, "state_before": st, "why": why}
+
+
+def vetoed_by_language(owner: str, lang: str, exclude=()) -> list:
+    """His OTHER not-yet-sent jobs whose title shows the language - offered for rejection, never auto-rejected."""
+    rx = LANG_TITLE_RX.get(str(lang).lower()) or re.compile(r"(?i)\b%s\b" % re.escape(str(lang)))
+    with _lock, _con() as c:
+        rows = c.execute("SELECT id, title, company, state, why FROM items WHERE owner=? AND state IN "
+                         "('queued','qualified','hold','needs_human','failed','working')", (str(owner).lower(),)).fetchall()
+    out, seen = [], {}
+    for r in rows:
+        if r["id"] in exclude or not rx.search("%s %s" % (r["title"] or "", r["company"] or "")):
+            continue
+        k = (_ntext(r["title"]), _ntext(r["company"]))
+        if k in seen:                       # the same posting twice: listed ONCE, but every row is rejected on yes
+            seen[k]["ids"].append(r["id"])
+            continue
+        seen[k] = dict(id=r["id"], ids=[r["id"]], title=r["title"], company=r["company"], state=r["state"])
+        out.append(seen[k])
+    return out[:40]
+
+
+def reject_by_text(owner: str, text: str = "", reason=None, ids=None, via: str = "chat") -> dict:
+    """THE ONE IMPLEMENTATION (web chat + Telegram). -> {matched, rejected:[ids], needs_reason, reason,
+    rule_saved:[langs], vetoable:[...], why}. Nothing is rejected without a reason decided (his words or
+    'no reason'); a reason naming a language he will not work in is stored as a standing rule, and his other
+    jobs that the rule vetoes are OFFERED (vetoable), never rejected here."""
+    owner = str(owner or "").strip().lower()
+    out = {"matched": [], "rejected": [], "needs_reason": False, "reason": None, "rule_saved": [], "vetoable": [], "why": ""}
+    if ids:
+        with _lock, _con() as c:
+            rows = [c.execute("SELECT id, title, company, state FROM items WHERE id=? AND owner=?", (str(i), owner)).fetchone()
+                    for i in list(ids)[:60]]
+        hits, exact = [dict(r) for r in rows if r], True
+    else:
+        hits = find_items(owner, text)
+        nt = " %s " % _ntext(text)
+        exact = bool(hits) and all(" %s " % _ntext(h["title"]) in nt and " %s " % _ntext(h["company"]) in nt for h in hits)
+    out["matched"] = hits
+    if not hits:
+        out["why"] = "no job of yours matches those words"
+        return out
+    if len(hits) > 1 and not same_job(hits) and not ids:
+        out["why"] = "%d jobs match - say which one" % len(hits)
+        out["reason"] = split_reason(text)
+        return out
+    if reason is None:
+        reason = split_reason(text, hits[0], exact) if text else None
+    if reason is None:
+        out["needs_reason"] = True
+        out["why"] = "why reject it?"
+        return out
+    reason = "" if NO_REASON_RX.match(str(reason)) else str(reason).strip()
+    out["reason"] = reason
+    whys = []
+    for h in hits:
+        r = reject_item(owner, h["id"], reason, via)
+        if r["ok"]:
+            out["rejected"].append(h["id"])
+        else:
+            whys.append(r["why"])
+    out["why"] = whys[0] if whys and not out["rejected"] else (whys[0] if whys else "")
+    if out["rejected"]:
+        langs = reason_languages(reason)
+        if langs:
+            try:
+                from . import profiles as _P
+                for l in langs:
+                    if _P.add_rule(owner, "reject_language:" + l, "rejected %s - %s: %s" % (hits[0]["title"], hits[0]["company"], reason)):
+                        out["rule_saved"].append(l)
+            except Exception as e:
+                print("[autopilot] rule not saved: %s" % type(e).__name__, flush=True)
+            for l in out["rule_saved"]:
+                out["vetoable"] += [v for v in vetoed_by_language(owner, l, exclude=set(out["rejected"]))
+                                    if v["id"] not in {x["id"] for x in out["vetoable"]}]
+    return out
 
 
 def worker_pause(worker: str, item_id: str, why: str = "") -> bool:

@@ -202,6 +202,12 @@ import re as _re2
 CHAT_CAP = 500                     # messages kept per user; the oldest go first
 CHAT_MAX = 4000
 
+# REJECT is a verdict (with his reason), SKIP is 'not now' (2026-12-14) - two verbs, two paths
+REJECT_RX = _re2.compile(r"\b(reject|rejected|drop)\b|\bdon'?t apply\b|\bdo not apply\b|\bnever apply\b|\bnot interested\b|"
+                         r"\bshould be rejected\b", _re2.I)
+YES_RX = _re2.compile(r"^\s*(yes|y|ja|ok|okay|sure|do it|yes,? reject( them)?( all)?|reject (them )?all)\b", _re2.I)
+NO_RX = _re2.compile(r"^\s*(no|n|nein|don'?t|leave (them|it)|keep (them|it))\b", _re2.I)
+PENDING_S = 600
 SKIP_RX = _re2.compile(r"\b(skip|reject|drop|withdraw|cancel)\b|\bdon'?t apply\b|\bdo not apply\b|\bnot interested\b|"
                        r"\bshould be (rejected|skipped)\b|\bremove (it|this|the job|that job)\b", _re2.I)
 QUESTION_RX = _re2.compile(r"\?\s*$|^\s*(why|what|how|did|was|were|when|which|who)\b", _re2.I)
@@ -256,6 +262,74 @@ def chat_history(owner: str, after: int = 0, limit: int = 200) -> list:
     return out
 
 
+def _pend_con():
+    c = _chat_con()
+    c.execute("CREATE TABLE IF NOT EXISTS chat_pending(owner TEXT PRIMARY KEY, kind TEXT, payload TEXT, ts REAL)")
+    return c
+
+
+def pending_get(owner: str) -> dict | None:
+    with _lock(), _pend_con() as c:
+        r = c.execute("SELECT kind, payload, ts FROM chat_pending WHERE owner=?", (str(owner).lower(),)).fetchone()
+    if not r or time.time() - float(r[2] or 0) > PENDING_S:
+        return None
+    try:
+        return {"kind": r[0], **json.loads(r[1] or "{}")}
+    except ValueError:
+        return None
+
+
+def pending_set(owner: str, kind: str, **payload) -> None:
+    with _lock(), _pend_con() as c:
+        c.execute("INSERT OR REPLACE INTO chat_pending VALUES (?,?,?,?)", (str(owner).lower(), kind, json.dumps(payload), time.time()))
+
+
+def pending_clear(owner: str) -> None:
+    with _lock(), _pend_con() as c:
+        c.execute("DELETE FROM chat_pending WHERE owner=?", (str(owner).lower(),))
+
+
+REASON_ASK = "Why reject it? (e.g. French jobs, too junior, wrong field) - or say no reason."
+
+
+def reject_reply(owner: str, r: dict) -> dict:
+    """The words AFTER the server acted (autopilot.reject_by_text) - never before, never instead."""
+    m = r.get("matched") or []
+    if r.get("needs_reason"):
+        pending_set(owner, "reason", ids=[h["id"] for h in m])
+        return {"reply": "Reject %s? %s Nothing was changed yet." % (_txt(m[0].get("title"), 80) + " - " + _txt(m[0].get("company"), 60), REASON_ASK),
+                "choices": [{"id": "r-fr", "label": "French jobs", "send": "French jobs"},
+                            {"id": "r-none", "label": "No reason", "send": "no reason"}],
+                "action": {"type": "reject", "ok": False, "needs_reason": True}}
+    if not r.get("rejected"):
+        if len(m) > 1:
+            rs = r.get("reason")
+            return {"reply": "%d of your jobs match - which one should I reject? Nothing was rejected yet." % len(m),
+                    "choices": [{"id": h["id"], "label": _label(h),
+                                 "send": "reject #%s%s" % (h["id"], (" because " + rs) if rs else "")} for h in m],
+                    "action": {"type": "reject", "ok": False, "ambiguous": len(m)}}
+        return {"reply": "Not rejected: %s." % (r.get("why") or "no job of yours matches those words"), "choices": [],
+                "action": {"type": "reject", "ok": False}}
+    j = m[0]
+    rs = r.get("reason") or ""
+    lines = ["Rejected: %s - %s%s. It will not be applied to and is never re-scored." % (
+        _txt(j.get("title"), 80), _txt(j.get("company"), 60), (" (reason: %s)" % rs) if rs else " (by you, no reason)")]
+    choices = []
+    for l in r.get("rule_saved") or []:
+        lines.append("Saved as a rule: never apply to jobs that require %s." % l.capitalize())
+    v = r.get("vetoable") or []
+    if v:
+        lines.append("%d more of your jobs look like they need %s:\n%s\nReject them all too?" % (
+            len(v), "/".join(x.capitalize() for x in r.get("rule_saved") or []),
+            "\n".join("%d. %s" % (i + 1, _label(x)) for i, x in enumerate(v[:12]))))
+        pending_set(owner, "bulk", ids=[i for x in v for i in (x.get("ids") or [x["id"]])], reason=rs)
+        choices = [{"id": "bulk-yes", "label": "Yes, reject all %d" % len(v), "send": "yes, reject them all"},
+                   {"id": "bulk-no", "label": "No, leave them", "send": "no, leave them"}]
+    return {"reply": "\n".join(lines), "choices": choices,
+            "action": {"type": "reject", "ok": True, "items": r["rejected"], "rule_saved": r.get("rule_saved") or [],
+                       "vetoable": len(v)}}
+
+
 def _label(it: dict) -> str:
     return "%s - %s (%s)" % (_txt(it.get("title"), 80), _txt(it.get("company"), 60), _txt(it.get("state"), 20))
 
@@ -267,6 +341,27 @@ def act(owner: str, text: str, history: list | None = None) -> dict | None:
     t = str(text or "").strip()
     if not t:
         return None
+    # A PENDING QUESTION OWNS HIS NEXT MESSAGE: the reason for a reject, or yes/no to the bulk offer.
+    # A new command (skip / reject / pause...) cancels it instead.
+    pend = pending_get(owner)
+    if pend and not (SKIP_RX.search(t) or REJECT_RX.search(t) or CAMPAIGN_RX.match(t)) or \
+            (pend and pend.get("kind") == "bulk" and YES_RX.match(t)):
+        if pend["kind"] == "reason":
+            pending_clear(owner)
+            return reject_reply(owner, _ap.reject_by_text(owner, "", reason=t, ids=pend.get("ids"), via="Electronic chat"))
+        if pend["kind"] == "bulk":
+            pending_clear(owner)
+            if YES_RX.match(t):
+                r = _ap.reject_by_text(owner, "", reason=pend.get("reason") or "", ids=pend.get("ids"), via="Electronic chat")
+                n = len(r.get("rejected") or [])
+                return {"reply": "Done: %d more job(s) rejected (reason: %s)." % (n, pend.get("reason") or "by you") if n
+                        else "Nothing was rejected - %s." % (r.get("why") or "those jobs could not be changed"),
+                        "choices": [], "action": {"type": "reject", "ok": bool(n), "items": r.get("rejected") or []}}
+            if NO_RX.match(t):
+                return {"reply": "OK - those jobs stay as they are. The rule still applies to every new job.",
+                        "choices": [], "action": {"type": "reject", "ok": False, "declined": True}}
+    elif pend:
+        pending_clear(owner)
     m = CAMPAIGN_RX.match(t)
     if m:
         verb = m.group(2).lower()
@@ -284,6 +379,16 @@ def act(owner: str, text: str, history: list | None = None) -> dict | None:
         return {"reply": ("Done: your search '%s' is %s." % (_txt(cp.get("query"), 80) or cp["id"], done)) if ok
                 else "I could not %s the search - nothing was changed." % action,
                 "choices": [], "action": {"type": action, "campaign": cp["id"], "ok": ok}}
+    if REJECT_RX.search(t) and not QUESTION_RX.search(t):
+        hits = _ap.find_items(owner, t)
+        if not hits:          # "OK just reject the job": the job this conversation was just about
+            for h in reversed((history or [])[-6:]):
+                back = _ap.find_items(owner, str(h.get("content") or ""))
+                if len(back) == 1 or _ap.same_job(back):
+                    rs = _ap.split_reason(t)
+                    return reject_reply(owner, _ap.reject_by_text(owner, "", reason=rs, ids=[b["id"] for b in back],
+                                                                  via="Electronic chat"))
+        return reject_reply(owner, _ap.reject_by_text(owner, t, via="Electronic chat"))
     if not SKIP_RX.search(t) or QUESTION_RX.search(t):
         return None
     hits = _ap.find_items(owner, t)

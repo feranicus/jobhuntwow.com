@@ -55,3 +55,6 @@ playrecord/
 
 # twin snapshots taken by ship.py before it touches the twin - logs, never committed (public repo)
 /out/
+
+# the onboarding deck is BUILT by docs/onboarding/build_jhw_onboarding_deck.py - the builder is the source of truth
+docs/onboarding/*.pptx

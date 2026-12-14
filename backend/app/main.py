@@ -1161,6 +1161,35 @@ def autopilot_worker_skip_text(req: SkipTextReq, ident: str = Depends(require_wo
     return {"matched": m, "skipped": m[0]["id"] if out["ok"] else None, "why": out["why"]}
 
 
+class RejectTextReq(BaseModel):
+    text: str = ""
+    reason: str | None = None
+    ids: list[str] | None = None
+
+
+@app.post("/api/autopilot/worker/reject-by-text")
+def autopilot_worker_reject_text(req: RejectTextReq, ident: str = Depends(require_worker)):
+    """'reject 87seconds - French jobs' typed on TELEGRAM: the SAME autopilot.reject_by_text the web chat uses.
+    -> {"matched","rejected":[ids],"needs_reason","reason","rule_saved":[langs],"vetoable":[...],"why"}.
+    ids = reject exactly those (the bot's pending reason / 'yes, reject them all'), owner-checked."""
+    from . import autopilot as _ap, pool as _pool
+    owners = sorted(_ap.USERS) if ident == "main" else [o for o in [_pool.owner_for(ident)] if o]
+    empty = {"matched": [], "rejected": [], "needs_reason": False, "reason": None, "rule_saved": [], "vetoable": []}
+    if not owners:
+        return dict(empty, why="this stack has no user right now")
+    if req.ids:
+        for o in owners:
+            r = _ap.reject_by_text(o, "", reason=req.reason, ids=req.ids, via="Telegram")
+            if r["matched"]:
+                return r
+        return dict(empty, why="none of those jobs is yours")
+    found = [(o, _ap.find_items(o, req.text)) for o in owners]
+    found = [(o, h) for o, h in found if h]
+    if not found:
+        return dict(empty, why="no job of yours matches those words")
+    return _ap.reject_by_text(found[0][0], req.text, reason=req.reason, via="Telegram")
+
+
 # THE LIVE BROWSER (novnc.py): /novnc/* -> the autopilot's Chromium on the twin, over the VPC,
 # for a signed-in autopilot account only. Mounted here, BEFORE serve.py's SPA catch-all.
 try:

@@ -467,9 +467,9 @@ function AutopilotPanel({ runId, count, sourcesButton }) {
                 return (
                 <tr key={txt(r.id)} style={{ borderTop: "1px solid #e2e8f0" }}>
                   <td><a href={/^https?:\/\//.test(txt(r.url)) ? txt(r.url) : "#"} target="_blank" rel="noopener noreferrer">{txt(r.title)}</a> - {txt(r.company)}</td>
-                  <td style={{ whiteSpace: "nowrap" }}><Label color={FIT_COLOR[txt(f.verdict)]} word={txt(f.short) || "-"}
+                  <td style={{ whiteSpace: "nowrap" }}><Label color={fitColor(f)} word={txt(f.short) || "-"}
                     tip={txt(f.why)} onClick={() => openJob(r.id)} /></td>
-                  <td style={{ whiteSpace: "nowrap" }}><Label color={txt(res.tone) === "warn" ? "#b45309" : AP_STATE[txt(r.state)]} word={txt(res.short) || "-"}
+                  <td style={{ whiteSpace: "nowrap" }}><Label color={resColor(res, r.state)} word={txt(res.short) || "-"}
                     tip={txt(res.why)} onClick={() => openJob(r.id)} /></td></tr>);
               })}</tbody>
             </table>)}
@@ -479,6 +479,11 @@ function AutopilotPanel({ runId, count, sourcesButton }) {
 }
 
 const FIT_COLOR = { qualified: "#0d9488", rejected: "#64748b", hold: "#b45309" };
+// HIS verdict (2026-12-14: "reclassify them as rejected"): a job HE rejected is red and says why, never the grey
+// 'Not applied' of a model's no - so the list shows at a glance which rejections were his and for what reason.
+const BY_HIM = "#b91c1c";
+const fitColor = (f) => (txt(f.by) === "him" ? BY_HIM : FIT_COLOR[txt(f.verdict)]);
+const resColor = (res, state) => (txt(res.tone) === "bad" ? BY_HIM : txt(res.tone) === "warn" ? "#b45309" : AP_STATE[txt(state)]);
 
 function Label({ color, word, tip, onClick }) {
   return (
@@ -529,7 +534,7 @@ function JobDetail({ id, onBack }) {
         <a href={/^https?:\/\//.test(txt(d.url)) ? txt(d.url) : "#"} target="_blank" rel="noopener noreferrer">{txt(d.title)}</a> - {txt(d.company)}</h3>
       <div className="page-sub" style={{ margin: 0 }}>state {txt(d.state)}{d.stage ? ` · stage ${txt(d.stage)}` : ""} · attempts {txt(d.attempts)}
         {d.improve ? ` · improvement rounds ${txt(d.improve)}` : ""} · last change {when(d.updated)}</div>
-      <h4 style={{ margin: "14px 0 4px" }}>Fit: <Label color={FIT_COLOR[txt(f.verdict)]} word={txt(f.short) || "not scored yet"} /></h4>
+      <h4 style={{ margin: "14px 0 4px" }}>Fit: <Label color={fitColor(f)} word={txt(f.short) || "not scored yet"} /></h4>
       <div>{txt(f.why) || "not scored yet"}</div>
       {d.rule ? <div className="page-sub" style={{ margin: "4px 0" }}>rule: {txt(d.rule)}</div> : null}
       {(d.votes || []).length > 0 && (
@@ -538,7 +543,7 @@ function JobDetail({ id, onBack }) {
           <tbody>{d.votes.map((v, i) => (
             <tr key={i} style={{ borderTop: "1px solid #e2e8f0" }}><td>{txt(v.model)}</td><td>{txt(v.score)}</td><td>{txt(v.why)}</td></tr>))}</tbody>
         </table>)}
-      <h4 style={{ margin: "14px 0 4px" }}>Result: <Label color={txt(res.tone) === "warn" ? "#b45309" : AP_STATE[txt(d.state)]} word={txt(res.short) || "-"} /></h4>
+      <h4 style={{ margin: "14px 0 4px" }}>Result: <Label color={resColor(res, d.state)} word={txt(res.short) || "-"} /></h4>
       <div>{txt(res.why) || txt(d.why) || "-"}</div>
       <div className="row" style={{ gap: 8, flexWrap: "wrap", alignItems: "center", margin: "12px 0 4px" }}>
         {/* THE REAL HAND-OFF STATE (2026-12-14: it said 'Queued: the live browser refills it next' while the worker
