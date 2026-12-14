@@ -705,6 +705,14 @@ def apply(item: dict) -> tuple:
         time.sleep(2)
         now = time.time()
         publish_current(item, lines)
+        try:   # the in-site Electronic chat: the same questions Telegram gets, for users without Telegram
+            _fd = os.path.join(os.path.dirname(os.path.abspath(__file__)), "flows")
+            if _fd not in sys.path:
+                sys.path.append(_fd)
+            import web_ask   # agent/flows/web_ask.py - flows/ is shipped AND mounted into every worker
+            web_ask.pump(call, item.get("id", ""), job="%s at %s" % (item.get("title", ""), item.get("company", "")), log=log)
+        except Exception as e:
+            log("[warn] web_ask: %s: %s" % (type(e).__name__, e))
         c = control()
         if c in ("skip", "pause"):
             out_state, why_killed = ("skipped", "Skipped by you (Telegram)") if c == "skip" else ("paused", "Paused by you (Telegram)")
@@ -855,10 +863,35 @@ def n_fetch(s):
     return {"jd": jd, "apply_url": target, "blocked": blocked, "via_home": "1" if via_home else ""}
 
 
+def _language_veto(title: str, jd: str) -> str:
+    """'' or 'Requires French' - HIS languages (candidate.md) + his standing rules (out/rules.json).
+    Never raises: a broken reader must not stop a job (it then goes to the models as before)."""
+    try:
+        _flows()
+        import standing as ST
+        return ST.language_veto(title, jd)
+    except Exception as e:
+        log("[i] language check unavailable: %s" % type(e).__name__)
+        return ""
+
+
 def n_qualify(s):
     it = s["item"]
     c = s.get("cached") or {}
+    # HIS LANGUAGES DECIDE FIRST, deterministically, and also for a job scored BEFORE the rule existed
+    # (2026-12-14: 'Project Manager (French language required)' came back with TICK NEEDED 11 times
+    # after he wrote four times not to apply to French jobs). Rejected = no Pipeline card, no documents.
+    lv = _language_veto(it.get("title", ""), s.get("jd", ""))
+    if lv:
+        report(it["id"], "working", "qualifying", line="%s - he does not speak it (candidate.md / his rule)" % lv)
+        return {"outcome": "rejected", "outcome_why": lv,
+                "score": {"verdict": "rejected", "why": lv, "rule": "language: %s" % lv, "votes": [], "domain": [],
+                          "qv": 99}}       # a language rule is not a model verdict: never "older qualifier"
     if (c.get("job_id") or c.get("screened")) and c.get("score"):
+        if it.get("phase") == "screen":
+            # re-queued but already scored (and maybe tailored): parked as qualified, it waits its turn -
+            # SCREEN never sends, whatever the cache holds
+            return {"outcome": "screened", "outcome_why": c.get("why", ""), "score": c["score"], "why": c.get("why", "")}
         report(it["id"], "working", "tailoring", c.get("why", ""), score=c["score"], line="already scored: %s" % c.get("why", ""))
         return {"score": c["score"], "why": c.get("why", "")}
     report(it["id"], "working", "qualifying")
@@ -879,6 +912,9 @@ def n_qualify(s):
 def n_tailor(s):
     it = s["item"]
     c = s.get("cached") or {}
+    if it.get("phase") == "tailor" and c.get("job_id") and c.get("files"):
+        return {"job_id": c["job_id"], "region": c.get("region", ""), "files": c["files"],
+                "outcome": "tailored", "outcome_why": c.get("why", "")}
     if c.get("job_id") and c.get("files") and place_documents(it, c["files"]):
         report(it["id"], "working", "tailoring", job_id=c["job_id"], line="reusing the documents tailored on the previous attempt")
         return {"job_id": c["job_id"], "region": c.get("region", ""), "files": c["files"]}
@@ -886,6 +922,11 @@ def n_tailor(s):
     if not t.get("job_id"):
         return {"outcome": "hold", "outcome_why": "the Tailor returned no documents"}
     report(it["id"], "working", "tailoring", job_id=t["job_id"], line="tailored: %s" % ", ".join(t.get("files") or []))
+    if it.get("phase") == "tailor":
+        # TAILOR-ALL (his order, 2026-12-14): the documents and the Pipeline card exist now; nothing is
+        # sent until every qualified job of the run has them. The files are placed when it is applied.
+        return {"job_id": t["job_id"], "region": t.get("region", ""), "files": list(t.get("files") or []),
+                "outcome": "tailored", "outcome_why": s.get("why", "")}
     if not place_documents(it, t.get("files") or []):
         return {"outcome": "hold", "outcome_why": "the tailored PDFs were not found", "job_id": t["job_id"]}
     return {"job_id": t["job_id"], "region": t.get("region", ""), "files": list(t.get("files") or [])}
@@ -930,6 +971,8 @@ def n_apply(s):
     state, why = apply(job)
     if state in FOLLOWUP_STATES:
         state, why = save_learn_continue(job, state, why)
+    elif state in SAVE_ONLY_STATES:
+        save_state(job, state, why)
     if state == "applied" and job.get("fill_plan"):
         learn_from_plan(job)
     return {"outcome": state, "outcome_why": why, "apply_tries": s.get("apply_tries", 0) + 1}
@@ -959,6 +1002,50 @@ def _router():
         defaults = {}
     ask = INT.proxy_ask(os.getenv("JHW_PROXY_BASE", "https://jobhw.org/v1"), os.getenv("AGENT_PROXY_TOKEN", ""))
     return lambda fields: INT.route(fields, defaults, ask, pick=FSC.pick_option, log=log)
+
+
+# A JOB LEFT FOR HIM KEEPS ITS PAGE (2026-12-14): a captcha, his 'next' or a pause leave a half-filled form;
+# its snapshot (URL, values, the site's own session) is what 'Finish it myself' reopens. The rest of the
+# states already save through save_learn_continue.
+SAVE_ONLY_STATES = ("captcha", "skipped", "paused")
+
+
+def save_state(job: dict, state: str, why: str, take=None) -> dict:
+    """SAVE only (no learning, no continue). Never raises."""
+    try:
+        _flows()
+        import snapshot as SN
+        host = urllib.parse.urlparse(job.get("url") or "").netloc
+        facts = (take or SN.take)(CDP, OUT, job["id"], "%s: %s" % (state, why), host) or {}
+        if facts:
+            report(job["id"], "working", "applying", line="saved the page for 'Finish it myself': %s, %d value(s), %s"
+                   % (str(facts.get("url") or "")[:120], len(facts.get("filled") or []), facts.get("session", "")))
+        return facts
+    except Exception as e:
+        log("[warn] save_state: %s" % type(e).__name__)
+        return {}
+
+
+def resume_saved(item: dict, restore=None, latest=None) -> dict:
+    """FINISH IT YOURSELF FROM WHERE IT STOPPED: the newest snapshot of this job is put back into the live
+    Chrome - its site session, its URL, its values. -> snapshot.restore()'s result ({'ok': False, 'why'}
+    when there is nothing to restore). No model call. Never raises."""
+    try:
+        _flows()
+        import fixplan as FP
+        import snapshot as SN
+        snap = (latest or FP.latest_snapshot)(item["id"], OUT)
+        if not snap.get("url"):
+            return {"ok": False, "why": "no saved page for this job yet"}
+        fill_js = select_js = ""
+        try:
+            import llm_driver as LD
+            fill_js, select_js = LD.FILL_JS, LD.SELECT_JS
+        except Exception as e:
+            log("[warn] resume_saved: the fill helpers are unavailable (%s)" % type(e).__name__)
+        return (restore or SN.restore)(CDP, snap, fill_js, select_js)
+    except Exception as e:
+        return {"ok": False, "why": "%s: %s" % (type(e).__name__, str(e)[:80])}
 
 
 def save_learn_continue(job: dict, state: str, why: str, take=None, router=None, rerun=None) -> tuple:
@@ -1266,6 +1353,11 @@ def n_finish(s):
         return {}
     if out == "lost":
         return {}
+    if out == "tailored":
+        report(it["id"], "qualified", "tailoring", why, score=s.get("score"), job_id=s.get("job_id", ""),
+               line="TAILORED - resume and cover letter on its Pipeline card (sending starts when every qualified "
+                    "job has its documents): %s - %s" % (it.get("title", ""), it.get("company", "")))
+        return {}
     if out == "screened":
         report(it["id"], "qualified", "qualifying", why, score=s.get("score"),
                line="QUALIFIED (waiting until every job is scored): %s - %s (%s)" % (it.get("title", ""), it.get("company", ""), why))
@@ -1472,7 +1564,7 @@ def live_confirm(pages=None, confirm=None) -> int:
 HANDOFF_WAIT_S = int(os.getenv("AUTOPILOT_HANDOFF_WAIT_S", str(45 * 60)))
 
 
-def handoff(item: dict, wait_s: int = 0, sleep=None, pages=None, run=None) -> tuple:
+def handoff(item: dict, wait_s: int = 0, sleep=None, pages=None, run=None, resume=None) -> tuple:
     """FINISH IT YOURSELF (2026-12-13, his words: "open inside the docker chrome with the state of what was
     filled ... then explicitly wait for me till I confirm that I applied and finished captcha").
       1 the documents tailored for this job are put back (never re-tailored if they exist),
@@ -1496,14 +1588,27 @@ def handoff(item: dict, wait_s: int = 0, sleep=None, pages=None, run=None) -> tu
         u, _how = employer_posting(item)
         target = u or target
     remember_job(item, target)
-    job = dict(item, url=target, region=v.get("region", ""), via_home=v.get("via_home", ""), autosubmit="0")
-    state, why = (run or apply)(job)
-    if state == "applied":                       # the site confirmed while filling (he ticked + sent meanwhile)
-        report(item["id"], "applied", "applying", why=why)
-        return "applied", why
-    tell("READY FOR YOU: %s - %s\nEverything we know is filled in. Finish it (captcha, anything missing, Submit) in the live "
+    # 1 THE SAVED STATE FIRST (2026-12-14, his words: "the same state that it left the webpage ... not begin
+    # from nothing"): the site session, the URL and the values of the page it stopped on.
+    rs = (resume or resume_saved)(item)
+    if rs.get("ok"):
+        remember_job(item, rs.get("url", ""))
+        how = "reopened where it stopped (%d value(s) put back%s)" % (
+            rs.get("refilled", 0), ("; not found on the page now: " + ", ".join(rs["missed"][:4])) if rs.get("missed") else "")
+        report(item["id"], "working", "applying", line="FINISH-IT-YOURSELF: " + how)
+    else:
+        # 2 nothing saved, or the site would not take the session back -> the engine refills it (no Submit)
+        report(item["id"], "working", "applying", line="FINISH-IT-YOURSELF: the saved page could not be reopened (%s) - "
+               "refilling the form from the start" % rs.get("why", "unknown"))
+        job = dict(item, url=target, region=v.get("region", ""), via_home=v.get("via_home", ""), autosubmit="0")
+        state, why = (run or apply)(job)
+        if state == "applied":                   # the site confirmed while filling (he ticked + sent meanwhile)
+            report(item["id"], "applied", "applying", why=why)
+            return "applied", why
+        how = "the saved page could not be reopened (%s), so everything we know was filled in again" % rs.get("why", "unknown")
+    tell("READY FOR YOU: %s - %s\n%s. Finish it (captcha, anything missing, Submit) in the live "
          "browser:\nhttps://jobhw.org/novnc/live\nThen press 'I submitted it' on the job's screen. I wait %d min and touch "
-         "nothing else meanwhile." % (item.get("title", ""), item.get("company", ""), wait_s // 60))
+         "nothing else meanwhile." % (item.get("title", ""), item.get("company", ""), how[0].upper() + how[1:], wait_s // 60))
     _flows()
     import confirm as CF
     t0, outcome = time.time(), ""
@@ -1569,18 +1674,22 @@ def reusable(st, item=None) -> dict:
     Reused ONLY when the previous run got as far as TAILORED documents - a run that stopped earlier
     (e.g. a rejection re-queued for a newer qualifier) starts from the top."""
     v = dict(getattr(st, "values", None) or {}) if st else {}
-    if (item or {}).get("phase") == "apply" and v.get("jd") and v.get("score") and v.get("outcome") == "screened":
+    if (item or {}).get("phase") in ("apply", "tailor") and v.get("jd") and v.get("score") and v.get("outcome") == "screened":
         # SCREENED EARLIER IN THIS RUN: its posting and its score are reused - never fetched or scored twice
-        return dict({k: v[k] for k in ("jd", "apply_url", "blocked", "score", "why", "via_home") if k in v}, screened=True)
+        # (and documents it already had are kept: re-queued after a hold, it must not be tailored twice)
+        keys = ("jd", "apply_url", "blocked", "score", "why", "via_home", "job_id", "files", "region")
+        return dict({k: v[k] for k in keys if k in v}, screened=True)
     if not (v.get("job_id") and v.get("files") and v.get("jd")):
         return {}
     return {k: v[k] for k in CACHE_KEYS if k in v}
 
 
 UPLOAD_KINDS = ("worker", "graph", "engine", "events", "chromium", "stagehand", "telegram", "all", "answers", "answers_json",
-                "improve", "improve_jobs", "tailscale")
+                "improve", "improve_jobs", "tailscale", "candidate")
 # where each one lives inside this container (the host watchdog writes chromium/stagehand/telegram/all)
-_LOG_PATH = {"events": lambda: os.getenv("EVENTS_LOG", os.path.join(OUT, "events.jsonl"))}
+_LOG_PATH = {"events": lambda: os.getenv("EVENTS_LOG", os.path.join(OUT, "events.jsonl")),
+             # the candidate.md the engine answers every form from, as it is on the twin RIGHT NOW
+             "candidate": lambda: PROFILE}
 UPLOAD_EVERY_S = int(os.getenv("AUTOPILOT_LOG_UPLOAD_S", "60"))
 UPLOAD_TAIL = 2 * 1024 * 1024
 
@@ -1751,17 +1860,36 @@ def write_kit(k: dict, out=None, userdata=None, templates=None) -> str:
         prev = ""
     if prev and prev != owner:
         return "refused"
-    if prev == owner and os.path.isfile(os.path.join(userdata, "candidate.md")):
-        return "same"
+    cand = os.path.join(userdata, "candidate.md")
+
+    def _body() -> str:
+        # THEIR whole profile from jobhw.org (profiles.render_candidate_md: onboarding + every learned answer
+        # + standing rules), then their own baseline resume/cover. Without it the slot knew a name and an email.
+        md = str(k.get("candidate_md") or "").strip()
+        head = (md + "\n\n") if md else ("# Candidate profile - written by the standby pool from THIS user's own upload\n\n"
+                                         "## contact\n- email: %s\n\n" % k.get("email", ""))
+        body = head + "## baseline_resume\n%s\n" % k.get("resume", "")
+        if k.get("cover"):
+            body += "\n## baseline_cover_letter\n%s\n" % k["cover"]
+        return body
+    if prev == owner and os.path.isfile(cand):
+        # SAME person: their profile may have grown since (onboarding, an answer in the site chat) - refresh it
+        new = _body()
+        try:
+            same = open(cand, encoding="utf-8").read() == new
+        except OSError:
+            same = False
+        if same or not k.get("candidate_md"):
+            return "same"
+        with open(cand, "w", encoding="utf-8") as fh:
+            fh.write(new)
+        return "updated"
     name = str(k.get("name") or "").strip()
     first, _, last = name.partition(" ")
     os.makedirs(userdata, exist_ok=True)
     os.makedirs(templates, exist_ok=True)
-    with open(os.path.join(userdata, "candidate.md"), "w", encoding="utf-8") as fh:
-        fh.write("# Candidate profile - written by the standby pool from THIS user's own upload\n\n"
-                 "## contact\nname: %s\nemail: %s\n\n## baseline_resume\n%s\n" % (name, k.get("email", ""), k.get("resume", "")))
-        if k.get("cover"):
-            fh.write("\n## baseline_cover_letter\n%s\n" % k["cover"])
+    with open(cand, "w", encoding="utf-8") as fh:
+        fh.write(_body())
     data = {"meta": {"source": "standby pool kit"},
             "basics": {"name": name, "legal_name": name, "first": first, "last": last, "email": k.get("email", "")},
             "summary": "", "skills": [], "experience": [], "education": [], "certifications": []}
@@ -1770,6 +1898,19 @@ def write_kit(k: dict, out=None, userdata=None, templates=None) -> str:
     with open(mark, "w", encoding="utf-8") as fh:
         fh.write(owner)
     return "written"
+
+
+def learn_sync(force: bool = False) -> bool:
+    """EVERY ANSWER, EVERYWHERE (2026-12-14): push what a person answered / a site confirmed to the owner's
+    profile on jobhw.org, pull what they answered anywhere else (site chat, onboarding, another slot) into
+    memory.sqlite + rules.json. flows/learnsync.py; at most once a minute; never raises."""
+    try:
+        _flows()
+        import learnsync
+        return learnsync.tick(call, log=lambda *a: log(" ".join(str(x) for x in a)), force=force)
+    except Exception as e:
+        log("[warn] learn sync: %s: %s" % (type(e).__name__, str(e)[:120]))
+        return False
 
 
 def sync_kit(fetch=None) -> str:
@@ -1823,6 +1964,7 @@ def loop() -> None:
             log("[ERR] cannot read the profile", PROFILE, type(e).__name__)
             time.sleep(300)
             continue
+        learn_sync()                              # his/their answers <-> jobhw.org (also in a slot)
         try:
             if process_followups():
                 log("[i] answers arrived for a parked job - it is back in the queue")

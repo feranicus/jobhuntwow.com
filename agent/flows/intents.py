@@ -186,7 +186,8 @@ def learned_answers(db: str | None = None, limit: int = 150) -> list:
         try:
             # ANY scope: the engine stores his answer under the employer it was asked for. A question ABOUT
             # that employer ("why do you want to work here?") is NOT reusable and is left out.
-            rows = c.execute("SELECT question, answer FROM answers WHERE (source='human' OR confirmed=1) "
+            # 'server' = his OWN answer, learned on another channel and pulled from jobhw.org (learnsync.py)
+            rows = c.execute("SELECT question, answer FROM answers WHERE (source IN ('human','server') OR confirmed=1) "
                              "ORDER BY last_ts DESC LIMIT ?", (limit * 2,)).fetchall()
         finally:
             c.close()

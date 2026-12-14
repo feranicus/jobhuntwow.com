@@ -239,6 +239,9 @@ def remember(question: str, answer: str, scope: str = "global", source: str = "h
         return False
 
 
+SHORT_FACT = int(os.getenv("JHW_SHORT_FACT", "80"))
+
+
 def recall(question: str, scope: str = "global") -> str:
     """The best answer we have. A CONFIRMED answer for this employer beats a confirmed global one,
     which beats anything unconfirmed — evidence outranks recency."""
@@ -264,6 +267,16 @@ def recall(question: str, scope: str = "global") -> str:
             return ""
     if not rows:
         return ""
+    # JUNK IS NEVER SERVED, even if an older build stored it (2026-12-14: 'Verfügbar ab' was answered
+    # from the store with "Verfügbar ab* (erforderlich) always give one month..." - his INSTRUCTION, typed
+    # into the date box). learned.is_junk is the ONE rule; the store, the reader and the sync share it.
+    try:
+        import learned as LN
+        rows = [r for r in rows if not LN.is_junk(question, r["answer"])]
+    except Exception:
+        pass
+    if not rows:
+        return ""
     # A CONFIRMED ANSWER IS REUSABLE ACROSS EMPLOYERS — that is the entire point of learning. His
     # answer about his own career does not change because a different company is asking.
     # EXCEPT when the question is ABOUT the employer ("why do you want to work here", "what do you
@@ -272,6 +285,12 @@ def recall(question: str, scope: str = "global") -> str:
     usable = [r for r in rows if r["scope"] in (same, "global")]
     if not _about_employer(question):
         usable = usable or [r for r in rows if r["confirmed"]]
+        # A SHORT FACT HE TYPED is about HIM, not the employer, so it travels too (2026-12-14:
+        # 'Deutschkenntnisse' answered "Fluent B2" at one Personio tenant was asked again at the next two -
+        # an unconfirmed answer was locked to the host it was typed on). Long prose stays per employer
+        # unless he has given it twice.
+        usable = usable or [r for r in rows if len(str(r["answer"] or "").strip()) <= SHORT_FACT
+                            or int(r["uses"] or 0) >= 2]
     if not usable:
         return ""
     # exact scope first, then confirmed, then most used. Evidence outranks recency.

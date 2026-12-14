@@ -297,7 +297,11 @@ def _our_date() -> str:
         return iso_start(screening_defaults())
     except Exception:
         import datetime as _d
-        return (_d.date.today() + _d.timedelta(days=30)).isoformat()
+        try:
+            import standing as _ST   # ONE HOME: today + the user's notice period
+            return _ST.start_date().isoformat()
+        except Exception:
+            return (_d.date.today() + _d.timedelta(days=30)).isoformat()
 
 
 def _looks_like_date(v: str) -> bool:

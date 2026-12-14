@@ -355,7 +355,7 @@ def do_tests() -> bool:
                 # CLAUDE.md is re-injected on every turn: its size is a correctness property.
                 "tests/test_claude_md_size.py",
                 # the board he drags cards on, and the endpoint the drop calls (real HTTP)
-                "tests/test_pipeline_dnd.py",
+                "tests/test_pipeline_dnd.py", "tests/test_mobile_layout.py", "tests/test_onboarding_ui.py",
                 # who the job is with: the ladder, and the guard on its model rung
                 "tests/test_employer_ladder.py", "backend/app/jd_ingest.py",
                 # visitors against bots: three buckets, what each signal may prove, AND the visit
@@ -389,10 +389,10 @@ def do_tests() -> bool:
                 # its refusal to render "I could not look" as a zero, and the wiring check that
                 # proves the gate runs BEFORE the spend at every chokepoint.
                 "backend/app/llm_meter.py", "backend/app/hosts.py", "backend/app/resolve.py", "backend/app/usjob.py", "backend/app/security.py",
-                "backend/app/spend_watch.py", "tests/test_security_console.py", "tests/test_admin_users.py", "tests/test_scout_run.py", "tests/test_boards_sweep.py", "tests/test_data_status.py", "tests/test_startup_db.py", "tests/test_careers_pages.py", "tests/test_techmap.py", "tests/test_credits.py", "tests/test_stapply.py", "tests/test_titles_and_resume.py", "tests/test_fixtures_tracked.py", "tests/test_twin_lock.py", "tests/test_autopilot.py", "tests/test_pool.py", "tests/test_no_recorded_passwords.py",
+                "backend/app/spend_watch.py", "tests/test_security_console.py", "tests/test_admin_users.py", "tests/test_scout_run.py", "tests/test_boards_sweep.py", "tests/test_data_status.py", "tests/test_startup_db.py", "tests/test_careers_pages.py", "tests/test_techmap.py", "tests/test_credits.py", "tests/test_stapply.py", "tests/test_titles_and_resume.py", "tests/test_fixtures_tracked.py", "tests/test_twin_lock.py", "tests/test_autopilot.py", "tests/test_pool.py", "tests/test_electronic_chat.py", "tests/test_profiles.py", "tests/test_no_recorded_passwords.py",
                 # the ATS's OWN published form schema (Greenhouse API / Ashby GraphQL / Rippling page
                 # data, fixtures captured live) and the one ad/tracker list the apply browser aborts
-                "agent/flows/formschema.py", "agent/flows/adblock.py", "agent/flows/intents.py", "agent/flows/jevstep.py", "agent/flows/snapshot.py", "agent/flows/docstore.py", "agent/flows/improve.py", "agent/flows/confirm.py", "agent/flows/fixplan.py",
+                "agent/flows/formschema.py", "agent/flows/adblock.py", "agent/flows/intents.py", "agent/flows/jevstep.py", "agent/flows/snapshot.py", "agent/flows/docstore.py", "agent/flows/improve.py", "agent/flows/confirm.py", "agent/flows/fixplan.py", "agent/flows/standing.py",
                 # The project portfolio (his projects, picked per posting by arithmetic) and the
                 # TOP-5 cover letter he asked for by name: the five must BE five, must survive the
                 # audit round, and must reach the rendered file.

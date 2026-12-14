@@ -29,7 +29,7 @@ export default function Electronic() {
   return (
     <>
       <h1 className="page-h">Electronic {model ? <span className="tag">{model}</span> : null}</h1>
-      <p className="page-sub">Live chat on your DigitalOcean Qwen. Ask it to find roles, tailor your CV, or explain a step.</p>
+      <p className="page-sub">Chat with Electronic, your job-search agent. Ask it to find roles, tailor your CV, or explain a step.</p>
       <div className="chat">
         <div className="chat-body" ref={bodyRef}>
           {msgs.map((m, i) => (

@@ -60,6 +60,7 @@ MISSING_JS = r"""
       continue;
     }
     value = el.tagName === 'SELECT' ? (el.selectedIndex > 0 ? txt(el.options[el.selectedIndex]) : '') : (el.value || '').trim();
+    if (type === 'password' && value) value = '***';      // a password never reaches form.json
     const opts = el.tagName === 'SELECT' ? [...el.options].map(o => txt(o)).filter(Boolean).slice(0, 40) : [];
     if (value) out.filled.push({label, type, value: value.slice(0, 120)});
     else if (required) out.missing.push({label, type, options: opts});
@@ -99,6 +100,7 @@ def take(cdp: str, out_dir: str, item_id: str, reason: str, host_hint: str = "",
             facts.update(reason=reason, item=item_id, ts=time.time())
             with open(os.path.join(d, "form.json"), "w", encoding="utf-8") as fh:
                 json.dump(facts, fh, indent=1)
+            facts["session"] = save_session(page, d)
             facts["dir"] = d
             print("[snapshot] saved %s - %d required field(s) empty, %d error(s), %d filled" % (
                 d, len(facts.get("missing") or []), len(facts.get("errors") or []), len(facts.get("filled") or [])), flush=True)
@@ -106,6 +108,112 @@ def take(cdp: str, out_dir: str, item_id: str, reason: str, host_hint: str = "",
     except Exception as e:
         print("[snapshot] could not save: %s: %s" % (type(e).__name__, str(e)[:120]), flush=True)
         return {}
+
+
+# ─────────────────────────────────────────────── THE SESSION, so "finish it yourself" resumes (2026-12-14)
+# His words: "it needs to give me its saved state just before it skipped or received captcha ... not begin
+# from nothing". The page's own site session (cookies + localStorage of THAT site only) is kept beside the
+# snapshot, chmod 600, never in git (out/ is gitignored), never printed. handoff() restores it into the
+# live Chrome, opens the saved URL and puts the saved values back - no model call.
+def _site(host: str) -> str:
+    parts = [p for p in str(host or "").lower().split(".") if p]
+    n = 3 if len(parts) >= 3 and parts[-2] in ("co", "com", "org", "ac", "gov", "net") and len(parts[-1]) == 2 else 2
+    return ".".join(parts[-n:])
+
+
+def site_only(state: dict, url: str) -> dict:
+    """PURE. The storage_state reduced to the page's own site - never every site the browser has seen."""
+    from urllib.parse import urlparse
+    site = _site(urlparse(str(url or "")).hostname or "")
+    if not site:
+        return {"cookies": [], "origins": []}
+    ck = [c for c in (state or {}).get("cookies", []) or []
+          if str(c.get("domain", "")).lstrip(".").lower().endswith(site)]
+    og = [o for o in (state or {}).get("origins", []) or []
+          if (urlparse(str(o.get("origin", ""))).hostname or "").lower().endswith(site)]
+    return {"cookies": ck, "origins": og}
+
+
+def save_session(page, d: str) -> str:
+    """-> 'saved N cookie(s)' / the reason it was not. Never raises, never logs a value."""
+    try:
+        st = site_only(page.context.storage_state(), page.url)
+        path = os.path.join(d, "session.json")
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(st, fh)
+        return "saved %d cookie(s), %d origin(s)" % (len(st["cookies"]), len(st["origins"]))
+    except Exception as e:
+        return "session not saved: %s" % type(e).__name__
+
+
+def restore(cdp: str, snap: dict, fill_js: str = "", select_js: str = "", connect=None) -> dict:
+    """FINISH IT YOURSELF FROM WHERE IT STOPPED. Puts the saved session into the live Chrome, opens the saved
+    URL in a NEW tab (left open for him), and puts back every saved value - text by FILL_JS, a list by
+    SELECT_JS, read back by the page itself. Passwords ('***') and ticks are never replayed.
+    -> {'ok', 'url', 'cookies', 'refilled', 'missed', 'why'}. Never raises."""
+    res = {"ok": False, "url": str((snap or {}).get("url") or ""), "cookies": 0, "refilled": 0, "missed": [], "why": ""}
+    d = str((snap or {}).get("dir") or "")
+    if not res["url"].startswith("http"):
+        res["why"] = "no saved page for this job"
+        return res
+    try:
+        st = json.load(open(os.path.join(d, "session.json"), encoding="utf-8")) if d else {}
+    except (OSError, ValueError):
+        st = {}
+    if connect is not None:
+        # an INJECTED browser (tests, or a caller that already holds one) needs no Playwright import -
+        # his PC has no Playwright, and a check that only runs where it is installed is not a check
+        import contextlib
+        _pw_cm = contextlib.nullcontext(None)
+    else:
+        try:
+            from playwright.sync_api import sync_playwright
+        except Exception as e:
+            res["why"] = "playwright unavailable: %s" % type(e).__name__
+            return res
+        _pw_cm = sync_playwright()
+    try:
+        with _pw_cm as pw:
+            b = (connect or pw.chromium.connect_over_cdp)(cdp)
+            ctx = b.contexts[0] if b.contexts else b.new_context()
+            if st.get("cookies"):
+                ctx.add_cookies(st["cookies"])
+                res["cookies"] = len(st["cookies"])
+            page = ctx.new_page()
+            for o in st.get("origins") or []:
+                if o.get("localStorage"):
+                    try:
+                        page.goto(o["origin"], wait_until="domcontentloaded", timeout=30000)
+                        page.evaluate("(kv)=>{for(const x of kv){try{localStorage.setItem(x.name,x.value)}catch(e){}}}",
+                                      o["localStorage"])
+                    except Exception:
+                        pass
+            page.goto(res["url"], wait_until="domcontentloaded", timeout=45000)
+            page.wait_for_timeout(1500)
+            for f in (snap.get("filled") or []):
+                lab, val, typ = str(f.get("label") or ""), str(f.get("value") or ""), str(f.get("type") or "")
+                if not lab or not val or val == "***" or typ in ("checkbox", "radio", "password", "file"):
+                    continue
+                try:
+                    if typ == "select" and select_js:
+                        r = page.evaluate(select_js, {"label": lab, "want": val}) or {}
+                    elif fill_js:
+                        r = page.evaluate(fill_js, {"label": lab, "value": val}) or {}
+                    else:
+                        r = {}
+                    ok = bool(r.get("ok"))
+                except Exception:
+                    ok = False
+                if ok:
+                    res["refilled"] += 1
+                else:
+                    res["missed"].append(lab[:60])
+            res["ok"] = True
+            res["url"] = page.url
+    except Exception as e:
+        res["why"] = "%s: %s" % (type(e).__name__, str(e)[:100])
+    return res
 
 
 def plan(facts: dict, route=None) -> dict:
@@ -182,6 +290,17 @@ def selftest() -> int:
         fails.append("every answer is stored")
     if plan({"missing": []})["ask"] != [] or plan(facts, route=lambda fs: (_ for _ in ()).throw(OSError("x")))["ask"].__len__() != 3:
         fails.append("nothing missing = nothing to ask; routing down = ask them all")
+    st = {"cookies": [{"name": "sid", "domain": ".personio.com"}, {"name": "x", "domain": "tracker.example"},
+                      {"name": "a", "domain": "acme.jobs.personio.com"}],
+          "origins": [{"origin": "https://acme.jobs.personio.com", "localStorage": [{"name": "k", "value": "v"}]},
+                      {"origin": "https://www.google.com", "localStorage": []}]}
+    so = site_only(st, "https://acme.jobs.personio.com/job/9")
+    if [c["name"] for c in so["cookies"]] != ["sid", "a"] or [o["origin"] for o in so["origins"]] != ["https://acme.jobs.personio.com"]:
+        fails.append("only the page's OWN site session is kept - never another site's cookies")
+    if _site("jobs.example.co.uk") != "example.co.uk":
+        fails.append("a two-label public suffix keeps three labels")
+    if "type === 'password' && value) value = '***'" not in MISSING_JS:
+        fails.append("a password value never reaches form.json")
     for f in fails:
         print("  FAIL  " + f)
     print("snapshot selftest: %d check(s) failed" % len(fails))

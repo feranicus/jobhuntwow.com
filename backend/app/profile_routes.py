@@ -1,0 +1,116 @@
+"""The routes over profiles.py (2026-12-14). Session routes: the signed-in user's OWN profile only.
+Worker routes: the twin worker's token - 'main' = HIS account, 'slotN' = that slot's leaseholder
+(pool.identity / pool.owner_for, the same scoping as every other worker route). Nothing here is public."""
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import Response
+from pydantic import BaseModel
+
+from . import profiles as P
+from .auth import require_user
+
+router = APIRouter()
+
+
+class AnswerReq(BaseModel):
+    key: str = ""
+    question: str = ""
+    answer: str = ""
+
+
+class SkipReq(BaseModel):
+    key: str
+
+
+class LearnedReq(BaseModel):
+    answers: list = []
+    rules: list = []
+
+
+@router.get("/api/profile")
+def r_profile(user: str = Depends(require_user)):
+    return P.state(user)
+
+
+@router.post("/api/profile/answer")
+def r_answer(req: AnswerReq, user: str = Depends(require_user)):
+    if req.key and req.key in P.BANK_BY_KEY:
+        ok, why = P.answer_bank(user, req.key, req.answer)
+    elif req.question.strip():
+        ok, why = P.learn(user, req.question, req.answer, source="web")
+    else:
+        raise HTTPException(status_code=400, detail="a bank key or a question is required")
+    if not ok:
+        raise HTTPException(status_code=400, detail=why)
+    return P.state(user)
+
+
+@router.post("/api/profile/skip")
+def r_skip(req: SkipReq, user: str = Depends(require_user)):
+    if not P.skip(user, req.key):
+        raise HTTPException(status_code=400, detail="only an optional question can be skipped")
+    return P.state(user)
+
+
+@router.delete("/api/profile/answer/{key}")
+def r_forget(key: str, user: str = Depends(require_user)):
+    P.forget(user, key)
+    return P.state(user)
+
+
+@router.get("/api/profile/candidate.md")
+def r_candidate(user: str = Depends(require_user)):
+    return Response(P.render_candidate_md(user, user), media_type="text/markdown; charset=utf-8",
+                    headers={"Content-Disposition": 'attachment; filename="candidate.md"'})
+
+
+# ------------------------------------------------------------------------------------ the twin
+def _worker(request: Request) -> str:
+    from .main import require_worker      # at call time: main imports THIS module
+    return require_worker(request)
+
+
+def worker_owner(ident: str) -> str:
+    """'main' -> HIS account; 'slotN' -> its leaseholder; '' -> nobody (a slot between leases)."""
+    from . import autopilot as _ap, pool as _pool
+    if ident == "main":
+        return sorted(_ap.USERS)[0] if _ap.USERS else ""
+    return _pool.owner_for(ident) or ""
+
+
+def ingest(owner: str, answers: list, rules: list) -> dict:
+    stored, refused = 0, []
+    for a in (answers or [])[:500]:
+        if not isinstance(a, dict):
+            continue
+        src = str(a.get("source") or "learned")
+        src = {"human": "telegram", "server": "learned"}.get(src, src)
+        ok, why = P.learn(owner, a.get("question", ""), a.get("answer", ""), source=src,
+                          scope=str(a.get("scope") or "global"), confirmed=bool(a.get("confirmed")))
+        stored += ok
+        if not ok:
+            refused.append(why)
+    nrules = 0
+    for r in (rules or [])[:100]:
+        kind = str((r or {}).get("kind") if isinstance(r, dict) else r or "").strip().lower()
+        if kind and ":" in kind:
+            nrules += P.add_rule(owner, kind, str((r or {}).get("text", "") if isinstance(r, dict) else ""))
+    return {"ok": True, "stored": stored, "refused": len(refused), "rules": nrules}
+
+
+@router.post("/api/autopilot/worker/learned")
+def r_worker_learned_post(req: LearnedReq, ident: str = Depends(_worker)):
+    owner = worker_owner(ident)
+    if not owner:
+        raise HTTPException(status_code=409, detail="this slot has no leaseholder")
+    return ingest(owner, req.answers, req.rules)
+
+
+@router.get("/api/autopilot/worker/learned")
+def r_worker_learned_get(ident: str = Depends(_worker)):
+    owner = worker_owner(ident)
+    if not owner:
+        raise HTTPException(status_code=409, detail="this slot has no leaseholder")
+    d = P.learned_for_worker(owner)
+    d["candidate_md"] = P.render_candidate_md(owner, owner)
+    d["owner"] = owner
+    return d

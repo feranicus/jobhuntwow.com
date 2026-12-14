@@ -5,4 +5,6 @@ WORKDIR /app
 COPY jhw_bot.py /app/jhw_bot.py
 # his documents (files he sends in Telegram) - ONE home, shared with the form engine
 COPY flows/docstore.py /app/flows/docstore.py
+# his standing rules + languages ("never apply to French jobs") - ONE home, shared with the worker
+COPY flows/standing.py /app/flows/standing.py
 CMD ["python3","/app/jhw_bot.py"]

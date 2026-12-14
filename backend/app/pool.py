@@ -245,5 +245,15 @@ def kit(slot: str) -> dict:
     first = next((ln.strip() for ln in resume.splitlines() if ln.strip()), "")
     name = first if 2 <= len(first.split()) <= 5 and len(first) <= 60 and "@" not in first else ""
     lease = hashlib.sha1(("%s:%s" % (slot, owner)).encode()).hexdigest()[:12]
-    return {"owner": owner, "lease": lease, "name": name, "email": owner, "resume": resume[:60000],
-            "cover": (bl.get("cover") or {}).get("text", "")[:20000]}
+    k = {"owner": owner, "lease": lease, "name": name, "email": owner, "resume": resume[:60000],
+         "cover": (bl.get("cover") or {}).get("text", "")[:20000]}
+    # EVERYTHING THIS USER EVER ANSWERED (2026-12-14): their onboarding + every learned answer and standing
+    # rule, rendered as the candidate.md the engine parses - so a NEW slot starts knowing it all.
+    try:
+        from . import profiles as _prof
+        k["candidate_md"] = _prof.render_candidate_md(owner, owner)
+        k["name"] = k["name"] or _prof.bank_answers(owner).get("full_name", "")
+    except Exception as e:                      # the kit must still go out; say why it is thinner
+        k["candidate_md"] = ""
+        k["profile_error"] = type(e).__name__
+    return k

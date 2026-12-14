@@ -274,7 +274,11 @@ export default function Pipeline() {
       </p>
       {err && <div className="err">{err}</div>}
       {note && <p className="muted">{note}</p>}
-      <div className="kan">
+      {/* THE BOARD IS ITS OWN SCROLL AREA (2026-12-14): it used to grow with its tallest column, so
+          the horizontal scrollbar sat at the very bottom of the PAGE and the stages past "Hiring
+          manager" were out of reach without scrolling all the way down. Fixed height = the
+          viewport; the scrollbar is the board's, always on screen. */}
+      <div className="kan" role="region" aria-label="pipeline board - scroll sideways for more stages">
         {COLS.map(([key, label, hint]) => {
           const cards = rows.filter((r) => txt(r.stage) === key);
           return (
@@ -287,6 +291,8 @@ export default function Pipeline() {
               onDrop={(ev) => onDrop(ev, key)}
             >
               <h4 title={hint}>{label} {cards.length ? `(${cards.length})` : ""}</h4>
+              {/* the column scrolls INSIDE itself, so the board's own horizontal scrollbar stays on screen */}
+              <div className="kbody">
               {cards.map((r) => {
                 const id = txt(r.job_id);
                 return (
@@ -327,7 +333,7 @@ export default function Pipeline() {
                       {r.sent_ts ? ` · sent ${day(r.sent_ts)}` : ""}
                     </small>
                     <br />
-                    <small style={{ color: "var(--green)" }}>
+                    <small className="kfile" style={{ color: "var(--green)" }}>
                       {txt(r.resume_file) || (Array.isArray(r.files) && r.files.length
                         ? r.files.map(txt).join(", ")
                         : "no document on record")}
@@ -354,6 +360,7 @@ export default function Pipeline() {
                 );
               })}
               {!cards.length && <small className="muted">drop here</small>}
+              </div>
             </div>
           );
         })}

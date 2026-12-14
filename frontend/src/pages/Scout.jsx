@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { getJSON, postJSON } from "../api.js";
+import { getJSON, postJSON, openElectronic } from "../api.js";
+import ProfileBanner from "../components/ProfileBanner.jsx";
 
 // Every value from the backend is coerced to text before it renders (CLAUDE.md rule 5): the
 // jobs come from a third-party feed, so a shape change must never white-screen the page.
@@ -174,6 +175,7 @@ const AP_STATE = { qualified: "#0d9488", applied: "#16a34a", rejected: "#64748b"
   failed: "#c0392b", working: "#2563eb", queued: "#475569" };
 // ONE BUTTON PER LOG (2026-12-11, his order): the server keeps each file; nothing here is parsed.
 const AP_LOGS = [
+  ["candidate", "candidate.md", "your profile exactly as Electronic uses it on every form right now - every answer it learned is in it"],
   ["answers", "Learned answers", "everything you answered on Telegram, remembered for every future form (candidate.md stays yours)"],
   ["cost", "Run cost", "what the last run cost: models by phase, the twin droplet's hours, per job and per application"],
   ["all", "Everything", "docker compose logs of all four containers, interleaved - what `jhw.py logs` showed on your PC"],
@@ -195,6 +197,7 @@ const AP_LOGS = [
 function AutopilotPanel({ runId, count, sourcesButton }) {
   const [s, setS] = useState(null);
   const [msg, setMsg] = useState("");
+  const [needProfile, setNeedProfile] = useState("");
   const [open, setOpen] = useState(true);
   const [page, setPage] = useState(0);            // the results table, 50 a page
   const [filter, setFilter] = useState("");       // "" = every final state
@@ -256,8 +259,17 @@ function AutopilotPanel({ runId, count, sourcesButton }) {
   if (!s || !s.allowed) return <p className="page-sub">{sourcesButton}</p>;
   const start = async () => {
     if (!runId) return;
-    if (!confirm(`Hand all ${Number(count) || 0} jobs of this search to the autopilot? It qualifies each one against your profile and APPLIES to the ones that fit, 24/7.`)) return;
+    if (!confirm(`Hand all ${Number(count) || 0} jobs of this search to Electronic? It qualifies EVERY job against your profile first, tailors a resume and cover letter for the ones that fit (they appear in your Pipeline), and only then applies to them, 24/7.`)) return;
     try { const r = await postJSON("/api/autopilot/start", { run_id: runId });
+      // NO PROFILE, NO APPLICATIONS (2026-12-14): a user who never built their candidate.md is sent to
+      // the Q&A with Electronic instead of a form filler with nothing to fill from. The body may carry it
+      // flat or inside FastAPI's `detail`; both are read.
+      const pd = r && typeof r.detail === "object" && r.detail ? r.detail : (r || {});
+      if (txt(pd.detail) === "profile_incomplete" || txt(r && r.detail) === "profile_incomplete" || txt(pd.code) === "profile_incomplete") {
+        setNeedProfile(txt(pd.message) || "Electronic needs your profile before it can apply for you.");
+        openElectronic("profile");
+        return;
+      }
       setMsg(r.ok ? `Queued ${r.queued} job(s)${Number(r.requeued) ? ` (${Number(r.requeued)} retried under the new rules)` : ""}; ${r.duplicate} were already done in an earlier run.${(() => { const p = r.pool || {};
         return txt(p.slot) && txt(p.slot) !== "main" ? ` Your private browser (${txt(p.slot)}) is starting - give it a minute.`
           : txt(p.state) === "waiting" ? ` All browsers are busy: you are number ${Number(p.position) || 0} in the queue, it starts by itself.` : ""; })()}` : txt(r.detail || r.why));
@@ -345,6 +357,17 @@ function AutopilotPanel({ runId, count, sourcesButton }) {
         {AP_LOGS.map(([k, label, hint]) => (
           <a key={k} className="btn sm ghost" href={`/api/autopilot/logs/${k}`} download title={hint}>{label}</a>))}
       </div>}
+      {!s.main && <div className="row" style={{ gap: 8, flexWrap: "wrap", alignItems: "center", margin: "0 0 14px" }}>
+        <span className="page-sub" style={{ margin: 0 }}>Download:</span>
+        <a className="btn sm ghost" href="/api/profile/candidate.md" download
+           title="your profile as Electronic uses it - every answer you gave, kept for every future form">candidate.md</a>
+      </div>}
+      {needProfile && (
+        <div className="banner profile-banner">
+          🤖 {needProfile}{" "}
+          <button className="btn sm" type="button" onClick={() => openElectronic("profile")}>Set up my profile with Electronic</button>
+        </div>
+      )}
       {msg && <p className="page-sub">{msg}</p>}
       {open && camp && (
         <div className="card" style={{ marginBottom: 14 }}>
@@ -381,7 +404,7 @@ function AutopilotPanel({ runId, count, sourcesButton }) {
               <span key={k} style={{ display: "inline-flex", gap: 2 }}>
                 <button className={`btn sm ${view === k ? "" : "ghost"}`} onClick={() => setView(k)} title={`show the ${label} log in the window`}>{label}</button>
                 {k === "live"
-                  ? <button className="btn sm ghost" title="download the live events as a file" onClick={() => saveText(liveText(), "autopilot-live-events")}>⬇</button>
+                  ? <button className="btn sm ghost" title="download the live events as a file" onClick={() => saveText(liveText(), "electronic-live-events")}>⬇</button>
                   : <a className="btn sm ghost" href={`/api/autopilot/logs/${k}`} download title={`download the whole ${label} log as a file`}>⬇</a>}
               </span>))}
           </div>
@@ -461,7 +484,7 @@ function JobDetail({ id, onBack }) {
   if (!d.known) return (
     <div className="card" style={{ marginTop: 8 }}>
       <button className="btn sm ghost" onClick={onBack}>← Back to results</button>
-      <p>This job is not in your autopilot (or it was removed). {txt(d.error)}</p></div>);
+      <p>Electronic is not working on this job (or it was removed). {txt(d.error)}</p></div>);
   const f = d.fit || {}, res = d.result || {};
   const when = (t) => (t ? new Date(Number(t) * 1000).toLocaleString() : "");
   return (
@@ -670,6 +693,7 @@ export default function Scout() {
   return (
     <>
       <h1 className="page-h">Job Scout</h1>
+      <ProfileBanner />
       <p className="page-sub">Open roles from the ATS (Workday, Greenhouse, Lever, Ashby, BambooHR, iCIMS…) and, live, LinkedIn, Indeed, Glassdoor and 150+ more. Last 30 days only.</p>
       <DataStatus />
       <p className="page-sub" style={{ fontSize: 12 }}>Built on open data and code - see <a href="/credits">sources and licences</a> (storesignalhq CC BY 4.0, Israeli Tech Map ODbL 1.0, Stapply CC0, Startup DB Apache-2.0, job-board-aggregator and Ever Jobs MIT).</p>

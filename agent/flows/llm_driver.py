@@ -100,6 +100,10 @@ try:
 except Exception:                                                            # pragma: no cover
     ES = None
 try:
+    import standing as ST            # his languages, standing rules and the start date (flows/standing.py)
+except Exception:                                                            # pragma: no cover
+    ST = None
+try:
     import workday_wd as WD          # candidate.md has ONE parser (presubmit.py's rule)
 except Exception:                                                            # pragma: no cover
     WD = None
@@ -1426,6 +1430,11 @@ def _salary_answer(label: str, d: dict | None = None) -> str:
     v = re.sub(r"[^\d]", "", str(v or ""))
     if not v:
         return ""
+    # BASE + BONUS (2026-12-14, his words: "120k euro base + bonus if there is a place for bonus"): only where the
+    # question has ROOM for it - it names a bonus, variable pay, OTE or the total package. A plain salary box gets digits.
+    if str(d.get("salary_plus_bonus") or "").strip().lower() in ("yes", "true", "1") and \
+            re.search(r"bonus|variable|\bote\b|on.target|total (comp|compensation|cash|package)|package|gesamt|pr(ä|ae)mie", label, re.I):
+        return "%s %s base salary %s, plus bonus" % (v, cur, per)
     return "%s %s %s" % (v, cur, per) if re.search(r"currency", label, re.I) else v
 
 
@@ -1675,6 +1684,13 @@ def _text_answer(label: str, ats: str = "", employer: str = "",
     v = _salary_answer(label, defaults or None)
     if v:
         return v, "profile"                      # his salary: candidate.md beats an older recording (150000)
+    if ST is not None:
+        try:
+            v = ST.language_answer(label)
+            if v:
+                return v, "profile"              # his languages: candidate.md (French: None -> "No")
+        except Exception:
+            pass
     if KB is not None and ats:
         try:
             v = KB.known_value(ats, label) or ""
@@ -1687,6 +1703,14 @@ def _text_answer(label: str, ats: str = "", employer: str = "",
             v = LN.recall(label, employer=employer) or ""
             if v:
                 return str(v), "learned"
+        except Exception:
+            pass
+    if ST is not None:
+        try:
+            if ST.is_start_date(label):
+                # COMPUTED (today + 30), never asked (2026-12-14: "Verfügbar ab" asked ~11 times). AFTER rung 1/2,
+                # so what HE typed on this ATS ("one month" for 'Notice period / availability') still wins.
+                return ST.start_date().isoformat(), "fact"
         except Exception:
             pass
     if ES is not None:
@@ -1823,6 +1847,10 @@ async def _ladder_fill(page, r: dict, els: list, miss: list, *, ats: str = "", e
                 # a US job: the closed list gets HIS written US answer (sponsorship No, ...), picked
                 # by the same matcher the ladder uses - never the EU defaults, never a model
                 value, via = us_v, "us_presence"
+            elif is_select and ST is not None and ST.language_answer(lab) and ST.pick_option(ST.language_answer(lab), opts):
+                # HIS LANGUAGE LEVEL from candidate.md, matched onto the widget's own options
+                # ('Deutschkenntnisse' was asked three times on three Personio forms)
+                value, via = ST.pick_option(ST.language_answer(lab), opts), "profile"
             elif is_select and CH is not None:
                 # A CLOSED LIST. `choose.decide` runs the SAME ladder and its answer is GUARANTEED
                 # to be one of the options we showed it (every layer goes through `_pick`), so a
@@ -1883,6 +1911,9 @@ async def _ladder_fill(page, r: dict, els: list, miss: list, *, ats: str = "", e
             continue
         if not value:
             continue
+        if ST is not None and not is_select and ST.is_start_date(lab):
+            # Personio parses only dd.mm.yyyy: '11-01-2027' left the box EMPTY and he was asked again
+            value = ST.format_date(str(value), lab, str(el.get("placeholder") or ""))
         # THE REPEAT-BREAKER APPLIES TO THE LADDER TOO. A deterministic answer the page keeps
         # rejecting is not more correct for being deterministic. Same dict and same threshold as the
         # model path, so the PAGE FINGERPRINT that resets the model's counters resets these as well
@@ -1922,7 +1953,8 @@ async def _ladder_fill(page, r: dict, els: list, miss: list, *, ats: str = "", e
                     if not res.get("ok"):
                         raise RuntimeError(str(res.get("why") or "fill failed"))
                 if re.search(r"date|dd[-/]mm|mm[-/]dd|yyyy",
-                             lab + " " + str(el.get("placeholder") or ""), re.I):
+                             lab + " " + str(el.get("placeholder") or ""), re.I) or (
+                        ST is not None and ST.is_start_date(lab)):
                     # THE SAME helpers the model path uses, not a second copy: text first (most ATS
                     # date boxes are plain inputs), then the CALENDAR, because NTT's is a READ-ONLY
                     # react-datepicker that no text path can ever fill. Never Escape on a date
@@ -1956,7 +1988,9 @@ async def _ladder_fill(page, r: dict, els: list, miss: list, *, ats: str = "", e
         # value that came from knowledge or the profile is already remembered somewhere better.
         if LN is not None and via in ("human", "documents", "panel", "fact"):
             try:
-                LN.remember(lab, str(value), employer=employer)
+                # THE REAL SOURCE (2026-12-14): a panel/documents/fact value is a MODEL's or a file's, not his.
+                # Stored as 'human' it was synced to his DB and candidate.md as if he had said it.
+                LN.remember(lab, str(value), employer=employer, source=("human" if via == "human" else "model:" + via))
             except Exception:
                 pass
         try:

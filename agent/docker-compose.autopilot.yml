@@ -225,7 +225,7 @@ services:
     - JHW_OUT=/agent/out
     - JHW_PROFILE=/agent/userdata/candidate.md
     - JHW_DATA=/agent/templates/resume_data.json
-    - JHW_ASK_CHANNEL=none
+    - JHW_ASK_CHANNEL=bridge   # questions go to the in-site Electronic chat (web_ask), never Telegram
     - JHW_SLOT=slot1
     - JHW_STAGEHAND=0
     - JHW_AUTOPILOT=1
@@ -300,7 +300,7 @@ services:
     - JHW_OUT=/agent/out
     - JHW_PROFILE=/agent/userdata/candidate.md
     - JHW_DATA=/agent/templates/resume_data.json
-    - JHW_ASK_CHANNEL=none
+    - JHW_ASK_CHANNEL=bridge   # questions go to the in-site Electronic chat (web_ask), never Telegram
     - JHW_SLOT=slot2
     - JHW_STAGEHAND=0
     - JHW_AUTOPILOT=1

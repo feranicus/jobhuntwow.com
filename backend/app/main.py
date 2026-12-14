@@ -92,6 +92,10 @@ app.include_router(proxy_router)
 # Adds /api/auth/signup, /api/auth/login, /api/auth/verify, /api/auth/logout, /api/me.
 app.include_router(auth_router)
 app.include_router(electronic_router)
+from .electronic_chat import router as electronic_chat_router  # noqa: E402  the in-site Electronic chat
+app.include_router(electronic_chat_router)
+from .profile_routes import router as profile_router  # noqa: E402  every answer, per user, on DO
+app.include_router(profile_router)
 
 # WHO IS ACTUALLY USING THIS — visitors against bots, three buckets, plus the browser probe.
 # Its own middleware (see visitors.py: observability.py is read-only on the operator's machine) and
@@ -495,21 +499,79 @@ async def models(user: str = Depends(require_user)):
         d["models"] = [m for m in d["models"] if m in allow]
     return d
 
+# ---------- connections: MEASURED, never a stored flag ----------
+# 2026-12-14, his Dashboard: WhatsApp said "connected" (we never had WhatsApp - typing a phone number
+# into the old form set connected=True and nothing ever checked it), Telegram said "not set" while
+# his bot was answering him every day (the bot's token lives in the twin's env, the flag in a JSON
+# file nobody wrote), and a "Qwen" card advertised a model this site no longer uses. A connection
+# state is now read from the thing itself: the twin's Telegram conversation log arriving, the
+# models the site actually routes to. A source we cannot read is "unknown", never "disconnected".
+TG_FRESH_S = int(os.getenv("JHW_TG_FRESH_S", "1200"))   # the twin uploads its logs every minute
+
+
+def _telegram_state(user: str, now: float = None) -> dict:
+    """What proves Telegram works for THIS account. Only his account has a Telegram bot (the
+    candidate bot on the twin); everyone else talks to Electronic in the site's own chat."""
+    import time as _t
+    now = _t.time() if now is None else now
+    try:
+        from . import autopilot as _ap
+        mine = _ap.is_main(user)
+    except Exception as e:
+        return {"state": "unknown", "connected": None, "detail": "could not tell whose account this is (%s)" % type(e).__name__}
+    if not mine:
+        return {"state": "off", "connected": False,
+                "detail": "Telegram is not set up for this account - talk to Electronic in the chat on this site"}
+    try:
+        path = os.path.join(_ap.logs_dir(), "telegram.log")
+        age = now - os.path.getmtime(path)
+        with open(path, "rb") as fh:
+            fh.seek(max(0, os.path.getsize(path) - 65536))
+            tail = fh.read().decode("utf-8", "replace")
+    except FileNotFoundError:
+        return {"state": "unknown", "connected": None,
+                "detail": "no Telegram log has arrived from the twin yet, so it cannot be confirmed either way"}
+    except Exception as e:
+        return {"state": "unknown", "connected": None, "detail": "the Telegram log could not be read (%s)" % type(e).__name__}
+    if not tail.strip():
+        return {"state": "unknown", "connected": None, "detail": "the Telegram log from the twin is empty"}
+    mins = int(age // 60)
+    if age > TG_FRESH_S:
+        return {"state": "unknown", "connected": None,
+                "detail": "no word from the twin's Telegram bot for %d min - it may be down" % mins}
+    return {"state": "connected", "connected": True,
+            "detail": "your Telegram bot on the twin is live - its conversation log arrived %s" %
+                      ("under a minute ago" if mins < 1 else "%d min ago" % mins)}
+
+
+def _models_state() -> dict:
+    try:
+        names = sorted(set(llm.routing_table().values()))
+    except Exception as e:
+        return {"state": "unknown", "connected": None, "models": [], "detail": "model table unreadable (%s)" % type(e).__name__}
+    key = bool(os.getenv("DO_INFERENCE_KEY"))
+    return {"state": "connected" if (names and key) else ("off" if not key else "unknown"),
+            "connected": bool(names and key), "models": names,
+            "detail": ("%d models from %d vendors, inference key present" % (len(names), len({n.split('-')[0] for n in names})))
+                      if key else "no inference key on the server"}
+
+
 @app.get("/api/connections")
 def connections(user: str = Depends(require_user)):
-    return store.get_public()
+    pub = store.get_public()
+    return {"electronic": _models_state(),
+            "telegram": _telegram_state(user),
+            "linkedin": pub.get("linkedin", {"connected": False})}
 
 @app.post("/api/connections")
 def set_connection(req: ConnReq, user: str = Depends(require_user)):
-    patch = dict(req.patch)
-    # derive a "connected" flag from meaningful fields, keep secrets server-side
-    if req.section == "telegram" and patch.get("bot_token"):
-        patch["connected"] = True
-    if req.section == "linkedin" and patch.get("cookies"):
-        patch = {"has_cookies": True, "connected": True}  # never echo the cookies back
-    if req.section == "qwen" and patch.get("model"):
-        patch["connected"] = True
-    return store.update(req.section, patch)
+    if req.section not in ("linkedin",):
+        # Qwen, WhatsApp and the old on/off "hermes" flag are gone; Telegram is MEASURED, not typed in.
+        raise HTTPException(400, "only LinkedIn cookies can be set here")
+    if not (req.patch or {}).get("cookies"):
+        raise HTTPException(400, "paste the LinkedIn cookies to connect")
+    store.update("linkedin", {"has_cookies": True, "connected": True})  # never echo the cookies back
+    return connections(user)
 
 # ---------- Hermes chat (real Qwen, streamed) ----------
 @app.post("/api/chat")
@@ -687,7 +749,8 @@ def autopilot_log_download(kind: str, tail: int = 0, user: str = Depends(require
         return _Resp(content=_ap.read_log(kind, tail=min(max(int(tail), 1000), 1_000_000)),
                      media_type="text/plain; charset=utf-8")
     return _Resp(content=_ap.read_log(kind), media_type="text/plain; charset=utf-8",
-                 headers={"Content-Disposition": 'attachment; filename="autopilot-%s-%s.log"'
+                 headers={"Content-Disposition": ('attachment; filename="candidate-%s.md"' % time.strftime("%Y%m%d-%H%M"))
+                          if kind == "candidate" else 'attachment; filename="autopilot-%s-%s.log"'
                           % (kind, time.strftime("%Y%m%d-%H%M"))})
 
 
@@ -696,6 +759,17 @@ def autopilot_start(req: AutopilotStartReq, user: str = Depends(require_user)):
     from . import autopilot as _ap, scout_run as _sr
     if not _ap.allowed(user):
         raise HTTPException(status_code=403, detail="the autopilot is not enabled for this account")
+    # ONBOARDING FIRST (2026-12-14): a NEW user's applications need their own answers (contact, salary,
+    # self-declarations, languages). Without them every form becomes a question. His account is exempt -
+    # his candidate.md exists - but his answers still flow into the same store.
+    if not _ap.is_main(user):
+        from . import profiles as _prof
+        if not _prof.complete(user):
+            st = _prof.state(user)
+            return JSONResponse(status_code=409, content={
+                "detail": "profile_incomplete",
+                "message": "Finish your profile with Electronic first (the robot button, bottom right)",
+                "missing": st.get("missing_required", 0)})
     run = _sr._get(req.run_id, user)
     res = _sr.results(req.run_id, user)
     if not run or not res.get("known"):

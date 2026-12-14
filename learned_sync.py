@@ -38,15 +38,49 @@ def _env(name: str) -> str:
     return ""
 
 
-def fetch(base: str = "", token: str = "", opener=None) -> list:
+def fetch(base: str = "", token: str = "", opener=None) -> tuple:
+    """-> (answers, rules). THE DATABASE FIRST (2026-12-14): GET /api/autopilot/worker/learned is his profile
+    store on jobhw.org (profiles.py) - every answer from Telegram, the site chat and the forms, plus his
+    standing rules. Falls back to the old answers_json blob only when that route does not exist yet (404)."""
+    from urllib.error import HTTPError
     base = (base or _env("JHW_AUTOPILOT_API") or "https://jobhw.org").rstrip("/")
     token = token or _env("AUTOPILOT_TOKEN")
     if not token:
         raise RuntimeError("no AUTOPILOT_TOKEN in .env")
+    op = opener or urllib.request.urlopen
+    try:
+        req = urllib.request.Request(base + "/api/autopilot/worker/learned", headers={"Authorization": "Bearer " + token})
+        with op(req, timeout=20) as r:
+            d = json.loads(r.read().decode("utf-8", "replace"))
+        ans = [a for a in (d.get("answers") or []) if isinstance(a, dict) and str(a.get("scope") or "global") == "global"]
+        return ans, [r for r in (d.get("rules") or []) if isinstance(r, dict)]
+    except HTTPError as e:
+        if e.code != 404:
+            raise
     req = urllib.request.Request(base + "/api/autopilot/worker/answers", headers={"Authorization": "Bearer " + token})
-    with (opener or urllib.request.urlopen)(req, timeout=20) as r:
+    with op(req, timeout=20) as r:
         d = json.loads(r.read().decode("utf-8", "replace"))
-    return [a for a in (d.get("answers") or []) if isinstance(a, dict)]
+    return [a for a in (d.get("answers") or []) if isinstance(a, dict)], []
+
+
+def merge_rules(md: str, rules: list) -> tuple:
+    """PURE. reject_language:<x> rules -> '- X: None' in `## languages` (standing.languages reads it), add-only:
+    a language line he wrote himself is never rewritten."""
+    langs = [str(r.get("kind", "")).split(":", 1)[1] for r in rules or []
+             if str(r.get("kind", "")).startswith("reject_language:")]
+    if not langs:
+        return md, []
+    m = re.search(r"^##\s*languages\s*$(.*?)(?=^##\s|\Z)", md, re.M | re.S)
+    if not m:
+        md = md.rstrip("\n") + "\n\n## languages\n"
+        m = re.search(r"^##\s*languages\s*$(.*?)(?=^##\s|\Z)", md, re.M | re.S)
+    have = {x.group(1).strip().lower() for x in re.finditer(r"(?m)^\s*-\s*([A-Za-z ]+?)\s*:", m.group(1))}
+    add = ["- %s: None   # a standing rule you gave Electronic (jobhw.org)" % l.title()
+           for l in dict.fromkeys(langs) if l.lower() not in have]
+    if not add:
+        return md, []
+    block = m.group(1).rstrip("\n") + "\n" + "\n".join(add) + "\n\n"
+    return md[:m.start(1)] + block + md[m.end(1):].lstrip("\n"), add
 
 
 def _norm(q: str) -> str:
@@ -81,7 +115,8 @@ def merge(md: str, answers: list, is_secret=None, about=None) -> tuple:
 def sync(path: str = CAND, fetcher=None, say=print) -> int:
     """-> lines added to candidate.md (0 on any failure, said out loud)."""
     try:
-        answers = (fetcher or fetch)()
+        got = (fetcher or fetch)()
+        answers, rules = got if isinstance(got, tuple) else (got, [])
     except Exception as e:
         say("  learned answers: not synced (%s: %s) - candidate.md unchanged" % (type(e).__name__, str(e)[:120]))
         return 0
@@ -105,12 +140,15 @@ def sync(path: str = CAND, fetcher=None, say=print) -> int:
         pass
     md = open(path, encoding="utf-8").read()
     new, added = merge(md, answers, is_secret, about)
+    new, radded = merge_rules(new, rules)
+    added = added + radded
     if added:
         tmp = path + ".part"
         with open(tmp, "w", encoding="utf-8", newline="\n") as fh:
             fh.write(new)
         os.replace(tmp, path)
-    say("  learned answers: %d new question(s) added to candidate.md (%d known to the autopilot)" % (len(added), len(answers)))
+    say("  learned answers: %d new line(s) added to candidate.md (%d answers + %d rules in your profile on jobhw.org)"
+        % (len(added), len(answers), len(rules)))
     for ln in added[:20]:
         say("    + " + ln[:140])
     return len(added)
@@ -138,6 +176,10 @@ def selftest() -> int:
     if sync(path="/nonexistent", fetcher=lambda: (_ for _ in ()).throw(OSError("offline")), say=said.append) != 0 \
             or "not synced" not in said[0]:
         fails.append("offline: nothing changes, and it says so")
+    nm, ra = merge_rules("## languages\n- English: Fluent\n- French: None\n\n## x\n- a: b\n",
+                         [{"kind": "reject_language:french"}, {"kind": "reject_language:spanish"}, {"kind": "avoid:x"}])
+    if ra != ["- Spanish: None   # a standing rule you gave Electronic (jobhw.org)"] or "## x" not in nm:
+        fails.append("a stored language rule lands in ## languages once; a line he wrote is kept (%s)" % ra)
     for f in fails:
         print("  FAIL  " + f)
     print("learned_sync selftest: %d check(s) failed" % len(fails))

@@ -4,7 +4,7 @@ const items = [
   ["/", "🏠 Dashboard", true],
   ["/scout", "🔎 Job Scout"],
   ["/pipeline", "📋 Pipeline"],
-  ["/electronic", "🪽 Electronic"],
+  ["/electronic", "🤖 Electronic"],
   ["/tailor", "📄 Tailor"],
   ["/connections", "🔌 Connections"],
   ["/credits", "📚 Sources & licences"],
@@ -12,7 +12,7 @@ const items = [
 // Shown only to an administrator - and that is PRESENTATION. The control is auth.require_admin on
 // the route itself, which runs on the server on every request; anyone can type the URL.
 const adminItems = [["/security", "🛡 Security"], ["/users", "👥 Users"]];
-export default function Sidebar({ admin = false }) {
+export default function Sidebar({ admin = false, open = false, onClose = () => {} }) {
   const [build, setBuild] = useState("");
   useEffect(() => {
     let gone = false;
@@ -23,7 +23,8 @@ export default function Sidebar({ admin = false }) {
     return () => { gone = true; };
   }, []);
   return (
-    <aside className="side">
+    <aside className={"side" + (open ? " open" : "")}>
+      <button className="side-x" type="button" aria-label="close the menu" onClick={onClose}>×</button>
       <div className="brand"><span className="dot"></span>JobHunt<b>WOW</b></div>
       <nav className="nav">
         {items.concat(admin ? adminItems : []).map(([to, label, end]) => (

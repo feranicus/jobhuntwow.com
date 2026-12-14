@@ -37,7 +37,7 @@ MAXTOK  = int(os.getenv("JHW_BOT_MAX_TOKENS", "3000"))
 CONVO: dict[str, list] = {}
 STATE: dict = {"mode": None, "gap": None, "jd": ""}    # /intake + /resume flow state
 
-SYSTEM = """You are the JobHuntWOW candidate agent. You help ONE job seeker with exactly three things:
+SYSTEM = """You are Electronic, the JobHuntWOW candidate agent. You help ONE job seeker with exactly three things:
 writing an excellent resume, writing an excellent cover letter, and maintaining their candidate
 profile (candidate.md) that an automated apply-engine uses to fill job application forms.
 
@@ -211,7 +211,7 @@ def _handle(text: str) -> None:
         (do_resume if mode == "resume" else do_cover)(t); return
 
     if t in ("/start", "/help"):
-        _send("JobHuntWOW candidate agent. I do four things:\n\n"
+        _send("Electronic - your JobHuntWOW agent. I do four things:\n\n"
               "/intake — I ask only what's missing and fill your profile\n"
               "/resume — send the job description, I write a tailored resume\n"
               "/cover — same, for a cover letter\n"
@@ -732,6 +732,31 @@ def _set_password(pw: str, message_id=None) -> None:
           "Accounts that already exist keep the password they were made with.")
 
 
+def _standing_rule(t: str) -> bool:
+    """HIS STANDING INSTRUCTION IS STORED, NOT CHATTED ABOUT (2026-12-14). He wrote four times not to apply
+    to French jobs; the chat model answered "noted for future runs" (nothing was stored) and the form agent
+    took the sentence as guidance and CLICKED 'APPLY FOR THIS JOB'. Now flows/standing.py parses it into
+    out/rules.json - which the worker's qualify step reads on every job - and a running job that breaks the
+    rule is skipped at once. True = handled (the message goes nowhere else)."""
+    try:
+        import standing as ST
+    except Exception as e:
+        print("[bot] standing rules unavailable (%s)" % type(e).__name__, flush=True)
+        return False
+    rule = ST.remember_instruction(t)
+    if not rule:
+        return False
+    lang = rule.get("avoid_language", "")
+    cur = _current()
+    hit = bool(cur) and bool(ST.language_veto(cur.get("title", ""), "", [lang]))
+    _send("📌 Saved as a standing rule: Electronic never applies to a job that requires %s. "
+          "Every job is checked against it before anything is tailored or sent%s"
+          % (lang.capitalize(), " - and the job on screen breaks it, so I am skipping it now." if hit else "."))
+    if hit:
+        _control("skip")
+    return True
+
+
 def _control_word(t: str) -> str:
     """PURE. 'skip' / 'pause' for a bare command word (case, punctuation and an emoji ignored), else ''."""
     w = re.sub(r"[^\w/ ]", "", str(t or "").lower()).strip()
@@ -748,7 +773,7 @@ def _control(action: str) -> None:
     for p_, d_ in _asks():
         d_["answered"], d_["answer"] = True, ""
         json.dump(d_, open(p_, "w", encoding="utf-8"))
-    _send("⏭ Skipping this job - the autopilot moves to the next one now." if action == "skip" else
+    _send("⏭ Skipping this job - Electronic moves to the next one now." if action == "skip" else
           "⏸ Paused. The current job stops now; press Resume on Job Scout to continue.")
 
 
@@ -775,7 +800,7 @@ def main() -> None:
     except Exception:
         _last = 0.0
     if time.time() - _last > _throttle:
-        _send("👋 Candidate agent online. /help for what I do.")
+        _send("👋 Electronic is online. /help for what I do.")
         try:
             open(_mk, "w").close()
         except Exception:
@@ -830,6 +855,10 @@ def main() -> None:
                 cmd = _control_word(t)
                 if cmd:
                     _control(cmd)
+                    continue
+                # a STANDING RULE ("never apply to French jobs") is stored and enforced - never handed to
+                # the form agent as guidance, never answered by a chat model's promise
+                if not t.startswith("/") and _standing_rule(t):
                     continue
                 # An open apply question owns the next reply — no magic word needed.
                 if not t.startswith("/") and _answer_ask(t):

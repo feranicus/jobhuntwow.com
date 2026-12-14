@@ -572,9 +572,22 @@ def _owner_sql(owners) -> tuple:
     return " AND i.owner IN (%s)" % ",".join("?" * len(owners)), owners
 
 
+def phase_for(state: str, stage: str, job_id: str) -> str:
+    """PURE. screen -> tailor -> apply (his order, 2026-12-14). A qualified job without documents is
+    TAILORED (and parked); one with documents is APPLIED. A job abandoned mid-way resumes where it was."""
+    if state == "qualified":
+        return "apply" if job_id else "tailor"
+    if state == "working" and stage == "applying":
+        return "apply" if job_id else "tailor"
+    if state == "working" and stage == "tailoring":
+        return "apply" if job_id else "tailor"
+    return "screen"
+
+
 def claim(worker: str, owners=None) -> dict:
     """Abandoned work first (its lease expired), then SCREENING (every queued job of every active run is
-    scored before anything is applied), then APPLYING the qualified ones, best score first.
+    scored before anything is applied), then TAILORING every qualified job (its Pipeline card + resume +
+    cover letter), then APPLYING the tailored ones, best score first.
     An item that has used MAX_ATTEMPTS fails with its last reason instead of looping forever."""
     now = int(time.time())
     # WHOSE JOBS (2026-12-13, the standby pool): his worker claims only his accounts' jobs, a slot worker
@@ -600,7 +613,11 @@ def claim(worker: str, owners=None) -> dict:
         if not rows:
             waiting = c.execute("SELECT i.* FROM items i JOIN campaigns cp ON cp.id=i.campaign "
                                 "WHERE cp.state='active' AND i.state='qualified'" + osql, oargs).fetchall()
-            rows = sorted(waiting, key=lambda r: (-best_score(r["score"]), r["created"]))[:20]
+            # HIS ORDER (2026-12-14): 1 score every job, 2 TAILOR every qualified job (its Pipeline card and
+            # documents exist before anything is sent), 3 only then send, best score first. A qualified job
+            # without documents is tailored first; sending starts when none is left.
+            untailored = [r for r in waiting if not r["job_id"]]
+            rows = sorted(untailored or waiting, key=lambda r: (-best_score(r["score"]), r["created"]))[:20]
         if not rows:
             imp = [r for r in _improve_candidates(c, now)
                    if owners is None or str(r["owner"]).lower() in [str(o).lower() for o in owners]]
@@ -628,8 +645,7 @@ def claim(worker: str, owners=None) -> dict:
                 "RESUMED" if resumed else "claimed", r["title"], r["company"], r["attempts"] + 1,
                 (" from stage %s, the previous worker's lease expired" % r["stage"]) if resumed else ""))
             d = dict(r)
-            d.update(state="working", attempts=r["attempts"] + 1,
-                     phase="apply" if r["state"] == "qualified" or (resumed and r["stage"] in ("tailoring", "applying")) else "screen")
+            d.update(state="working", attempts=r["attempts"] + 1, phase=phase_for(r["state"], r["stage"], r["job_id"]))
             d["route"] = _route(c, r["owner"]) if is_main(r["owner"]) else "server"
             return {"item": d}
         if owners is not None and not all(is_main(o) for o in owners):
@@ -872,6 +888,7 @@ LOG_KINDS = {
     "improve": "Self-improvement: every save -> learn -> continue cycle, what was missing, which tool or model filled it, what was learned",
     "improve_jobs": "Improvement per job: how many cycles each job took, runs, fields filled per tool, answers learned, result",
     "cost": "Run cost: what the last run cost - models by phase, the twin's hours, per job and per application",
+    "candidate": "candidate.md - the profile Electronic answers every form from, exactly as the twin uses it now",
 }
 COMPUTED_LOGS = ("llm", "models", "cost")
 _OK_STATUS = ("ok", "stop", "length", "tool_calls", "200")

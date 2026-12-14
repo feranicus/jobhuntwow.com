@@ -95,3 +95,36 @@ export async function me() {
     return null;
   }
 }
+
+/* ---------------- the candidate profile Electronic builds with the user (2026-12-14) ----------------
+   GET    /api/profile                -> {complete, answered, total, next, answers, rules}
+   POST   /api/profile/answer {key|question, answer}
+   POST   /api/profile/skip {key}
+   DELETE /api/profile/answer/{key}
+   GET    /api/profile/candidate.md   (download) */
+export const PROFILE_MD_URL = "/api/profile/candidate.md";
+export async function profileGet() {
+  const r = await fetch("/api/profile", { credentials: "include" });
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  return r.json();
+}
+async function profileSend(method, path, body) {
+  const r = await fetch(path, {
+    method, credentials: "include",
+    headers: body ? { "Content-Type": "application/json" } : {},
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(typeof j.detail === "string" ? j.detail : `HTTP ${r.status}`);
+  return j;
+}
+export function profileAnswer(key, answer, question) {
+  return profileSend("POST", "/api/profile/answer", key ? { key, answer } : { question, answer });
+}
+export function profileSkip(key) { return profileSend("POST", "/api/profile/skip", { key }); }
+export function profileDelete(key) { return profileSend("DELETE", "/api/profile/answer/" + encodeURIComponent(key)); }
+
+/* Any page can open the Electronic chat (e.g. in Profile mode) - ElectronicChat listens for this. */
+export function openElectronic(mode) {
+  window.dispatchEvent(new CustomEvent("electronic:open", { detail: { mode: mode || "chat" } }));
+}

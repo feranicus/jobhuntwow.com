@@ -30,6 +30,7 @@ h1,h2,h3,.brand{font-family:'Space Grotesk',sans-serif}
 .pill{font-size:11px;font-weight:700;padding:3px 9px;border-radius:100px;text-transform:uppercase;letter-spacing:.04em}
 .pill.on{background:rgba(22,163,74,.12);color:var(--green)}
 .pill.off{background:rgba(100,116,139,.14);color:var(--muted)}
+.pill.unk{background:rgba(217,119,6,.12);color:var(--amber)}
 .input,select,textarea{width:100%;border:1px solid var(--line);border-radius:10px;padding:10px 12px;font-size:14px;font-family:inherit;background:#fff;color:var(--ink)}
 .row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
 .label{font-size:12px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.05em;margin:12px 0 6px}
@@ -41,12 +42,21 @@ h1,h2,h3,.brand{font-family:'Space Grotesk',sans-serif}
 .msg.bot{align-self:flex-start;background:var(--bg2);border-bottom-left-radius:4px}
 .chat-input{display:flex;gap:8px;padding:12px;border-top:1px solid var(--line)}
 /* kanban */
-.kan{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(186px,1fr);gap:10px;overflow-x:auto;padding-bottom:8px}
-.kcol{background:var(--bg2);border:1px solid var(--line);border-radius:14px;padding:10px;min-width:186px}
-.kcol h4{margin:2px 0 10px;font-size:13px;font-family:'Space Grotesk'}
-.kcard{background:#fff;border:1px solid var(--line);border-left:3px solid var(--sky);border-radius:9px;padding:10px;margin-bottom:8px;box-shadow:var(--shadow)}
-.kcard b{font-size:13px;font-family:'Space Grotesk';display:block}
-.kcard small{color:var(--muted);font-size:12px}
+/* THE BOARD IS ITS OWN SCROLL AREA: fixed to the viewport, each column scrolls inside itself, so the
+   horizontal scrollbar is at the bottom of the BOARD (always on screen), not of the page. */
+.main:has(.kan){max-width:none}
+.kan{display:flex;gap:10px;overflow-x:auto;overflow-y:hidden;height:calc(100dvh - 190px);min-height:340px;
+  padding-bottom:6px;align-items:stretch;scrollbar-width:auto;scroll-snap-type:x proximity;-webkit-overflow-scrolling:touch}
+.kan::-webkit-scrollbar{height:12px}
+.kan::-webkit-scrollbar-thumb{background:rgba(30,58,110,.28);border-radius:8px}
+.kan::-webkit-scrollbar-track{background:var(--bg2);border-radius:8px}
+.kcol{flex:0 0 244px;width:244px;display:flex;flex-direction:column;min-height:0;background:var(--bg2);border:1px solid var(--line);border-radius:14px;padding:8px;scroll-snap-align:start}
+.kcol h4{margin:2px 2px 8px;font-size:12.5px;font-family:'Space Grotesk';flex:none}
+.kbody{flex:1;min-height:0;overflow-y:auto;padding-right:2px}
+.kcard{background:#fff;border:1px solid var(--line);border-left:3px solid var(--sky);border-radius:9px;padding:8px 9px;margin-bottom:7px;box-shadow:var(--shadow);font-size:12px;line-height:1.35}
+.kcard b{font-size:12.5px;font-family:'Space Grotesk';display:block;overflow-wrap:anywhere}
+.kcard small{color:var(--muted);font-size:11.5px;overflow-wrap:anywhere}
+.kcard .kfile{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .kcard[draggable="true"]{cursor:grab}
 .kcard[draggable="true"]:active{cursor:grabbing}
 .kcol.kdrop{border-color:var(--sky);background:rgba(2,132,199,.06);box-shadow:inset 0 0 0 2px rgba(2,132,199,.25)}
@@ -66,7 +76,63 @@ h1,h2,h3,.brand{font-family:'Space Grotesk',sans-serif}
 .fit{font-family:'Space Grotesk';font-weight:700;color:var(--green)}
 .tag{font-size:11px;background:var(--bg2);border:1px solid var(--line);border-radius:6px;padding:2px 8px;color:var(--muted)}
 .banner{background:linear-gradient(100deg,rgba(2,132,199,.08),rgba(124,58,237,.06));border:1px solid var(--line);border-radius:14px;padding:16px 18px;font-size:14px;color:#334155;margin-bottom:18px}
-@media(max-width:820px){.app{grid-template-columns:1fr}.side{position:static;height:auto}}
+/* ---- THE CABINET ON A PHONE: an app, not a shrunk desktop (2026-12-14) -------------------------
+   <=768px: a top app bar (menu, brand, sign out), the sidebar becomes a slide-in drawer, a bottom tab
+   bar holds the four places he goes most, content is full width, nothing scrolls the page sideways.
+   Taps are >=44px, inputs 16px (stops iOS zoom-on-focus), 100dvh not 100vh (the URL bar), and the
+   notch / home indicator are respected with env(safe-area-inset-*). */
+.mtop,.mtabs,.mscrim,.side-x{display:none}
+@media(max-width:768px){
+  html,body{overflow-x:hidden}
+  .app{grid-template-columns:1fr;min-height:100dvh}
+  .mtop{display:flex;align-items:center;gap:10px;position:sticky;top:0;z-index:40;
+    padding:8px 12px;padding-top:calc(8px + env(safe-area-inset-top));
+    background:linear-gradient(135deg,var(--sky),var(--blue));color:#fff;box-shadow:0 1px 6px rgba(15,23,42,.15)}
+  .mtop .brand{margin:0;font-size:17px;color:#fff;flex:1}
+  .mtop .brand b{background:none;-webkit-background-clip:initial;background-clip:initial;color:#bbf7d0}
+  .mtop .brand .dot{background:#fff}
+  .mburger{border:0;background:rgba(255,255,255,.16);color:#fff;font-size:22px;line-height:1;width:44px;height:44px;border-radius:12px;cursor:pointer}
+  .mtop .btn{background:rgba(255,255,255,.16);color:#fff;border:1px solid rgba(255,255,255,.42);min-height:40px}
+  .dtop{display:none!important}
+  /* sidebar -> drawer */
+  .side{position:fixed;top:0;left:0;bottom:0;height:100dvh;width:min(290px,84vw);z-index:70;
+    transform:translateX(-105%);transition:transform .22s ease;overflow-y:auto;
+    padding-top:calc(18px + env(safe-area-inset-top));box-shadow:8px 0 28px rgba(15,23,42,.18)}
+  .side.open{transform:none}
+  .side-x{display:block;position:absolute;top:calc(10px + env(safe-area-inset-top));right:10px;border:0;background:transparent;font-size:26px;width:44px;height:44px;color:var(--muted);cursor:pointer}
+  .nav a{min-height:46px;font-size:15px}
+  .mscrim{display:block;position:fixed;inset:0;background:rgba(15,23,42,.42);z-index:65}
+  /* bottom tab bar */
+  .mtabs{display:flex;position:fixed;left:0;right:0;bottom:0;z-index:50;background:rgba(255,255,255,.97);
+    backdrop-filter:blur(12px);border-top:1px solid var(--line);padding:4px 6px;padding-bottom:calc(4px + env(safe-area-inset-bottom))}
+  .mtabs a,.mtabs button{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;
+    min-height:54px;font-size:11px;font-weight:700;color:var(--muted);border:0;background:transparent;border-radius:12px;font-family:inherit;cursor:pointer}
+  .mtabs .ico{font-size:20px;line-height:1;padding:3px 14px;border-radius:999px}
+  .mtabs a.active{color:var(--blue)}
+  .mtabs a.active .ico{background:rgba(37,99,235,.12)}
+  .main{padding:14px 12px calc(76px + env(safe-area-inset-bottom));max-width:100%;min-width:0}
+  .page-h{font-size:22px}
+  .page-sub{font-size:13px;margin-bottom:14px}
+  .cards{grid-template-columns:1fr;gap:10px}
+  .card{padding:14px;border-radius:13px}
+  .row{gap:8px}
+  .row>.btn,.row>button{min-height:44px}
+  .btn{min-height:44px}
+  .btn.sm{min-height:38px}
+  .input,select,textarea{font-size:16px;min-height:44px}
+  .jobrow{flex-direction:column;align-items:stretch}
+  table{display:block;overflow-x:auto;max-width:100%;-webkit-overflow-scrolling:touch}
+  img,svg,video,canvas,iframe,pre{max-width:100%}
+  pre{overflow:auto;overflow-wrap:anywhere}
+  .chat{height:calc(100dvh - 210px)}
+  .msg{max-width:92%}
+  /* the board on a phone: one column per screen, swipe sideways, snap to columns */
+  .kan{height:calc(100dvh - 250px);scroll-snap-type:x mandatory}
+  .kcol{flex:0 0 82vw;width:82vw}
+  .jpanel{width:100vw;padding:16px 14px calc(20px + env(safe-area-inset-bottom))}
+  .jgrid{grid-template-columns:1fr}
+}
+@media(max-width:380px){.page-h{font-size:20px}.main{padding-left:9px;padding-right:9px}.mtabs a{font-size:10px}}
 
 /* Tailor page */
 .lbl{display:block;font-size:11.5px;letter-spacing:.08em;text-transform:uppercase;color:#64748b;margin:14px 0 6px;font-weight:700}
@@ -76,3 +142,4 @@ h1,h2,h3,.brand{font-family:'Space Grotesk',sans-serif}
 /* Tailor progress */
 .bar{height:8px;background:#e2e8f0;border-radius:99px;overflow:hidden;margin:4px 0 8px}
 .bar-fill{height:100%;background:linear-gradient(90deg,#2563eb,#22c55e);transition:width .3s ease}
+.profile-banner{background:linear-gradient(100deg,rgba(249,115,22,.10),rgba(37,99,235,.06));border-color:rgba(249,115,22,.35);display:flex;align-items:center;gap:8px;flex-wrap:wrap}

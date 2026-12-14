@@ -59,7 +59,7 @@ def slot_env(env: dict, slot: str) -> str:
         "AUTOPILOT_TOKEN": derive(env.get("AUTOPILOT_TOKEN", ""), "worker:" + slot),
         "AGENT_PROXY_TOKEN": proxy, "OPENAI_API_KEY": proxy,
         "JHW_AUTOPILOT_API": api, "JHW_PROXY_BASE": api + "/v1", "OPENAI_BASE_URL": api + "/v1",
-        "AUTOPILOT_WORKER": slot + ":twin", "JHW_SLOT": slot, "JHW_ASK_CHANNEL": "none",
+        "AUTOPILOT_WORKER": slot + ":twin", "JHW_SLOT": slot, "JHW_ASK_CHANNEL": "bridge",
     }
     return "".join("%s=%s\n" % kv for kv in sorted(lines.items()))
 

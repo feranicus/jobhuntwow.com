@@ -58,6 +58,16 @@ _TRAVEL_RX = re.compile(r"travel", re.I)
 _YEARS_RX = re.compile(r"how many years|years of experience", re.I)
 
 
+def _is_start(q: str) -> bool:
+    """'Verfügbar ab' / 'availability to start' (2026-12-14: asked ~11 times in 3 days because this
+    rung knew only English words). standing.START_RX is the ONE home for the words."""
+    try:
+        import standing as ST
+        return ST.is_start_date(q)
+    except Exception:
+        return False
+
+
 def deterministic(question: str, defaults: dict, profile: dict | None = None) -> str:
     """A written-down fact, or ''. PURE. No model, no network.
 
@@ -75,7 +85,7 @@ def deterministic(question: str, defaults: dict, profile: dict | None = None) ->
                     return str(dv).strip().strip('"')
         return ""
 
-    if _START_RX.search(q):
+    if _START_RX.search(q) or _is_start(q):
         v = d("available_start_date", "start date", "available start")
         # A LITERAL DATE IN A FILE GOES STALE. candidate.md's own note says "ALWAYS one month from the
         # application date", so recompute it rather than sending a date that has already passed.

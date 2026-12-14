@@ -146,13 +146,21 @@ def _screening_block() -> str:
     engine owns must never become a question.
     """
     import datetime as _dt
-    start = (_dt.date.today() + _dt.timedelta(days=30)).strftime("%d-%m-%Y")
+    try:   # ONE HOME: flows/standing.start_date = today + THIS user's notice period (30 days if none written)
+        _fd = os.path.join(os.path.dirname(os.path.abspath(__file__)), "flows")
+        if _fd not in sys.path:
+            sys.path.append(_fd)
+        import standing as _ST
+        start = _ST.start_date().strftime("%d-%m-%Y")
+    except Exception:
+        start = (_dt.date.today() + _dt.timedelta(days=30)).strftime("%d-%m-%Y")
     lines = ["SCREENING ANSWERS - these are DECIDED. Use them verbatim; never ask the human, "
              "never invent an alternative:",
-             f"- available_start_date: {start}  (one month out, recomputed every run; write it in "
-             "the format the field's placeholder asks for, e.g. dd-mm-yyyy)",
-             "- notice_period: 1 month",
-             "- salary_expectation: 150000 EUR gross per year"]
+             f"- available_start_date: {start}  (today + the candidate's notice period, recomputed every run; write it in "
+             "the format the field's placeholder asks for, e.g. dd-mm-yyyy)"]
+    # NO HARDCODED SALARY OR NOTICE HERE (2026-12-14): these lines said HIS 150000 EUR / 1 month for EVERY
+    # user - a standby-pool user's form would have carried his figure. The user's OWN values come from
+    # their candidate.md ## screening_defaults below (jobhw.org profiles.render_candidate_md writes them).
     path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "userdata", "candidate.md")
     try:
         keep, txt = [], open(path, encoding="utf-8").read()

@@ -99,6 +99,10 @@ WIDGET_RX = re.compile(r"^\s*(textbox|text box|select|select\.\.\.|please select
 START_DATE_RX = re.compile(r"verf(ü|u|ue)gbar ab|verf(ü|u|ue)gbarkeit|eintrittsdatum|fr(ü|u|ue)hest\w* (eintritt|start)|"
                            r"available (from|to start)|availability date|start date|earliest start|when can you start|"
                            r"date de disponibilit|disponible (à|a) partir", re.I)
+# 2026-12-14: candidate.md said 130000 while a learned line said "EUR 150.000" - and learned answers outrank the
+# profile. A figure that changes must have ONE home, the profile; the ladder's salary rung reads it every time.
+SALARY_Q_RX = re.compile(r"salary|compensation|gehalt|verg(ü|u|ue)tung|pay expectation|expected pay|desired pay|"
+                         r"remuneration|r(é|e)mun(é|e)ration|pr(é|e)tentions? salariales?", re.I)
 ID_DOC_RX = re.compile(r"passport|reisepass|personalausweis|\bid\s*(no|number|nr|card)\b|identity (card|number)|"
                        r"national (id|insurance)|social security|\bssn\b|steuer-?id|tax (id|number)", re.I)
 QUESTION_BACK_RX = re.compile(r"\?\s*$|^\s*(what|why|how|which|where|who|wo|was|wie|warum)\b", re.I)
@@ -110,7 +114,9 @@ def is_junk(question: str, answer: str = "") -> str:
     if not q or len(_norm(q)) < 3 or WIDGET_RX.match(q):
         return "the label is a widget word, not a question"
     if START_DATE_RX.search(q):
-        return "a start date is computed (today + 30 days) on every form, never remembered"
+        return "a start date is computed (today + notice period) on every form, never remembered"
+    if SALARY_Q_RX.search(q):
+        return "a salary is read from candidate.md on every form, never remembered (an old figure must not outrank a new one)"
     if ID_DOC_RX.search(q):
         return "an identity-document number is never stored or filled automatically"
     if a and QUESTION_BACK_RX.search(a) and len(a) < 120:

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
-import { Routes, Route, Navigate, useNavigate, useLocation } from "react-router-dom";
+import { Routes, Route, Navigate, NavLink, useNavigate, useLocation } from "react-router-dom";
 import Sidebar from "./components/Sidebar.jsx";
+import ElectronicChat from "./components/ElectronicChat.jsx";
 import ErrorBoundary from "./components/ErrorBoundary.jsx";
 import Dashboard from "./pages/Dashboard.jsx";
 import Connections from "./pages/Connections.jsx";
@@ -40,6 +41,9 @@ export default function App() {
 
   // re-check on every navigation so a fresh session (after /login) is picked up
   useEffect(() => { check(); }, [check, loc.pathname]);
+  // the phone drawer closes itself on every navigation
+  const [menu, setMenu] = useState(false);
+  useEffect(() => { setMenu(false); }, [loc.pathname]);
 
   async function doLogout() {
     try { await apiLogout(); } catch { /* clear locally regardless */ }
@@ -71,9 +75,16 @@ export default function App() {
 
   return (
     <div className="app">
-      <Sidebar admin={!!user.admin} />
+      {/* PHONE: top app bar + drawer + bottom tabs (hidden on desktop by styles.css) */}
+      <header className="mtop">
+        <button className="mburger" type="button" aria-label="open the menu" onClick={() => setMenu(true)}>☰</button>
+        <div className="brand"><span className="dot"></span>JobHunt<b>WOW</b></div>
+        <button className="btn ghost sm" type="button" onClick={doLogout}>Sign out</button>
+      </header>
+      <Sidebar admin={!!user.admin} open={menu} onClose={() => setMenu(false)} />
+      {menu && <div className="mscrim" onClick={() => setMenu(false)} />}
       <main className="main">
-        <div style={topbar}>
+        <div className="dtop" style={topbar}>
           <span>{user.email}</span>
           <button className="btn ghost sm" type="button" onClick={doLogout}>Sign out</button>
         </div>
@@ -99,6 +110,14 @@ export default function App() {
         </Routes>
         </ErrorBoundary>
       </main>
+      <ElectronicChat />
+      <nav className="mtabs" aria-label="main">
+        <NavLink to="/" end><span className="ico">🏠</span>Home</NavLink>
+        <NavLink to="/scout"><span className="ico">🔎</span>Job Scout</NavLink>
+        <NavLink to="/pipeline"><span className="ico">📋</span>Pipeline</NavLink>
+        <NavLink to="/tailor"><span className="ico">📄</span>Tailor</NavLink>
+        <button type="button" onClick={() => setMenu(true)}><span className="ico">☰</span>More</button>
+      </nav>
     </div>
   );
 }

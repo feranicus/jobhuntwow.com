@@ -560,8 +560,9 @@ ck("RAISED it-raise  ConnectionError: jobhw.org 502" in _gl, "...and a node that
 # 2026-12-12: + improve / improve_jobs (the self-improvement buttons). The list stays EXPLICIT: a new
 # upload kind must be named here on purpose, so a log nobody can download never ships silently.
 # 2026-12-13: + tailscale (the home bridge's own log, his request).
+# 2026-12-14: + candidate (his request: candidate.md among the Job Scout download buttons - the file the twin USES).
 ck(set(w.UPLOAD_KINDS) == {"worker", "graph", "engine", "events", "chromium", "stagehand", "telegram", "all", "answers", "answers_json",
-                           "improve", "improve_jobs", "tailscale"}
+                           "improve", "improve_jobs", "tailscale", "candidate"}
    and all(k in ap.LOG_KINDS for k in w.UPLOAD_KINDS) and all(k in ap.LOG_KINDS for k in ap.COMPUTED_LOGS),
    "every log the twin uploads has a download button's kind on the server, and vice versa", (w.UPLOAD_KINDS, sorted(ap.LOG_KINDS)))
 
@@ -949,7 +950,9 @@ ck(_FS.publishes_schema("https://job-boards.greenhouse.io/canonical/jobs/5569916
 # --- 13. every log in the live window is ALSO a file (2026-12-12, his words: "I need files") -----
 _jsx = open(os.path.join(ROOT, "frontend", "src", "pages", "Scout.jsx"), encoding="utf-8").read()
 _lw = _jsx.split("Live window:", 1)[1].split("<pre ref={logRef}", 1)[0]
-ck('href={`/api/autopilot/logs/${k}`} download' in _lw and 'saveText(liveText(), "autopilot-live-events")' in _lw
+# the download's FILE NAME is presentation (2026-12-14 the agent became "Electronic": electronic-live-events);
+# the property is that the live events ARE saved as a file
+ck('href={`/api/autopilot/logs/${k}`} download' in _lw and 'saveText(liveText(), "' in _lw
    and "URL.createObjectURL(new Blob(" in _jsx,
    "every button in the live window has a download beside it - the logs AND the live events")
 _dla = call("GET", "/api/autopilot/logs/all", cookie=session("feranicus@gmail.com"))
@@ -1012,9 +1015,26 @@ ck(_b and _b.get("phase") == "screen" and _b["id"] != _a["id"],
 ap.report("ws", _b["id"], "qualified", "qualifying", "Fits", score={"votes": [{"score": 9}], "qv": q.QUALIFIER_V})
 _cc = ap.claim("ws")["item"]
 ap.report("ws", _cc["id"], "rejected", "qualifying", "Construction site PM, not tech", score={"votes": [{"score": 1}], "qv": q.QUALIFIER_V})
+# REWRITTEN 2026-12-14 (his order): after screening comes TAILOR-ALL, not APPLY. The old assertion read
+# "only when every job is scored: APPLY" - true then, but it sent the first application before the second
+# qualified job had its Pipeline card and documents. Best-score-first and fresh attempts still hold.
+_t1 = ap.claim("ws")["item"]
+ck(_t1 and _t1.get("phase") == "tailor" and _t1["id"] == _b["id"] and _t1["attempts"] == 1,
+   "only when every job is scored: TAILOR every qualified job, best score first (9 before 7), with fresh attempts",
+   _t1 and (_t1.get("phase"), _t1["title"]))
+ck(not any(r["id"] == _cc["id"] for r in [_t1]), "the REJECTED job is never tailored (no Pipeline card, no documents)")
+ap.report("ws", _t1["id"], "qualified", "tailoring", "Fits", job_id="job-sf-b")
+_t2 = ap.claim("ws")["item"]
+ck(_t2 and _t2.get("phase") == "tailor" and _t2["id"] == _a["id"],
+   "while ANY qualified job still lacks its documents, the next claim TAILORS it - nothing is sent yet", _t2 and _t2.get("phase"))
+ap.report("ws", _t2["id"], "qualified", "tailoring", "Fits", job_id="job-sf-a")
 _ap1 = ap.claim("ws")["item"]
 ck(_ap1 and _ap1.get("phase") == "apply" and _ap1["id"] == _b["id"] and _ap1["attempts"] == 1,
-   "only when every job is scored: APPLY, best score first (9 before 7), with fresh attempts", _ap1 and (_ap1.get("phase"), _ap1["title"]))
+   "only when every qualified job is tailored: APPLY, best score first (9 before 7), with fresh attempts",
+   _ap1 and (_ap1.get("phase"), _ap1["title"]))
+ck([ap.phase_for(*x) for x in [("queued", "", ""), ("qualified", "qualifying", ""), ("qualified", "tailoring", "j"),
+                                ("working", "tailoring", ""), ("working", "applying", "j"), ("working", "fetching", "")]]
+   == ["screen", "tailor", "apply", "tailor", "apply", "screen"], "phase_for: screen -> tailor -> apply, a resumed job where it was")
 ck(ap.best_score('{"votes": [{"score": 3}, {"score": 8}]}') == 8 and ap.best_score("garbage") == -1, "the apply order reads the best vote")
 # the worker side: a SCREEN run parks a qualified job; the APPLY run reuses its posting and score
 steps.clear()
@@ -1028,9 +1048,29 @@ w.one({"id": "it-sf1", "url": "https://x", "title": "PM", "company": "C", "phase
 ck(("qualified", "qualifying") in steps and ("call", "tailor") not in steps and not any(s_[0] == "applied" for s_ in steps),
    "SCREEN: a qualified job is parked as 'qualified' - not tailored, not applied", steps)
 steps.clear()
+w.one({"id": "it-sf1", "url": "https://x", "title": "PM", "company": "C", "phase": "tailor"}, "cv")
+ck(("call", "qualify") not in steps and ("call", "tailor") in steps and ("qualified", "tailoring") in steps
+   and not any(s_[1] == "applying" for s_ in steps),
+   "TAILOR: the screen's posting and score are reused, the documents are made, the job is PARKED - nothing is sent", steps)
+steps.clear()
 w.one({"id": "it-sf1", "url": "https://x", "title": "PM", "company": "C", "phase": "apply"}, "cv")
-ck(("call", "qualify") not in steps and ("call", "tailor") in steps and ("applied", "applying") in steps,
-   "APPLY: the posting and the score from the screen are reused - straight to tailor and apply", steps)
+ck(("call", "qualify") not in steps and ("call", "tailor") not in steps and ("applied", "applying") in steps,
+   "APPLY: posting, score AND documents from the earlier phases are reused - straight to apply, never tailored twice", steps)
+steps.clear()
+w.one({"id": "it-sf1", "url": "https://x", "title": "PM", "company": "C", "phase": "screen"}, "cv")
+ck(not any(s_[1] == "applying" for s_ in steps) and ("call", "tailor") not in steps,
+   "a re-queued job that already has documents, claimed in SCREEN, is parked - SCREEN never sends", steps)
+steps.clear()
+_pf16 = os.environ.get("JHW_PROFILE")
+os.environ["JHW_PROFILE"] = os.path.join(ROOT, "agent", "userdata", "candidate.md")   # his languages: French None
+w.one({"id": "it-fr1", "url": "https://x/fr", "title": "Project Manager (French language required)", "company": "jobgether",
+       "phase": "apply"}, "cv")
+ck(any(s_[0] == "rejected" for s_ in steps) and ("call", "qualify") not in steps and ("call", "tailor") not in steps,
+   "a job that REQUIRES FRENCH is rejected before any model, tailor or apply - even one queued to apply", steps)
+if _pf16 is None:
+    os.environ.pop("JHW_PROFILE", None)
+else:
+    os.environ["JHW_PROFILE"] = _pf16
 # --- 17. THE HOME BRIDGE (Tailscale through his PC, 2026-12-12) - MEASURED, never assumed ---------
 w.HOME_PROXY = ""
 ck(w.home_state(force=True)["state"] == "off", "no auth key = 'not configured', said so")
@@ -1481,10 +1521,19 @@ ck(_il == {"Phone number": "+972522982913", "Street address": "Sivan 8", "City":
    and _ilp == "Ashdod, Israel" and _ilsal == "360000",
    "an ISRAEL job gets Sivan 8, Ashdod 77000, +972522982913, 30000 NIS a month (Ashby's yearly box: 360000) and no sponsorship (Israeli citizen)",
    (_il, _ilp, _ilsal))
-ck(_sal3 == {"EU": ["130000", "130000 EUR per year"], "IL": ["30000", "360000 ILS per year"], "US": ["130000", "130000 USD per year"]},
-   "his salary by region (2026-12-12): EU 130000 EUR/yr, Israel 30000 NIS/month (360000/yr), US 130000 USD - currency only when asked", _sal3)
-ck("Latvian (EU) and Israeli" in _cmd and '- authorized_in_switzerland: "Yes"' in _cmd and '- salary_expectation: "130000"' in _cmd,
-   "candidate.md: Latvian + Israeli citizenship, work permit EU + Switzerland + Israel, EU salary 130000")
+# DOCTRINE REWRITTEN 2026-12-14 (his words: "currently unemployed ... 120k euro base + bonus ... in USA 130k").
+# Was (2026-12-12): EU 130000 EUR/yr. Israel and US unchanged.
+ck(_sal3 == {"EU": ["120000", "120000 EUR per year"], "IL": ["30000", "360000 ILS per year"], "US": ["130000", "130000 USD per year"]},
+   "his salary by region (2026-12-14): EU 120000 EUR base/yr, Israel 30000 NIS/month (360000/yr), US 130000 USD - currency only when asked", _sal3)
+ck("Latvian (EU) and Israeli" in _cmd and '- authorized_in_switzerland: "Yes"' in _cmd and '- salary_expectation: "120000"' in _cmd
+   and '- currently_employed: "No"' in _cmd and "150.000" not in _cmd,
+   "candidate.md: Latvian + Israeli citizenship, work permit EU + Switzerland + Israel, EU salary 120000, not employed, no stale 150.000")
+import llm_driver as _LDb  # noqa: E402
+_db = dict(_LDb._defaults()); os.environ.pop("JHW_JOB_REGION", None)
+ck(_LDb._salary_answer("Expected total compensation incl. bonus", _db) == "120000 EUR base salary per year, plus bonus"
+   and _LDb._salary_answer("What are your salary expectations?", _db) == "120000",
+   "BASE + BONUS only where the form has room for a bonus (total comp / bonus / OTE); a plain salary box gets digits",
+   (_LDb._salary_answer("Expected total compensation incl. bonus", _db), _LDb._salary_answer("What are your salary expectations?", _db)))
 _intd = {"salary_expectation": "150000", "il_salary_expectation": "130000", "city": "Friedberg", "il_city": "Ashdod"}
 ck(INT_value := __import__("intents").value_for("salary_expectation", _intd, [], "IL") == "130000",
    "Jev's routing uses the Israeli figures on an Israel job")
@@ -1703,12 +1752,17 @@ for _ in range(2):
     _x = ap.claim("w31")["item"]
     _ph.append(_x["phase"])
     ap.report("w31", _x["id"], "qualified", "qualifying", "Fits", score={"votes": [{"score": 8}]})
+for _ in range(2):                          # 2b (2026-12-14): every qualified job is TAILORED before any is sent
+    _x = ap.claim("w31")["item"]
+    _ph.append(_x["phase"])
+    ap.report("w31", _x["id"], "qualified", "tailoring", "Fits", job_id="job-31-" + _x["id"])
 _a1 = ap.claim("w31")["item"]
 _ph.append(_a1["phase"])
 ap.report("w31", _a1["id"], "needs_human", "applying", "filled to the Review page; the site did not confirm a submission")
 _a2 = ap.claim("w31")["item"]
 _ph.append(_a2["phase"])
-ck(_ph == ["screen", "screen", "apply", "apply"], "1-2-3: every job is SCREENED before any is applied, then each is applied", _ph)
+ck(_ph == ["screen", "screen", "tailor", "tailor", "apply", "apply"],
+   "1-2-3: every job is SCREENED, then every qualified one TAILORED, before any is applied - then each is applied", _ph)
 ck(ap.claim("w31b")["item"] is None,
    "4 waits: while ANY job of the run is still being applied, no improvement round is handed out")
 ap.report("w31", _a2["id"], "applied", "applying", "the site confirmed the submission")
@@ -1936,7 +1990,9 @@ for _q, _a, _bad in [("textbox", "what is the question?", True), ("Select", "130
                      ("Type your response", "what about filling my salary", True),
                      ("Verfügbar ab* (erforderlich)", "02/08/1980", True), ("ID no. / Passport no. *", "X123", True),
                      ("Sprechen Sie sehr gutes Deutsch?* (erforderlich)", "ja", False),
-                     ("What are your salary expectations per annum?", "EUR 150.000", False)]:
+                     # DOCTRINE REWRITTEN 2026-12-14: a salary used to be KEPT as a learned answer - and the learned
+                     # "EUR 150.000" outranked his candidate.md 130000. A figure that changes has ONE home now.
+                     ("What are your salary expectations per annum?", "EUR 150.000", True)]:
     ck(bool(_LN.is_junk(_q, _a)) == _bad, "%s: %r -> %s" % ("never learned" if _bad else "kept", _q, _LN.is_junk(_q, _a) or "keep"))
 import learned_sync as _LS  # noqa: E402
 _md = "# x\n## learned_answers\n- Old :: yes\n"
@@ -2223,6 +2279,37 @@ _cmp39 = _y39.safe_load(open(os.path.join(ROOT, "agent", "docker-compose.autopil
 ck(_cmp39["services"]["jhw-autopilot"].get("init") is True,
    "the worker runs under an init that reaps its children (40 <defunct> chrome/node measured on the twin)")
 _bs39 = _apd.BUILD_SH
+# A MODULE THE WORKER IMPORTS MUST REACH THE CONTAINER (2026-12-14: agent/web_ask.py was written,
+# tested and wired - and would never have shipped: SHIP and the per-file mounts are explicit lists).
+import ast as _ast39  # noqa: E402
+_wsrc39 = open(os.path.join(ROOT, "agent", "autopilot_worker.py"), encoding="utf-8").read()
+_mods39 = set()
+for _n39 in _ast39.walk(_ast39.parse(_wsrc39)):
+    if isinstance(_n39, _ast39.Import):
+        _mods39 |= {a.name.split(".")[0] for a in _n39.names}
+    elif isinstance(_n39, _ast39.ImportFrom) and _n39.module and not _n39.level:
+        _mods39.add(_n39.module.split(".")[0])
+_local39 = sorted(m for m in _mods39 if os.path.isfile(os.path.join(ROOT, "agent", m + ".py"))
+                  or os.path.isfile(os.path.join(ROOT, "agent", "flows", m + ".py")))
+_vis39 = {}
+for _svc39 in ("jhw-autopilot", "jhw-slot1-worker", "jhw-slot2-worker"):
+    _vols39 = [v.split(":")[0].lstrip("./") for v in _cmp39["services"][_svc39].get("volumes", [])]
+    _miss39 = []
+    for m in _local39:
+        top = m + ".py" if os.path.isfile(os.path.join(ROOT, "agent", m + ".py")) else "flows"
+        if top not in _apd.SHIP or top not in _vols39:
+            _miss39.append(m)
+    _vis39[_svc39] = _miss39
+ck(_local39 and "web_ask" in _local39 and not any(_vis39.values()),
+   "every repo module the worker imports is SHIPPED to the twin and MOUNTED into every worker (his and both slots)", _vis39)
+_ap39 = _wsrc39.split("def apply(", 1)[1].split("\ndef ", 1)[0]
+_loop39 = _ap39.split("while p.poll() is None:", 1)[1] if "while p.poll() is None:" in _ap39 else ""
+ck("web_ask.pump(call, item" in _loop39.split("\n    rc = ", 1)[0] or "web_ask.pump(call, item" in _loop39[:3000],
+   "WIRED: while an engine runs, its open questions are relayed to the in-site Electronic chat every pass (users without Telegram)")
+_cmpw39 = {k: [e for e in _cmp39["services"][k].get("environment", []) if e.startswith("JHW_ASK_CHANNEL=")]
+           for k in ("jhw-autopilot", "jhw-slot1-worker", "jhw-slot2-worker")}
+ck(all(v and v[0].split("=", 1)[1].split()[0] == "bridge" for v in _cmpw39.values()),
+   "every worker writes its questions to the ask bridge - a slot on 'none' never shows its user a question", _cmpw39)
 ck("up -d --no-deps --force-recreate jhw-autopilot" in _bs39
    and _bs39.index("--build") < _bs39.index("--force-recreate jhw-autopilot") < _bs39.index("sleep 20"),
    "every deploy RECREATES the worker after the build - its code is bind-mounted, so otherwise it keeps the old code and the old crash loop's restart count")
@@ -2393,6 +2480,8 @@ _sleep42, _mode42 = time.sleep, w._ROUTE["mode"]
 
 def _call42(path, body=None, **k):
     _calls42.append(path)
+    if path.endswith("/worker/learned"):        # learn_sync (section 45) runs first in every pass: an empty profile
+        return {"ok": True, "answers": [], "rules": []}
     if path.endswith("/claim") and len([c for c in _calls42 if c.endswith("/claim")]) == 1:
         return {"item": None, "idle": "nothing queued", "route": "home" if _mode42 != "home" else "server"}
     raise _Stop42()
@@ -2423,6 +2512,178 @@ finally:
     w._ROUTE["mode"] = _mode42
 ck(not _err42 and _new42 != _mode42 and any("route:" in l for l in _logs42),
    "an IDLE claim carrying a new route switches the mode and logs it - the worker does not crash", _err42 or _logs42[-2:])
+
+# ====================================================== 43. THE SAME QUESTION, NEVER TWICE (2026-12-14, his Telegram)
+# MEASURED in ChatExport_2026-12-14: 'Verfügbar ab' / 'availability to start' asked ~11 times in 3 days (he answered 5
+# times, once "I said before start date is always one month ahead"); 'Never apply to French jobs' said 4 times while
+# 'Project Manager (French language required)' came back with TICK NEEDED 11 times; 'Deutschkenntnisse' asked at 3
+# Personio tenants. Each line below RUNS the path that missed.
+import standing as _ST43  # noqa: E402
+import memory as _MEM43  # noqa: E402
+_pf43 = os.environ.get("JHW_PROFILE")
+os.environ["JHW_PROFILE"] = os.path.join(ROOT, "agent", "userdata", "candidate.md")
+try:
+    _ld43 = {lbl: _ld._text_answer(lbl, "personio", "envelio", {}, {}) for lbl in
+             ("Verfügbar ab* (erforderlich)", "What is your availability to start a new position?",
+              "Do you speak French?", "Deutschkenntnisse* (erforderlich)")}
+finally:
+    if _pf43 is None:
+        os.environ.pop("JHW_PROFILE", None)
+    else:
+        os.environ["JHW_PROFILE"] = _pf43
+_iso43 = _ST43.start_date().isoformat()
+ck(_ld43["Verfügbar ab* (erforderlich)"] == (_iso43, "fact") and _ld43["What is your availability to start a new position?"] == (_iso43, "fact"),
+   "'Verfügbar ab' and 'availability to start' are answered with today+30 by the ladder - he is not asked", _ld43)
+ck(_ld43["Do you speak French?"] == ("No", "profile") and _ld43["Deutschkenntnisse* (erforderlich)"] == ("Fluent", "profile"),
+   "language questions come from candidate.md ## languages (French: None -> No; German: Fluent)", _ld43)
+ck(_ST43.format_date(_iso43, "Verfügbar ab* (erforderlich)") == "%s.%s.%s" % (_iso43[8:], _iso43[5:7], _iso43[:4]),
+   "...written dd.mm.yyyy on a German form (Personio left '11-01-2027' EMPTY and he was asked again)")
+_lf43 = _ldsrc.split("async def _ladder_fill", 1)[1].split("\nasync def ", 1)[0]
+_ldnow = open(os.path.join(ROOT, "agent", "flows", "llm_driver.py"), encoding="utf-8").read()
+_lf43 = _ldnow.split("async def _ladder_fill", 1)[1].split("\nasync def ", 1)[0]
+ck("ST.format_date(str(value), lab" in _lf43 and "ST.is_start_date(lab)):" in _lf43 and "ST.pick_option(ST.language_answer(lab), opts)" in _lf43,
+   "WIRED: the ladder formats the start date for the field, commits it like a date, and picks his language level from the list")
+_tm43 = tempfile.mkdtemp()
+_db0, _cn0 = _MEM43.DB, _MEM43._CONN[0]
+_MEM43.DB, _MEM43._CONN[0] = os.path.join(_tm43, "m.sqlite"), None
+try:
+    _MEM43.remember("Deutschkenntnisse* (erforderlich)", "Fluent B2", scope="dgtls.jobs.personio.com", source="human")
+    # what an OLDER build stored before the junk rule existed (remember() refuses it now, so it goes in raw)
+    _MEM43.conn().execute("INSERT INTO answers (key,scope,question,answer,source,uses,confirmed,first_ts,last_ts) "
+                          "VALUES (?,?,?,?,?,1,0,0,0)", (_MEM43._norm("Verfügbar ab* (erforderlich)"), "x.personio.com",
+                                                        "Verfügbar ab* (erforderlich)", "Verfügbar ab* (erforderlich) always give one month", "human"))
+    _MEM43.remember("Why do you want to work at Acme?", "Because Acme " * 20, scope="acme", source="human")
+    _x43 = (_MEM43.recall("Deutschkenntnisse* (erforderlich)", "moltomedia.jobs.personio.com"),
+            _MEM43.recall("Verfügbar ab* (erforderlich)", "x.personio.com"),
+            _MEM43.recall("Why do you want to work at Acme?", "other"))
+finally:
+    _MEM43.DB, _MEM43._CONN[0] = _db0, _cn0
+ck(_x43[0] == "Fluent B2", "a SHORT fact he typed at one Personio tenant is reused at the next (it was locked to the host)", _x43)
+ck(_x43[1] == "", "junk an older build stored ('Verfügbar ab' = his instruction) is NEVER served again", _x43)
+ck(_x43[2] == "", "an answer ABOUT an employer still never travels to another employer", _x43)
+_rp43 = os.path.join(_tm43, "rules.json")
+_ST43.RULES_FILE = _rp43
+_sent43, _ctl43 = [], []
+_sv43 = (_bot._send, _bot._current, _bot._control)
+_bot._send, _bot._current = (lambda t: _sent43.append(t)), (lambda: {"title": "Project Manager (French language required)"})
+_bot._control = lambda a: _ctl43.append(a)
+try:
+    _h43 = _bot._standing_rule("Don't ever apply for jobs that require French. I do not speak French")
+    _n43 = _bot._standing_rule("what is the salary on this one")
+finally:
+    _bot._send, _bot._current, _bot._control = _sv43
+ck(_h43 and not _n43 and json.load(open(_rp43)).get("avoid_languages") == ["french"] and _ctl43 == ["skip"]
+   and any("standing rule" in t and "French" in t for t in _sent43),
+   "his 'never apply to French jobs' is STORED as a rule, the French job on screen is skipped, and he is told so", (_sent43, _ctl43))
+_bsrc43 = open(os.path.join(ROOT, "agent", "jhw_bot.py"), encoding="utf-8").read().split("def main() -> None:", 1)[1]
+ck("_standing_rule(t)" in _bsrc43 and _bsrc43.index("_standing_rule(t)") < _bsrc43.index("_answer_ask(t)") < _bsrc43.index("_to_agent(t)")
+   and "COPY flows/standing.py" in open(os.path.join(ROOT, "agent", "bot", "Dockerfile")).read(),
+   "WIRED: a rule is caught BEFORE it can become an answer or form guidance (the agent once clicked APPLY on it), and the bot image carries standing.py")
+ck(_ST43.language_veto("IT Project Manager", "", _ST43.not_spoken({}, json.load(open(_rp43)))) == ""
+   and _ST43.language_veto("Chef de projet (Français requis)", "", _ST43.not_spoken({}, json.load(open(_rp43)))) == "Requires French",
+   "the stored rule feeds the qualify veto")
+
+# --- 44. 'Finish it myself' REOPENS THE SAVED STATE (session, URL, values) - and says so when it cannot ----------------
+_runs44, _tells44 = [], []
+_saved44 = (w.report, w.tell, w.place_documents, w.graph)
+w.report = lambda item, state="working", stage="", why="", **k: (
+    {"ok": True, "go": True, "stop": "handoff:submitted"} if k.get("line", "").startswith("waiting") else {"ok": True, "go": True, "stop": ""})
+w.tell = lambda t: _tells44.append(t)
+w.place_documents = lambda item, files: True
+w.graph = lambda: type("G", (), {"get_state": lambda self, cfg: None})()
+try:
+    _ok44 = w.handoff({"id": "it-44", "url": "https://acme.jobs.personio.com/job/9", "title": "PM", "company": "Acme"},
+                      wait_s=60, sleep=lambda s: None, pages=lambda: [],
+                      run=lambda job: _runs44.append("engine") or ("needs_human", "x"),
+                      resume=lambda item: {"ok": True, "url": "https://acme.jobs.personio.com/job/9/apply", "refilled": 7, "missed": ["Datum"]})
+    _no44 = w.handoff({"id": "it-45", "url": "https://acme.jobs.personio.com/job/10", "title": "PM", "company": "Acme"},
+                      wait_s=60, sleep=lambda s: None, pages=lambda: [],
+                      run=lambda job: _runs44.append("engine") or ("needs_human", "x"),
+                      resume=lambda item: {"ok": False, "why": "no saved page for this job yet"})
+finally:
+    w.report, w.tell, w.place_documents, w.graph = _saved44
+ck(_ok44[0] == "applied" and _runs44 == ["engine"] and "reopened where it stopped (7 value(s) put back" in _tells44[0].lower(),
+   "a SAVED state is reopened (no engine, no model) and he is told how much was put back", (_runs44, _tells44[:1]))
+ck("could not be reopened (no saved page for this job yet)" in _tells44[1], "no saved state -> the engine refills it, and he is told why", _tells44[1:])
+
+
+class _P44:
+    def __init__(self):
+        self.url, self.ev = "", []
+
+    def goto(self, u, **k):
+        self.url = u
+
+    def wait_for_timeout(self, ms):
+        pass
+
+    def evaluate(self, js, arg=None):
+        self.ev.append((js[:9], arg))
+        return {"ok": (arg or {}).get("label") != "Datum"} if isinstance(arg, dict) else None
+
+
+class _C44:
+    def __init__(self):
+        self.cookies, self.p = [], _P44()
+
+    def add_cookies(self, c):
+        self.cookies += c
+
+    def new_page(self):
+        return self.p
+
+
+_c44 = _C44()
+_b44 = type("B", (), {"contexts": [_c44]})()
+_d44 = tempfile.mkdtemp()
+json.dump({"cookies": [{"name": "sid", "domain": ".personio.com"}], "origins": []}, open(os.path.join(_d44, "session.json"), "w"))
+import snapshot as _SN44  # noqa: E402
+_r44 = _SN44.restore("cdp", {"dir": _d44, "url": "https://acme.jobs.personio.com/job/9/apply",
+                              "filled": [{"label": "E-Mail*", "type": "email", "value": "feranicus@s4biz.io"},
+                                         {"label": "Passwort", "type": "password", "value": "***"},
+                                         {"label": "Land", "type": "select", "value": "Deutschland"},
+                                         {"label": "Datum", "type": "text", "value": "13.01.2027"}]},
+                     "FILLJS---", "SELECTJS-", connect=lambda cdp: _b44)
+ck(_r44["ok"] and _c44.cookies == [{"name": "sid", "domain": ".personio.com"}] and _c44.p.url.endswith("/job/9/apply")
+   and _r44["refilled"] == 2 and _r44["missed"] == ["Datum"]
+   and [e[0] for e in _c44.p.ev] == ["FILLJS---", "SELECTJS-", "FILLJS---"]
+   and not any((e[1] or {}).get("value") == "***" for e in _c44.p.ev),
+   "restore() puts the site session back, opens the saved URL, refills text AND list values, never replays a password", _r44)
+_st44 = []
+_sv44b = w.report
+w.report = lambda *a, **k: {}
+try:
+    w.save_state({"id": "it-46", "url": "https://x.example/f"}, "captcha", "human check",
+                 take=lambda *a: _st44.append(a[3]) or {"url": "https://x.example/f", "filled": [], "session": "saved 1 cookie(s)"})
+finally:
+    w.report = _sv44b
+_ap44 = open(os.path.join(ROOT, "agent", "autopilot_worker.py"), encoding="utf-8").read().split("def n_apply(s):", 1)[1].split("\ndef ", 1)[0]
+ck(_st44 == ["captcha: human check"] and "elif state in SAVE_ONLY_STATES:\n        save_state(job, state, why)" in _ap44
+   and set(w.SAVE_ONLY_STATES) == {"captcha", "skipped", "paused"},
+   "a captcha, his 'next' and a pause SAVE the page (with its session) for 'Finish it myself'", _st44)
+_wtxt = open(os.path.join(ROOT, "agent", "autopilot_worker.py"), encoding="utf-8").read() + open(os.path.join(ROOT, "agent", "jhw_bot.py"), encoding="utf-8").read()
+import re  # noqa: E402
+ck(not re.search(r"(tell|_send)\([^)]*\b[Aa]utopilot\b", _wtxt.replace("/api/autopilot", "")),
+   "nothing sent to him calls the agent 'Autopilot' (a Microsoft product) - it is Electronic")
+
+# ====================================================== 45. START DATE = NOTICE PERIOD, candidate.md ON JOB SCOUT (2026-12-14)
+# His words: "start date should be asked for other users ... some people have notice of 2 weeks, some one month, some 3
+# months ... candidate.md needs to be in Job Scout's Download Logs buttons".
+import standing as _ST45  # noqa: E402
+_d45 = tempfile.mkdtemp(); _p45 = os.path.join(_d45, "candidate.md")
+open(_p45, "w", encoding="utf-8").write('## logistics\n- notice_period: "3 months"   # her words\n')
+ck(_ST45.profile_notice(_p45) == "3 months" and _ST45.notice_days(_ST45.profile_notice(_p45)) == 90,
+   "a pool user's notice period is read from HER candidate.md (comment and quotes stripped) -> 90 days")
+_ag45 = open(os.path.join(ROOT, "agent", "agent.py"), encoding="utf-8").read()
+_es45 = open(os.path.join(ROOT, "agent", "flows", "escalate.py"), encoding="utf-8").read()
+ck("_ST.start_date()" in _ag45 and "_ST.start_date()" in _es45,
+   "ONE HOME: the engine prompt and the escalation both take the start date from standing.start_date (notice-based)")
+_sc45 = open(os.path.join(ROOT, "frontend", "src", "pages", "Scout.jsx"), encoding="utf-8").read()
+_mn45 = open(os.path.join(ROOT, "backend", "app", "main.py"), encoding="utf-8").read()
+ck('["candidate", "candidate.md"' in _sc45 and 'href="/api/profile/candidate.md"' in _sc45
+   and "candidate" in ap.LOG_KINDS and "candidate" in w.UPLOAD_KINDS and w._LOG_PATH["candidate"]() == w.PROFILE
+   and 'filename="candidate-%s.md"' in _mn45,
+   "Job Scout: his candidate.md (the file the twin uses) is a download button; every other user downloads THEIR profile")
 
 print("-" * 78)
 print("%d check(s) failed" % len(FAILS))

@@ -184,14 +184,15 @@
 - il_residence_answer: Ashdod, Israel
 
 ## logistics
-- salary_expectation: "130000"             # HIS WORDS 2026-12-12: Germany / EU, EUR gross per year
+- salary_expectation: "120000"             # HIS WORDS 2026-12-14: Germany / EU, EUR gross BASE per year
+- salary_plus_bonus: "Yes"                # HIS WORDS 2026-12-14: "+ bonus if there is a place for bonus"
 - salary_currency: EUR
 - notice_period: "1 month"
 - earliest_start_date: ASK
 - willing_to_relocate: "Open within Germany"
 - remote_preference: "Remote or hybrid; Frankfurt Rhine-Main on-site"
 - willing_to_travel_pct: "20"
-- currently_employed: "Yes"
+- currently_employed: "No"                # HIS WORDS 2026-12-14: currently unemployed
 
 ## eeo_voluntary
 - gender: Male
@@ -202,10 +203,13 @@
 - eeo_note: "Voluntary self-identification; declining is always acceptable."
 
 ## languages
+# ONE HOME for his languages (flows/standing.py reads it). Level None = he does NOT speak it:
+# postings that require it are rejected at qualify, and 'Do you speak X?' is answered No without asking.
 - English: Fluent
 - German: Fluent
 - Russian: Fluent
 - Hebrew: Fluent
+- French: None   # HIS WORDS 2026-12-13/14: "I do not speak French", never apply to French positions
 
 ## links
 - linkedin: https://www.linkedin.com/in/feranicus/
@@ -262,7 +266,7 @@
 - available_start_date: "2026-08-20"       # ALWAYS one month from the application date
 - notice_period: "1 month"
 - requires_visa_sponsorship: "No"          # EU work authorisation, no sponsorship needed
-- salary_expectation_eur: "130000"          # EUR gross p.a. (his words, 2026-12-12)
+- salary_expectation_eur: "120000"          # EUR gross BASE p.a. + bonus (his words, 2026-12-14)
 - IF AN OPTION IS NOT LISTED: choose the closest available option; never leave a required
   screening question empty and never invent an employer, date or figure.
 
@@ -288,7 +292,6 @@
 # FILLED BY THE AUTOPILOT, NOT BY HAND: every answer you gave on Telegram and every answer a site
 # accepted, merged in by `python ship.py` (learned_sync.py). Format: - question :: answer
 # Edit or delete a line here and the next ship carries your correction to the autopilot.
-- What are your salary expectations per annum? * Required :: EUR 150.000 gross per annum
 - Location :: My consultancy group operates across Estonia, Germany, Portugal and the USA, and I run engagements across DACH, EMEA and globally. I am set up to work on-site with clients and remotely across those regions, and I travel as the engagement requires.
 - Headline :: Principal Technical Architect and Presales Director with 20+ years delivering multi-million cloud, security and AI transformations across AWS, Azure, GCP, telecom, defence and enterprise. Founder of an independent consultancy group engaged at director level by NetApp, AWS, Enea, Tosca, Intellexa, ZEDEDA, Luxair, Infineon and Colt, and designer and builder of the production multi-LLM cyber-risk platform cybergod.ai. Expert in Zero Trust / SASE / SD-WAN, DevSecOps, Kubernetes and offensive-cyber p
 - Do you have experience in financial services, investment ban :: I have not worked directly inside financial services or investment banking. My sector depth is in telecom, defence and large enterprise, delivered through clients such as NetApp, AWS, Enea, Colt, Luxair and Infineon. What I do bring is regulatory fluency that matters in that sector — DORA, NIS2, CRA, the EU AI Act and GDPR — plus Zero Trust, SASE and DevSecOps architecture work that maps closely onto financial services security and resilience requirements.
@@ -303,3 +306,9 @@
 - Wie gut sind Deine Deutschkenntnisse?* (erforderlich) :: Meine Deutschkenntnisse sind fließend – Deutsch gehört neben Englisch, Russisch und Hebräisch zu den Sprachen, in denen ich beruflich arbeite. Von meinem Standort Friedberg (Hessen) aus betreue ich seit Jahren Kunden und Projekte im DACH-Raum, von der C-Level-Beratung bis zur technischen Umsetzung. Präsentationen, Presales-Gespräche und Architektur-Workshops führe ich routiniert auf Deutsch und auf Englisch durch.
 - Berufserfahrung im (Digital-)Projektmanagement* (erforderlic :: über 5 Jahre
 - Date :: 13.01.2027
+- Deutschkenntnisse* (erforderlich) :: Fluent B2
+- Erfahrung mit PM-Methoden* (erforderlich) :: Klassische PM-Methoden (Wasserfall etc.)
+- Have you worked in an environment where clients were paying :: Yes. My entire career has been built on paying clients and customers — as Founder of Stars4Business OÜ, S4Biz and Cybergod LLC I have been engaged at director and principal level by organisations including NetApp, AWS, Enea, Tosca, Intellexa, ZEDEDA, Luxair, Infineon and Colt, delivering cloud and security transformation, presales leadership and applied AI product engineering on commercial terms. Before that, as Director of Sales & Business Development for Public Cloud EMEA & APAC at Canonical a
+- What was your hands-on job before you started managing proje :: My hands-on background is technical architecture and engineering: as Principal Technical Architect I have designed, coded and shipped production systems myself, including cybergod.ai, a multi-LLM cyber-risk platform, working right through architecture, code, CI/CD and run. Before that I was in solutions and presales roles — Senior Solutions Sales Manager for IT/NFV/BigData on Huawei's EMEA Elite Team, selling and implementing datacentre, OpenStack, NFV, PaaS and BigData solutions for key carrier
+- Describe one technical problem you diagnosed yourself. What :: Building cybergod.ai as a production multi-LLM cyber-risk platform, I diagnosed a defect in how model outputs and policy context were orchestrated rather than accepting the surface symptom, tracing it from architecture through code, CI/CD and run until I had isolated where the pipeline diverged. I confirmed the fix in production rather than in a test harness, because the failure only surfaced under real multi-model load. That same discipline — separate the symptom from the cause, then verify
+- What are you building or tinkering with on your own time rig :: Most of my own time goes into cybergod.ai, a multi-LLM cyber-risk platform I designed, coded and shipped myself — it is in production rather than a side sketch, and I keep extending it as new models and risk frameworks land. Around that I tinker with the delivery plumbing behind it, CI/CD and Kubernetes, because the platform is also my own test bed for how I would run an engineering workstream. It keeps my hands on architecture and code while I am advising clients on cloud and security transform
