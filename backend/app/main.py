@@ -1122,7 +1122,7 @@ async def autopilot_qualify(req: WorkerReq, _w: str = Depends(require_worker)):
     """The DECISION is made here, deterministically, from the models' scores (qualify.py)."""
     from . import qualify as _q, llm_meter as _lm
     it = _ap_item_held(req, _w)
-    _lm.set_current_user(it.get("owner", ""))     # every model call is the item OWNER's - his, or a pool user's own budget
+    _lm.set_current_user(it.get("owner", ""), lane="electronic")   # the item OWNER's budget, Electronic's lane
     return await _q.qualify(it.get("title", ""), it.get("company", ""), req.jd_text, req.profile)
 
 
@@ -1131,7 +1131,7 @@ async def autopilot_tailor(req: WorkerReq, _w: str = Depends(require_worker)):
     """The SAME Tailor he uses, for the item's owner: the documents and the Pipeline row are his."""
     from . import electronic as _el, llm_meter as _lm
     it = _ap_item_held(req, _w)
-    _lm.set_current_user(it.get("owner", ""))
+    _lm.set_current_user(it.get("owner", ""), lane="electronic")
     # THE POSTING'S OWN IDENTITY GOES WITH IT (2026-12-11): the Tailor was handed bare text, so the
     # documents came out "employer not named, role -" from a 511-char scrape. Title, employer and
     # URL are facts the queue already holds; a thin scrape is padded with them, never invented.

@@ -67,10 +67,14 @@ budget.
 
 | Var | Default | Meaning |
 |-----|---------|---------|
-| `JHW_DAILY_USD` | `3.00` | the whole service's AI spend per UTC day |
+| `JHW_DAILY_USD` | `20.00` | the whole service's AI spend per UTC day (his run + both pool slots fit) |
 | `JHW_USER_DAILY_USD` | `0.75` | one account's share of it (self-signup is open) |
 | `JHW_USER_CALLS_PER_HOUR` | `120` | per-account rate limit |
-| `JHW_CALLS_PER_HOUR` | `600` | service-wide rate limit |
+| `JHW_CALLS_PER_HOUR` | `2500` | service-wide rate limit |
+| `JHW_AUTOPILOT_CALLS_PER_HOUR` | `1500` | his account and his twin's proxy calls |
+| `JHW_AUTOPILOT_DAILY_USD` | `10.00` | their daily share (unchanged by the $20 ceiling) |
+| `JHW_ELECTRONIC_DAILY_USD` | `5.00` | Electronic working for ONE pool user (worker/slot token only - never the chat) |
+| `JHW_ELECTRONIC_CALLS_PER_HOUR` | `450` | its rate: his measured peak (374 calls in 60 min) + ~20% |
 | `JHW_UNKNOWN_CALL_USD` | `0.01` | what a stream with no usage block costs against the caps |
 | `JHW_METER_DB` | `$DATA_DIR/llm_meter.sqlite` | the ledger |
 | `DO_API_TOKEN` | unset | lets `spend_watch` read the VENDOR's month-to-date usage. Without it that half honestly reports "unavailable" instead of 0 |

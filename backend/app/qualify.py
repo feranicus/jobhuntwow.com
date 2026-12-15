@@ -200,6 +200,11 @@ def short_why(verdict: str, rule: str, votes: list, veto: str = "", no_tech: boo
     return "Models disagree - kept on hold"
 
 
+ALLOWANCE_HOLD = "AI allowance reached - continues by itself"
+# holds that are about OUR capacity, not the job: re-queued by themselves (autopilot.claim)
+RETRY_ITSELF = ("Models unavailable", ALLOWANCE_HOLD)
+
+
 async def qualify(title: str, company: str, jd: str, profile: str, ask=None, jev_vote=None) -> dict:
     """-> {verdict: qualified|rejected|hold, why, votes:[...], domain:[...]}. Never raises.
     `ask(role, messages) -> text` is the model seam (tests inject it; default = llm.complete)."""
@@ -243,5 +248,10 @@ async def qualify(title: str, company: str, jd: str, profile: str, ask=None, jev
         if decide(votes, tech)["verdict"] in ("qualified", "rejected"):
             break                                  # two agreeing models end it
     d = decide(votes, tech)
-    return {"verdict": d["verdict"], "why": short_why(d["verdict"], d["rule"], votes), "rule": d["rule"], "domain": hits, "qv": QUALIFIER_V,
+    why = short_why(d["verdict"], d["rule"], votes)
+    # SAY WHICH WALL (2026-12-15): a call the budget gate refused never reached a model, so 'Models
+    # unavailable' was a lie that sent the operator to the wrong place. It is the allowance, and it says so.
+    if d["verdict"] == "hold" and any(str(w).startswith("BudgetExceeded") for _, _, w in votes):
+        why = ALLOWANCE_HOLD
+    return {"verdict": d["verdict"], "why": why, "rule": d["rule"], "domain": hits, "qv": QUALIFIER_V,
             "votes": [{"model": m, "score": s, "why": w} for m, s, w in votes]}

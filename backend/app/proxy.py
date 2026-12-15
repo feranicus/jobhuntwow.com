@@ -165,6 +165,8 @@ async def chat_completions(request: Request, authorization: str | None = Header(
     # actor made 1,521 successful calls through a door exactly like this one. A proxy token is not
     # a person, so the caller is identified by its address here -- attribution, not authorisation.
     from . import llm_meter as _meter
+    # a SLOT token's calls are Electronic working for its leaseholder (the token proved it) - their lane
+    _meter.set_current_user(who, lane="" if str(who).startswith("proxy:") else "electronic")
     try:
         _meter.gate(caller="proxy.chat_completions", model=payload.get("model"),
                     user=who, ip=ip)
@@ -282,7 +284,7 @@ async def systemone(request: Request, authorization: str | None = Header(default
     if not isinstance(questions, dict) or not questions or len(questions) > 64:
         raise HTTPException(400, "questions: 1-64 typed questions")
     ip = _client_ip(request)
-    _meter.set_current_user(who)
+    _meter.set_current_user(who, lane="" if str(who).startswith("proxy:") else "electronic")
     try:
         answers = await asyncio.to_thread(_jev.system_one, body.get("state") or "", questions, "proxy.systemone")
     except _meter.BudgetExceeded as e:

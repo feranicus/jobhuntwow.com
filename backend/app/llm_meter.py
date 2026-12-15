@@ -47,10 +47,12 @@ DB_PATH = (os.environ.get("JHW_METER_DB")
 # autopilot qualifies, tailors and drives forms around the clock. The money cap is the guard; the
 # call-rate caps were raised with it, because one application is ~50-100 browser-driver calls and
 # 600 an hour would have refused the autopilot before it spent a dollar.
-DAILY_USD = float(os.environ.get("JHW_DAILY_USD", "10.00"))
+# 2026-12-15: $10 -> $20 and 2000 -> 2500 calls/hour, so HIS run plus the two pool slots at their full Electronic
+# allowance fit under it at the same time ($10 + 2 x $5; 1500 + 2 x 450). It is still the service-wide ceiling.
+DAILY_USD = float(os.environ.get("JHW_DAILY_USD", "20.00"))
 USER_DAILY_USD = float(os.environ.get("JHW_USER_DAILY_USD", "0.75"))
 USER_CALLS_PER_HOUR = int(os.environ.get("JHW_USER_CALLS_PER_HOUR", "120"))
-CALLS_PER_HOUR = int(os.environ.get("JHW_CALLS_PER_HOUR", "2000"))
+CALLS_PER_HOUR = int(os.environ.get("JHW_CALLS_PER_HOUR", "2500"))
 # THE AUTOPILOT'S IDENTITIES: his account (the Tailor runs as him) and the twin's calls through the
 # /v1 proxy (Stagehand + the engine arrive as "proxy:<twin public IP>"). Without this the twin was
 # a stranger on the proxy: $0.75 a day and 120 calls an hour, i.e. stopped within the first hour.
@@ -58,12 +60,29 @@ CALLS_PER_HOUR = int(os.environ.get("JHW_CALLS_PER_HOUR", "2000"))
 AUTOPILOT_IDENTITIES = {x.strip().lower() for x in os.environ.get(
     "JHW_AUTOPILOT_IDENTITIES", "feranicus@gmail.com,proxy:165.245.244.174").split(",") if x.strip()}
 AUTOPILOT_CALLS_PER_HOUR = int(os.environ.get("JHW_AUTOPILOT_CALLS_PER_HOUR", "1500"))
+# HIS OWN share stays $10 (the budget he set) now that the service-wide ceiling is $20
+AUTOPILOT_DAILY_USD = float(os.environ.get("JHW_AUTOPILOT_DAILY_USD", "10.00"))
 
 
-def caps_for(user):
-    """(daily_usd, calls_per_hour) for ONE identity. One home for 'who may spend how much'."""
+# ELECTRONIC'S OWN WORK FOR A USER (2026-12-15, evgeny@s4biz.io: 41 of 92 jobs 'Models unavailable').
+# The per-user caps above guard the CHAT, where a stranger types; 120 calls/hour is right for that. But
+# Electronic qualifying a search makes ~3 calls per job by itself: 92 jobs hit the 120/hour wall after 9
+# minutes, every later call was refused before it was made, and the page blamed the models. Work done by
+# OUR worker for a signed-in user - proven by the worker/slot token, never by anything the user sends -
+# runs in the 'electronic' lane, with its own allowance. The stranger-facing caps are unchanged.
+# HIS ORDER (2026-12-15): $5 a day per user. The hourly rate is MEASURED from his own Electronic (the twin's LLM
+# log, 13-14 Dec, 3145 calls): busiest 60 minutes 374 calls, busiest day $3.53. 450 = that peak + ~20%.
+ELECTRONIC_DAILY_USD = float(os.environ.get("JHW_ELECTRONIC_DAILY_USD", "5.00"))
+ELECTRONIC_CALLS_PER_HOUR = int(os.environ.get("JHW_ELECTRONIC_CALLS_PER_HOUR", "450"))
+
+
+def caps_for(user, lane=None):
+    """(daily_usd, calls_per_hour) for ONE identity. One home for 'who may spend how much'.
+    lane None = the current request's lane (set_current_user)."""
     if str(user or "").strip().lower() in AUTOPILOT_IDENTITIES:
-        return DAILY_USD, AUTOPILOT_CALLS_PER_HOUR
+        return AUTOPILOT_DAILY_USD, AUTOPILOT_CALLS_PER_HOUR
+    if (current_lane() if lane is None else lane) == "electronic":
+        return ELECTRONIC_DAILY_USD, ELECTRONIC_CALLS_PER_HOUR
     return USER_DAILY_USD, USER_CALLS_PER_HOUR
 # What an un-priceable call (a stream with no usage block) costs against the caps.
 UNKNOWN_CALL_USD = float(os.environ.get("JHW_UNKNOWN_CALL_USD", "0.01"))
@@ -88,13 +107,24 @@ class BudgetExceeded(RuntimeError):
 # `user=` parameter through twenty functions is how the fourth call site ends up unattributed, which
 # is the exact shape of the incident: spend nobody could assign to anybody.
 _CURRENT = contextvars.ContextVar("jhw_llm_user", default="")
+_LANE = contextvars.ContextVar("jhw_llm_lane", default="")
+LANES = ("", "electronic")
 
 
-def set_current_user(email):
+def set_current_user(email, lane=""):
+    """lane='electronic' ONLY from a route that proved a worker/slot token (see caps_for)."""
     try:
         _CURRENT.set(str(email or "")[:120])
+        _LANE.set(lane if lane in LANES else "")
     except Exception:
         pass
+
+
+def current_lane():
+    try:
+        return _LANE.get() or ""
+    except Exception:
+        return ""
 
 
 def current_user():

@@ -390,7 +390,8 @@ ck('className="bar-fill"' in jsx.split("function AutopilotPanel", 1)[1].split("f
 
 # the budget he set: $10 a day, and the autopilot's identities may use it (llm_meter.caps_for)
 from app import llm_meter as lm  # noqa: E402
-ck(lm.DAILY_USD == 10.0, "the daily AI budget is $10", lm.DAILY_USD)
+# 2026-12-15: $10 -> $20 so his run and both pool slots ($5 each) fit at once (his order: $5 per extra account)
+ck(lm.DAILY_USD == 20.0 and lm.DAILY_USD >= 10.0 + 2 * lm.ELECTRONIC_DAILY_USD, "the daily AI budget ($20) holds his $10 run plus two pool users at $5", lm.DAILY_USD)
 ck(lm.caps_for("feranicus@gmail.com") == (10.0, lm.AUTOPILOT_CALLS_PER_HOUR) and lm.caps_for("proxy:165.245.244.174")[0] == 10.0,
    "his account AND the twin's proxy calls may use the whole $10 (not a stranger's $0.75)", lm.caps_for("proxy:165.245.244.174"))
 ck(lm.caps_for("someone@else.com") == (lm.USER_DAILY_USD, lm.USER_CALLS_PER_HOUR), "everyone else keeps the per-user cap")

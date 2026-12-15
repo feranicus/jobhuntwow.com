@@ -462,6 +462,7 @@ _RESULT_RULES = (
     (r"blocked|refuses this server", "Site blocked"),
     (r"failed after \d+ attempt", "Gave up"),
     (r"stuck|no progress", "Stuck"),
+    (r"ai allowance", "Allowance - retries"),
     (r"models? unavailable|models down", "Models down"),
     (r"not eligible", "Not eligible"),
     (r"skipped by you", "You skipped"),
@@ -603,6 +604,9 @@ def phase_for(state: str, stage: str, job_id: str) -> str:
     return "screen"
 
 
+RETRY_HOLD_S = int(os.getenv("AUTOPILOT_RETRY_HOLD_S", "900"))
+
+
 def claim(worker: str, owners=None) -> dict:
     """Abandoned work first (its lease expired), then SCREENING (every queued job of every active run is
     scored before anything is applied), then TAILORING every qualified job (its Pipeline card + resume +
@@ -613,6 +617,13 @@ def claim(worker: str, owners=None) -> dict:
     # only its leaseholder's - decided HERE, by the route that knows which token called, never by the worker.
     osql, oargs = _owner_sql(owners)
     with _lock, _con() as c:
+        # A HOLD ABOUT OUR CAPACITY RETRIES BY ITSELF (2026-12-15): 'Models unavailable' / the AI allowance
+        # are not facts about the job. After RETRY_HOLD_S they go back in the queue - no Start needed.
+        from .qualify import RETRY_ITSELF
+        for _w in RETRY_ITSELF:
+            c.execute("UPDATE items SET state='queued', stage='', lease_until=0, worker='', updated=? WHERE state='hold' "
+                      "AND why LIKE ? AND updated<? AND id IN (SELECT i.id FROM items i WHERE 1=1" + osql + ")",
+                      [now, _w + "%", now - RETRY_HOLD_S] + oargs)
         # HE ASKED TO FINISH ONE HIMSELF (2026-12-13): it jumps the queue, whatever its campaign's state
         ho = c.execute("SELECT i.* FROM items i WHERE i.handoff=1 AND i.state='qualified'" + osql +
                        " ORDER BY i.updated LIMIT 1", oargs).fetchone()

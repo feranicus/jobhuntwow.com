@@ -574,7 +574,7 @@ browser-use/jev-ultrafast, MIT).
 
 | cap | code default |
 |---|---|
-| service per day | $10.00 (`JHW_DAILY_USD`) |
+| service per day | $20.00 (`JHW_DAILY_USD`) - his account $10, each pool user's Electronic work $5 / 450 calls per hour |
 | per user per day | $0.75 (`JHW_USER_DAILY_USD`) |
 | per user per hour | 120 calls |
 | his account and the twin's proxy calls | the whole $10 and 1500 calls an hour |

@@ -306,7 +306,7 @@ web onboarding / chat answer -> profiles.learn (source 'onboarding' / 'web')
 ### 5.2 The wallet (`llm_meter.py`)
 
 - Gated BEFORE the call, recorded after, at four chokepoints: `llm.chat`, `llm.complete`, `qwen.chat_stream`, `proxy.chat_completions` (`tests/test_security_console.py`).
-- Caps (code defaults): `JHW_DAILY_USD` 10.00 global; `JHW_USER_DAILY_USD` 0.75 per user; `JHW_USER_CALLS_PER_HOUR` 120; his account and the twin's proxy calls `JHW_AUTOPILOT_CALLS_PER_HOUR` 1500 and the whole $10; unknown tokens charged `JHW_UNKNOWN_CALL_USD` 0.01 and marked `estimated`.
+- Caps (code defaults): `JHW_DAILY_USD` 20.00 global (his `JHW_AUTOPILOT_DAILY_USD` 10.00; a pool user's Electronic work `JHW_ELECTRONIC_DAILY_USD` 5.00 and 450 calls/h); `JHW_USER_DAILY_USD` 0.75 per user; `JHW_USER_CALLS_PER_HOUR` 120; his account and the twin's proxy calls `JHW_AUTOPILOT_CALLS_PER_HOUR` 1500 and the whole $10; unknown tokens charged `JHW_UNKNOWN_CALL_USD` 0.01 and marked `estimated`.
 - Fails OPEN on a storage fault, CLOSED on the budget; a refusal is 429 + `Retry-After`, `evt=llm_budget_refused`.
 - `spend_watch.py`: our ledger says who, DO's balance says whether; median baseline excluding today; a model seen for the first time today is itself a finding.
 

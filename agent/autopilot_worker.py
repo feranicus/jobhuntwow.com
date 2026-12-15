@@ -852,8 +852,50 @@ def attach(item: dict, name: str, blob: bytes, label: str) -> None:
         log("[i] attach skipped:", type(e).__name__, str(e)[:80])
 
 
-def reset_browser() -> None:
-    """Close Chrome through CDP; supervisord (autorestart=true) starts a clean one. Best-effort."""
+def site_down(e) -> bool:
+    """jobhw.org itself answered 502/503/504 - it is being deployed or restarted, the JOB is fine."""
+    return isinstance(e, urllib.error.HTTPError) and getattr(e, "code", 0) in (502, 503, 504)
+
+
+def wait_site(timeout_s: float = 240, opener=None, sleep=None, clock=None) -> bool:
+    """A DEPLOY IS NOT A REASON TO BURN THE QUEUE (2026-12-15, evgeny@s4biz.io's slot): while jobhw.org was
+    being redeployed the worker claimed eight jobs in a row and failed each one on '502 Bad Gateway' -
+    eight attempts spent in three minutes. After a 5xx it waits for /api/health before the next claim."""
+    sleep, clock = sleep or time.sleep, clock or time.time
+    t0 = clock()
+    log("[i] jobhw.org answered 5xx (a deploy or a restart) - waiting for it before the next job")
+    while clock() - t0 < timeout_s:
+        try:
+            with (opener or urllib.request.urlopen)(API + "/api/health", timeout=10) as r:
+                if r.status == 200:
+                    log("[i] jobhw.org is back after %ds" % int(clock() - t0))
+                    return True
+        except Exception:
+            pass
+        sleep(10)
+    return False
+
+
+def wait_cdp(timeout_s: float = 30, opener=None, sleep=None, clock=None) -> bool:
+    """True once Chrome answers /json/version again. (2026-12-15, evgeny@s4biz.io's slot: every recycle was
+    followed within 1 s by a fetch that met 'connect ECONNREFUSED 127.0.0.1:9222' - supervisord had not
+    started the new Chrome yet - and a posting whose plain HTTP read also failed was lost.)"""
+    sleep, clock = sleep or time.sleep, clock or time.time
+    t0 = clock()
+    while True:
+        try:
+            with (opener or urllib.request.urlopen)(CDP + "/json/version", timeout=5) as r:
+                r.read()
+            return True
+        except Exception:
+            if clock() - t0 >= timeout_s:
+                return False
+            sleep(1)
+
+
+def reset_browser(wait=None) -> None:
+    """Close Chrome through CDP; supervisord (autorestart=true) starts a clean one, and we WAIT for it
+    to answer before the next job uses it. Best-effort."""
     try:
         from playwright.sync_api import sync_playwright
         with sync_playwright() as pw:
@@ -861,6 +903,9 @@ def reset_browser() -> None:
             b.new_browser_cdp_session().send("Browser.close")
     except Exception as e:
         log("[i] browser reset:", type(e).__name__, str(e)[:80])
+    time.sleep(2)                                  # the old one must be GONE before 'answers' means the new one
+    if not (wait or wait_cdp)():
+        log("[warn] browser reset: Chrome did not answer CDP within 30 s - the next fetch reads plain HTTP only")
 
 
 # ------------------------------------------------------------------------------- the graph
@@ -2112,6 +2157,8 @@ def loop() -> None:
             why = "%s: %s" % (type(e).__name__, str(e)[:200])
             log("[ERR] job failed:", why)
             report(item["id"], "working", "", why, line="error, will be retried: %s" % why)
+            if site_down(e):
+                wait_site()
         finally:
             _TICK["in_job"] = False
             _TICK["t"] = time.time()
