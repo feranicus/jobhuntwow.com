@@ -122,7 +122,14 @@ ck(ap.allowed("someone@else.com") and not ap.is_main("someone@else.com") and ap.
 s = ap.start("feranicus@gmail.com", jobs, query="project manager")
 ck(s["ok"] and s["queued"] == 2 and s["no_link"] == 1, "a search becomes a campaign; a non-http link is not queued", s)
 s2 = ap.start("feranicus@gmail.com", jobs[:1], query="again")
-ck(s2["queued"] == 0 and s2["duplicate"] == 1, "a job already in a campaign is never queued twice", s2)
+# DOCTRINE REWRITTEN 2026-12-15: this asserted queued == 0 and duplicate == 1 for a job still QUEUED in an earlier
+# campaign. That counted a WAITING job as "already done" and left it in the old campaign while the page showed the
+# new one at 0% (azolotarev: "453 already done, 0 queued"). The property was never the counter - it is ONE row per
+# job: a waiting job MOVES into the new campaign (carried), it is never duplicated and never called done.
+_n2 = sqlite3.connect(os.environ["AUTOPILOT_DB"]).execute("SELECT COUNT(*), MAX(campaign) FROM items WHERE url=?",
+                                                          (jobs[0]["url"],)).fetchone()
+ck(s2["carried"] == 1 and s2["duplicate"] == 0 and _n2[0] == 1 and _n2[1] == s2["campaign"],
+   "a job still waiting in an earlier campaign is CARRIED into the new one - one row, never 'already done'", (s2, _n2))
 it = ap.claim("w1")["item"]
 ck(it and it["state"] == "working" and it["attempts"] == 1, "claim hands out the oldest job with a lease", it and it["title"])
 ck(not ap.report("w2", it["id"], "applied")["ok"], "a worker that does not hold the lease cannot report on it")
@@ -257,7 +264,13 @@ ck(not json.loads(call("POST", "/api/autopilot/worker/logs", {"worker": "tw", "k
    "an unknown log name is refused (no path can be written)")
 dl = call("GET", "/api/autopilot/logs/engine", cookie=session("feranicus@gmail.com"))
 ck(dl["status"] == 200 and b"stage=submitted" in dl["body"], "his Engine button downloads exactly what the twin uploaded", dl["status"])
-ck(call("GET", "/api/autopilot/logs/engine", cookie=session("other@example.com"))["status"] == 403, "another account cannot read the autopilot logs")
+# DOCTRINE REWRITTEN 2026-12-15: this asserted 403 for any other account. His order gave every user the log
+# buttons for THEIR OWN Electronic; the property was always "nobody else reads HIS stack's logs", which stays:
+_oth = call("GET", "/api/autopilot/logs/engine", cookie=session("other@example.com"))
+ck(_oth["status"] == 200 and b"stage=submitted" not in _oth["body"],
+   "another account gets ITS OWN engine log - never a byte of his stack's", _oth["body"][:80])
+ck(call("GET", "/api/autopilot/logs/telegram", cookie=session("other@example.com"))["status"] == 404,
+   "...and has no Telegram / Tailscale / Stagehand log at all (those are his stack's only)")
 ck(call("GET", "/api/autopilot/logs/engine")["status"] == 401, "...and nor can an anonymous visitor")
 ck(call("GET", "/api/autopilot/logs/nope", cookie=session("feranicus@gmail.com"))["status"] == 404, "an unknown log is 404")
 llm = call("GET", "/api/autopilot/logs/llm", cookie=session("feranicus@gmail.com"))
@@ -2680,7 +2693,9 @@ ck("_ST.start_date()" in _ag45 and "_ST.start_date()" in _es45,
    "ONE HOME: the engine prompt and the escalation both take the start date from standing.start_date (notice-based)")
 _sc45 = open(os.path.join(ROOT, "frontend", "src", "pages", "Scout.jsx"), encoding="utf-8").read()
 _mn45 = open(os.path.join(ROOT, "backend", "app", "main.py"), encoding="utf-8").read()
-ck('["candidate", "candidate.md"' in _sc45 and 'href="/api/profile/candidate.md"' in _sc45
+# 2026-12-15: every other user's candidate.md now comes through THEIR log buttons (/api/autopilot/logs/candidate ->
+# autopilot.read_user_log -> profiles.render_candidate_md), the same render /api/profile/candidate.md serves.
+ck('["candidate", "candidate.md"' in _sc45 and "candidate" in ap.USER_LOG_KINDS and '"candidate"' in _sc45.split("const USER_LOG_KINDS", 1)[1][:200]
    and "candidate" in ap.LOG_KINDS and "candidate" in w.UPLOAD_KINDS and w._LOG_PATH["candidate"]() == w.PROFILE
    and 'filename="candidate-%s.md"' in _mn45,
    "Job Scout: his candidate.md (the file the twin uses) is a download button; every other user downloads THEIR profile")

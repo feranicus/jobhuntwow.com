@@ -156,7 +156,9 @@ print("\n[7] whose live browser a session sees")
 ck(novnc.upstream_for(HIS) == "http://10.114.0.3:9090" and novnc.upstream_for(A) == "http://10.114.0.3:9091"
    and novnc.upstream_for(B) == "http://10.114.0.3:9092" and novnc.upstream_for(C) == "",
    "his session -> his Chrome; Alice -> slot1's; Bob -> slot2's; Carol (queued) -> none")
-ck(call("GET", "/novnc/live", cookie=session(C))["status"] == 403 and call("GET", "/api/autopilot/logs/worker", cookie=session(A))["status"] == 403
+# 2026-12-15: a pool user now HAS log buttons - for THEIR OWN slot's logs (tests/test_fleet.py [9]). What stays
+# his alone is his stack's logs: a pool user asking for one of those (telegram) gets nothing.
+ck(call("GET", "/novnc/live", cookie=session(C))["status"] == 403 and call("GET", "/api/autopilot/logs/telegram", cookie=session(A))["status"] == 404
    and call("POST", "/api/autopilot/route", {"mode": "home"}, cookie=session(A))["status"] == 403,
    "a pool user gets no browser while queued, never his logs, never his home-IP switch")
 st = J(call("GET", "/api/autopilot/status", cookie=session(A)))

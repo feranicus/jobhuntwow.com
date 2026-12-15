@@ -184,6 +184,20 @@ RESTART_DONE = os.path.join(ROOT, "out", ".restarts_done.json")
 
 
 def restart_cmds(what: str) -> list:
+    # ONE USER'S SLOT (2026-12-15, the admin Users page): slotN:worker|browser|all. The slot worker lives in its
+    # browser's network namespace, so a browser restart restarts the worker after it (the watchdog's order).
+    slot, _, part = str(what or "").partition(":")
+    if part:
+        if not (slot.startswith("slot") and slot[4:].isdigit()):
+            return []
+        b, w = "jhw-%s-browser" % slot, "jhw-%s-worker" % slot
+        if part == "worker":
+            return [COMPOSE + ["up", "-d", "--no-deps", "--force-recreate", w]]
+        if part == "browser":
+            return [["docker", "restart", names(slot)[0]], ["docker", "restart", names(slot)[1]]]
+        if part == "all":
+            return [COMPOSE + ["up", "-d", "--force-recreate", b, w]]
+        return []
     if what == "worker":
         return [MAIN + ["up", "-d", "--no-deps", "--force-recreate", "jhw-autopilot"]]
     if what == "browser":
@@ -229,6 +243,178 @@ def do_restart(req, env: dict, run=sh, post=None, done_path: str = "") -> tuple:
     return ("restart", what, ok)
 
 
+# ------------------------------------------------------------------ THE FLEET'S METRICS (2026-12-15)
+# "are they up or not how much cpu and ram and storage they are taking" - for every jhw-ap-* container, his and
+# every slot's. Measured HERE (root, docker) and posted to jobhw.org every run; the admin Users page renders it.
+_UNITS = {"b": 1, "kb": 1e3, "mb": 1e6, "gb": 1e9, "tb": 1e12, "kib": 1024, "mib": 1024 ** 2, "gib": 1024 ** 3,
+          "tib": 1024 ** 4}
+
+
+def to_mb(v):
+    """'123.4MiB' / '1.2GB' / '512kB' / '0B' -> MB (float) or None when it is not a size."""
+    import re
+    m = re.match(r"^\s*([0-9.]+)\s*([kKmMgGtT]?i?[bB])\s*$", str(v or ""))
+    if not m:
+        return None
+    try:
+        return round(float(m.group(1)) * _UNITS[m.group(2).lower()] / 1e6, 1)
+    except (KeyError, ValueError):
+        return None
+
+
+def _pct(v):
+    try:
+        return round(float(str(v).strip().rstrip("%")), 1)
+    except ValueError:
+        return None
+
+
+def _jsonl(out: str) -> list:
+    rows = []
+    for line in (out or "").splitlines():
+        line = line.strip()
+        if line.startswith("{"):
+            try:
+                rows.append(json.loads(line))
+            except ValueError:
+                pass
+    return rows
+
+
+def _du_mb(path: str, run=sh):
+    if not os.path.exists(path):
+        return 0.0
+    rc, out = run(["du", "-sk", path], 60)
+    try:
+        return round(int(out.split()[0]) / 1024.0, 1) if rc == 0 else None
+    except (ValueError, IndexError):
+        return None
+
+
+def host_metrics() -> dict:
+    h = {"cpus": os.cpu_count()}
+    # POSIX-only APIs are probed, never assumed (os.getloadavg / os.statvfs do not exist on Windows,
+    # where the suite also runs): a missing one leaves its field out - unmeasured, never zero.
+    try:
+        h["load1"], h["load5"], _ = [round(x, 2) for x in os.getloadavg()]
+    except (OSError, AttributeError):
+        pass
+    try:
+        mi = {}
+        for line in open("/proc/meminfo", encoding="utf-8"):
+            k, _, v = line.partition(":")
+            mi[k] = int(v.split()[0]) if v.split() else 0
+        h["mem_total_mb"], h["mem_avail_mb"] = mi.get("MemTotal", 0) // 1024, mi.get("MemAvailable", 0) // 1024
+        h["swap_used_mb"] = (mi.get("SwapTotal", 0) - mi.get("SwapFree", 0)) // 1024
+    except OSError:
+        pass
+    try:
+        st = os.statvfs("/")
+        h["disk_total_gb"] = round(st.f_blocks * st.f_frsize / 1e9, 1)
+        h["disk_free_gb"] = round(st.f_bavail * st.f_frsize / 1e9, 1)
+    except (OSError, AttributeError):
+        pass
+    return h
+
+
+def collect_metrics(run=sh) -> dict:
+    """Every jhw-ap-* container: state, health, restarts, uptime, CPU %, RAM used/limit, disk written. A
+    stopped container has no stats - it is reported with its state, never left out."""
+    rc, out = run(["docker", "ps", "-a", "-s", "--filter", "name=jhw-ap-", "--format", "{{json .}}"], 60)
+    ps = [r for r in _jsonl(out) if str(r.get("Names", "")).startswith("jhw-ap-")] if rc == 0 else []
+    rc2, out2 = run(["docker", "stats", "--no-stream", "--format", "{{json .}}"], 60)
+    stats = {str(r.get("Name", "")): r for r in _jsonl(out2)} if rc2 == 0 else {}
+    names_ = [str(r["Names"]) for r in ps]
+    insp = {}
+    if names_:
+        rc3, out3 = run(["docker", "inspect", "-f", "{{.Name}}|{{if .State.Health}}{{.State.Health.Status}}{{else}}none"
+                         "{{end}}|{{.RestartCount}}|{{.State.StartedAt}}|{{.HostConfig.Memory}}"] + names_, 60)
+        for line in (out3 or "").splitlines() if rc3 == 0 else []:
+            f = line.strip().lstrip("/").split("|")
+            if len(f) == 5:
+                insp[f[0]] = f
+    cts = []
+    for r in ps:
+        n = str(r["Names"])
+        st, i = stats.get(n) or {}, insp.get(n) or [n, "", "", "", ""]
+        used, _, limit = str(st.get("MemUsage", "")).partition("/")
+        size = str(r.get("Size", "")).split("(")[0].strip()
+        try:
+            lim_mb = round(int(i[4]) / 1e6, 1) if i[4] and int(i[4]) > 0 else to_mb(limit)
+        except ValueError:
+            lim_mb = to_mb(limit)
+        cts.append({"name": n, "state": str(r.get("State", "")), "status": str(r.get("Status", ""))[:60],
+                    "health": i[1] or "", "restarts": int(i[2]) if str(i[2]).isdigit() else None, "started": i[3],
+                    "cpu_pct": _pct(st.get("CPUPerc")) if st else None, "mem_mb": to_mb(used) if st else None,
+                    "mem_limit_mb": lim_mb, "mem_pct": _pct(st.get("MemPerc")) if st else None,
+                    "disk_mb": to_mb(size), "net": str(st.get("NetIO", ""))[:40], "block": str(st.get("BlockIO", ""))[:40],
+                    "pids": st.get("PIDs")})
+    dirs = {"main_out_mb": _du_mb(os.path.join(ROOT, "out"), run)}
+    base = os.path.join(ROOT, "slots")
+    for sl in sorted(os.listdir(base)) if os.path.isdir(base) else []:
+        dirs["%s_mb" % sl] = _du_mb(os.path.join(base, sl), run)
+    return {"host": host_metrics(), "containers": cts, "dirs": dirs,
+            "errors": [x for x in (("docker ps rc=%s" % rc) if rc else "", ("docker stats rc=%s" % rc2) if rc2 else "") if x]}
+
+
+# EVERY SLOT'S LOGS, per user (2026-12-15): his page has them for his stack; the admin page has them for each user.
+# Uploaded under THE LEASE they were collected for - jobhw.org files them under that lease's holder only.
+SLOT_LOG_FILES = ("worker", "engine", "graph", "answers", "improve", "improve_jobs")
+LOG_EVERY_S = 60
+LOG_TAIL = 512 * 1024
+LOGS_TS = os.path.join(ROOT, "out", ".pool_logs_ts")
+
+
+def slot_logs(slot: str, run=sh) -> dict:
+    """{kind: bytes} for one running slot: the worker's own files, events.jsonl, and the docker logs."""
+    out = {}
+    base = os.path.join(ROOT, "slots", slot, "out")
+    for k in SLOT_LOG_FILES + ("events",):
+        p = os.path.join(base, "events.jsonl") if k == "events" else os.path.join(base, "logs", k + ".log")
+        try:
+            with open(p, "rb") as fh:
+                fh.seek(0, 2)
+                fh.seek(max(0, fh.tell() - LOG_TAIL))
+                out[k] = fh.read()
+        except OSError:
+            pass
+    b, w = names(slot)
+    _, lb = run(["docker", "logs", "--tail", "1500", "--timestamps", b], 60)
+    _, lw = run(["docker", "logs", "--tail", "1500", "--timestamps", w], 60)
+    out["chromium"] = ("== docker logs %s\n" % b + (lb or "")).encode("utf-8", "replace")[-LOG_TAIL:]
+    out["all"] = ("== docker logs %s\n%s\n== docker logs %s\n%s" % (b, lb or "", w, lw or "")).encode("utf-8", "replace")[-LOG_TAIL:]
+    return out
+
+
+def ship_logs(desired: dict, env: dict, run=sh, post=None, now=None, ts_path: str = "") -> list:
+    """Once a minute: every LIVE slot's logs -> /api/autopilot/pool/logs with its lease. -> [(slot, kind, ok)]."""
+    import base64
+    import time as _t
+    now = now if now is not None else _t.time()
+    path = ts_path or LOGS_TS
+    try:
+        last = float(open(path, encoding="utf-8").read().strip() or 0)
+    except (OSError, ValueError):
+        last = 0.0
+    if now - last < LOG_EVERY_S:
+        return []
+    sent = []
+    for slot, d in sorted((desired or {}).items()):
+        if d.get("state") not in ("starting", "active") or not d.get("lease") or not running(slot, run):
+            continue
+        for kind, data in slot_logs(slot, run).items():
+            r = (post or _post)("/api/autopilot/pool/logs", {"slot": slot, "lease": d["lease"], "kind": kind,
+                                                             "b64": base64.b64encode(data).decode()}, env)
+            sent.append((slot, kind, bool(r.get("ok"))))
+    try:
+        os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(str(now))
+    except OSError:
+        pass
+    return sent
+
+
 def _req(path: str, env: dict, body=None) -> dict:
     api = env.get("JHW_AUTOPILOT_API", "https://jobhw.org").rstrip("/")
     req = urllib.request.Request(api + path, data=json.dumps(body).encode() if body is not None else None,
@@ -264,6 +450,20 @@ def main() -> int:
         log(evt="pool_action", action=a[0], slot=a[1], ok=a[2])
     for a in reconcile(desired, env):
         log(evt="pool_action", action=a[0], slot=a[1], ok=a[2])
+    # MONITORING NEVER BLOCKS THE POOL: measured after the work, each in its own try
+    try:
+        m = collect_metrics()
+        r = _post("/api/autopilot/pool/metrics", m, env)
+        if not r.get("ok"):
+            log(evt="pool_metrics", result="not accepted", containers=len(m["containers"]), errors=m.get("errors"))
+    except Exception as e:
+        log(evt="pool_metrics", result="failed", err="%s: %s" % (type(e).__name__, str(e)[:160]))
+    try:
+        sent = ship_logs(desired, env)
+        if sent:
+            log(evt="pool_logs", sent=len(sent), refused=[x[:2] for x in sent if not x[2]])
+    except Exception as e:
+        log(evt="pool_logs", result="failed", err="%s: %s" % (type(e).__name__, str(e)[:160]))
     return 0
 
 

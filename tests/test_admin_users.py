@@ -76,9 +76,16 @@ ck(not auth.is_admin("real@example.org"), "an ordinary account is not")
 # THE ROUTES ARE ADMIN-ONLY ON THE SERVER, not hidden in a menu
 src = open(os.path.join(ROOT, "backend", "app", "main.py"), encoding="utf-8").read()
 import re  # noqa: E402
-routes = re.findall(r'@app\.get\("(/api/admin/users[^"]*)"\)\s*\ndef \w+\(([^)]*)\)', src)
-ck(len(routes) == 3, "three admin user routes exist", [r[0] for r in routes])
-ck(all("require_admin" in sig for _, sig in routes), "every one of them depends on require_admin",
+# DOCTRINE REWRITTEN 2026-12-15: this said "three admin user routes exist" (list, detail, artifact). His order
+# "logs ... and restart ... for every user" added the Electronic view, the per-user logs, the per-user restart
+# and the fleet. The property was never the COUNT - it is that every /api/admin route, GET or POST, depends on
+# require_admin. So: the known routes must exist (a floor), and ALL of them must be admin-only.
+routes = re.findall(r'@app\.(?:get|post)\("(/api/admin/[^"]*)"\)\s*\ndef \w+\(([^)]*)\)', src)
+_want = {"/api/admin/users", "/api/admin/users/{email}", "/api/admin/users/{email}/artifacts/{job_id}/{filename}",
+         "/api/admin/fleet", "/api/admin/users/{email}/electronic", "/api/admin/users/{email}/logs/{kind}",
+         "/api/admin/users/{email}/restart"}
+ck(_want <= {r[0] for r in routes}, "the admin user + fleet routes exist", sorted(_want - {r[0] for r in routes}))
+ck(all("require_admin" in sig for _, sig in routes), "every /api/admin route (GET and POST) depends on require_admin",
    [r[0] for r in routes if "require_admin" not in r[1]])
 
 # the public signup refuses an address that can never receive the code

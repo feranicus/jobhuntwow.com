@@ -449,6 +449,96 @@ def admin_user_artifact(email: str, job_id: str, filename: str, request: Request
     return _el.artifact(job_id, filename, email=email)
 
 
+# ---------- the administrator's FLEET: every user's Electronic (2026-12-15) ----------
+# His order: "inside users ... full gui monitoring and also logs exactly like we have on my page ... for every
+# user including metrics of their chrome ... are they up or not how much cpu and ram and storage ... same
+# mechanisms for restart". ADMIN-ONLY on the server; every read of another user's log and every restart is LOGGED.
+@app.get("/api/admin/fleet")
+def admin_fleet(request: Request, admin: str = Depends(require_admin)):
+    from . import pool as _pool
+    return _pool.fleet_view()
+
+
+@app.get("/api/admin/users/{email}/electronic")
+def admin_user_electronic(email: str, request: Request, admin: str = Depends(require_admin)):
+    from . import autopilot as _ap, pool as _pool
+    email = str(email or "").strip().lower()
+    fleet = _pool.fleet_view()
+    mine = _ap.is_main(email)
+    slot = "main" if mine else _pool.slot_of(email)
+    try:
+        cps = (_ap.status(email, events=0) or {}).get("campaigns") or []
+        cp = cps[0] if cps else {}
+        campaign = {"query": cp.get("query", ""), "state": cp.get("state", ""), "counts": cp.get("counts") or {},
+                    "total": cp.get("total", 0), "created": cp.get("created"),
+                    "working": [{"title": w.get("title"), "company": w.get("company"), "stage": w.get("stage"),
+                                 "worker": w.get("worker")} for w in (cp.get("working") or [])][:6]} if cp else {}
+    except Exception as e:
+        campaign = {"error": "%s: %s" % (type(e).__name__, str(e)[:120])}
+    return {"email": email, "main": mine, "slot": slot, "pool": _pool.view(email),
+            "containers": _pool.user_containers(email, fleet), "measured": fleet["measured"], "stale": fleet["stale"],
+            "age_s": fleet["age_s"], "logs": _ap.user_log_index(email), "campaign": campaign,
+            "restart": _pool.restart_view("" if mine else (slot + ":" if slot else "none:"))}
+
+
+@app.get("/api/admin/users/{email}/logs/{kind}")
+def admin_user_log(email: str, kind: str, request: Request, tail: int = 0, admin: str = Depends(require_admin)):
+    from fastapi.responses import Response as _Resp
+    from . import autopilot as _ap
+    from .auth import log as _alog
+    email = str(email or "").strip().lower()
+    if kind not in (_ap.LOG_KINDS if _ap.is_main(email) else _ap.USER_LOG_KINDS):
+        raise HTTPException(status_code=404, detail="unknown log")
+    if not tail:
+        _alog(evt="admin_log_read", admin=admin, owner=email, kind=kind)
+        return _Resp(content=_ap.read_user_log(email, kind), media_type="text/plain; charset=utf-8",
+                     headers={"Content-Disposition": 'attachment; filename="electronic-%s-%s-%s.log"'
+                              % (email.split("@")[0][:30], kind, time.strftime("%Y%m%d-%H%M"))})
+    return _Resp(content=_ap.read_user_log(email, kind, tail=min(max(int(tail), 1000), 1_000_000)),
+                 media_type="text/plain; charset=utf-8")
+
+
+@app.post("/api/admin/users/{email}/reset-profile")
+def admin_user_reset_profile(email: str, request: Request, admin: str = Depends(require_admin)):
+    """His test account, for a re-run or an education video: the Electronic profile and conversation start over
+    (the onboarding asks again from question 1). Searches, jobs and documents stay. NEVER his own account - his
+    candidate.md is a file he wrote, not this store."""
+    from . import autopilot as _ap, profiles as _prof, electronic_chat as _ec
+    from .auth import log as _alog
+    email = str(email or "").strip().lower()
+    if _ap.is_main(email):
+        raise HTTPException(status_code=403, detail="the main account's candidate.md is a file, never reset from here")
+    p = _prof.reset(email)
+    c = _ec.reset_owner(email)
+    _alog(evt="admin_reset_profile", admin=admin, owner=email, answers=p.get("answers"), chat=c.get("chat_msgs"))
+    return {"ok": True, "profile": p, "chat": c, "state": _prof.state(email)}
+
+
+class AdminRestartReq(BaseModel):
+    what: str
+
+
+@app.post("/api/admin/users/{email}/restart")
+def admin_user_restart(email: str, req: AdminRestartReq, request: Request, admin: str = Depends(require_admin)):
+    """worker | browser | all - on HIS stack for his account, on the slot a user HOLDS for anyone else."""
+    from . import autopilot as _ap, pool as _pool
+    from .auth import log as _alog
+    email = str(email or "").strip().lower()
+    if req.what not in _pool.RESTART_WHAT:
+        raise HTTPException(status_code=400, detail="unknown restart target")
+    if _ap.is_main(email):
+        out = _pool.request_restart(req.what, admin)
+    else:
+        slot = _pool.slot_of(email)
+        if not slot:
+            raise HTTPException(status_code=409, detail="this user holds no browser slot right now - nothing runs to restart")
+        out = _pool.request_restart("%s:%s" % (slot, req.what), admin, target=email)
+    _alog(evt="admin_restart", admin=admin, owner=email, what=req.what, ok=bool(out.get("ok")))
+    if not out.get("ok"):
+        raise HTTPException(status_code=400, detail=out.get("why") or "refused")
+    return out
+
+
 # ---------- health / config ----------
 def _build_stamp() -> str:
     """The build this container is running, written into the payload by deploy_direct at ship time.
@@ -738,11 +828,22 @@ def autopilot_worker_logs(req: WorkerLogReq, _w: str = Depends(require_worker)):
 
 @app.get("/api/autopilot/logs/{kind}")
 def autopilot_log_download(kind: str, tail: int = 0, user: str = Depends(require_user)):
-    """One button per log on Job Scout. Only HIS account may read them - they are his stack's logs."""
+    """One button per log on Job Scout. HIS account: his stack's logs. Anyone else (2026-12-15): THEIR OWN logs only -
+    what their slot uploaded under their name, their model calls, their candidate.md - never his stack's."""
     from fastapi.responses import Response as _Resp
     from . import autopilot as _ap
     if not _ap.is_main(user):
-        raise HTTPException(status_code=403, detail="the autopilot is not enabled for this account")
+        if not _ap.allowed(user):
+            raise HTTPException(status_code=403, detail="the autopilot is not enabled for this account")
+        if kind not in _ap.USER_LOG_KINDS:
+            raise HTTPException(status_code=404, detail="unknown log")
+        if tail:
+            return _Resp(content=_ap.read_user_log(user, kind, tail=min(max(int(tail), 1000), 1_000_000)),
+                         media_type="text/plain; charset=utf-8")
+        return _Resp(content=_ap.read_user_log(user, kind), media_type="text/plain; charset=utf-8",
+                     headers={"Content-Disposition": 'attachment; filename="%s-%s.%s"' % (
+                         "candidate" if kind == "candidate" else "electronic-" + kind, time.strftime("%Y%m%d-%H%M"),
+                         "md" if kind == "candidate" else "log")})
     if kind not in _ap.LOG_KINDS:
         raise HTTPException(status_code=404, detail="unknown log")
     if tail:      # the LIVE window: inline, the newest bytes only (capped at 1 MB)
@@ -1126,6 +1227,44 @@ def autopilot_pool_wiped(req: PoolWipedReq, _w: str = Depends(require_worker)):
     _main_worker_only(_w)
     from . import pool as _pool
     return {"ok": _pool.wiped(req.slot)}
+
+
+class PoolMetricsReq(BaseModel):
+    host: dict = {}
+    containers: list = []
+    dirs: dict = {}
+
+
+@app.post("/api/autopilot/pool/metrics")
+def autopilot_pool_metrics(req: PoolMetricsReq, _w: str = Depends(require_worker)):
+    """The host agent's measurement of every jhw-ap-* container (master token only)."""
+    _main_worker_only(_w)
+    from . import pool as _pool
+    return _pool.save_metrics({"host": req.host, "containers": req.containers, "dirs": req.dirs})
+
+
+class PoolLogReq(BaseModel):
+    slot: str
+    lease: str
+    kind: str
+    b64: str = ""
+
+
+@app.post("/api/autopilot/pool/logs")
+def autopilot_pool_logs(req: PoolLogReq, _w: str = Depends(require_worker)):
+    """A slot's log tail, from the host agent (master token only). Filed under the LEASEHOLDER of THAT lease;
+    a lease that is no longer current is refused, so the previous user's lines never reach the next one."""
+    _main_worker_only(_w)
+    import base64 as _b64
+    from . import autopilot as _ap, pool as _pool
+    owner = _pool.holder(req.slot, req.lease)
+    if not owner:
+        return {"ok": False, "why": "not the current lease of that slot"}
+    try:
+        data = _b64.b64decode(req.b64 or "", validate=False)
+    except Exception:
+        raise HTTPException(status_code=400, detail="b64 does not decode")
+    return _ap.save_user_log(owner, req.kind, data)
 
 
 class PoolRestartedReq(BaseModel):

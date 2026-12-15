@@ -494,3 +494,16 @@ async def r_say(req: SayReq, user: str = Depends(require_user)):
         reply = "I could not reach the model just now (%s) - try again in a minute." % type(e).__name__
     am = chat_add(user, "assistant", guard_claim(reply, acted=False))
     return {"messages": [um, am], "action": None}
+
+
+def reset_owner(owner: str) -> dict:
+    """The Electronic conversation of one user, gone (paired with profiles.reset): the chat history, a pending
+    question to him, and the open form questions waiting in the site chat. -> {table: rows deleted}."""
+    owner = str(owner or "").strip().lower()
+    if not owner:
+        return {}
+    out = {}
+    with _lock(), _pend_con() as c:
+        for t in ("chat_msgs", "chat_pending", "web_asks"):
+            out[t] = c.execute("DELETE FROM %s WHERE owner=?" % t, (owner,)).rowcount
+    return out

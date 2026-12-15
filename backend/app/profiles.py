@@ -492,3 +492,16 @@ def render_candidate_md(owner: str, email: str = "") -> str:
             "# every answer given on Telegram, in the site chat or confirmed by a site. Format: - question :: answer"]
     out += ["- %s :: %s" % (r["question"].replace("\n", " ")[:200], r["answer"].replace("\n", " ")[:600]) for r in learned]
     return "\n".join(out) + "\n"
+
+
+def reset(owner: str) -> dict:
+    """START OVER (2026-12-15, his order for his test account: "reset the electronic candidate md ... so I can start
+    it again from the moment where I see the electronic requesting the candidate md answers"). Every onboarding
+    answer, learned answer, standing rule and skipped question of THIS owner is deleted; candidate.md is rendered
+    from this store, so it is empty again and the onboarding asks from question 1. -> {answers, rules, skipped}."""
+    o = _o(owner)
+    if not o:
+        return {"answers": 0, "rules": 0, "skipped": 0}
+    with _lock, _con() as c:
+        n = {t: c.execute("DELETE FROM %s WHERE owner=?" % t, (o,)).rowcount for t in ("answers", "rules", "skipped")}
+    return n

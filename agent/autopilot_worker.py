@@ -2009,6 +2009,17 @@ def loop() -> None:
     backoff = IDLE_S
     while True:
         _TICK["t"] = time.time()
+        # A SLOT BOOTS WITH NO candidate.md (2026-12-15: "worker: never seen", the slot stuck in 'starting',
+        # 92 jobs at 0%). The kit IS where its profile comes from, but sync_kit ran only AFTER the profile was
+        # read - so a fresh slot failed the read, slept 300 s, and never once asked for its kit. Kit FIRST.
+        if SLOT:
+            try:
+                sync_kit()
+            except Exception as e:
+                log("[warn] standby slot %s: kit not fetched yet (%s: %s) - retrying in 15 s"
+                    % (SLOT, type(e).__name__, str(e)[:100]))
+                time.sleep(15)
+                continue
         try:
             profile = open(PROFILE, encoding="utf-8").read()
             try:
@@ -2019,8 +2030,10 @@ def loop() -> None:
             except OSError:
                 pass
         except OSError as e:
-            log("[ERR] cannot read the profile", PROFILE, type(e).__name__)
-            time.sleep(300)
+            # a slot whose lease has no owner yet has no profile either: ask again soon, never 5 minutes later
+            log("[ERR] cannot read the profile", PROFILE, type(e).__name__,
+                "- a standby slot waits for its kit" if SLOT else "")
+            time.sleep(15 if SLOT else 300)
             continue
         learn_sync()                              # his/their answers <-> jobhw.org (also in a slot)
         try:
@@ -2046,7 +2059,6 @@ def loop() -> None:
             except Exception as e:
                 log("[warn] home bridge report failed: %s" % type(e).__name__)
         try:
-            sync_kit()
             got = call("/api/autopilot/worker/claim", {"worker": NAME})
             backoff = IDLE_S
             if t_start:

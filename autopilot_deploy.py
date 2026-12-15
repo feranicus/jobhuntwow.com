@@ -199,6 +199,14 @@ cd %(remote)s
   # Recreate it every deploy, so the code AND the restart count belong to THIS release.
   echo "[build] recreating the worker so it runs this release's code with a fresh restart count"
   docker compose -f docker-compose.autopilot.yml up -d --no-deps --force-recreate jhw-autopilot 2>&1
+  # THE SLOT WORKERS TOO (2026-12-15): a LEASED slot's worker is a running process with the previous release
+  # in memory - the slot-boot fix sat on disk while both slots stayed 'starting'. Only slots that exist are
+  # recreated (an asleep slot has no container and stays asleep); orphans are never removed.
+  for sw in $(docker ps -a --format '{{.Names}}' | grep -E '^jhw-ap-slot[0-9]+-worker$'); do
+    svc=$(echo "$sw" | sed 's/^jhw-ap-/jhw-/')
+    echo "[build] recreating leased slot worker $sw"
+    docker compose -f docker-compose.autopilot.yml --profile pool up -d --no-deps --force-recreate "$svc" 2>&1
+  done
   sleep 20
   docker ps --filter name=jhw-ap- --format '{{.Names}} {{.Status}}'
   echo '== worker log (last 15) =='

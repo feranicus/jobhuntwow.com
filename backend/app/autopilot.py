@@ -138,7 +138,7 @@ def start(owner: str, jobs: list, query: str = "", params: dict | None = None) -
         return {"ok": False, "why": "the autopilot is not enabled for this account"}
     cid = "ap-" + uuid.uuid4().hex[:10]
     now = int(time.time())
-    added, dup, bad, requeued = 0, 0, 0, 0
+    added, dup, bad, requeued, carried = 0, 0, 0, 0, 0
     with _lock, _con() as c:
         c.execute("INSERT INTO campaigns VALUES (?,?,?,?,?,?)",
                   (cid, owner, now, str(query or "")[:200], json.dumps(params or {})[:4000], "active"))
@@ -157,9 +157,12 @@ def start(owner: str, jobs: list, query: str = "", params: dict | None = None) -
                           "worker='', why='', updated=? WHERE id=?", (cid, now, old["id"]))
                 requeued += 1
                 continue
-            if old and old["state"] == "qualified":
+            if old and old["state"] in ("qualified", "queued"):
+                # NOT DONE - STILL WAITING (2026-12-15, azolotarev: a second Start said "453 already done, 0 queued"
+                # while those 453 sat QUEUED in the earlier campaign, and the page showed the new empty one at 0%).
+                # A job still waiting moves INTO this campaign and is counted as carried over, never as done.
                 c.execute("UPDATE items SET campaign=?, updated=? WHERE id=?", (cid, now, old["id"]))
-                dup += 1
+                carried += 1
                 continue
             if old:
                 dup += 1
@@ -171,10 +174,13 @@ def start(owner: str, jobs: list, query: str = "", params: dict | None = None) -
                        str(j.get("company") or "")[:200], str(j.get("location") or "")[:200],
                        str(j.get("ats") or "")[:40], "queued", "", now, now))
             added += 1
-        _event(c, "", cid, "campaign started from the search %r: %d queued, %d re-queued (the old rules never "
-               "really read them), %d already done, %d without a link" % (query, added, requeued, dup, bad))
-    _log(evt="autopilot_start", campaign=cid, owner=owner, queued=added, requeued=requeued, duplicate=dup, no_link=bad)
-    return {"ok": True, "campaign": cid, "queued": added + requeued, "requeued": requeued, "duplicate": dup, "no_link": bad}
+        _event(c, "", cid, "campaign started from the search %r: %d queued, %d carried over still waiting from your "
+               "earlier search, %d re-queued (the old rules never really read them), %d already done, %d without a link"
+               % (query, added, carried, requeued, dup, bad))
+    _log(evt="autopilot_start", campaign=cid, owner=owner, queued=added, carried=carried, requeued=requeued,
+         duplicate=dup, no_link=bad)
+    return {"ok": True, "campaign": cid, "queued": added + requeued + carried, "requeued": requeued, "carried": carried,
+            "duplicate": dup, "no_link": bad}
 
 
 RETRY_WHY = ("could not read the posting", "the posting mentions his field")
@@ -1318,11 +1324,13 @@ def models_health_text(hours: int = 24) -> str:
     return "\n".join(out) + "\n"
 
 
-def llm_usage_text(hours: int = 48) -> str:
-    """Every model call the autopilot made (his account and the twin's proxy identity), newest last."""
+def llm_usage_text(hours: int = 48, users=None) -> str:
+    """Every model call the autopilot made (his account and the twin's proxy identity), newest last.
+    `users` = only these identities (the admin's per-user view: a slot's calls are charged to its leaseholder)."""
     try:
         from . import llm_meter as _m
-        ids = sorted(getattr(_m, "AUTOPILOT_IDENTITIES", set()) or set())
+        ids = sorted({str(u).strip().lower() for u in users if str(u).strip()}) if users is not None \
+            else sorted(getattr(_m, "AUTOPILOT_IDENTITIES", set()) or set())
         con = _m._connect()                       # the meter's own connection: schema guaranteed
         try:
             q = ("SELECT ts, caller, model, tin, tout, usd, charged, estimated, ms, status, user FROM calls "
@@ -1453,6 +1461,85 @@ def run_cost_text() -> str:
     except OSError:
         graph_text = ""
     return meter_note + cost_report(camp, counts, tailored, rows, graph_text, t0, t1)
+
+
+# ------------------------------------------------------------------ EVERY USER'S LOGS (2026-12-15)
+# His words: "logs exactly like we have on my page all the logs but for every user". A slot's files live on the
+# twin only while the lease lasts (the wipe deletes them); the host agent uploads their tails here, keyed by the
+# LEASEHOLDER, so the administrator reads them per user - also after the slot went to somebody else.
+SLOT_LOG_KINDS = ("worker", "engine", "graph", "events", "chromium", "all", "answers", "improve", "improve_jobs")
+USER_COMPUTED = ("llm", "candidate")
+USER_LOG_KINDS = SLOT_LOG_KINDS + USER_COMPUTED
+
+
+def _owner_key(owner: str) -> str:
+    import hashlib as _h
+    return _h.sha256(str(owner or "").strip().lower().encode()).hexdigest()[:20]
+
+
+def user_logs_dir(owner: str) -> str:
+    d = os.path.join(logs_dir(), "users", _owner_key(owner))
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
+def save_user_log(owner: str, kind: str, data: bytes) -> dict:
+    owner = str(owner or "").strip().lower()
+    if not owner or kind not in SLOT_LOG_KINDS:
+        return {"ok": False, "why": "unknown owner or log kind"}
+    data = bytes(data or b"")[-LOG_MAX:]
+    path = os.path.join(user_logs_dir(owner), kind + ".log")
+    with open(path + ".part", "wb") as fh:
+        fh.write(data)
+    os.replace(path + ".part", path)
+    return {"ok": True, "bytes": len(data)}
+
+
+def read_user_log(owner: str, kind: str, tail: int = 0) -> bytes:
+    """One user's log. HIS account = the main stack's logs (read_log); anyone else = what their slot uploaded."""
+    owner = str(owner or "").strip().lower()
+    if is_main(owner):
+        return read_log(kind, tail) if kind in LOG_KINDS else b""
+    if kind == "llm":
+        data = llm_usage_text(users=[owner]).encode("utf-8")
+    elif kind == "candidate":
+        try:
+            from . import profiles as _prof
+            data = _prof.render_candidate_md(owner, owner).encode("utf-8")
+        except Exception as e:
+            data = ("candidate.md could not be rendered: %s\n" % type(e).__name__).encode()
+    elif kind in SLOT_LOG_KINDS:
+        try:
+            with open(os.path.join(user_logs_dir(owner), kind + ".log"), "rb") as fh:
+                data = fh.read()
+        except OSError:
+            data = ("(no %s log from this user's browser slot yet - it is uploaded every minute while they hold one)\n"
+                    % kind).encode()
+    else:
+        return b""
+    if tail and len(data) > tail:
+        data = data[-tail:]
+        nl = data.find(b"\n")
+        data = data[nl + 1:] if 0 <= nl < 4096 else data
+    return data
+
+
+def user_log_index(owner: str) -> list:
+    """[{kind, label, bytes, ts}] - what the admin page offers for this user (bytes None = computed on read)."""
+    owner = str(owner or "").strip().lower()
+    out = []
+    kinds = [k for k in LOG_KINDS] if is_main(owner) else list(USER_LOG_KINDS)
+    for k in kinds:
+        size, ts = None, None
+        if k not in COMPUTED_LOGS and k not in USER_COMPUTED:
+            p = os.path.join(logs_dir(), k + ".log") if is_main(owner) else os.path.join(user_logs_dir(owner), k + ".log")
+            try:
+                st = os.stat(p)
+                size, ts = st.st_size, int(st.st_mtime)
+            except OSError:
+                size, ts = 0, None
+        out.append({"kind": k, "label": LOG_KINDS.get(k, k), "bytes": size, "ts": ts})
+    return out
 
 
 def read_log(kind: str, tail: int = 0) -> bytes:

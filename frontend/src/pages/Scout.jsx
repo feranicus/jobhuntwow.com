@@ -194,6 +194,13 @@ const AP_LOGS = [
   ["improve_jobs", "Improvement per job", "one row per job: how many improvement cycles it took, runs, fields filled per tool, answers learned, the result"],
 ];
 
+// EVERY USER'S OWN LOGS (2026-12-15, his question: "on page of every user I do not see all those buttons with the logs
+// ... WHY"): they were his stack's only. A user's slot uploads its logs (pool_agent, filed under that user), so each
+// user gets the logs that are THEIRS - not his Telegram, Tailscale, Stagehand or the twin's cost. ONE home for the
+// list on the server: autopilot.USER_LOG_KINDS (asserted equal by tests/test_fleet.py).
+const USER_LOG_KINDS = ["candidate", "answers", "all", "worker", "graph", "engine", "events", "llm", "chromium", "improve", "improve_jobs"];
+const USER_LOGS = AP_LOGS.filter(([k]) => USER_LOG_KINDS.includes(k));
+
 // HIS RESTART BUTTON (2026-12-14): the website cannot touch docker - it stores ONE request, the twin's host agent
 // (every 30 s) runs it and reports back. His account only, checked on the server. Polls only while one is pending.
 function RestartTwin() {
@@ -367,7 +374,9 @@ function AutopilotPanel({ runId, count, sourcesButton }) {
             when they pause, stop or log out. The home bridge, the route and the logs below are HIS. */}
         {!s.main && (() => { const p = s.pool || {}; const m = txt(p.mode);
           return <span className="page-sub" style={{ margin: 0 }}>
-            browser: {m === "slot" ? <b style={{ color: "#16a34a" }}>your private browser ({txt(p.slot)}) is {txt(p.state) === "active" ? "working" : "starting"}</b>
+            browser: {m === "slot" && txt(p.state) !== "active" && Number(p.starting_s) > 300
+              ? <b style={{ color: "#c0392b" }}>your private browser ({txt(p.slot)}) has been starting for {Math.round(Number(p.starting_s) / 60)} min - that is a fault on our side, not yours; the administrator sees it on the Users page</b>
+              : m === "slot" ? <b style={{ color: "#16a34a" }}>your private browser ({txt(p.slot)}) is {txt(p.state) === "active" ? "working" : "starting"}</b>
               : m === "waiting" ? <b style={{ color: "#b45309" }}>all {Number(p.slots) || 0} browsers are busy - you are number {Number(p.position) || 0} in the queue</b>
               : "none yet - press Start to get one"} · everything in it is deleted when you pause, stop or log out
           </span>; })()}
@@ -393,9 +402,9 @@ function AutopilotPanel({ runId, count, sourcesButton }) {
           <a key={k} className="btn sm ghost" href={`/api/autopilot/logs/${k}`} download title={hint}>{label}</a>))}
       </div>}
       {!s.main && <div className="row" style={{ gap: 8, flexWrap: "wrap", alignItems: "center", margin: "0 0 14px" }}>
-        <span className="page-sub" style={{ margin: 0 }}>Download:</span>
-        <a className="btn sm ghost" href="/api/profile/candidate.md" download
-           title="your profile as Electronic uses it - every answer you gave, kept for every future form">candidate.md</a>
+        <span className="page-sub" style={{ margin: 0 }}>Download logs:</span>
+        {USER_LOGS.map(([k, label, hint]) => (
+          <a key={k} className="btn sm ghost" href={`/api/autopilot/logs/${k}`} download title={hint}>{label}</a>))}
       </div>}
       {needProfile && (
         <div className="banner profile-banner">
@@ -435,7 +444,7 @@ function AutopilotPanel({ runId, count, sourcesButton }) {
             <span className="page-sub" style={{ margin: 0 }}>Live window:</span>
             {/* EVERY LOG IS BOTH: shown in the window AND downloadable as a FILE (2026-12-12, his words: "I need
                 files for better trouble shooting"). The label shows it live; the arrow beside it downloads the whole file. */}
-            {[["live", "Live events"], ...(s.main ? AP_LOGS.map(([k, label]) => [k, label]) : [])].map(([k, label]) => (
+            {[["live", "Live events"], ...(s.main ? AP_LOGS : USER_LOGS).map(([k, label]) => [k, label])].map(([k, label]) => (
               <span key={k} style={{ display: "inline-flex", gap: 2 }}>
                 <button className={`btn sm ${view === k ? "" : "ghost"}`} onClick={() => setView(k)} title={`show the ${label} log in the window`}>{label}</button>
                 {k === "live"
