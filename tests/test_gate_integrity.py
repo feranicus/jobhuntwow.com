@@ -832,6 +832,52 @@ check("Count from 1 to 12" in HEALTH and "grep -q '12'" in HEALTH and '[ "${SB:-
 _q16 = io.open(os.path.join(SG, "quorum.py"), encoding="utf-8").read()
 check("own fresh source" in _q16.lower() and "count 1..12" in _q16, "the panel's briefing says what the two checks now measure")
 
+# ============================================================== 17  the CI panel's 2026-12-15 halt, acted on
+# kimi (NO-GO): the run log was never opened; the job_artifacts_rendered detail was cut by the panel's own
+# width and hid the 4th document; equal DOCX/PDF counts 'look like' one source; a stream that says 'ready'
+# and then hangs would pass. Each is now MEASURED - run through the shipped verdict helper, not grepped.
+print("\n[17] the run log is read, the pair must agree, the detail fits, the stream must close")
+import json  # noqa: E402
+_d17 = _tf15.mkdtemp()
+_v17 = os.path.join(_d17, "v.py")
+io.open(_v17, "w", encoding="utf-8").write(gate.VERDICT_PY)
+_f17 = ["resume_jobhw-gate_presales.docx", "resume_jobhw-gate_presales.pdf", "cover_letter_jobhw-gate_presales.docx",
+        "cover_letter_jobhw-gate_presales.pdf", "run-log-job-role.txt"]
+io.open(os.path.join(_d17, "m.json"), "w").write(json.dumps({"files": _f17, "job_id": "J", "models": {"resume": "a", "auditor": "b"}}))
+_sz17 = "".join("%s %d\n" % (f, 40000 if f.endswith("docx") else 3000 if f.endswith("pdf") else 2700) for f in _f17)
+_ch17 = "".join("%s 1500\n" % f for f in _f17[:4])
+_sa17 = "".join("%s name presales,sase\n" % f for f in _f17[:4])
+
+
+def _v17run(ch, sa):
+    for n, c in (("sz.txt", _sz17), ("ch.txt", ch), ("sa.txt", sa)):
+        io.open(os.path.join(_d17, n), "w").write(c)
+    r = _sp15.run([sys.executable, _v17, "200", os.path.join(_d17, "m.json")] + [os.path.join(_d17, x) for x in ("sz.txt", "ch.txt", "sa.txt")],
+                  capture_output=True, text=True)
+    return [ln for ln in r.stdout.splitlines() if ln.startswith("job_artifacts_rendered|")][0]
+
+
+_g17 = _v17run(_ch17, _sa17 + "run-log-job-role.txt runlog clean\n")
+check(_g17.startswith("job_artifacts_rendered|yes|") and "run log: clean" in _g17, "four documents that agree + a run log that says COMPLETE PASS")
+check(len(_g17.split("|", 2)[2]) <= 320 and all(x in _g17 for x in ("resume.pdf", "resume.docx", "cover_letter.pdf", "cover_letter.docx")),
+      "the detail fits the panel's 320-char width with ALL FOUR documents in it (it was cut at the 4th)")
+check(gate.self_contradictory({"ok": True, "detail": _g17.split("|", 2)[2]}) == "", "the PASS detail survives the demoter")
+for _st in ("TRACEBACK", "NOTDONE", "EMPTY"):
+    check(_v17run(_ch17, _sa17 + "run-log-job-role.txt runlog %s\n" % _st).startswith("job_artifacts_rendered|no|"),
+          "a run log that is %s FAILS" % _st)
+check(_v17run(_ch17, _sa17).startswith("job_artifacts_rendered|no|") and "LISTED BUT NOT READ" in _v17run(_ch17, _sa17),
+      "a run log the manifest lists but nobody read FAILS - absence is not a pass")
+check(_v17run(_ch17.replace("cover_letter_jobhw-gate_presales.pdf 1500", "cover_letter_jobhw-gate_presales.pdf 600"),
+              _sa17 + "run-log-job-role.txt runlog clean\n").startswith("job_artifacts_rendered|no|"),
+      "a DOCX/PDF pair more than 25% apart FAILS (one renderer lost a section)")
+_blk17 = HEALTH[HEALTH.index("$IN python -c \"\nimport os, sys"):HEALTH.index("\" > /tmp/jhw_pdftext.txt")]
+check("'TAILORING COMPLETE' in lt" in _blk17 and "'Traceback (most recent' in lt" in _blk17 and "runlog" in _blk17,
+      "the in-container reader OPENS the run log and grades it")
+check('"run_id":"gate-tailor-run"' in HEALTH, "the gate's tailor call carries a run_id, so its run log has lines to read")
+_cs17 = HEALTH.split("CRC=$(", 1)[1].split("chk chat_stream_delivers yes", 1)[0]
+check("echo \\$?" in _cs17 and 'elif [ "${CRC:-x}" != "0" ]; then' in _cs17,
+      "chat_stream_delivers needs curl exit 0 (the server CLOSED the stream) before it can pass")
+
 # ============================================================== THE GATE (LAST STATEMENT)
 print("\n%s\n%d checks run, %d failed" % ("=" * 74, RUN[0], len(FAILS)))
 for f in FAILS:

@@ -103,11 +103,19 @@ export default function Pipeline() {
      failure — never left showing something the server did not accept. */
   async function move(jobId, to, from) {
     if (!jobId || !to || to === from || !STAGES.includes(to)) return;
+    // REJECTED ASKS WHY (2026-12-17, his words): the reason goes on the card AND to Job Scout, which moves the job to
+    // rejected too. Cancel = the card does not move.
+    let note = "";
+    if (to === "rejected") {
+      const why = window.prompt("Why is this one rejected? (e.g. 'The employer rejected me', 'French jobs', 'Not my field') - Cancel keeps the card where it is", "");
+      if (why === null) return;
+      note = why.trim();
+    }
     setErr("");
     setBusy(jobId);
     setRows((prev) => prev.map((r) => (txt(r.job_id) === jobId ? { ...r, stage: to } : r)));
     try {
-      const r = await patchJSON(`/api/applications/${encodeURIComponent(jobId)}`, { stage: to });
+      const r = await patchJSON(`/api/applications/${encodeURIComponent(jobId)}`, note ? { stage: to, note } : { stage: to });
       if (!r || txt(r.stage) !== to) throw new Error(txt(r && r.detail) || "the server did not accept the move");
       setRows((prev) => prev.map((x) => (txt(x.job_id) === jobId ? { ...x, ...r } : x)));
     } catch (e) {

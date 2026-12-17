@@ -794,6 +794,13 @@ try:
                 raise HTTPException(status_code=400,
                                     detail="stage must be one of: %s" % ", ".join(STAGES))
             touched = set_stage(job_id, req.stage, req.note or "") or touched
+            if touched:
+                # Job Scout follows the board (2026-12-17): a card moved to Applied (or later) is applied there too
+                try:
+                    from . import autopilot as _ap
+                    _ap.sync_from_pipeline(job_id, canon_stage(req.stage), reason=req.note or "")
+                except Exception as e:
+                    _log(evt="tracker_error", where="sync_from_pipeline", err=repr(e)[:180])
         if req.employer is not None or req.title is not None:
             touched = set_fields(job_id, employer=req.employer, title=req.title) or touched
         if not touched:

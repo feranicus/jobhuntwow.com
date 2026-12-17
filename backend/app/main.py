@@ -96,6 +96,8 @@ from .electronic_chat import router as electronic_chat_router  # noqa: E402  the
 app.include_router(electronic_chat_router)
 from .profile_routes import router as profile_router  # noqa: E402  every answer, per user, on DO
 app.include_router(profile_router)
+from .vault_routes import router as vault_router  # noqa: E402  ATS passwords, per user, encrypted
+app.include_router(vault_router)
 
 # WHO IS ACTUALLY USING THIS — visitors against bots, three buckets, plus the browser probe.
 # Its own middleware (see visitors.py: observability.py is read-only on the operator's machine) and
@@ -998,6 +1000,18 @@ def autopilot_handoff(item_id: str, user: str = Depends(require_user)):
         from . import pool as _pool
         out["pool"] = _pool.acquire(user)          # a pool user needs their browser for it
     return out
+
+
+class RejectReq(BaseModel):
+    reason: str = ""
+
+
+@app.post("/api/autopilot/item/{item_id}/reject")
+def autopilot_item_reject(item_id: str, req: RejectReq, user: str = Depends(require_user)):
+    """His 'I rejected it' - WITH his reason, on any job (also one already sent: the employer said no). Its Pipeline
+    card moves to Rejected too. Owner-checked in the one function."""
+    from . import autopilot as _ap
+    return _ap.reject_by_him(user, item_id, req.reason)
 
 
 @app.post("/api/autopilot/item/{item_id}/applied")

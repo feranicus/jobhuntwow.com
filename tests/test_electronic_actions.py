@@ -297,9 +297,12 @@ r = J(call("POST", "/api/electronic-chat/say", {"text": "yes, reject them all"},
 _tomco = item("Consultant Confirm\u00e9 - Chef de projet Num\u00e9rique F/H")
 with ap._lock, ap._con() as c:
     _sii = [dict(x) for x in c.execute("SELECT state, why FROM items WHERE company='Groupe SII'")]
-ck(_tomco["why"] == "Rejected by you: French jobs" and all(x["why"] == "Rejected by you: French jobs" for x in _sii)
+# 2026-12-17: the two SII rows are ONE posting - the dedupe (autopilot.dedupe) rejects the copy as a duplicate before
+# anyone asks. The property is unchanged: neither is ever sent, and the one he decided carries HIS reason.
+ck(_tomco["why"] == "Rejected by you: French jobs" and all(x["state"] == "rejected" for x in _sii)
+   and sorted(x["why"].split(" ")[0] for x in _sii) == ["Duplicate", "Rejected"]
    and "more job(s) rejected" in r["messages"][-1]["content"],
-   "his YES rejects them, with the same reason (both SII duplicates)", (_tomco["why"], _sii))
+   "his YES rejects them, with the same reason; the second SII row is the same posting - rejected as its duplicate", (_tomco["why"], _sii))
 lab = ap.with_labels(dict(item("CRM Implementation Project Manager")))
 ck(lab["fit"]["short"] == "Rejected: French jobs" and lab["fit"].get("by") == "him"
    and lab["result"]["short"] == "Rejected by you" and lab["result"].get("tone") == "bad",

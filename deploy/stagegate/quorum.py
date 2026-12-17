@@ -289,7 +289,13 @@ WHAT EACH CHECK ALREADY MEASURES (one line each - do not ask for what is already
                             was REFUSED" is the tailor's audit guard working: a reviewer that calls
                             more than half the claims invented is refused and the draft stands, and
                             the person is told to read it. The flagged claims are printed beside it.
-  * job_artifacts_rendered  each DOCX and PDF is OPENED and its text counted (not weighed).
+  * job_artifacts_rendered  each DOCX and PDF is OPENED and its text counted (not weighed): the DOCX by
+                            python-docx, the PDF by pypdf - two readers, whitespace-normalised. EQUAL
+                            counts for a pair are EXPECTED (both are rendered from one struct) and are
+                            now CHECKED: a pair more than 25% apart fails (one renderer lost a section).
+                            The run log is OPENED too: it must say TAILORING COMPLETE and tailor_done,
+                            with no traceback. The detail is compact so all four documents fit.
+  * chat_stream_delivers    also requires curl exit 0 - the server CLOSED the stream (28 = hung).
   * security_alert_fires    probe paths are fired at the twin and a NEW security_alert EVENT must be
                             written: the shared log is counted BEFORE and AFTER the probes, so
                             history cannot pass it. Delivery (Telegram/e-mail) is DELIBERATELY off on the twin

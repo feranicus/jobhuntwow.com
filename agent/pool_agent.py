@@ -60,6 +60,7 @@ def slot_env(env: dict, slot: str) -> str:
         "AGENT_PROXY_TOKEN": proxy, "OPENAI_API_KEY": proxy,
         "JHW_AUTOPILOT_API": api, "JHW_PROXY_BASE": api + "/v1", "OPENAI_BASE_URL": api + "/v1",
         "AUTOPILOT_WORKER": slot + ":twin", "JHW_SLOT": slot, "JHW_ASK_CHANNEL": "bridge",
+        "JHW_VAULT_REMOTE": "1",            # the leaseholder's ATS accounts live in THEIR vault on jobhw.org
     }
     return "".join("%s=%s\n" % kv for kv in sorted(lines.items()))
 

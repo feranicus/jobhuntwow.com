@@ -232,6 +232,55 @@ def host_view() -> dict:
     return out
 
 
+# THE USER'S VAULT ON jobhw.org (2026-12-17): a standby slot is WIPED after every lease, so an account created there
+# (or one the user already had) lived only as long as the lease. With JHW_VAULT_REMOTE=1 (set for every worker by
+# compose / pool_agent) the vault is asked FIRST and every account used or created is written BACK to it. The worker
+# token decides whose vault: his worker -> his account, a slot -> its leaseholder. Never on for tests (no network).
+_REMOTE_SEEN = set()                       # passwords that came from the vault: redact() hides them too
+
+
+def _remote_on() -> bool:
+    return os.getenv("JHW_VAULT_REMOTE", "") == "1" and bool(os.getenv("AUTOPILOT_TOKEN", ""))
+
+
+def _remote(path: str, body=None, opener=None) -> dict:
+    import urllib.request
+    api = os.getenv("JHW_AUTOPILOT_API", "https://jobhw.org").rstrip("/")
+    req = urllib.request.Request(api + path, data=None if body is None else json.dumps(body).encode(),
+                                 headers={"Authorization": "Bearer " + os.getenv("AUTOPILOT_TOKEN", ""),
+                                          "Content-Type": "application/json"},
+                                 method="GET" if body is None else "POST")
+    with (opener or urllib.request.urlopen)(req, timeout=15) as r:
+        return json.loads(r.read().decode("utf-8", "replace") or "{}")
+
+
+def vault_get(url: str, opener=None) -> dict:
+    """{found, username, password} from the user's vault, or {} when it cannot be asked (never raises)."""
+    if not _remote_on() and opener is None:
+        return {}
+    try:
+        import urllib.parse
+        r = _remote("/api/autopilot/worker/vault?url=" + urllib.parse.quote(url or "", safe=""), opener=opener)
+    except Exception as e:
+        print("[creds] vault not reachable (%s) - local store only" % type(e).__name__, flush=True)
+        return {}
+    if r.get("found") and r.get("password"):
+        _REMOTE_SEEN.add(r["password"])
+    return r if isinstance(r, dict) else {}
+
+
+def vault_put(url: str, email: str, password: str, created: bool, opener=None) -> bool:
+    if not _remote_on() and opener is None:
+        return False
+    try:
+        return bool(_remote("/api/autopilot/worker/vault",
+                            {"url": url, "username": email, "password": password, "created": bool(created)},
+                            opener=opener).get("ok"))
+    except Exception as e:
+        print("[creds] could not save the account to the vault (%s) - it is in the local store" % type(e).__name__, flush=True)
+        return False
+
+
 def account(url: str, email: str, vendor: str = "") -> dict:
     """The credentials to use for this URL. Never regenerates.
 
@@ -241,6 +290,11 @@ def account(url: str, email: str, vendor: str = "") -> dict:
     # `vendor` is an explicit override for a white-labelled ATS the caller identified from
     # the DOM (see vendor_of). Unset -> derive from the URL.
     vendor, tenant = (vendor or vendor_of(url)), tenant_of(url)
+    v = vault_get(url)                      # the USER'S vault first: it survives the slot's wipe
+    if v.get("found") and v.get("password"):
+        print("[creds] %s: the account from your vault (user %s)" % (tenant, v.get("username")), flush=True)
+        return {"email": v.get("username") or email, "password": v["password"], "vendor": vendor,
+                "tenant": tenant, "exists": True}
     _k, rec = find(url)                     # ONE resolver, both key styles
     if rec and rec.get("password"):
         return {"email": rec.get("email") or email, "password": rec["password"],
@@ -272,6 +326,7 @@ def remember(url: str, email: str, password: str, created: bool = True) -> None:
         d.pop(old_key, None)                # migrated, not lost: it is in `aliases`
     d[tenant] = rec
     save(d)
+    vault_put(url, email, password, created)   # ...and to the user's vault, which outlives this container
 
 
 def redact(s: str) -> str:
@@ -283,6 +338,7 @@ def redact(s: str) -> str:
     secretsl += [x for x in (d.get(_DEFAULT_KEY), os.getenv("JHW_ATS_PASSWORD", "")) if isinstance(x, str) and x.strip()]
     secretsl += [r.get("password") for k, r in d.items()
                  if not str(k).startswith("_") and isinstance(r, dict) and r.get("password")]
+    secretsl += list(_REMOTE_SEEN)
     out = s
     for p in sorted({p for p in secretsl if p}, key=len, reverse=True):
         out = out.replace(p, "***")

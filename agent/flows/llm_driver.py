@@ -1070,6 +1070,26 @@ async def _present_captcha(page) -> None:
         print(f"[llm_driver] could not scroll to the human check: {type(e).__name__}", flush=True)   # how long a captcha after Submit is held for his tick
 
 
+SILENT_BOT_JS = r"""() => {
+  const srcs = [...document.querySelectorAll('iframe, script')].map(e => (e.src || '') + ' ' + (e.title || ''));
+  const widget = srcs.find(x => /recaptcha|hcaptcha|turnstile|challenges\.cloudflare|friendlycaptcha|arkoselabs|funcaptcha/i.test(x));
+  const body = (document.body && document.body.innerText) || '';
+  const m = body.match(/(flagged as (possible )?spam|suspicious activity|unusual (activity|traffic)|verify (that )?you('| a)re (a )?human|are you a robot|not a robot|bot detected|try again later)/i);
+  const said = [...document.querySelectorAll('[role=alert], [aria-live], [class*=error i], [class*=alert i]')]
+      .map(e => (e.innerText || '').trim()).filter(t => t && t.length < 300).slice(0, 4).join(' | ');
+  return {why: m ? ('the page says: ' + m[0]) : (widget ? ('a ' + (widget.match(/recaptcha|hcaptcha|turnstile|cloudflare|friendlycaptcha|arkoselabs|funcaptcha/i) || ['bot'])[0] + ' check is loaded') : ''),
+          said: said};
+}"""
+
+
+async def _silent_bot_check(page) -> dict:
+    """{why, said}: why = a bot check is on the page (even invisible) or the site says so; said = its own alert text."""
+    try:
+        return await page.evaluate(SILENT_BOT_JS) or {}
+    except Exception as e:
+        return {"why": "", "said": "could not read the page: %s" % type(e).__name__}
+
+
 async def _after_submit(page) -> dict:
     try:
         return await page.evaluate(AFTER_SUBMIT_JS, CF.SUBMIT_WORDS if CF else "submit") or {}
@@ -1146,6 +1166,19 @@ async def _submit(page, r: dict) -> bool:
         pass
     st = await _after_submit(page)
     ok, ev = CF.confirmed(st.get("body", body), st.get("url", url), bool(st.get("open", True))) if CF else (False, "")
+    if not ok and not st.get("refused") and not st.get("captcha"):
+        # A SILENT BOT CHECK (2026-12-17, azolotarev108: 40 of 40 Ashby submits 'NO confirmation found', the form
+        # still open, no error, no visible challenge - and once the reCAPTCHA DID appear). An invisible
+        # reCAPTCHA/hCaptcha/Turnstile on the page, or the site's own spam/robot wording, means the SITE wants a
+        # human: the page is held for HIM exactly like a visible captcha, instead of 'reached Review' and a new
+        # 4-minute attempt on the next copy of the job.
+        sb = await _silent_bot_check(page)
+        if sb.get("why"):
+            print(f"[llm_driver] the submit did not go through and the site runs a bot check ({sb['why']}) - "
+                  f"handing it to you as a human check", flush=True)
+            st["captcha"] = True
+        if sb.get("said"):
+            print(f"[llm_driver] what the page shows near the form: {sb['said']!r}", flush=True)
     if not ok and st.get("refused") and not st.get("captcha"):
         # THE SITE SAID NO (2026-12-12 BambooHR: Submit after ONE field, 'Please fill in this field' x7).
         # Not a submission, not a dead end: the caller goes back and fills what the site named.

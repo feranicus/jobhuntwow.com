@@ -531,11 +531,24 @@ function JobDetail({ id, onBack }) {
   };
   // YOU APPLIED IT YOURSELF (2026-12-14): the only way out of a stuck hand-off used to be the
   // live-browser buttons, which vanish once the wait stops. This records the truth from any state.
+  const [rejOpen, setRejOpen] = useState(false);
+  const [rejWhy, setRejWhy] = useState("");
   const appliedMyself = async () => {
     try {
       const r = await postJSON("/api/autopilot/item/" + encodeURIComponent(id) + "/applied", {});
       setHmsg(r.ok ? "Marked APPLIED (by you). It is in your Pipeline as Applied; it turns Confirmed when the employer's email arrives."
         : txt(r.why || r.detail || "refused"));
+      setTick((n) => n + 1);
+    } catch (e) { setHmsg(txt(e && e.message)); }
+  };
+  // HE REJECTED IT HIMSELF (2026-12-17): with HIS reason, on any job - also one already sent (the employer said no).
+  // Its Pipeline card moves to Rejected with the same reason. Nothing changes until he confirms.
+  const rejectMyself = async () => {
+    try {
+      const r = await postJSON("/api/autopilot/item/" + encodeURIComponent(id) + "/reject", { reason: rejWhy.trim() });
+      setHmsg(r.ok ? "Marked REJECTED (by you)" + (rejWhy.trim() ? ": " + rejWhy.trim() : "") + (r.pipeline ? ". Its Pipeline card is in Rejected too." : ".")
+        : txt(r.why || r.detail || "refused"));
+      if (r.ok) { setRejOpen(false); setRejWhy(""); }
       setTick((n) => n + 1);
     } catch (e) { setHmsg(txt(e && e.message)); }
   };
@@ -589,8 +602,20 @@ function JobDetail({ id, onBack }) {
         {txt(d.state) !== "applied" &&
           <button className="btn sm" title="you sent this application yourself - mark it APPLIED and put it in your Pipeline"
             onClick={appliedMyself}>I applied it myself</button>}
+        {!(txt(d.state) === "rejected" && txt(d.why).startsWith("Rejected by you")) && !rejOpen &&
+          <button className="btn sm ghost" style={{ color: "#c0392b" }} title="you decided against this job (or the employer said no) - asks why, then rejects it here and on your Pipeline"
+            onClick={() => setRejOpen(true)}>I rejected it myself</button>}
         {hmsg && <span className="page-sub" style={{ margin: 0 }}>{hmsg}</span>}
       </div>
+      {rejOpen && (
+        <div className="row" style={{ gap: 6, flexWrap: "wrap", alignItems: "center", margin: "4px 0 8px" }}>
+          <span className="page-sub" style={{ margin: 0 }}>Why reject it?</span>
+          {["French jobs", "Not my field", "Too junior", "Salary too low", "Location", "The employer rejected me"].map((w) => (
+            <button key={w} className={`btn sm ${rejWhy === w ? "" : "ghost"}`} onClick={() => setRejWhy(w)}>{w}</button>))}
+          <input placeholder="or write the reason" value={rejWhy} onChange={(e) => setRejWhy(e.target.value)} style={{ minWidth: 200 }} />
+          <button className="btn sm" style={{ background: "#c0392b" }} onClick={rejectMyself}>Reject{rejWhy.trim() ? "" : " (no reason)"}</button>
+          <button className="btn sm ghost" onClick={() => { setRejOpen(false); setRejWhy(""); }}>Cancel</button>
+        </div>)}
       <h4 style={{ margin: "14px 0 4px" }}>What happened, newest first</h4>
       <pre style={{ background: "#0b1020", color: "#d7e3ff", padding: 10, borderRadius: 8, maxHeight: 360, overflow: "auto",
         fontSize: 12, whiteSpace: "pre-wrap", margin: 0 }}>

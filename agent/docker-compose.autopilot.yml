@@ -88,6 +88,7 @@ services:
     - JHW_OUT=/agent/out
     - JHW_PROFILE=/agent/userdata/candidate.md
     - JHW_ASK_CHANNEL=bridge
+    - JHW_VAULT_REMOTE=1        # ATS accounts: his vault on jobhw.org first, every account written back
     - JHW_ASK_DIR=/agent/out/asks
     - JHW_ATS_ACCOUNTS=/agent/out/ats_accounts.json
     - JHW_AUTOPILOT=1
@@ -226,6 +227,7 @@ services:
     - JHW_PROFILE=/agent/userdata/candidate.md
     - JHW_DATA=/agent/templates/resume_data.json
     - JHW_ASK_CHANNEL=bridge   # questions go to the in-site Electronic chat (web_ask), never Telegram
+    - JHW_VAULT_REMOTE=1         # the leaseholder's ATS accounts live in THEIR vault (survive the wipe)
     - JHW_SLOT=slot1
     - JHW_STAGEHAND=0
     - JHW_AUTOPILOT=1
@@ -301,6 +303,7 @@ services:
     - JHW_PROFILE=/agent/userdata/candidate.md
     - JHW_DATA=/agent/templates/resume_data.json
     - JHW_ASK_CHANNEL=bridge   # questions go to the in-site Electronic chat (web_ask), never Telegram
+    - JHW_VAULT_REMOTE=1         # the leaseholder's ATS accounts live in THEIR vault (survive the wipe)
     - JHW_SLOT=slot2
     - JHW_STAGEHAND=0
     - JHW_AUTOPILOT=1

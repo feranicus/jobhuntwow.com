@@ -26,6 +26,10 @@ services:
       # file the site still starts and Job Scout says the live sources are not configured.
       - path: everjobs.env
         required: false
+      # JHW_VAULT_KEY: the ATS-password vault's master key, minted on the box once (deploy_direct.vault_key_lines).
+      # Optional for START-UP: without it the site runs and the vault refuses to store, saying why.
+      - path: vault.env
+        required: false
     environment:
       - DATA_DIR=/data
       - FRONTEND_DIST=/app/frontend_dist

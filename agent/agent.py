@@ -581,6 +581,20 @@ async def run_apply(jid):
         or "gh_jid=" in (prep.get("ats_url") or "").lower()
         or bool(__import__("re").search(r"[?&]gh_jid=\d+", prep.get("ats_url") or "", re.I))
     )
+    # A POOL USER'S FORM GOES SCHEMA-FIRST (2026-12-17, azolotarev108): the Greenhouse/Ashby recorded adapters
+    # are HIS recordings - they read the template resume_data.json (no phone, no nationality in a slot), asked the
+    # user 'What is your nationality and phone number?' and sat 4 minutes until the stall watchdog killed them;
+    # the continuation then filled the same two fields from HER candidate.md in 13 s through the published form
+    # schema. In a standby slot the schema-first driver is the first and only path for these two ATS.
+    if prep["apply_type"] == "external" and os.getenv("JHW_SLOT", "").strip() and (_is_gh or "ashbyhq.com" in ats):
+        print("[i] standby slot: schema-first driver (the recorded adapters are his) ...")
+        resume_path = _ensure_fresh_docs(prep.get("ats_url") or "", data, block) or resume_path
+        ld = await llm_driver.run(block, resume_path, url=prep.get("ats_url") or "")
+        await _report("llm_driver", {"ok": ld.get("ok"), "stage": "submitted" if ld.get("submitted") else
+                                     ("review" if ld.get("ok") else "paused"), "filled": ld.get("actions"),
+                                     "note": ld.get("note")})
+        return
+
     if prep["apply_type"] == "external" and _is_gh:
         print("[i] Greenhouse — recorded adapter (incl. company pages with gh_jid) ...")
         # TWO DIFFERENT THINGS, deliberately: `llm_answer` writes free-text prose with a model,

@@ -414,7 +414,7 @@ fi
 # ---- A REAL JOB, END TO END, AND WE READ THE OUTPUT. "The endpoint returned 200" is not "the job
 # ---- worked": a well-formed nothing parses perfectly and renders an empty document.
 cat > /tmp/jhw_gen.json <<'GENEOF'
-{"email":"gate@staging.invalid",
+{"email":"gate@staging.invalid","run_id":"gate-tailor-run",
  "jd":"Senior Presales Solutions Architect, Frankfurt. Own technical discovery and demos for enterprise network security deals. Required: 8+ years presales, SASE and ZTNA, MEDDICC qualification, fluent German and English, RFP leadership.",
  "profile":"# Jane Gate\nPresales Solutions Architect, Frankfurt.\n\n## Experience\n### Acme Networks - Senior Presales Engineer (2019-2026)\n- Led technical discovery and demos for enterprise network security deals across DACH.\n- Ran RFP responses with legal and finance; qualified opportunities with MEDDICC.\n- Designed SASE and ZTNA architectures for retail and manufacturing customers.\n### Globex GmbH - Network Engineer (2015-2019)\n- Operated MPLS and SD-WAN estates for German mid-market customers.\n\n## Skills\nSASE, ZTNA, SD-WAN, MPLS, MEDDICC, RFP leadership, German (native), English (fluent)\n"}
 GENEOF
@@ -451,7 +451,10 @@ $IN sh -c 'printf %s "{\"messages\":[{\"role\":\"user\",\"content\":\"Count from
 # SIGNED IN, with the session minted above. 2026-12-09: this check passed for weeks on 30 bytes
 # that were '{"detail":"Not authenticated"}' - it measured the LOCK, not the model. The panel kept
 # saying 30 bytes proved nothing; requiring the word is what exposed it.
-CB=$($IN curl -s --max-time 90 -X POST -H 'Content-Type: application/json' -H "Cookie: $GSESS" --data-binary @/tmp/chat.json http://127.0.0.1:8000/api/chat 2>/dev/null | head -c 2000 | tr '\n|' '  ')
+# THE STREAM MUST CLOSE (2026-12-15, kimi): curl's own exit code says whether the transfer COMPLETED -
+# 0 = the server ended the stream; 28 = it hung until --max-time, 18 = it was cut. 'ready' then a hang fails.
+CRC=$($IN sh -c "curl -s --max-time 90 -o /tmp/jhw_chat_out.txt -X POST -H 'Content-Type: application/json' -H 'Cookie: $GSESS' --data-binary @/tmp/chat.json http://127.0.0.1:8000/api/chat >/dev/null 2>&1; echo \$?" 2>/dev/null | tr -dc '0-9')
+CB=$($IN sh -c 'head -c 2000 /tmp/jhw_chat_out.txt 2>/dev/null' | tr '\n|' '  ')
 SB=$(printf '%s' "$CB" | wc -c | tr -d ' ')
 if [ -z "$GSESS" ]; then
   chk chat_stream_delivers no "no session could be minted (see job_session_minted), so the chat was never asked - not measured"
@@ -459,8 +462,10 @@ elif printf '%s' "$CB" | grep -q '"detail"'; then
   chk chat_stream_delivers no "POST /api/chat refused the signed-in session: $(printf '%s' "$CB" | cut -c1-200)"
 elif printf '%s' "$CB" | grep -q '⚠'; then
   chk chat_stream_delivers no "POST /api/chat answered with the app's warning instead of the model: $(printf '%s' "$CB" | cut -c1-200)"
+elif [ "${CRC:-x}" != "0" ]; then
+  chk chat_stream_delivers no "POST /api/chat did not END cleanly: curl exit ${CRC:-none} (28 = hung until the 90 s limit, 18 = cut mid-stream) after ${SB:-0} bytes: '$(printf '%s' "$CB" | cut -c1-120)'"
 elif printf '%s' "$CB" | grep -qi 'ready' && printf '%s' "$CB" | grep -q '12' && [ "${SB:-0}" -ge 20 ]; then
-  chk chat_stream_delivers yes "POST /api/chat streamed ${SB} bytes carrying the counted sequence up to 12 and the word it was asked for (a multi-token answer, not a 5-byte one): '$(printf '%s' "$CB" | cut -c1-80)'"
+  chk chat_stream_delivers yes "POST /api/chat streamed ${SB} bytes carrying the counted sequence up to 12 and the word it was asked for, and the server CLOSED the stream (curl exit 0): '$(printf '%s' "$CB" | cut -c1-80)'"
 else
   chk chat_stream_delivers no "POST /api/chat streamed ${SB:-0} bytes without the counted sequence (12) and the word ready: '$(printf '%s' "$CB" | cut -c1-200)'"
 fi
@@ -475,7 +480,7 @@ JID=$(sed -n 's/.*"job_id"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' /tmp/jhw_
 [ -n "$JID" ] && $IN sh -c "printf '%s %s' '$BID' '$JID' > /data/.gate_persist" 2>/dev/null
 : > /tmp/jhw_sizes.txt
 if [ -n "$JID" ]; then
-  $IN sh -c "cd /data 2>/dev/null && find . -path '*$JID*' -type f \( -name '*.pdf' -o -name '*.docx' \) -printf '%f %s\n' 2>/dev/null" > /tmp/jhw_sizes.txt 2>/dev/null
+  $IN sh -c "cd /data 2>/dev/null && find . -path '*$JID*' -type f \( -name '*.pdf' -o -name '*.docx' -o -name 'run*log*.txt' \) -printf '%f %s\n' 2>/dev/null" > /tmp/jhw_sizes.txt 2>/dev/null
 fi
 # THREE DIFFERENT PROPERTIES of one expensive run, so a failure says WHICH one broke. They are
 # computed in python because the manifest is JSON, in the ONE helper shipped by ship_verdict_py() -
@@ -499,6 +504,18 @@ for root, _d, fs in os.walk('/data'):
         continue
     for f in sorted(fs):
         low = f.lower()
+        if low.endswith('.txt') and 'log' in low:
+            # THE RUN LOG IS READ, NOT COUNTED (2026-12-15, kimi): it must say the run COMPLETED and
+            # hold no traceback. NO DOUBLE QUOTE in this block (it lives inside a shell string).
+            try:
+                lt = open(os.path.join(root, f), encoding='utf-8', errors='replace').read()
+            except Exception:
+                lt = ''
+            st = ('EMPTY' if len(lt.strip()) < 200 else 'TRACEBACK' if 'Traceback (most recent' in lt
+                  else 'clean' if ('TAILORING COMPLETE' in lt and 'tailor_done' in lt) else 'NOTDONE')
+            with open('/tmp/jhw_doc_says.txt', 'a') as fh:
+                fh.write('%s runlog %s\n' % (f, st))
+            continue
         if not low.endswith(('.pdf', '.docx')):
             continue
         try:
@@ -793,18 +810,53 @@ if len(sys.argv) > 5:
                 says[" ".join(parts[:-2])] = (parts[-2], parts[-1])
     except Exception:
         pass
+runlogs = {k: v[1] for k, v in says.items() if v[0] == "runlog"}
+says = {k: v for k, v in says.items() if v[0] != "runlog"}
 wrong = sorted(k for k, (nm, tm) in says.items() if nm != "name" or tm == "NOTERMS")
 blind = not says and bool(chars)
+# THE RUN LOG (2026-12-15, kimi): the manifest names it; it must also SAY the run completed, with no traceback.
+listed_log = [f for f in files if f.lower().endswith(".txt") and "log" in f.lower()]
+bad_log = sorted("%s=%s" % (k, v) for k, v in runlogs.items() if v != "clean")
+log_missing = bool(listed_log) and not runlogs
+
+
+def _lbl(f):
+    # resume_jobhw-gate_presales-architect.pdf -> resume.pdf: short enough that the panel sees ALL of them
+    stem, _, ext = f.rpartition(".")
+    head = stem.split("_letter")[0] + ("_letter" if "_letter" in stem else "") if stem.startswith("cover") else stem.split("_")[0]
+    return "%s.%s" % (head, ext)
+
+
+# TWO READERS, ONE CONTENT (2026-12-15, kimi: 'identical DOCX/PDF counts are suspicious'). The DOCX is read
+# by python-docx and the PDF by pypdf, both whitespace-normalised: the SAME words are the point - both are
+# rendered from one struct. So it is a CHECK now: a pair that disagrees by more than 25% lost a section in
+# one renderer.
+pairs = {}
+for k, v in chars.items():
+    if v >= 0 and "." in k:
+        pairs.setdefault(k.rsplit(".", 1)[0], {})[k.rsplit(".", 1)[1].lower()] = v
+disagree = sorted("%s docx=%d pdf=%d" % (_lbl(b + ".pdf")[:-4], p["docx"], p["pdf"]) for b, p in pairs.items()
+                  if "docx" in p and "pdf" in p and abs(p["docx"] - p["pdf"]) > 0.25 * max(p["docx"], p["pdf"], 1))
 if sizes:
-    out("job_artifacts_rendered", (not small) and (not thin) and (not wrong) and (not blind) and len(sizes) >= 4,
-        "on disk: %s | text read back out of each document (PDF and DOCX opened, not weighed): %s | content: %s%s%s%s%s%s"
-        % (sorted("%s=%dB" % (k, int(v)) for k, v in sizes.items()),
-           (sorted("%s=%dchars" % (k, v) for k, v in chars.items() if v >= 0) or "not measured"),
-           (sorted("%s names the candidate=%s, job terms=%s" % (k, v[0] == "name", v[1]) for k, v in says.items()) or "not read"),
+    docs = sorted(k for k in sizes if not k.lower().endswith(".txt"))
+    ok = (not small) and (not thin) and (not wrong) and (not blind) and len(docs) >= 4 and not bad_log \
+        and not log_missing and not disagree
+    out("job_artifacts_rendered", ok,
+        "%d docs opened+read: %s | run log: %s%s%s%s%s%s%s%s%s"
+        % (len(docs),
+           "; ".join("%s %.0fkB/%sch %s" % (_lbl(k), int(sizes[k]) / 1000.0,
+                                            ("%d" % chars[k]) if chars.get(k, -1) >= 0 else "unread",
+                                                ("Jane+%s" % says[k][1]) if k in says and says[k][0] == "name" else "NO-NAME")
+                     for k in docs),
+           (", ".join("%s" % v for v in runlogs.values()) + " (says COMPLETE)") if runlogs and not bad_log
+           else ("%s" % bad_log if bad_log else ("listed but not read" if log_missing else "none listed")),
            (" UNDER ITS FORMAT FLOOR: %s" % small) if small else "",
            (" CARRIES ALMOST NO TEXT: %s" % thin) if thin else "",
            (" DOES NOT SAY WHO OR WHAT (no candidate name, or no term of the job): %s" % wrong) if wrong else "",
            (" the content could not be read at all - not a pass" if blind else ""),
+           (" DOCX AND PDF DISAGREE: %s" % disagree) if disagree else "",
+           (" RUN LOG NOT CLEAN: %s" % bad_log) if bad_log else "",
+           (" THE RUN LOG WAS LISTED BUT NOT READ" if log_missing else ""),
            (" (the reader could not open: %s - unknown, not scored)" % unread) if unread else ""))
 else:
     out("job_artifacts_rendered", False,

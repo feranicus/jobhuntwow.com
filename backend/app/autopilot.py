@@ -130,6 +130,80 @@ def _event(c, item, campaign, line):
 
 
 # ------------------------------------------------------------------------------- his side
+# ------------------------------------------------------------------ DUPLICATES (2026-12-17, his order)
+# "one job is added like gazilion times ... classifying duplicates and rejecting them automatically if there are
+# 2 jobs or more the same". Measured on azolotarev108's run: Bjak posted 'Product Owner, Technical - AI Neobank'
+# once per country (Tokyo, Bangkok, Lisbon, Vienna ...) under 'bjakcareer' AND 'Bjak' - ~40 rows, each one
+# screened, tailored and applied to on its own (4 min of engine each). ONE posting = the same normalized TITLE at
+# the same normalized EMPLOYER; the location is not part of it. Deterministic - no model decides a duplicate.
+DUPLICATE_OF = "Duplicate of"
+_CO_NOISE = re.compile(r"(careers?|jobs?|hiring|recruiting|talent|gmbh|mbh|inc|ltd|llc|plc|ag|se|sa|sas|bv|nv|"
+                       r"corp|corporation|company|co|group|holding|international|limited)$")
+_TITLE_NOISE = re.compile(r"\((?:[mwfdxh]\s*/\s*)+[mwfdxh]\*?\)|\b(?:[mwfdxh]\s*/\s*){1,3}[mwfdxh]\b|"
+                          r"\ball\s+genders?\b|\bgn\b|\bremote\b|\bhybrid\b|\bfull[- ]?time\b|\bvollzeit\b", re.I)
+
+
+def company_key(company: str) -> str:
+    """'bjakcareer', 'Bjak', 'BJAK Careers' and 'Bjak Sdn' are ONE employer: lower-case letters/digits, with the
+    board's own noise words (careers, jobs, legal suffixes) peeled off the END - repeatedly."""
+    k = "".join(re.findall(r"[a-z0-9]+", str(company or "").lower()))
+    for _ in range(3):
+        m = _CO_NOISE.search(k)
+        if not m or m.start() < 3:
+            break
+        k = k[:m.start()]
+    return k
+
+
+def title_key(title: str) -> str:
+    """The role, without gender markers ('(m/w/d)', 'all genders'), work-mode words or punctuation."""
+    words = re.findall(r"[a-z0-9]+", _TITLE_NOISE.sub(" ", str(title or "").lower()))
+    while words and words[-1] in ("in", "im", "de", "en", "for", "fur", "and", "und"):
+        words.pop()                                 # 'Projektmanager (m/w/d) in Vollzeit' -> 'projektmanager'
+    return " ".join(words)
+
+
+def job_key(title: str, company: str) -> str:
+    t, c = title_key(title), company_key(company)
+    return "%s|%s" % (t, c) if t and c else ""
+
+
+# Which sibling survives: the one furthest along (never undo work), then the oldest.
+_KEEP_RANK = {"applied": 0, "working": 1, "needs_human": 3, "qualified": 2, "hold": 4, "queued": 5, "failed": 6}
+
+
+def dedupe(c, owners=None) -> int:
+    """Reject every later copy of a posting the owner already has. Only rows that are still WAITING (queued,
+    qualified, hold, needs_human) are ever rejected - an applied, working or already-rejected row is never
+    touched. -> how many were rejected. Called at Start and before every claim (one home)."""
+    osql, oargs = _owner_sql(owners)
+    rows = c.execute("SELECT i.id, i.owner, i.title, i.company, i.state, i.job_id, i.created, i.why FROM items i "
+                     "WHERE i.state != 'rejected'" + osql, oargs).fetchall()
+    groups = {}
+    for r in rows:
+        k = job_key(r["title"], r["company"])
+        if k:
+            groups.setdefault((r["owner"], k), []).append(r)
+    n, now = 0, int(time.time())
+    for (_o, _k), rs in groups.items():
+        if len(rs) < 2:
+            continue
+        rs.sort(key=lambda r: (_KEEP_RANK.get(r["state"], 9) - (0.5 if r["job_id"] else 0), r["created"], r["id"]))
+        keep = rs[0]
+        for r in rs[1:]:
+            if r["state"] not in ("queued", "qualified", "hold", "needs_human"):
+                continue
+            why = "%s %s - %s (#%s)" % (DUPLICATE_OF, keep["title"], keep["company"], keep["id"])
+            c.execute("UPDATE items SET state='rejected', stage='', lease_until=0, worker='', why=?, updated=? "
+                      "WHERE id=? AND state=?", (why[:500], now, r["id"], r["state"]))
+            _event(c, r["id"], "", "DUPLICATE: %s - %s is the same posting as #%s - rejected, not screened or sent twice"
+                   % (r["title"], r["company"], keep["id"]))
+            n += 1
+    if n:
+        _log(evt="autopilot_duplicates", rejected=n)
+    return n
+
+
 def start(owner: str, jobs: list, query: str = "", params: dict | None = None) -> dict:
     """A search's jobs -> a campaign. A URL he already has in ANY campaign is not queued twice
     (an application is sent once; a rejected job stays rejected)."""
@@ -174,13 +248,15 @@ def start(owner: str, jobs: list, query: str = "", params: dict | None = None) -
                        str(j.get("company") or "")[:200], str(j.get("location") or "")[:200],
                        str(j.get("ats") or "")[:40], "queued", "", now, now))
             added += 1
+        dups = dedupe(c, [owner])
         _event(c, "", cid, "campaign started from the search %r: %d queued, %d carried over still waiting from your "
-               "earlier search, %d re-queued (the old rules never really read them), %d already done, %d without a link"
-               % (query, added, carried, requeued, dup, bad))
+               "earlier search, %d re-queued (the old rules never really read them), %d already done, %d without a link, "
+               "%d duplicate posting(s) rejected (same role at the same employer)"
+               % (query, added, carried, requeued, dup, bad, dups))
     _log(evt="autopilot_start", campaign=cid, owner=owner, queued=added, carried=carried, requeued=requeued,
-         duplicate=dup, no_link=bad)
-    return {"ok": True, "campaign": cid, "queued": added + requeued + carried, "requeued": requeued, "carried": carried,
-            "duplicate": dup, "no_link": bad}
+         duplicate=dup, duplicates_rejected=dups, no_link=bad)
+    return {"ok": True, "campaign": cid, "queued": added + requeued + carried - dups, "requeued": requeued, "carried": carried,
+            "duplicate": dup, "duplicates_rejected": dups, "no_link": bad}
 
 
 RETRY_WHY = ("could not read the posting", "the posting mentions his field")
@@ -229,7 +305,7 @@ def retryable(state: str, why: str, score=None) -> bool:
     # qualifier is re-judged - the "first model scored 0 (< 5) - one clear no ends it" ones, the keyword
     # gate's "mentions his field 1 time(s)", and the old title vetoes (a veto costs 0 ms to redo).
     # Never: his own Skip.
-    if str(why or "").startswith(("Skipped by you", "Paused by you", REJECTED_BY_YOU)) or sc.get("by") == "him":
+    if str(why or "").startswith(("Skipped by you", "Paused by you", REJECTED_BY_YOU, DUPLICATE_OF)) or sc.get("by") == "him":
         return False
     return int(sc.get("qv") or 1) < QUALIFIER_V
 
@@ -619,6 +695,7 @@ def claim(worker: str, owners=None) -> dict:
     with _lock, _con() as c:
         # A HOLD ABOUT OUR CAPACITY RETRIES BY ITSELF (2026-12-15): 'Models unavailable' / the AI allowance
         # are not facts about the job. After RETRY_HOLD_S they go back in the queue - no Start needed.
+        dedupe(c, owners)                          # a duplicate is never screened, tailored or sent
         from .qualify import RETRY_ITSELF
         for _w in RETRY_ITSELF:
             c.execute("UPDATE items SET state='queued', stage='', lease_until=0, worker='', updated=? WHERE state='hold' "
@@ -879,7 +956,7 @@ def end_handoff(owner: str, item_id: str, outcome: str) -> bool:
 APPLIED_BY_YOU = "Applied by you"
 
 
-def mark_applied_by_him(owner: str, item_id: str, via: str = "button") -> dict:
+def mark_applied_by_him(owner: str, item_id: str, via: str = "button", record: bool = True) -> dict:
     """HE APPLIED IT HIMSELF (2026-12-14, his words: "the I had applied button gone so if I manually applied I can't
     progress any more and claim the job as truly applied"). Any state except applied: the job becomes APPLIED with
     his word as the evidence, its Pipeline row is written like any applied job, a running engine or a waiting
@@ -898,14 +975,49 @@ def mark_applied_by_him(owner: str, item_id: str, via: str = "button") -> dict:
         c.execute("DELETE FROM handoffs WHERE item=?", (item_id,))
         _event(c, item_id, r["campaign"], "APPLIED BY YOU (%s): %s - %s" % (via, r["title"], r["company"]))
         owner_, url, title, company, ats, jid = r["owner"], r["url"], r["title"], r["company"], r["ats"], r["job_id"] or ""
-    try:
-        from . import tracker
-        tracker.record_sent(jid or ("autopilot-" + item_id), email=owner_, url=url, employer=company,
-                            title=title, status="applied", note="applied by him: " + via, ats=ats)
-    except Exception as e:
-        _log(evt="autopilot_tracker_error", item=item_id, err="%s: %s" % (type(e).__name__, str(e)[:160]))
+    if record:                                # from the Pipeline itself the row already says so (and may be LATER)
+        try:
+            from . import tracker
+            tracker.record_sent(jid or ("autopilot-" + item_id), email=owner_, url=url, employer=company,
+                                title=title, status="applied", note="applied by him: " + via, ats=ats)
+        except Exception as e:
+            _log(evt="autopilot_tracker_error", item=item_id, err="%s: %s" % (type(e).__name__, str(e)[:160]))
     _log(evt="autopilot_applied_by_him", item=item_id, via=via)
     return {"ok": True, "why": "marked applied - it is in your Pipeline as Applied"}
+
+
+# THE PIPELINE AND JOB SCOUT ARE ONE TRUTH (2026-12-17, his words: "if I move a job in Pipeline to Applied it need
+# also to change its status inside job scout that I had applied"). Any stage that means 'sent' (applied and every
+# stage after it) marks the Job Scout item applied - by HIM, from the Pipeline. Rejected / tailored change nothing
+# here: the Pipeline's 'rejected' is the employer's answer, not a fit verdict.
+SENT_STAGES = ("applied", "hr_screen", "tech", "task", "manager", "final", "offer", "negotiation", "signed")
+
+
+def sync_from_pipeline(job_id: str, stage: str, reason: str = "") -> dict:
+    """-> {synced: [item ids], why}. Finds the item by the Tailor job id it carries, by the 'autopilot-<item>'
+    row id, or by the posting URL - always within the row's OWN account."""
+    from . import tracker as _tr
+    if stage not in SENT_STAGES + ("rejected",):
+        return {"synced": [], "why": "stage %s changes nothing in Job Scout" % stage}
+    row = _tr.get(job_id) or {}
+    owner = str(row.get("email") or "").strip().lower()
+    if not owner:
+        return {"synced": [], "why": "the row has no account"}
+    urls = [u for u in (row.get("jd_url"), row.get("sent_url")) if u]
+    iid = job_id[len("autopilot-"):] if str(job_id).startswith("autopilot-") else ""
+    with _lock, _con() as c:
+        hits = c.execute("SELECT id, state FROM items WHERE owner=? AND (job_id=? OR id=?"
+                         + (" OR url IN (%s)" % ",".join("?" * len(urls)) if urls else "") + ")",
+                         [owner, job_id, iid] + urls).fetchall()
+    out = []
+    for h in hits:
+        if stage == "rejected":
+            # HIS REJECTED COLUMN IS HIS WORD (2026-12-17): Job Scout follows it, with the reason he gave on the card
+            if reject_item(owner, h["id"], reason=reason, via="Pipeline", after_applied=True).get("ok"):
+                out.append(h["id"])
+        elif h["state"] != "applied" and mark_applied_by_him(owner, h["id"], via="Pipeline", record=False).get("ok"):
+            out.append(h["id"])
+    return {"synced": out, "why": "" if out else "no Job Scout item for this card (or it is already applied)"}
 
 
 def request_skip(owner: str, item_id: str) -> bool:
@@ -1093,8 +1205,11 @@ def split_reason(text: str, hit: dict | None = None, exact: bool = False):
     return None
 
 
-def reject_item(owner: str, item_id: str, reason: str = "", via: str = "chat") -> dict:
-    """HIS 'reject' from ANY channel -> {ok, state_before, why}. An APPLIED job is refused (it is sent)."""
+def reject_item(owner: str, item_id: str, reason: str = "", via: str = "chat", after_applied: bool = False) -> dict:
+    """HIS 'reject' from ANY channel -> {ok, state_before, why}. An APPLIED job is refused (it is sent) - unless
+    `after_applied`: his 'I rejected it' button / the Pipeline's Rejected column (2026-12-17, his words: "when I move
+    the card to Rejected in Pipeline it also needs to move the job to rejected in the job scout"), where the
+    application went out and the answer was no."""
     owner = str(owner or "").strip().lower()
     reason = re.sub(r"\s+", " ", str(reason or "")).strip()[:160]
     now = int(time.time())
@@ -1104,9 +1219,11 @@ def reject_item(owner: str, item_id: str, reason: str = "", via: str = "chat") -
         if not r:
             return {"ok": False, "state_before": "", "why": "no such job on this account"}
         st = r["state"]
-        if st == "applied":
+        if st == "applied" and not after_applied:
             return {"ok": False, "state_before": st, "why": "it was already sent to the employer - it cannot be rejected now"}
-        if st not in SKIPPABLE + ("working",):
+        if st == "rejected" and after_applied:
+            pass                                # re-rejecting records HIS reason over a model's / an older one
+        elif st not in SKIPPABLE + ("working",) + (("applied",) if after_applied else ()):
             return {"ok": False, "state_before": st, "why": "it is %s - it cannot be rejected from here" % st}
         try:
             sc = json.loads(r["score"] or "{}") or {}
@@ -1129,6 +1246,25 @@ def reject_item(owner: str, item_id: str, reason: str = "", via: str = "chat") -
                % (via, (": " + reason) if reason else ""))
     _log(evt="autopilot_reject", item=item_id, via=via, before=st, reason=reason[:80])
     return {"ok": True, "state_before": st, "why": why}
+
+
+def reject_by_him(owner: str, item_id: str, reason: str, via: str = "button on the job screen") -> dict:
+    """His 'I rejected it' button: the job is rejected WITH his reason, and its Pipeline card (if it has one) moves to
+    Rejected with the same reason - one decision, both screens."""
+    out = reject_item(owner, item_id, reason=reason, via=via, after_applied=True)
+    if out.get("ok"):
+        with _lock, _con() as c:
+            r = c.execute("SELECT job_id FROM items WHERE id=?", (str(item_id),)).fetchone()
+        jid = (r["job_id"] if r else "") or ""
+        try:
+            from . import tracker as _tr
+            for k in [x for x in (jid, "autopilot-" + str(item_id)) if x]:
+                if _tr.get(k):
+                    _tr.set_stage(k, "rejected", note="rejected by you: %s" % (reason or "no reason given"))
+                    out["pipeline"] = k
+        except Exception as e:
+            _log(evt="autopilot_tracker_error", item=item_id, err="%s: %s" % (type(e).__name__, str(e)[:160]))
+    return out
 
 
 def vetoed_by_language(owner: str, lang: str, exclude=()) -> list:

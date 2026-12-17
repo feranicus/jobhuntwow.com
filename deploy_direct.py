@@ -277,6 +277,19 @@ def everjobs_lines() -> list:
     ]
 
 
+def vault_key_lines() -> list:
+    """THE VAULT'S MASTER KEY (2026-12-17): minted ON THE BOX, ONCE, never rotated by a deploy (a new key would make
+    every stored ATS password unreadable), never in git, never in the payload, chmod 600. jhw-web reads it from
+    vault.env; without it the vault refuses to store (backend/app/vault.py fails closed)."""
+    return [
+        "echo '== the vault key (ATS passwords, encrypted per user) =='",
+        "test -s vault.env || { K=\"$(head -c 32 /dev/urandom | base64 | tr -d '\\n')\"; "
+        "printf 'JHW_VAULT_KEY=%s\\n' \"$K\" > vault.env; unset K; "
+        "echo '  minted a new vault key (vault.env) - it is never rotated by a deploy'; }",
+        "chmod 600 vault.env",
+    ]
+
+
 def remote_script(with_caddy: bool, ghcr_tag: str = "") -> str:
     lines = ["set -e", f"cd {APP}",
              # jhw-web runs as uid 10001 (non-root, by design) but the shared events volume is
@@ -290,6 +303,7 @@ def remote_script(with_caddy: bool, ghcr_tag: str = "") -> str:
              "|| echo '  [!] shared events volume not found - events still go to stdout'",
              ]
     lines += everjobs_lines()
+    lines += vault_key_lines()
     # ONE ARTIFACT, OR BUILD IT HERE - and the BUILD path below is byte-identical to what it has
     # always been (`tests/test_pipeline_architecture.py` asserts that, because "I refactored the
     # deploy while adding a feature" is how a working path breaks silently).
