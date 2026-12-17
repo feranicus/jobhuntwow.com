@@ -926,6 +926,12 @@ if os.name != "nt" and _sh18.which("bash"):
 else:
     print("  SKIP the bash run of agent_proxy_path (no POSIX bash here); the CI gate runs it")
 
+check("json.loads(sys.stdin.read())" in HEALTH and "promtail's json stage would drop it" in HEALTH,
+      "events_written parses the nonce line as ONE JSON object with an evt field (kimi 2026-12-17)")
+check(all(x in io.open(os.path.join(SG, "quorum.py"), encoding="utf-8").read()
+          for x in ("IS the container-restart test", "claims invented", "test_resume_consensus.py")),
+      "the briefing answers the second 2026-12-17 halt (restart = data_persists pre-reboot; audit flag counts)")
+
 # ============================================================== THE GATE (LAST STATEMENT)
 print("\n%s\n%d checks run, %d failed" % ("=" * 74, RUN[0], len(FAILS)))
 for f in FAILS:

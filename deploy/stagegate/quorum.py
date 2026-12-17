@@ -301,6 +301,14 @@ WHAT EACH CHECK ALREADY MEASURES (one line each - do not ask for what is already
                             What holds on EVERY run, and now FAILS job_completes, is the tailor's own depth
                             floor (prose >= 900 resume / 700 cover, manifest quality.*_thin), plus the 400-char
                             text floor per opened document in job_artifacts_rendered.
+  * data_persists (pre)     IS the container-restart test: the previous release's job is read through the
+                            container this deploy just RECREATED (no reboot involved). The reboot is the second test.
+  * "N claims invented"     inside job_completes is the AUDITOR's flag count on a fixture with ONE role. Over the
+                            cap the round is refused and the draft stands - every gate run, by design. Two runs are
+                            two different drafts; 2 vs 4 is not a trend. The revision path (auditor catches an
+                            invented employer, the rendered DOCX changes) is tested offline in
+                            backend/tests/test_resume_consensus.py section 13, before this gate.
+  * events_written          also parses the nonce line as one JSON object with an evt field (promtail's json stage).
   * agent_proxy_path        the apply agent's door: POST /v1/chat/completions refuses no token and a wrong
                             token (401) and answers the deployment's AGENT_PROXY_TOKEN (200 + choices).
   * secrets in SOURCE       are not this gate's job: gitleaks and tests/test_secret_scan.py run in the

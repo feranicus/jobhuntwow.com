@@ -618,8 +618,13 @@ else
   $IN curl -s -o /dev/null --max-time 10 "http://127.0.0.1:8000/api/$NONCE" >/dev/null 2>&1
   sleep 1
   EN=$($IN sh -c "grep -c '$NONCE' \"$EL\" 2>/dev/null" | tr -d ' ')
-  if [ "${EN:-0}" -ge 1 ]; then
-    chk events_written yes "the request made by THIS pass (/api/$NONCE) is in $EL ($EN line) - written now, not history (proves the WRITE; on the twin there is no promtail/Loki, so it does NOT prove the pipeline)"
+  # ...AND IT IS ONE WHOLE JSON OBJECT (2026-12-17, kimi: "a truncated line would pass and break promtail's
+  # json stage"). The line carrying the nonce is parsed by the container's own python.
+  EJ=$($IN sh -c "grep '$NONCE' \"$EL\" 2>/dev/null | tail -1 | python -c 'import sys,json; d=json.loads(sys.stdin.read()); print(\"json\" if isinstance(d, dict) and d.get(\"evt\") else \"notobj\")' 2>/dev/null || echo notjson")
+  if [ "${EN:-0}" -ge 1 ] && [ "$EJ" != "json" ]; then
+    chk events_written no "the request made by THIS pass (/api/$NONCE) is in $EL but its line is not one JSON object with an evt field ($EJ) - promtail's json stage would drop it"
+  elif [ "${EN:-0}" -ge 1 ]; then
+    chk events_written yes "the request made by THIS pass (/api/$NONCE) is in $EL ($EN line, parsed as one JSON object with an evt field) - written now, not history (proves the WRITE; on the twin there is no promtail/Loki, so it does NOT prove the pipeline)"
   else
     chk events_written no "the request made by THIS pass (/api/$NONCE) is not in $EL - the app is not appending now, whatever older lines the shared log holds"
   fi
