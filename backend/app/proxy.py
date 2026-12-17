@@ -124,6 +124,15 @@ def _client_ip(request: Request) -> str:
     return (request.client.host if request.client else "")[:64]
 
 
+def _who_ip(who, ip):
+    """WHO AND FROM WHERE, in one field. Since 13 Dec 2026 a slot token's calls are attributed to
+    its owner (`who`), which is right for the meter's lanes but dropped the client address from the
+    evidence line - and "what IP is using it" is the question that line exists to answer. An
+    anonymous caller is already "proxy:<ip>"; an owner becomes "<owner>@<ip>"."""
+    w = str(who or "")
+    return w if w.startswith("proxy:") else "%s@%s" % (w, ip or "unknown")
+
+
 @router.post("/chat/completions")
 async def chat_completions(request: Request, authorization: str | None = Header(default=None)):
     ip = _client_ip(request)
@@ -144,7 +153,7 @@ async def chat_completions(request: Request, authorization: str | None = Header(
         try:
             from . import llm_events
             llm_events.record(payload["model"], None, caller="proxy.REFUSED", status="403",
-                              user=who)
+                              user=_who_ip(who, ip))
         except Exception:
             pass
         try:
@@ -225,7 +234,7 @@ async def chat_completions(request: Request, authorization: str | None = Header(
             llm_events.record(payload.get("model"), (_body or {}).get("usage"),
                               caller="proxy.chat_completions",
                               ms=int((time.time() - _t0) * 1000),
-                              status=str(r.status_code), user=who)
+                              status=str(r.status_code), user=_who_ip(who, ip))
         except Exception:
             pass
         # ITS OWN try: the ledger must never be able to skip the budget write.
@@ -255,7 +264,8 @@ async def chat_completions(request: Request, authorization: str | None = Header(
         try:
             from . import llm_events
             llm_events.record(payload.get("model"), None, caller="proxy.chat_completions.stream",
-                              ms=int((time.time() - _t0) * 1000), status="stream", user=who)
+                              ms=int((time.time() - _t0) * 1000), status="stream",
+                              user=_who_ip(who, ip))
         except Exception:
             pass
         # UNKNOWN TOKENS STILL COST, AND IN THEIR OWN try. A stream carries no usage block, so

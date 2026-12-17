@@ -878,6 +878,54 @@ _cs17 = HEALTH.split("CRC=$(", 1)[1].split("chk chat_stream_delivers yes", 1)[0]
 check("echo \\$?" in _cs17 and 'elif [ "${CRC:-x}" != "0" ]; then' in _cs17,
       "chat_stream_delivers needs curl exit 0 (the server CLOSED the stream) before it can pass")
 
+# ============================================================== 18  the CI panel's 2026-12-17 halt, acted on
+print("\n[18] kimi: 'a 40% shorter resume passes' + 'nothing exercises the /v1 agent door'")
+
+
+def _jc18(quality):
+    m = {"files": ["a", "b", "c", "d"], "job_id": "J", "models": {"resume": "a", "auditor": "b"}}
+    if quality is not None:
+        m["quality"] = quality
+    io.open(os.path.join(_d17, "m18.json"), "w").write(json.dumps(m))
+    r = _sp15.run([sys.executable, _v17, "200", os.path.join(_d17, "m18.json")], capture_output=True, text=True)
+    return [ln for ln in r.stdout.splitlines() if ln.startswith("job_completes|")][0]
+
+
+_ok18 = _jc18({"resume_chars": 1043, "cover_chars": 1435, "resume_thin": False, "cover_thin": False})
+check(_ok18.startswith("job_completes|yes|"), "a run above the tailor's own depth floor PASSES (length differs run to run by design): " + _ok18[:80])
+check(gate.self_contradictory({"ok": True, "detail": _ok18.split("|", 2)[2]}) == "", "...and its PASS detail survives the demoter")
+check(_jc18({"resume_thin": True, "cover_thin": False}).startswith("job_completes|no|") and "DEPTH FLOOR" in _jc18({"resume_thin": True, "cover_thin": False}),
+      "a THIN resume fails job_completes (the app's own floor, 900 prose chars)")
+check(_jc18(None).startswith("job_completes|no|"), "a manifest that does not report its quality is NOT a pass")
+check("agent_proxy_path" in gate.EXPECTED and "chk agent_proxy_path yes" in HEALTH
+      and "Bearer gate-wrong-token" in HEALTH and '$AGENT_PROXY_TOKEN' in HEALTH,
+      "agent_proxy_path is expected and runs: no token, a wrong token, then the deployment's own token")
+_qb18 = io.open(os.path.join(SG, "quorum.py"), encoding="utf-8").read()
+check(all(x in _qb18 for x in ("job_completes length", "agent_proxy_path", "secrets in SOURCE", "engine_fresh scope")),
+      "the panel's briefing answers all four 2026-12-17 objections")
+# RUN the shell block with a stub docker: the verdict branches, not just their spelling
+import shutil as _sh18
+if os.name != "nt" and _sh18.which("bash"):
+    _blk18 = HEALTH[HEALTH.index("# ---- THE APPLY AGENT'S DOOR"):]
+    _blk18 = _blk18[:_blk18.index("\nfi\n") + 4]
+    _t18 = _tf15.mkdtemp()
+
+    def _px18(anon, bad, okc, body):
+        stub = os.path.join(_t18, "docker")
+        io.open(stub, "w", newline="\n").write(
+            "#!/bin/bash\ncase \"$*\" in *gate-wrong-token*) printf %s " + bad + ";; *AGENT_PROXY_TOKEN*) printf %s " + okc
+            + ";; *'cat /tmp/px_out'*) printf '%s' '" + body + "';; *) printf %s " + anon + ";; esac\n")
+        os.chmod(stub, 0o755)
+        sc = 'IN="docker exec c"\nchk(){ echo "$1|$2"; }\n' + _blk18
+        r = _sp15.run(["bash", "-c", sc], capture_output=True, text=True, env=dict(os.environ, PATH=_t18 + os.pathsep + os.environ["PATH"]))
+        return r.stdout.strip()
+    check(_px18("401", "401", "200", '{"choices":[1]}') == "agent_proxy_path|yes", "RUN: 401/401/200+choices PASSES")
+    check(_px18("200", "401", "200", '{"choices":[1]}') == "agent_proxy_path|no", "RUN: an OPEN door (anonymous 200) FAILS")
+    check(_px18("401", "401", "429", '{"detail":"budget"}') == "agent_proxy_path|no", "RUN: the right token refused FAILS")
+    check(_px18("401", "401", "NOTOKEN", "") == "agent_proxy_path|no", "RUN: no AGENT_PROXY_TOKEN in the container FAILS")
+else:
+    print("  SKIP the bash run of agent_proxy_path (no POSIX bash here); the CI gate runs it")
+
 # ============================================================== THE GATE (LAST STATEMENT)
 print("\n%s\n%d checks run, %d failed" % ("=" * 74, RUN[0], len(FAILS)))
 for f in FAILS:

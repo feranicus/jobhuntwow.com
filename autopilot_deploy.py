@@ -114,7 +114,13 @@ SERVICES = ("jhw-ap-browser", "jhw-ap-stagehand", "jhw-ap-worker", "jhw-ap-bot")
 # Chrome also ignores the CDP Browser.close the worker sends. Every action is logged to journald.
 WATCHDOG = r"""#!/bin/sh
 STATE=/run/jhw-ap-watchdog.fails
+# A DEPLOY IS NOT A FAULT (2026-12-17). Mid-recreate, compose renames the old browser to
+# <id>_jhw-ap-browser for a few seconds; this watchdog took that for a leftover, removed it, and the
+# release died "No such container: 4c1b22..." with every service healthy a minute later. While the
+# build unit runs, or ANY compose call is in flight (the pool agent recreates slots too), hands off.
+systemctl is-active --quiet jhw-ap-build && exit 0
 O=$(__ORPHANS__)
+if [ -n "$O" ] && pgrep -f 'docker[- ]compose' >/dev/null 2>&1; then O=""; fi
 if [ -n "$O" ]; then
   logger -t jhw-ap-watchdog "renamed leftovers of an interrupted recreate: $O - removing and re-creating the services"
   for c in $O; do docker rm -f "$c" >/dev/null 2>&1; done
@@ -181,16 +187,27 @@ cd %(remote)s
 {
   echo "[build] start $(date -u +%%H:%%M:%%S) mem: $(free -m | awk '/Mem:/{print $7}')MB available, swap: $(free -m | awk '/Swap:/{print $2}')MB"
   for c in $(%(orph)s); do echo "[build] removing leftover of an interrupted recreate: $c"; docker rm -f "$c" >/dev/null 2>&1; done
-  docker compose -f docker-compose.autopilot.yml --progress plain up -d --build 2>&1
+  # BUILD AND START ARE TWO STEPS (2026-12-17): one `up --build` exit code could not tell "the images
+  # did not build" (fatal) from "a recreate tripped" (repairable), so a stack that came up healthy on the
+  # retry was still reported as result 1 and the release was refused.
+  docker compose -f docker-compose.autopilot.yml --progress plain build 2>&1
+  brc=$?
+  echo "[build] image build exit $brc at $(date -u +%%H:%%M:%%S)"
+  if [ "$brc" != 0 ]; then
+    echo "[build] THE IMAGES DID NOT BUILD - nothing was started, the old stack keeps running"; rc=$brc
+  else
+  docker compose -f docker-compose.autopilot.yml up -d 2>&1
   rc=$?
-  echo "[build] compose exit $rc at $(date -u +%%H:%%M:%%S)"
+  echo "[build] compose up exit $rc at $(date -u +%%H:%%M:%%S)"
   # POSTCONDITION: compose exit 0 is not "the stack is up" - every service must exist UNDER ITS OWN NAME
   missing=""; for n in %(svc)s; do docker inspect "$n" >/dev/null 2>&1 || missing="$missing $n"; done
-  if [ -n "$missing" ]; then
-    echo "[build] MISSING after up:$missing - removing leftovers and bringing the stack up once more"
+  if [ -n "$missing" ] || [ "$rc" != 0 ]; then
+    echo "[build] up exit $rc, missing:${missing:- none} - removing leftovers and bringing the stack up once more"
     for c in $(%(orph)s); do docker rm -f "$c" >/dev/null 2>&1; done
     docker compose -f docker-compose.autopilot.yml up -d 2>&1
+    rc2=$?
     missing=""; for n in %(svc)s; do docker inspect "$n" >/dev/null 2>&1 || missing="$missing $n"; done
+    if [ -z "$missing" ] && [ "$rc2" = 0 ]; then echo "[build] RECOVERED: the second up exit 0 and every service exists"; rc=0; fi
   fi
   if [ -n "$missing" ]; then echo "[build] STILL MISSING:$missing"; [ "$rc" = 0 ] && rc=3; else echo "[build] all services present: %(svc)s"; fi
   # THE WORKER RUNS BIND-MOUNTED CODE (2026-12-13): its image rarely changes, so `up` leaves the OLD
@@ -211,6 +228,7 @@ cd %(remote)s
   docker ps --filter name=jhw-ap- --format '{{.Names}} {{.Status}}'
   echo '== worker log (last 15) =='
   docker logs --tail 15 jhw-ap-worker 2>&1 || true
+  fi
   echo $rc > build.rc
 } >> build.log 2>&1
 """ % {"remote": REMOTE, "orph": ORPHANS.replace("%", "%%"), "svc": " ".join(SERVICES)}
@@ -251,6 +269,8 @@ EVIDENCE_CMD = ("echo \"uptime: $(uptime -p) since $(uptime -s)\"; free -m | sed
                 "echo '-- automatic reboot settings --'; "
                 "grep -rhs 'Automatic-Reboot' /etc/apt/apt.conf.d/ | grep -v '^//' || echo '  (none set)'; "
                 "systemctl list-timers --all --no-pager 2>/dev/null | grep -iE 'apt|upgrade|reboot' | head -4; "
+                "echo '-- watchdog + pool agent during the build (did anything touch a container?) --'; "
+                "journalctl -t jhw-ap-watchdog --since '-30min' --no-pager 2>/dev/null | tail -6; "
                 "echo '-- build unit --'; systemctl status jhw-ap-build --no-pager 2>&1 | head -5; "
                 "echo '-- build.log tail --'; tail -15 %s/build.log 2>/dev/null" % REMOTE)
 

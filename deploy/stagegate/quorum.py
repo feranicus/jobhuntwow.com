@@ -295,6 +295,18 @@ WHAT EACH CHECK ALREADY MEASURES (one line each - do not ask for what is already
                             now CHECKED: a pair more than 25% apart fails (one renderer lost a section).
                             The run log is OPENED too: it must say TAILORING COMPLETE and tailor_done,
                             with no traceback. The detail is compact so all four documents fit.
+  * job_completes length    each run is a NEW model draft: the same fixture gives a different length every
+                            run (measured 2365 vs 1412, and 1938 vs 1043 chars on two passes), and elapsed
+                            time follows model latency. Neither is an invariant and neither measures work.
+                            What holds on EVERY run, and now FAILS job_completes, is the tailor's own depth
+                            floor (prose >= 900 resume / 700 cover, manifest quality.*_thin), plus the 400-char
+                            text floor per opened document in job_artifacts_rendered.
+  * agent_proxy_path        the apply agent's door: POST /v1/chat/completions refuses no token and a wrong
+                            token (401) and answers the deployment's AGENT_PROXY_TOKEN (200 + choices).
+  * secrets in SOURCE       are not this gate's job: gitleaks and tests/test_secret_scan.py run in the
+                            quality-and-secrets gate that must be green before this one starts.
+  * engine_fresh scope      backend/app/*.py is all the backend there is: the image copies backend/app and
+                            the built frontend only (frontend_fresh covers that), so nothing else can ship.
   * chat_stream_delivers    also requires curl exit 0 - the server CLOSED the stream (28 = hung).
   * security_alert_fires    probe paths are fired at the twin and a NEW security_alert EVENT must be
                             written: the shared log is counted BEFORE and AFTER the probes, so

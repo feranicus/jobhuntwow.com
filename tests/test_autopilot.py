@@ -404,7 +404,9 @@ sys.path.insert(0, ROOT)
 import autopilot_deploy as _apd  # noqa: E402
 _sess = _apd.script("QQ==", "X=1\n")
 _sess = _sess[:_sess.index("<<'BUILD'")] + _sess[_sess.index("\nBUILD\n"):]   # what runs IN the ssh session, not build.sh
-ck("systemd-run --unit=jhw-ap-build" in _sess and "up -d --build" not in _sess and "up -d --build" in _apd.BUILD_SH
+# DOCTRINE REWRITTEN 2026-12-17: it was ONE `up -d --build`; build and start are now two steps
+# (`--progress plain build`, then `up -d`) so a tripped recreate is repairable and a failed image build is not.
+ck("systemd-run --unit=jhw-ap-build" in _sess and "--progress plain build" not in _sess and "--progress plain build" in _apd.BUILD_SH
    and "tail -c +101 -f build.log" in _apd.follow_cmd(100),
    "the image build runs DETACHED on the twin and is followed from an offset - a dropped ssh cannot kill it (2026-12-11)")
 
@@ -412,7 +414,7 @@ ck("systemd-run --unit=jhw-ap-build" in _sess and "up -d --build" not in _sess a
 def _orphan_safe(build_sh, watchdog):
     """The 2026-12-11 state: a reboot mid-recreate left a99ab199ce1b_jhw-ap-worker, compose STARTED it,
     jhw-ap-worker did not exist, and the build still said exit 0."""
-    up = build_sh.find("up -d --build")
+    up = build_sh.find("--progress plain build")
     rm = build_sh.find(_apd.ORPHANS)
     return (0 <= rm < up                                             # leftovers removed BEFORE up
             and all(n in build_sh for n in _apd.SERVICES)            # every service checked by its own name
@@ -426,6 +428,34 @@ ck(_orphan_safe(_apd.BUILD_SH, _apd.WATCHDOG),
 ck(not _orphan_safe(_apd.BUILD_SH.replace("rc=3", "rc=$rc"), _apd.WATCHDOG)
    and not _orphan_safe(_apd.BUILD_SH, _apd.WATCHDOG.replace(_apd.ORPHANS, "true")),
    "NEGATIVE: without the postcondition, or without the watchdog repair, the check above fails")
+# A DEPLOY IS NOT A FAULT (2026-12-17): compose renames the old browser to <id>_jhw-ap-browser mid-recreate,
+# the 60 s watchdog removed it as a "leftover", the release died "No such container: 4c1b22..." - and the
+# retry brought every service up healthy, yet build.rc still said 1 and production was refused.
+_bs = _apd.BUILD_SH
+_wd = _apd.WATCHDOG
+
+
+def _deploy_safe(bs, wd, pa):
+    if "systemctl is-active --quiet jhw-ap-build && exit 0" not in wd or 'if [ "$brc" != 0 ]' not in bs:
+        return False
+    return (wd.index("systemctl is-active --quiet jhw-ap-build && exit 0") < wd.index(_apd.ORPHANS)   # hands off during a build
+            and "pgrep -f 'docker[- ]compose'" in wd                                                    # ...and during any compose call
+            and bs.index("--progress plain build") < bs.index('if [ "$brc" != 0 ]') < bs.index("up -d 2>&1")
+            and "rc=$brc" in bs                                                                          # a failed image build stays fatal
+            and 'if [ -z "$missing" ] && [ "$rc2" = 0 ]' in bs and "rc=0; fi" in bs                     # a proven recovery is a success
+            and "if deploying():" in pa)                                                                 # the pool agent waits too
+
+
+_pa = open(os.path.join(ROOT, "agent", "pool_agent.py"), encoding="utf-8").read()
+ck(_deploy_safe(_bs, _wd, _pa),
+   "a deploy is not a fault: the watchdog and pool agent keep their hands off a running build, a failed image build is "
+   "fatal, and a recreate the retry PROVABLY repaired is not reported as a failed release (2026-12-17)")
+ck(not _deploy_safe(_bs, _wd.replace("systemctl is-active --quiet jhw-ap-build && exit 0", ":"), _pa)
+   and not _deploy_safe(_bs.replace("rc=0; fi", "fi"), _wd, _pa)
+   and not _deploy_safe(_bs, _wd, _pa.replace("if deploying():", "if False:")),
+   "NEGATIVE: without the build guard, the recovery or the pool-agent guard, the check above fails")
+ck("journalctl -t jhw-ap-watchdog" in _apd.EVIDENCE_CMD,
+   "a failed build prints what the watchdog did during it (who touched a container)")
 ck("last -x shutdown reboot" in _apd.EVIDENCE_CMD and "journalctl -b -1 -n 30" in _apd.EVIDENCE_CMD,
    "a reboot during the build is explained by shutdown-record-or-not and the LAST lines of that boot, not its first")
 

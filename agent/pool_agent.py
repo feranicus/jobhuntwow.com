@@ -434,6 +434,13 @@ def _post(path: str, body: dict, env: dict) -> dict:
         return {}
 
 
+def deploying(run=sh) -> bool:
+    """A release is rebuilding the stack (2026-12-17): the agent starting or wiping a slot while compose
+    recreates containers is two writers on one docker - it measures, it does not act."""
+    rc, _ = run(["systemctl", "is-active", "--quiet", "jhw-ap-build"], 10)
+    return rc == 0
+
+
 def main() -> int:
     env = read_env(os.path.join(ROOT, "autopilot.env"))
     if not env.get("AUTOPILOT_TOKEN"):
@@ -446,11 +453,14 @@ def main() -> int:
         # jobhw.org unreachable: change NOTHING - a running lease keeps running, nothing is wiped on a guess
         log(evt="pool_agent", result="jobhw.org unreachable, nothing changed", err=type(e).__name__)
         return 0
-    a = do_restart(got.get("restart"), env)
-    if a:
-        log(evt="pool_action", action=a[0], slot=a[1], ok=a[2])
-    for a in reconcile(desired, env):
-        log(evt="pool_action", action=a[0], slot=a[1], ok=a[2])
+    if deploying():
+        log(evt="pool_agent", result="a deploy is rebuilding the stack - no start/wipe/restart this pass")
+    else:
+        a = do_restart(got.get("restart"), env)
+        if a:
+            log(evt="pool_action", action=a[0], slot=a[1], ok=a[2])
+        for a in reconcile(desired, env):
+            log(evt="pool_action", action=a[0], slot=a[1], ok=a[2])
     # MONITORING NEVER BLOCKS THE POOL: measured after the work, each in its own try
     try:
         m = collect_metrics()

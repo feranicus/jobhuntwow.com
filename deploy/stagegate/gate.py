@@ -170,6 +170,7 @@ EXPECTED = [
     "datadir_writable",
     "data_persists",
     "chat_stream_delivers",
+    "agent_proxy_path",
     "job_session_minted",
     "job_completes",
     "job_artifacts_rendered",
@@ -470,6 +471,21 @@ else
   chk chat_stream_delivers no "POST /api/chat streamed ${SB:-0} bytes without the counted sequence (12) and the word ready: '$(printf '%s' "$CB" | cut -c1-200)'"
 fi
 
+# ---- THE APPLY AGENT'S DOOR (2026-12-17, the panel: "nothing exercises /v1 with AGENT_PROXY_TOKEN, yet it is
+# ---- the production path for the apply agent"). Refused without a token and with a wrong one, answered with
+# ---- the deployment's own token - read inside the container, never printed. One tiny metered call.
+PX_ANON=$($IN sh -c "curl -s -o /dev/null -w '%{http_code}' --max-time 20 -X POST -H 'Content-Type: application/json' --data '{}' http://127.0.0.1:8000/v1/chat/completions" 2>/dev/null | tr -dc '0-9')
+PX_BAD=$($IN sh -c "curl -s -o /dev/null -w '%{http_code}' --max-time 20 -X POST -H 'Content-Type: application/json' -H 'Authorization: Bearer gate-wrong-token' --data '{}' http://127.0.0.1:8000/v1/chat/completions" 2>/dev/null | tr -dc '0-9')
+PX_OK=$($IN sh -c 'printf %s "{\"model\":\"jhw-driver\",\"max_tokens\":16,\"messages\":[{\"role\":\"user\",\"content\":\"Reply with the single word ready.\"}]}" > /tmp/px.json; [ -n "$AGENT_PROXY_TOKEN" ] || { echo NOTOKEN; exit 0; }; curl -s --max-time 90 -o /tmp/px_out.txt -w "%{http_code}" -X POST -H "Content-Type: application/json" -H "Authorization: Bearer $AGENT_PROXY_TOKEN" --data-binary @/tmp/px.json http://127.0.0.1:8000/v1/chat/completions' 2>/dev/null | tr -dc 'A-Z0-9')
+PXB=$($IN sh -c 'cat /tmp/px_out.txt 2>/dev/null' 2>/dev/null | tr -d '\n' | cut -c1-160)
+if [ "$PX_OK" = "NOTOKEN" ]; then
+  chk agent_proxy_path no "AGENT_PROXY_TOKEN is not set in jhw-web - the apply agent's door cannot open (anon=${PX_ANON:-none} wrong=${PX_BAD:-none})"
+elif [ "$PX_ANON" = "401" ] && [ "$PX_BAD" = "401" ] && [ "$PX_OK" = "200" ] && printf '%s' "$PXB" | grep -q '"choices"'; then
+  chk agent_proxy_path yes "POST /v1/chat/completions: no token 401, a wrong token 401, the deployment's AGENT_PROXY_TOKEN 200 with a choices body (model jhw-driver, the alias the apply agent sends)"
+else
+  chk agent_proxy_path no "POST /v1/chat/completions: no token ${PX_ANON:-none}, wrong token ${PX_BAD:-none}, right token ${PX_OK:-none} (want 401/401/200 with choices): '$(printf '%s' "$PXB" | cut -c1-120)'"
+fi
+
 GC=$($IN curl -s -o /tmp/jhw_gen_out.json -w '%{http_code}' --max-time __JOB_TIMEOUT__ \
      -X POST -H 'Content-Type: application/json' -H "Cookie: $GSESS" --data-binary @/tmp/jhw_gen.json \
      http://127.0.0.1:8000/api/electronic/generate 2>/dev/null)
@@ -765,7 +781,12 @@ def _audit_said(m):
                                                  "; ".join(str(x)[:90] for x in inv if x) or "-")
     except Exception as e:
         return " <<audit unreadable: %s>>" % type(e).__name__
-out("job_completes", code == "200" and len(files) >= 4,
+# THE APP'S OWN DEPTH FLOOR IS PART OF "COMPLETED" (2026-12-17, kimi: "a 40% shorter resume passes"). Each run is
+# a NEW model draft, so length varies run to run and is not an invariant; what must hold on EVERY run is the
+# tailor's own floor (prose 900 resume / 700 cover), reported in the manifest. A thin draft, or no report, fails.
+_q = m.get("quality") if isinstance(m.get("quality"), dict) else {}
+_thin = [k for k in ("resume_thin", "cover_thin") if _q.get(k) is not False]
+out("job_completes", code == "200" and len(files) >= 4 and not _thin,
     "HTTP %s, %d rendered file(s) %s, elapsed %sms, job_id=%s, warnings=%d %s, quality=%s"
     % (code, len(files), files[:6], m.get("elapsed_ms"), m.get("job_id"),
        len(m.get("warnings") or []),
@@ -777,7 +798,8 @@ out("job_completes", code == "200" and len(files) >= 4,
        # failed' note nobody reads"). The manifest's own errors list, quoted like the warnings.
        + (" errors=%d %s" % (len(m.get("errors") or []), " ".join(
            "<<%s>>" % str(e)[:160].replace(">>", "> >") for e in (m.get("errors") or [])[:3]))),
-       m.get("quality")))
+       m.get("quality"))
+    + ((" BELOW THE APP'S OWN DEPTH FLOOR (or not reported): %s" % _thin) if _thin else ""))
 
 # A FLOOR IS MEASURED AGAINST THE DOCUMENT IT GUARDS. One 6000-byte floor for every artefact
 # called a perfectly good resume TOO SMALL on three releases: a .docx is a zip of XML and lands

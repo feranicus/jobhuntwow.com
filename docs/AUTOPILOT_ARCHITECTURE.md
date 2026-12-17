@@ -94,7 +94,7 @@ The qualifier works in three steps:
 | `jhw-ap-browser` | **Google Chrome (headed) in Xvfb**, CDP 127.0.0.1:9222, x11vnc + noVNC :9090 bound to 127.0.0.1 + VPC 10.114.0.3 only, persistent profile, 1.5 GB cap |
 | `jhw-ap-stagehand` | act / observe / extract over the same CDP, `:8081`; reconnects after a Chrome reset |
 | `jhw-ap-bot` (`agent/jhw_bot.py`) | The only Telegram poller; routes his messages (section 7) |
-| Host `jhw-ap-watchdog.timer` (60 s) | Restarts a hung Chrome, removes leftovers of an interrupted recreate, writes the container logs |
+| Host `jhw-ap-watchdog.timer` (60 s) | Restarts a hung Chrome, removes leftovers of an interrupted recreate, writes the container logs. Does nothing while a deploy build (`jhw-ap-build`) or any `docker compose` call is running; the pool agent also skips starts, wipes and restarts during a build |
 
 **Shared volume `./out`** holds every hand-off between these containers:
 
