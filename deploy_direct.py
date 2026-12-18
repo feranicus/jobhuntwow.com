@@ -158,6 +158,8 @@ def runtime_env() -> str:
             k, _s, v = pair.partition("=")
             merged[k.strip()] = v
             print("  runtime env override: %s=%s" % (k.strip(), v), flush=True)
+    # the session key is the BOX's (session_key_lines); a value from here would be a fresh random one
+    merged.pop("SESSION_SECRET", None)
     print("  runtime env keys: " + " ".join(sorted(merged)), flush=True)
     return "\n".join(f"{k}={merged[k]}" for k in sorted(merged)) + "\n"
 
@@ -274,6 +276,28 @@ def everjobs_lines() -> list:
         "EVER_JOBS_SHA=${EJ_SHA:0:12} timeout 1800 docker compose -p %s-everjobs -f docker-compose.everjobs.yml up -d --build "
         "&& echo '  ever-jobs: started' || echo '  [!] EVER_JOBS_DEPLOY_FAILED: build or start failed - Job Scout keeps its daily index'; "
         "fi" % PROJ,
+    ]
+
+
+# THE SESSION KEY LIVES ON THE BOX (2026-12-17, his words: "every time we ship a new version all my users are
+# thrown out"). Every login cookie is signed with SESSION_SECRET. The PC's .env never held one, so
+# sync_secrets.collect() MINTED a new random one on every ship and the deploy wrote it over the droplet's
+# .env: every cookie in every browser stopped verifying. Like the vault key, it is now minted ON THE BOX ONCE
+# (session.env, chmod 600) and never sent from the PC. The FIRST run copies the secret the live .env holds
+# today, so the release that installs this does not log anybody out either. Runs BEFORE .env is rewritten.
+SESSION_ENV = "session.env"
+
+
+def session_key_lines() -> list:
+    return [
+        "echo '== the session key (login cookies survive every release) =='",
+        "test -s %s || { S=\"$(grep -m1 '^SESSION_SECRET=' .env 2>/dev/null | cut -d= -f2-)\"; "
+        "if [ -n \"$S\" ]; then echo '  kept the session key the live site already signs with'; "
+        "else S=\"$(head -c 48 /dev/urandom | base64 | tr -d '\\n/+=')\"; echo '  minted a new session key'; fi; "
+        "printf 'SESSION_SECRET=%%s\\n' \"$S\" > %s; unset S; }" % (SESSION_ENV, SESSION_ENV),
+        "chmod 600 %s" % SESSION_ENV,
+        "grep -q '^SESSION_SECRET=..' %s || { echo 'NO_SESSION_KEY: %s has no SESSION_SECRET'; exit 1; }"
+        % (SESSION_ENV, SESSION_ENV),
     ]
 
 
@@ -452,6 +476,7 @@ def full_script(b64: str, env_body: str, with_caddy: bool, ghcr_tag: str = "") -
         # wipe old source so a DELETED file cannot linger in the build context; .env survives
         "rm -rf backend frontend Dockerfile.web index.html deploy",
         "tar xzf ship.tgz && rm -f ship.tgz",
+        ] + session_key_lines() + [
         # THE DROPLET'S .env IS A STORE, NOT AN ARTIFACT. With JHW_ENV_KEEP=1 the deploy leaves
         # it exactly as it is and REFUSES if it is not there - a missing env file is a provisioning
         # problem, and starting the app with defaults hides it behind a running container.

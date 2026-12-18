@@ -152,6 +152,22 @@ deploy still succeeds and prints a warning, and `ship_web.py`'s final check will
 half-claimed by GitHub Pages while DNS caches expire is exactly the 404/502 flip-flop that cost days
 on the sibling project.
 
+## Keys minted on the box, never sent from the PC (2026-12-17)
+
+Three files in `/opt/jobhuntwow` are created by the deploy ONCE and never rotated by a release
+(each `chmod 600`, none in git, none in the payload):
+
+| File | Holds | Why it must not change |
+|---|---|---|
+| `session.env` | `SESSION_SECRET` | signs every login cookie - a new one logs every user out |
+| `vault.env` | `JHW_VAULT_KEY` | encrypts stored ATS passwords - a new one makes them unreadable |
+| `everjobs.env` | the Ever Jobs API key | shared by jhw-web and the sidecar |
+
+`session.env` is seeded from the `SESSION_SECRET` the live `.env` already had, so the release that
+introduced it logged nobody out. To log everyone out on purpose (a leaked key), delete
+`session.env` on the droplet and ship. Back these files up with the data volume.
+`tests/test_session_stable.py`
+
 ## Known collision to check before the first deploy
 
 The droplet already serves the **static** `jobhuntwow.com` one-pager through the same shared Caddy

@@ -898,7 +898,7 @@ check(_jc18({"resume_thin": True, "cover_thin": False}).startswith("job_complete
       "a THIN resume fails job_completes (the app's own floor, 900 prose chars)")
 check(_jc18(None).startswith("job_completes|no|"), "a manifest that does not report its quality is NOT a pass")
 check("agent_proxy_path" in gate.EXPECTED and "chk agent_proxy_path yes" in HEALTH
-      and "Bearer gate-wrong-token" in HEALTH and '$AGENT_PROXY_TOKEN' in HEALTH,
+      and 'PXW="gate-wrong-token-' in HEALTH and "Bearer $PXW" in HEALTH and '$AGENT_PROXY_TOKEN' in HEALTH,
       "agent_proxy_path is expected and runs: no token, a wrong token, then the deployment's own token")
 _qb18 = io.open(os.path.join(SG, "quorum.py"), encoding="utf-8").read()
 check(all(x in _qb18 for x in ("job_completes length", "agent_proxy_path", "secrets in SOURCE", "engine_fresh scope")),

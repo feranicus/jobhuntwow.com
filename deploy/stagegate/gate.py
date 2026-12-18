@@ -475,7 +475,10 @@ fi
 # ---- the production path for the apply agent"). Refused without a token and with a wrong one, answered with
 # ---- the deployment's own token - read inside the container, never printed. One tiny metered call.
 PX_ANON=$($IN sh -c "curl -s -o /dev/null -w '%{http_code}' --max-time 20 -X POST -H 'Content-Type: application/json' --data '{}' http://127.0.0.1:8000/v1/chat/completions" 2>/dev/null | tr -dc '0-9')
-PX_BAD=$($IN sh -c "curl -s -o /dev/null -w '%{http_code}' --max-time 20 -X POST -H 'Content-Type: application/json' -H 'Authorization: Bearer gate-wrong-token' --data '{}' http://127.0.0.1:8000/v1/chat/completions" 2>/dev/null | tr -dc '0-9')
+# the WRONG token is made at run time: a literal one in a curl Authorization header is exactly what gitleaks'
+# curl-auth-header rule exists to catch (it did, 2026-12-17) - and it is no credential, so nothing is hidden.
+PXW="gate-wrong-token-$$"
+PX_BAD=$($IN sh -c "curl -s -o /dev/null -w '%{http_code}' --max-time 20 -X POST -H 'Content-Type: application/json' -H 'Authorization: Bearer $PXW' --data '{}' http://127.0.0.1:8000/v1/chat/completions" 2>/dev/null | tr -dc '0-9')
 PX_OK=$($IN sh -c 'printf %s "{\"model\":\"jhw-driver\",\"max_tokens\":16,\"messages\":[{\"role\":\"user\",\"content\":\"Reply with the single word ready.\"}]}" > /tmp/px.json; [ -n "$AGENT_PROXY_TOKEN" ] || { echo NOTOKEN; exit 0; }; curl -s --max-time 90 -o /tmp/px_out.txt -w "%{http_code}" -X POST -H "Content-Type: application/json" -H "Authorization: Bearer $AGENT_PROXY_TOKEN" --data-binary @/tmp/px.json http://127.0.0.1:8000/v1/chat/completions' 2>/dev/null | tr -dc 'A-Z0-9')
 PXB=$($IN sh -c 'cat /tmp/px_out.txt 2>/dev/null' 2>/dev/null | tr -d '\n' | cut -c1-160)
 if [ "$PX_OK" = "NOTOKEN" ]; then

@@ -30,6 +30,10 @@ services:
       # Optional for START-UP: without it the site runs and the vault refuses to store, saying why.
       - path: vault.env
         required: false
+      # SESSION_SECRET: signs every login cookie. Minted on the box ONCE (deploy_direct.session_key_lines) and
+      # listed LAST so it wins over any SESSION_SECRET an older .env still carries: a release never logs anyone out.
+      - path: session.env
+        required: false
     environment:
       - DATA_DIR=/data
       - FRONTEND_DIST=/app/frontend_dist

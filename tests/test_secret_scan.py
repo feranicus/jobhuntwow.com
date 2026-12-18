@@ -302,13 +302,21 @@ else:
 _GITLEAKS_PRIVATE_KEY = re.compile(
     r"(?i)-----BEGIN[ A-Z0-9_-]{0,100}PRIVATE KEY( BLOCK)?-----[\s\S-]*?KEY( BLOCK)?-----")
 _GITLEAKS_GITHUB_PAT = re.compile(r"gh[pousr]_[0-9a-zA-Z]{36}")
+# THE THIRD RULE THAT FIRED (2026-12-17, gate.py:477): gitleaks' curl-auth-header - a curl line whose
+# Authorization header carries a LITERAL value (8+ chars of [\w=~@.+/-]). A shell variable ($TOKEN)
+# does not match, which is why the real token line passed and the literal wrong-token line did not.
+_GITLEAKS_CURL_AUTH = re.compile(   # gitleaks v8 config/gitleaks.toml, verbatim except RE2's mid-pattern (?i) -> (?i:...)
+    r"""\bcurl\b(?:.*?|.*?(?:[\r\n]{1,2}.*?){1,5})[ \t\n\r](?:-H|--header)(?:=|[ \t]{0,5})"""
+    r"""(?:"(?i:(?:Authorization:[ \t]{0,5}(?:Basic[ \t]([a-z0-9+/]{8,}={0,3})|(?:Bearer|(?:Api-)?Token)[ \t]([\w=~@.+/-]{8,})|([\w=~@.+/-]{8,}))|(?:(?:X-(?:[a-z]+-)?)?(?:Api-?)?(?:Key|Token)):[ \t]{0,5}([\w=~@.+/-]{8,})))"|"""
+    r"""'(?i:(?:Authorization:[ \t]{0,5}(?:Basic[ \t]([a-z0-9+/]{8,}={0,3})|(?:Bearer|(?:Api-)?Token)[ \t]([\w=~@.+/-]{8,})|([\w=~@.+/-]{8,}))|(?:(?:X-(?:[a-z]+-)?)?(?:Api-?)?(?:Key|Token)):[ \t]{0,5}([\w=~@.+/-]{8,})))')(?:\B|\s|\Z)""")
 
 _self = os.path.relpath(os.path.abspath(__file__), ROOT).replace("\\", "/")
 check(not any(re.compile(pat).search(_self) for pat in paths),
       "this guard is NOT itself allowlisted - exempting it means nothing checks it", _self)
 _me = open(os.path.abspath(__file__), encoding="utf-8").read()
 _hits = [n for n, rx in (("private-key", _GITLEAKS_PRIVATE_KEY),
-                         ("github-pat", _GITLEAKS_GITHUB_PAT)) if rx.search(_me)]
+                         ("github-pat", _GITLEAKS_GITHUB_PAT),
+                         ("curl-auth-header", _GITLEAKS_CURL_AUTH)) if rx.search(_me)]
 check(not _hits, "...and it would not trip gitleaks itself (describe a shape in prose, or build "
       "it at runtime, instead of writing the literal)", _hits or "none")
 
@@ -329,12 +337,18 @@ for rel in files:
     if b"\0" in blob[:8000]:
         continue                              # binary: images, fonts, decks
     txt = blob.decode("utf-8", "replace")
-    for name, rx in (("private-key", _GITLEAKS_PRIVATE_KEY), ("github-pat", _GITLEAKS_GITHUB_PAT)):
+    for name, rx in (("private-key", _GITLEAKS_PRIVATE_KEY), ("github-pat", _GITLEAKS_GITHUB_PAT),
+                     ("curl-auth-header", _GITLEAKS_CURL_AUTH)):
         m = rx.search(txt)
         if m is not None:
             sweep.append("%s:%d rule=%s" % (rel, txt[:m.start()].count("\n") + 1, name))
+# the rule catches the line CI caught, and not the shape that replaced it (both built here, no literal)
+_bad = "cur" + "l -s -X POST -H 'Author" + "ization: Bearer " + "gate-wrong-" + "token' http://x"
+_okv = "cur" + "l -s -X POST -H 'Author" + "ization: Bearer " + "$PXW' http://x"
+check(bool(_GITLEAKS_CURL_AUTH.search(_bad)) and not _GITLEAKS_CURL_AUTH.search(_okv),
+      "the curl-auth-header copy flags a literal bearer value and passes a shell variable")
 check(not sweep,
-      "NO tracked file outside the allowlist would trip the two rules that have actually fired - "
+      "NO tracked file outside the allowlist would trip the three rules that have actually fired - "
       "this is the local early warning for `quality-and-secrets`", sweep or "none")
 
 # ---- 5. the real secrets are NOT tracked ------------------------------------------------------
