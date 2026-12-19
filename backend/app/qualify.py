@@ -67,6 +67,19 @@ TECH_TITLE = re.compile(
     r"data|digital|platform|systems?|sap|erp|crm|devops|telecom|saas|migration|integration|"
     r"informatique|si|dsi|edv|informatik|digitali[sz]ation|transformation num[eé]rique)\b", re.I)
 TECH_MIN_SCORE = int(os.getenv("AUTOPILOT_TECH_MIN_SCORE", "5"))
+# A CONTRACT IS SCORED ON ITS OWN TRACK (2026-12-18). An agency places a contractor for a SPECIFIC
+# delivery from day one, so the bar does not drop for a technical title: it is the contract bar.
+CONTRACT_MIN_SCORE = int(os.getenv("AUTOPILOT_CONTRACT_MIN_SCORE", "6"))
+# How a contract desk (Hays, Robert Walters, Michael Page, GULP) screens a contractor - the rubric the
+# models get INSTEAD of a permanent hire's, so the two tracks are judged by different questions.
+CONTRACT_RUBRIC = (
+    " THIS IS A CONTRACT / FREELANCE ENGAGEMENT, not a permanent hire: score it the way a contract desk "
+    "(Hays, Robert Walters, Michael Page) screens a contractor. What counts: (1) a HANDS-ON match between the "
+    "deliverable and the stack/tools/methods named and projects he has actually delivered; (2) recency - "
+    "comparable work in his last few projects; (3) he can deliver from DAY ONE without ramp-up; (4) seniority "
+    "fits the scope (a programme lead is not a coordinator). What does NOT count: career growth, culture, "
+    "benefits, 'potential'. A contract that needs a specific skill he has delivered scores 7+; one that needs "
+    "a core skill he has never used scores 3 or less, however good the title sounds. Never comment on the rate.")
 # His field. A posting must mention at least DOMAIN_MIN of these (whole-word-ish, lowercase).
 DOMAIN = [
     "cloud", "aws", "azure", "gcp", "security", "cyber", "network", "sd-wan", "sase", "firewall",
@@ -110,7 +123,17 @@ def domain_hits(text: str) -> list:
     return sorted({w.strip() for w in DOMAIN if w in t})
 
 
-def _vote_prompt(title: str, company: str, jd: str, profile: str) -> list:
+def _vote_prompt(title: str, company: str, jd: str, profile: str, eng: dict | None = None) -> list:
+    contract = (eng or {}).get("group") == "contract"
+    m = _vote_prompt_base(title, company, jd, profile)
+    if contract:
+        from . import engagement as _e
+        m[0]["content"] += CONTRACT_RUBRIC
+        m[1]["content"] = ("ENGAGEMENT (read by code from the posting): %s\n\n" % (_e.summary(eng) or "contract")) + m[1]["content"]
+    return m
+
+
+def _vote_prompt_base(title: str, company: str, jd: str, profile: str) -> list:
     return [
         {"role": "system", "content":
          "You screen job postings for ONE candidate. Score how well the job fits what he has REALLY "
@@ -153,11 +176,12 @@ def parse_vote(text: str):
         return None, "unparseable score"
 
 
-def decide(votes: list, tech_title: bool = False) -> dict:
+def decide(votes: list, tech_title: bool = False, bar: int | None = None) -> dict:
     """votes: [(model, score|None, why)] -> the DETERMINISTIC verdict. PURE.
     NO MODEL REJECTS ALONE (v3): a rejection needs two models below the bar. A title that names
     technology uses TECH_MIN_SCORE as the bar."""
-    bar = TECH_MIN_SCORE if tech_title else MIN_SCORE
+    if bar is None:
+        bar = TECH_MIN_SCORE if tech_title else MIN_SCORE
     answered = [(m, s, w) for m, s, w in votes if s is not None]
     yes = [v for v in answered if v[1] >= bar]
     if len(yes) >= 2:
@@ -205,18 +229,40 @@ ALLOWANCE_HOLD = "AI allowance reached - continues by itself"
 RETRY_ITSELF = ("Models unavailable", ALLOWANCE_HOLD)
 
 
-async def qualify(title: str, company: str, jd: str, profile: str, ask=None, jev_vote=None) -> dict:
-    """-> {verdict: qualified|rejected|hold, why, votes:[...], domain:[...]}. Never raises.
-    `ask(role, messages) -> text` is the model seam (tests inject it; default = llm.complete)."""
+def engagement_of(title: str, jd: str) -> dict:
+    """The posting's engagement, read by CODE (engagement.py) from the full text the worker fetched."""
+    from . import engagement as _e
+    return _e.classify(title, jd)
+
+
+def _track(eng: dict) -> str:
+    g = (eng or {}).get("group")
+    return "contract" if g == "contract" else "permanent" if g == "permanent" else "unstated"
+
+
+async def qualify(title: str, company: str, jd: str, profile: str, ask=None, jev_vote=None,
+                  engagement_mode: str = "any") -> dict:
+    """-> {verdict: qualified|rejected|hold, why, votes:[...], domain:[...], engagement, track}. Never raises.
+    `ask(role, messages) -> text` is the model seam (tests inject it; default = llm.complete).
+    TWO TRACKS (2026-12-18): a contract is gated by HIS contract preferences (rate floor, minimum
+    duration, open to contract at all) in code, then scored with the contract desk's rubric and bar."""
+    from . import engagement as _e
+    eng = engagement_of(title, jd)
+    tag = {"engagement": _e.small(eng), "track": _track(eng), "ev": _e.ENGAGEMENT_V}
     v = title_veto(title)
     if v:
-        return {"verdict": "rejected", "why": short_why("rejected", "", [], veto=v),
-                "rule": "title is outside his field ('%s')" % v, "votes": [], "domain": [], "qv": QUALIFIER_V}
+        return dict(tag, verdict="rejected", why=short_why("rejected", "", [], veto=v),
+                    rule="title is outside his field ('%s')" % v, votes=[], domain=[], qv=QUALIFIER_V)
+    # HIS CONTRACT RULES, IN CODE (never a model): what he wrote in `## contract_preferences` against what
+    # the posting SAYS. An unstated rate, duration or kind is never refused.
+    cf = _e.contract_fit(eng, _e.prefs_from_text(profile if isinstance(profile, str) else ""), engagement_mode)
+    if cf:
+        return dict(tag, verdict="rejected", why=cf, rule="engagement: " + cf, votes=[], domain=[], qv=QUALIFIER_V)
     hits = domain_hits(" ".join([title or "", jd or ""]))
     if len(str(jd or "")) >= DOMAIN_READ_MIN and len(hits) < DOMAIN_MIN:
-        return {"verdict": "rejected", "why": short_why("rejected", "", [], no_tech=True),
-                "rule": "the posting mentions his field %d time(s) (< %d): %s"
-                % (len(hits), DOMAIN_MIN, ", ".join(hits) or "none"), "votes": [], "domain": hits, "qv": QUALIFIER_V}
+        return dict(tag, verdict="rejected", why=short_why("rejected", "", [], no_tech=True),
+                    rule="the posting mentions his field %d time(s) (< %d): %s"
+                    % (len(hits), DOMAIN_MIN, ", ".join(hits) or "none"), votes=[], domain=hits, qv=QUALIFIER_V)
     ask_is_default = ask is None
     if ask is None:
         from . import llm
@@ -225,8 +271,9 @@ async def qualify(title: str, company: str, jd: str, profile: str, ask=None, jev
             # kimi refuses any temperature but its own (the gateway names 0.6) - asking anyway is a 400
             t = 0.6 if role == "answer3" else 0.1
             return await llm.complete(role, messages, temperature=t, max_tokens=300)
-    msgs = _vote_prompt(title, company, jd, profile)
+    msgs = _vote_prompt(title, company, jd, profile, eng)
     tech = bool(TECH_TITLE.search(str(title or "")))
+    bar = CONTRACT_MIN_SCORE if tag["track"] == "contract" else None
     votes = []
     # JEV FIRST, when configured (2026-12-12): a calibrated scorer in ~0.1-0.5 s for a fraction of a cent.
     # It is ONE vote - an unsure Jev abstains, and it can never reject alone (decide() needs two).
@@ -245,13 +292,15 @@ async def qualify(title: str, company: str, jd: str, profile: str, ask=None, jev
         except Exception as e:
             s, why = None, "%s: %s" % (type(e).__name__, str(e)[:120])
         votes.append((role, s, why))
-        if decide(votes, tech)["verdict"] in ("qualified", "rejected"):
+        if decide(votes, tech, bar)["verdict"] in ("qualified", "rejected"):
             break                                  # two agreeing models end it
-    d = decide(votes, tech)
+    d = decide(votes, tech, bar)
     why = short_why(d["verdict"], d["rule"], votes)
     # SAY WHICH WALL (2026-12-15): a call the budget gate refused never reached a model, so 'Models
     # unavailable' was a lie that sent the operator to the wrong place. It is the allowance, and it says so.
     if d["verdict"] == "hold" and any(str(w).startswith("BudgetExceeded") for _, _, w in votes):
         why = ALLOWANCE_HOLD
-    return {"verdict": d["verdict"], "why": why, "rule": d["rule"], "domain": hits, "qv": QUALIFIER_V,
-            "votes": [{"model": m, "score": s, "why": w} for m, s, w in votes]}
+    if tag["track"] == "contract" and d["verdict"] in ("qualified", "rejected"):
+        d["rule"] += " (contract track)"
+    return dict(tag, verdict=d["verdict"], why=why, rule=d["rule"], domain=hits, qv=QUALIFIER_V,
+                votes=[{"model": m, "score": s, "why": w} for m, s, w in votes])

@@ -375,6 +375,8 @@ class ScoutReq(BaseModel):
     hide_recruiters: bool = False
     live: bool = False           # also ask the Ever Jobs sidecar (LinkedIn, Indeed, Glassdoor, ...)
     translate: bool = True       # also match a known role in other languages (titles.py)
+    engagement: str = "any"      # engagement.MODES: any / contract / freelance / interim / contract_to_hire / fixed_term / permanent
+    engagement_unknown: bool = False   # contract modes: also keep jobs whose listing does not say
 
 class ApplyReq(BaseModel):
     job_id: str
@@ -701,18 +703,20 @@ async def chat(req: ChatReq, request: Request, user: str = Depends(require_user)
 def do_scout(req: ScoutReq, user: str = Depends(require_user)):
     return scout.search(req.query, req.location, remote_only=req.remote_only, ats=req.ats, limit=req.limit,
                         company=req.company, include=req.include, exclude=req.exclude, levels=req.levels,
-                        days=req.days, hide_recruiters=req.hide_recruiters, live=req.live)
+                        days=req.days, hide_recruiters=req.hide_recruiters, live=req.live,
+                        engagement=req.engagement, engagement_unknown=req.engagement_unknown)
 
 # A SEARCH AS A RUN (scout_run.py): live log + progress, Stop keeps what was found, Continue
 # searches the boards the 3-minute budget left. Owner-checked on every route.
 @app.post("/api/scout/run")
 def scout_run_start(req: ScoutReq, user: str = Depends(require_user)):
-    from . import scout_run as _sr
+    from . import scout_run as _sr, engagement as _eng
     rid = _sr.start(user, {"query": req.query, "location": req.location, "remote_only": req.remote_only,
                            "ats": req.ats, "company": req.company, "include": req.include,
                            "exclude": req.exclude, "levels": req.levels, "days": req.days,
                            "hide_recruiters": req.hide_recruiters, "live": req.live,
-                           "translate": req.translate})
+                           "translate": req.translate, "engagement": _eng.mode(req.engagement),
+                           "engagement_unknown": bool(req.engagement_unknown)})
     return {"run_id": rid}
 
 
@@ -805,9 +809,9 @@ def _ap_item_held(req: "WorkerReq", ident: str = "main") -> dict:
 
 
 @app.get("/api/autopilot/status")
-def autopilot_status(page: int = 0, state: str = "", user: str = Depends(require_user)):
+def autopilot_status(page: int = 0, state: str = "", track: str = "", user: str = Depends(require_user)):
     from . import autopilot as _ap
-    return _ap.status(user, events=400, page=page, state=state)   # the log window shows the run, not the last minute
+    return _ap.status(user, events=400, page=page, state=state, track=track)   # the log window shows the run, not the last minute
 
 
 class WorkerLogReq(BaseModel):
@@ -1134,10 +1138,20 @@ def autopilot_report(req: WorkerReq, _w: str = Depends(require_worker)):
 @app.post("/api/autopilot/worker/qualify")
 async def autopilot_qualify(req: WorkerReq, _w: str = Depends(require_worker)):
     """The DECISION is made here, deterministically, from the models' scores (qualify.py)."""
-    from . import qualify as _q, llm_meter as _lm
+    from . import qualify as _q, llm_meter as _lm, autopilot as _ap
     it = _ap_item_held(req, _w)
     _lm.set_current_user(it.get("owner", ""), lane="electronic")   # the item OWNER's budget, Electronic's lane
-    return await _q.qualify(it.get("title", ""), it.get("company", ""), req.jd_text, req.profile)
+    # THE SEARCH'S ENGAGEMENT GOES WITH IT (2026-12-18): a contract search refuses a posting that says
+    # permanent, and the reverse - by code, from the campaign's own params.
+    mode = str(_ap.campaign_params(it.get("campaign", "")).get("engagement") or "any")
+    # HIS CONTRACT TERMS HAVE ONE HOME, the profile bank: a candidate.md without the section (his own is
+    # hand-written) gets the bank's section appended, so the code gate sees what he answered on the site.
+    prof = req.profile if isinstance(req.profile, str) else ""
+    if "## contract_preferences" not in prof:
+        from . import profiles as _prof
+        prof += _prof.contract_section(it.get("owner", ""))
+    return await _q.qualify(it.get("title", ""), it.get("company", ""), req.jd_text, prof,
+                            engagement_mode=mode)
 
 
 @app.post("/api/autopilot/worker/tailor")

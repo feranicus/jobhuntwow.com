@@ -19,11 +19,12 @@ import urllib.error
 import urllib.request
 
 try:
-    from . import ats_feed
+    from . import ats_feed, engagement
 except ImportError:                       # `python backend/app/ever_jobs.py` (ship.py runs it so)
     import sys as _sys
     _sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import ats_feed                       # noqa: E402
+    import engagement                     # noqa: E402
 
 TIMEOUT_S = int(os.getenv("EVER_JOBS_TIMEOUT_S", "90"))      # the sidecar's own fan-out stops at 60 s
 # Per SOURCE, not per search (README: default 15, clamped to EVER_JOBS_MAX_RESULTS_WANTED=1000).
@@ -113,12 +114,17 @@ def to_job(j: dict, cutoff: str):
     if d.isoformat() < cutoff:
         return None, "too_old"
     import hashlib
+    # THE ENGAGEMENT IS READ HERE, where the whole listing is still in hand (2026-12-18): the board's own
+    # jobType, the ATS employmentType, a daily/hourly compensation and the description's words.
+    eng = engagement.small(engagement.classify(title, str(j.get("description") or ""), j.get("jobType"),
+                                               str(j.get("employmentType") or ""), j.get("compensation"),
+                                               str(j.get("site") or "")))
     return {"id": "ej-" + hashlib.sha1(url.encode()).hexdigest()[:14],
             "ats": str(j.get("atsType") or j.get("site") or "")[:40],
             "company": str(j.get("companyName") or "")[:200], "role": title[:300],
             "location": _loc(j.get("location"))[:300], "remote": bool(j.get("isRemote")),
             "url": url[:1000], "posted": d.isoformat(), "level": _level(j), "recruiter": False,
-            "source": "live"}, ""
+            "source": "live", "engagement": eng}, ""
 
 
 # THE SAME RULES AS THE DAILY INDEX, applied to what the live sources send back. Live boards match

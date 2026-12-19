@@ -104,7 +104,7 @@ def sources() -> dict:
 
 
 def search(query: str, location: str = "", remote_only: bool = False, ats=None, limit: int = 50,
-           live: bool = False, **filters):
+           live: bool = False, engagement: str = "any", engagement_unknown: bool = False, **filters):
     r = ats_feed.search(query, location, remote_only=remote_only, ats=ats, limit=limit, **filters)
     jobs, notes, total = list(r["jobs"]), ["index: " + r["note"]], r["total"]
     live_info = None
@@ -119,5 +119,11 @@ def search(query: str, location: str = "", remote_only: bool = False, ats=None, 
         notes.append("live: " + lv["note"])
         live_info = {"ok": lv["ok"], "added": len(fresh), "sources": lv.get("sources", [])}
         jobs.sort(key=lambda j: j.get("posted") or "", reverse=True)
+    # THE SAME ENGAGEMENT RULE AS THE RUN (scout_run.engagement_drop - one home)
+    ep = {"engagement": engagement, "engagement_unknown": engagement_unknown}
+    kept = [j for j in jobs if not scout_run.engagement_drop(j, ep)]
+    if len(kept) != len(jobs):
+        notes.append("engagement: %d of %d kept" % (len(kept), len(jobs)))
+    jobs = kept
     return {"query": query, "count": len(jobs), "total": total, "jobs": jobs,
             "note": " | ".join(notes), "index": r["index"], "live": live_info}

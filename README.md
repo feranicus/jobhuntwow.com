@@ -40,6 +40,18 @@ docker compose up --build
 # app:  http://localhost:8090        api: proxied at /api
 ```
 
+## Preview the GUI locally (one command)
+
+```
+python preview.py
+```
+
+Starts the real backend (127.0.0.1:8000) and Vite's React dev server (127.0.0.1:5173, hot reload),
+creates a local preview account, prints its login and opens the browser. The login code is shown on
+the login page (`AUTH_DEV_ECHO_OTP`, mailer off - local only). Its own data lives in
+`out/preview-data/` (gitignored), never jobhw.org's. Live boards and the autopilot worker are not
+available locally; the daily ATS index is. Ctrl+C stops both servers.
+
 ## Quick start (dev, hot reload)
 
 ```bash
@@ -136,6 +148,42 @@ Docker Desktop and waits for it; if it cannot, you get one sentence and exit cod
 drifted, and the copy he actually runs was the stale one (no `git`/`memory` verb, five self-test
 suites unregistered, and it printed a verb that has never existed). One file, invoked from either
 place.
+
+## Contract and freelance work (`backend/app/engagement.py`)
+
+Job Scout's **Engagement** selector searches by the kind of engagement, the way contract desks (Hays,
+Robert Walters, Michael Page, GULP, freelancermap) split their boards:
+
+| Option | Keeps |
+|---|---|
+| Any engagement | everything (each row still shows its badge) |
+| All contract & temporary | contract, freelance, interim, fixed-term, contract-to-hire |
+| Freelance / contractor | freelance, contract, interim (B2B, day rate, IR35) |
+| Interim management | interim |
+| Contract-to-hire | contract-to-hire / temp-to-perm |
+| Fixed-term / temporary | fixed-term, maternity cover, temporary, ANUE |
+| Permanent only | stated permanent + jobs that do not say (the market labels every contract) |
+
+- **Code decides the kind, never a model.** `engagement.classify()` reads the title, the description,
+  the board's own `jobType`, the ATS `employmentType`, a daily/hourly compensation and the source
+  (Upwork, Freelancer.com). Only engagement PHRASES count: "Contract Manager" or "vendor contracts" is
+  never a contract. EN/DE/FR/NL/ES/IT/PL vocabulary (day rate, IR35, initial 6 months, freiberuflich,
+  Tagessatz, Laufzeit, TJM, portage salarial, ZZP, inhuur, umowa B2B ...). Rate, duration and IR35 are
+  extracted when the posting states them, never guessed.
+- **The daily index has titles only**, so a contract is found there when its title says so. Tick
+  *Also keep jobs that don't state their type* to keep the rest; the full posting is classified again
+  before anything is applied. Live boards are also asked for their own **Contract** job type.
+- **A separate contract track.** The qualifier gates a contract by CODE against *My contract terms*
+  (open to contract, minimum day rate + currency, shortest contract): a stated rate below the floor or
+  a too-short term is skipped without a model call; an unstated one is never refused; another
+  currency is never converted. Then the models score it with the contract desk's rubric (hands-on
+  match, recency, day-one delivery) against `AUTOPILOT_CONTRACT_MIN_SCORE` (default 6). The stored
+  score carries `track` and `engagement`; the autopilot results have a **Track: contracts** filter.
+- **My contract terms** (Job Scout button, or Electronic's profile questions) are profile-bank answers,
+  rendered into `candidate.md` as `## contract_preferences`. A hand-written candidate.md without that
+  section gets the bank's section appended at qualify time. The card shown under the terms is what a
+  company looking for a contractor would read - the first step towards companies finding contractors;
+  it is not published anywhere yet. `GET /api/profile/contract` (owner only).
 
 ## What the files are called
 

@@ -78,8 +78,11 @@ export default function Login() {
       const { ok, data } = await login(mail, password);
       if (ok && data.ok !== false) {
         setStage("otp");
-        setCode("");
-        setMsg(data.message || "We emailed you a 6-digit code. It expires in about 10 minutes.");
+        // LOCAL PREVIEW ONLY (python preview.py): the server returns dev_code only when AUTH_DEV_ECHO_OTP is
+        // on AND no mailer is configured - never on jobhw.org. Shown and prefilled so the preview signs in.
+        setCode(/^\d{6}$/.test(String(data.dev_code || "")) ? String(data.dev_code) : "");
+        setMsg(data.dev_code ? `Local preview: your code is ${String(data.dev_code)} (already filled in).`
+          : (data.message || "We emailed you a 6-digit code. It expires in about 10 minutes."));
       } else {
         setErr(data.message || data.detail || "Wrong email or password.");
       }

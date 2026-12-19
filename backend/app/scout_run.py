@@ -24,7 +24,7 @@ import urllib.request
 import uuid
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait as _wait_futs
 
-from . import ats_feed, ever_jobs, runlog
+from . import ats_feed, engagement, ever_jobs, runlog
 
 BUDGET_S = int(os.getenv("JHW_SCOUT_BUDGET_S", "180"))        # 3 minutes, then ask the person
 CHUNK = int(os.getenv("JHW_SCOUT_CHUNK", "8"))                 # boards per NDJSON stream
@@ -89,6 +89,12 @@ def _body(p, boards, ats=False):
     ex = ats_feed._kw(p.get("exclude"))
     if ex:
         b["excludeTitleTerms"] = ex
+    # CONTRACT SEARCH ASKS THE BOARD'S OWN FILTER (2026-12-18): LinkedIn/Indeed's "Contract" job type is
+    # exactly what a contract desk ticks. Boards without the filter ignore it, and OUR classifier
+    # (engagement.py) still judges every listing that comes back - the board's label is one signal.
+    # Not for fixed-term: the boards' "contract" type is not "temporary employment".
+    if engagement.mode(p.get("engagement")) in ("contract", "freelance", "interim", "contract_to_hire"):
+        b["jobType"] = "contract"
     return b, max_days
 
 
@@ -96,7 +102,17 @@ def _body(p, boards, ats=False):
 WHY = {"title": "title lacks your words", "include": "no include word in the title",
        "exclude": "an exclude word in the title", "level": "other experience level", "place": "outside the location",
        "not_remote": "not remote", "too_old": "older than the date window", "undated": "no date",
-       "no_url_or_title": "no link"}
+       "no_url_or_title": "no link", "engagement": "other engagement type (contract / permanent)"}
+
+
+def engagement_drop(job, p) -> str:
+    """'' to keep, or 'engagement'. Index rows carry only a title, so they are classified HERE from it -
+    always, so every row can show its badge, filtered only when an engagement was chosen."""
+    if not isinstance(job.get("engagement"), dict):
+        job["engagement"] = engagement.small(engagement.classify(job.get("role") or job.get("title") or ""))
+    if engagement.mode(p.get("engagement")) == "any":
+        return ""
+    return engagement.matches(job["engagement"], p.get("engagement"), bool(p.get("engagement_unknown")))
 
 
 def _drop(run, ps, why):
@@ -137,7 +153,7 @@ def _run_chunk(run, boards, ats, opener=None):
                     _drop(run, ps, "not_remote")
                     continue
                 why = ever_jobs._keep(job, p.get("include"), p.get("exclude"), p.get("levels"),
-                                      p.get("location"), p.get("query"))
+                                      p.get("location"), p.get("query")) or engagement_drop(job, p)
                 if why:
                     _drop(run, ps, why)
                     continue
@@ -192,11 +208,26 @@ def _work(run, opener=None):
                                 include=p.get("include", ""), exclude=p.get("exclude", ""),
                                 levels=p.get("levels"), days=p.get("days"),
                                 hide_recruiters=p.get("hide_recruiters"), translate=p.get("translate", True))
+            n_eng = 0
             with _lock:
                 for j in r.get("jobs") or []:
+                    if engagement_drop(j, p):
+                        n_eng += 1
+                        run["dropped"]["engagement"] = run["dropped"].get("engagement", 0) + 1
+                        continue
                     run["jobs"].setdefault(j["url"], j)
             run["index_total"] = r.get("total", 0)
             runlog.line(rid, "[index] " + str(r.get("note")))
+            md = engagement.mode(p.get("engagement"))
+            if md != "any":
+                runlog.line(rid, "[engagement] %s: %d index job(s) kept, %d dropped - the index has TITLES only, so a "
+                                 "contract is found when its title says so%s" % (
+                                     engagement.MODES[md][0], len(r.get("jobs") or []) - n_eng, n_eng,
+                                     "; jobs that don't say are kept (checked again from the full posting)"
+                                     if p.get("engagement_unknown") and md != "permanent" else ""))
+                if md in ("contract", "freelance", "interim", "contract_to_hire") and p.get("live"):
+                    runlog.line(rid, "[engagement] live boards are asked for their own 'Contract' job type, and every "
+                                     "listing is judged again from its description, rate and duration")
             tv = r.get("title_variants")
             if tv:
                 runlog.line(rid, "[title] " + tv["searched"])
@@ -339,6 +370,10 @@ def results(rid, owner) -> dict:
     if not r:
         return {"known": False, "jobs": []}
     jobs = sorted(r["jobs"].values(), key=lambda j: j.get("posted") or "", reverse=True)
-    return {"known": True, "jobs": jobs, "count": len(jobs), "index_total": r["index_total"],
+    kinds = {}
+    for j in jobs:
+        k = str((j.get("engagement") or {}).get("kind") or "unknown")
+        kinds[k] = kinds.get(k, 0) + 1
+    return {"known": True, "jobs": jobs, "count": len(jobs), "engagement_counts": kinds, "index_total": r["index_total"],
             "boards_done": r["boards_done"], "boards_left": sum(len(c[0]) for c in r["todo"]),
             "dropped": dict(r["dropped"]), "running": r["running"]}

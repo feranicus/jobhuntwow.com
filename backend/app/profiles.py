@@ -117,6 +117,9 @@ def refuse_reason(question: str, answer: str) -> str:
 # '- key: value', answer_ladder ## screening_defaults, standing.languages ## languages, WD_Q keys).
 PNTS = "Prefer not to say"
 YN = ["Yes", "No"]
+CONTRACT_OPEN = ["Yes - contract and permanent", "Only contract / freelance", "No - permanent only"]
+CONTRACT_ENTITY = ["Own company (B2B / Ltd / GmbH)", "Freelancer / sole trader", "Umbrella company",
+                   "Payroll via an agency (ANUE / temp)", "Not set up yet"]
 BANK = [
     # ---- contact
     {"key": "full_name", "section": "identity", "question": "What is your full name, exactly as on your CV?",
@@ -227,7 +230,31 @@ BANK = [
     {"key": "non_compete_restrictions", "section": "screening_defaults",
      "question": "Are you bound by a non-compete or similar restriction?", "type": "choice", "options": YN,
      "required": False, "group": "Preferences"},
+    # ---- contract & freelance (2026-12-18). YOUR terms; code compares them with what a posting SAYS
+    # (engagement.contract_fit) - a model never invents or negotiates a rate. All optional.
+    {"key": "open_to_contract", "section": "contract_preferences",
+     "question": "Are you open to contract / freelance / interim work?", "type": "choice",
+     "options": CONTRACT_OPEN, "required": False, "group": "Contract & freelance"},
+    {"key": "min_day_rate", "section": "contract_preferences",
+     "question": "Your minimum DAY rate for contract work - digits only?", "type": "number", "required": False,
+     "sensitive": True, "group": "Contract & freelance",
+     "help": "A contract whose stated rate is below this is skipped. Hourly rates are compared at 8 hours a day."},
+    {"key": "day_rate_currency", "section": "contract_preferences", "question": "In which currency is that day rate?",
+     "type": "choice", "options": ["EUR", "USD", "GBP", "CHF", "ILS", "PLN", "SEK", "NOK", "DKK"], "required": False,
+     "sensitive": True, "group": "Contract & freelance"},
+    {"key": "min_contract_months", "section": "contract_preferences",
+     "question": "The shortest contract you would take, in months?", "type": "number", "required": False,
+     "group": "Contract & freelance"},
+    {"key": "contract_entity", "section": "contract_preferences",
+     "question": "How do you invoice a contract?", "type": "choice", "options": CONTRACT_ENTITY, "required": False,
+     "group": "Contract & freelance"},
+    {"key": "contract_remote", "section": "contract_preferences",
+     "question": "For contracts: remote, hybrid or on-site?", "type": "choice",
+     "options": ["Remote only", "Hybrid", "On-site is fine", "Any"], "required": False,
+     "group": "Contract & freelance"},
 ]
+CONTRACT_KEYS = ("open_to_contract", "min_day_rate", "day_rate_currency", "min_contract_months", "contract_entity",
+                 "contract_remote")
 BANK_BY_KEY = {b["key"]: b for b in BANK}
 # the bank items are stored under a reserved key so a free question can never collide with one
 _BK = "bank:"
@@ -449,6 +476,7 @@ def render_candidate_md(owner: str, email: str = "") -> str:
                           ("hispanic_latino", g("hispanic_latino")), ("veteran_status", g("veteran_status")),
                           ("disability_status", g("disability_status"))],
         "links": [("linkedin", g("linkedin")), ("website", g("website"))],
+        "contract_preferences": [(k, g(k)) for k in CONTRACT_KEYS],
         # LAST, so workday_wd.candidate_answers() (later sections win) and answer_ladder read these
         "screening_defaults": [
             ("gender", g("gender")), ("legal gender", g("gender")), ("pronoun", g("pronouns")), ("pronouns", g("pronouns")),
@@ -468,6 +496,9 @@ def render_candidate_md(owner: str, email: str = "") -> str:
             ("how_did_you_hear", g("how_did_you_hear")), ("how did you hear about us", g("how_did_you_hear")),
             ("relatives_working_at_employer", g("relatives_working_at_employer")),
             ("non_compete_restrictions", g("non_compete_restrictions")),
+            # a form's "day rate" question is answered with HIS figure, never a model's
+            ("day_rate", g("min_day_rate")), ("daily rate", g("min_day_rate")),
+            ("day_rate_currency", g("day_rate_currency") if g("min_day_rate") else ""),
         ],
     }
     rl = rules(owner)
@@ -476,7 +507,8 @@ def render_candidate_md(owner: str, email: str = "") -> str:
            "# WRITTEN BY jobhw.org FROM YOUR OWN ANSWERS (profiles.py). Every answer you give Electronic - in the",
            "# site chat, on Telegram, or on a form - is stored on the server and lands here. Edit it in the",
            "# Electronic chat; a model never invents a salary, a self-declaration or a password.", ""]
-    for s in ("identity", "contact", "work_authorization", "us_presence", "logistics", "eeo_voluntary", "links"):
+    for s in ("identity", "contact", "work_authorization", "us_presence", "logistics", "eeo_voluntary", "links",
+              "contract_preferences"):
         lines = ["- %s: %s" % (k, _q(v)) for k, v in sect[s] if str(v or "").strip()]
         if lines:
             out += ["## " + s] + lines + [""]
@@ -492,6 +524,14 @@ def render_candidate_md(owner: str, email: str = "") -> str:
             "# every answer given on Telegram, in the site chat or confirmed by a site. Format: - question :: answer"]
     out += ["- %s :: %s" % (r["question"].replace("\n", " ")[:200], r["answer"].replace("\n", " ")[:600]) for r in learned]
     return "\n".join(out) + "\n"
+
+
+def contract_section(owner: str) -> str:
+    """`## contract_preferences` from the bank alone ('' when nothing was answered). The qualifier appends it
+    to a profile that has none (his own candidate.md is hand-written), so the bank is the one home."""
+    ba = bank_answers(owner)
+    lines = ["- %s: %s" % (k, _q(ba.get(k))) for k in CONTRACT_KEYS if str(ba.get(k) or "").strip()]
+    return ("\n## contract_preferences\n" + "\n".join(lines) + "\n") if lines else ""
 
 
 def reset(owner: str) -> dict:

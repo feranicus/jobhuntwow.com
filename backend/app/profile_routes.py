@@ -74,6 +74,19 @@ def r_forget(key: str, user: str = Depends(require_user)):
     return _view(user)
 
 
+@router.get("/api/profile/contract")
+def r_contract(user: str = Depends(require_user)):
+    """HIS CONTRACT TERMS AND THE CARD A COMPANY WOULD READ (2026-12-18) - the first brick of 'companies
+    finding contractors'. Owner-only; nothing here is published. The questions are the bank's own items,
+    so the same answers reach candidate.md, the qualifier and the forms."""
+    from . import engagement as E
+    ba = P.bank_answers(user)
+    prefs = {k: str(ba.get(k) or "") for k in P.CONTRACT_KEYS if str(ba.get(k) or "").strip()}
+    return {"prefs": prefs, "card": E.contractor_card(prefs, ba),
+            "questions": [P._item(b) for b in P.BANK if b["key"] in P.CONTRACT_KEYS],
+            "modes": [{"value": k, "label": v[0]} for k, v in E.MODES.items()]}
+
+
 @router.get("/api/profile/candidate.md")
 def r_candidate(user: str = Depends(require_user)):
     return Response(P.render_candidate_md(user, user), media_type="text/markdown; charset=utf-8",

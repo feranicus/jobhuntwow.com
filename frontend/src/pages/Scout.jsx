@@ -242,6 +242,7 @@ function AutopilotPanel({ runId, count, sourcesButton }) {
   const [open, setOpen] = useState(true);
   const [page, setPage] = useState(0);            // the results table, 50 a page
   const [filter, setFilter] = useState("");       // "" = every final state
+  const [track, setTrack] = useState("");         // "" = both tracks; contract / permanent (engagement.py)
   // THE SCREEN BEHIND A TWO-WORD LABEL (2026-12-13): ?item=<id> opens it, the browser's Back closes it
   const [openItem, setOpenItem] = useState(() => new URLSearchParams(window.location.search).get("item") || "");
   useEffect(() => {
@@ -260,9 +261,9 @@ function AutopilotPanel({ runId, count, sourcesButton }) {
   };
   const [view, setView] = useState("live");       // what the live window shows ("live" = the event feed)
   const [viewText, setViewText] = useState("");
-  const pageRef = useRef(0), filterRef = useRef("");
-  pageRef.current = page; filterRef.current = filter;
-  const statusUrl = () => `/api/autopilot/status?page=${pageRef.current}&state=${encodeURIComponent(filterRef.current)}`;
+  const pageRef = useRef(0), filterRef = useRef(""), trackRef = useRef("");
+  pageRef.current = page; filterRef.current = filter; trackRef.current = track;
+  const statusUrl = () => `/api/autopilot/status?page=${pageRef.current}&state=${encodeURIComponent(filterRef.current)}&track=${encodeURIComponent(trackRef.current)}`;
   const logRef = useRef(null);
   const active = !!(s && (s.campaigns || []).some((c) => c.state === "active" && ((c.counts || {}).queued || (c.counts || {}).working)));
   useEffect(() => {
@@ -278,7 +279,7 @@ function AutopilotPanel({ runId, count, sourcesButton }) {
     return () => { alive = false; if (timer) clearTimeout(timer); };
   }, []);
   // a new page or filter is fetched at once, not at the next poll
-  useEffect(() => { getJSON(statusUrl()).then(setS).catch(() => {}); }, [page, filter]);
+  useEffect(() => { getJSON(statusUrl()).then(setS).catch(() => {}); }, [page, filter, track]);
   // THE LIVE WINDOW SHOWS ANY LOG, NOT ONLY THE EVENT FEED (2026-12-11, his words: "in this window live
   // we need also all the logs"). The newest ~300 KB of the chosen file, every 5 s while it is open.
   useEffect(() => {
@@ -462,6 +463,12 @@ function AutopilotPanel({ runId, count, sourcesButton }) {
             {[["", "all"], ["qualified", "qualified, waiting"], ["applied", "applied"], ["needs_human", "needs you"], ["hold", "on hold"], ["failed", "failed"], ["rejected", "rejected"]].map(([k, label]) => (
               <button key={k || "all"} className={`btn sm ${filter === k ? "" : "ghost"}`} onClick={() => { setFilter(k); setPage(0); }}>
                 {label}{k ? ` (${Number((s.recent_counts || {})[k]) || 0})` : ""}</button>))}
+            {/* TWO TRACKS (2026-12-18): contracts are scored on their own rubric and bar - see them apart */}
+            <span className="page-sub" style={{ margin: "0 0 0 8px" }}>Track:</span>
+            {[["", "both"], ["contract", "contracts"], ["permanent", "permanent"]].map(([k, label]) => (
+              <button key={k || "both"} className={`btn sm ${track === k ? "" : "ghost"}`} onClick={() => { setTrack(k); setPage(0); }}
+                title={k === "contract" ? "contract, freelance, interim, fixed-term and contract-to-hire jobs, scored on the contract rubric" : ""}>
+                {label}{k ? ` (${Number((s.track_counts || {})[k]) || 0})` : ""}</button>))}
             <span style={{ flex: 1 }} />
             <button className="btn sm ghost" disabled={!(Number(s.recent_page) > 0)} onClick={() => setPage(Math.max(0, page - 1))}>← Prev</button>
             <span className="page-sub" style={{ margin: 0 }}>page {Number(s.recent_page || 0) + 1} / {Number(s.recent_pages) || 1} · {Number(s.recent_total) || 0} job(s)</span>
@@ -475,7 +482,8 @@ function AutopilotPanel({ runId, count, sourcesButton }) {
                 const f = r.fit || {}, res = r.result || {};
                 return (
                 <tr key={txt(r.id)} style={{ borderTop: "1px solid #e2e8f0" }}>
-                  <td><a href={/^https?:\/\//.test(txt(r.url)) ? txt(r.url) : "#"} target="_blank" rel="noopener noreferrer">{txt(r.title)}</a> - {txt(r.company)}</td>
+                  <td><a href={/^https?:\/\//.test(txt(r.url)) ? txt(r.url) : "#"} target="_blank" rel="noopener noreferrer">{txt(r.title)}</a> - {txt(r.company)}
+                    {txt(f.track) === "contract" ? <span className="tag" title="scored on the contract track" style={{ marginLeft: 6 }}>{txt(f.label) || "Contract"}</span> : null}</td>
                   <td style={{ whiteSpace: "nowrap" }}><Label color={fitColor(f)} word={txt(f.short) || "-"}
                     tip={txt(f.why)} onClick={() => openJob(r.id)} /></td>
                   <td style={{ whiteSpace: "nowrap" }}><Label color={resColor(res, r.state)} word={txt(res.short) || "-"}
@@ -691,12 +699,24 @@ function SourcesPanel({ s }) {
 // module-level, so it survives navigation inside the app: form, results, page number and run id.
 // After a full reload KEEP is empty and the page asks the server for this user's latest run.
 const DEFAULT_FORM = { query: "project manager", company: "", location: "", ats: "", level: "", days: "", include: "",
-                       exclude: "", remote_only: false, hide_recruiters: false, live: false, translate: true };
+                       exclude: "", remote_only: false, hide_recruiters: false, live: false, translate: true,
+                       engagement: "any", engagement_unknown: false };
+// The engagement options have ONE home, engagement.MODES on the server (/api/profile/contract); this is
+// only what the selector shows before that answer arrives.
+const ENG_FALLBACK = [{ value: "any", label: "Any engagement" }];
+const engSummary = (e) => {
+  if (!e || !e.kind || e.kind === "unknown") return "";
+  const r = e.rate || {};
+  return [txt(e.label), e.duration_months ? `${txt(e.duration_months)} mo` : "",
+    r.min ? `${txt(r.currency)} ${txt(r.min)}${r.max && r.max !== r.min ? "-" + txt(r.max) : ""}/${txt(r.unit || "day")}` : "",
+    e.ir35 ? `${txt(e.ir35)} IR35` : ""].filter(Boolean).join(" · ");
+};
 const KEEP = { f: null, res: null, page: 0, runId: "" };
 const formFromParams = (p) => ({ ...DEFAULT_FORM, query: txt(p.query), company: txt(p.company), location: txt(p.location),
   ats: Array.isArray(p.ats) && p.ats.length ? txt(p.ats[0]) : "", level: Array.isArray(p.levels) && p.levels.length ? txt(p.levels[0]) : "",
   days: p.days ? txt(p.days) : "", include: txt(p.include), exclude: txt(p.exclude), remote_only: !!p.remote_only,
-  hide_recruiters: !!p.hide_recruiters, live: !!p.live, translate: p.translate !== false });
+  hide_recruiters: !!p.hide_recruiters, live: !!p.live, translate: p.translate !== false,
+  engagement: txt(p.engagement) || "any", engagement_unknown: !!p.engagement_unknown });
 
 export default function Scout() {
   const [f, setF] = useState(KEEP.f || DEFAULT_FORM);
@@ -709,6 +729,10 @@ export default function Scout() {
   const [src, setSrc] = useState(null);
   const [showSrc, setShowSrc] = useState(false);
   const PER = 50;
+  const [modes, setModes] = useState(ENG_FALLBACK);
+  const [showTerms, setShowTerms] = useState(false);
+  useEffect(() => { getJSON("/api/profile/contract").then((r) => { if (Array.isArray(r?.modes) && r.modes.length) setModes(r.modes); }).catch(() => {}); }, []);
+  const contractMode = f.engagement && f.engagement !== "any" && f.engagement !== "permanent";
   const openSources = async () => {
     setShowSrc(!showSrc);
     if (!src) { try { setSrc(await getJSON("/api/scout/sources")); } catch (e) { setSrc({ error: txt(e?.message || e) }); } }
@@ -767,7 +791,8 @@ export default function Scout() {
       const r = await postJSON("/api/scout/run", {
         query: f.query, company: f.company, location: f.location, include: f.include, exclude: f.exclude,
         ats: f.ats ? [f.ats] : [], levels: f.level ? [f.level] : [], days: f.days ? Number(f.days) : null,
-        remote_only: f.remote_only, hide_recruiters: f.hide_recruiters, live: f.live, translate: f.translate });
+        remote_only: f.remote_only, hide_recruiters: f.hide_recruiters, live: f.live, translate: f.translate,
+        engagement: f.engagement, engagement_unknown: f.engagement_unknown });
       setRunId(txt(r.run_id)); poll(txt(r.run_id));
     } catch (e) { setErr(txt(e?.message || e)); setBusy(false); }
   };
@@ -806,10 +831,16 @@ export default function Scout() {
             {DAYS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></label>
           <label style={field}>Include keywords (any)<input className="input" value={f.include} onChange={set("include")} placeholder="e.g. senior, lead" /></label>
           <label style={field}>Exclude keywords<input className="input" value={f.exclude} onChange={set("exclude")} placeholder="e.g. intern, sales" /></label>
+          <label style={field} title="Contract, freelance and interim jobs are found by the words contract desks use (day rate, IR35, initial 6 months, freiberuflich, Tagessatz, TJM, ZZP, B2B...) and scored on their own track">
+            Engagement<select className="input" value={f.engagement} onChange={set("engagement")}>
+            {modes.map((m) => <option key={txt(m.value)} value={txt(m.value)}>{txt(m.label)}</option>)}</select></label>
         </div>
         <div className="row" style={{ flexWrap: "wrap", gap: 16, marginTop: 12 }}>
           <label><input type="checkbox" checked={f.remote_only} onChange={set("remote_only")} /> Remote only</label>
           <label><input type="checkbox" checked={f.hide_recruiters} onChange={set("hide_recruiters")} /> Hide recruiter-posted jobs</label>
+          {contractMode && <label title="Most company career pages never say 'contract' in the title. Ticked, those jobs are kept and the full posting is classified again before anything is applied.">
+            <input type="checkbox" checked={f.engagement_unknown} onChange={set("engagement_unknown")} /> Also keep jobs that don't state their type</label>}
+          <button type="button" className="btn sm ghost" onClick={() => setShowTerms(!showTerms)}>{showTerms ? "Hide my contract terms" : "My contract terms"}</button>
           <label title="e.g. project manager also finds Projektleiter, chef de projet, projectleider, kierownik projektu, מנהל פרויקט, projektledare... The search log lists every form searched.">
             <input type="checkbox" checked={f.translate} onChange={set("translate")} /> Also match the job title in other languages</label>
           <label title="Ever Jobs: LinkedIn, Indeed, Glassdoor, Google Jobs and 150+ more; with a Company, its ATS too. Takes up to a minute.">
@@ -817,6 +848,7 @@ export default function Scout() {
           <button className="btn" onClick={run} disabled={busy}>{busy ? (f.live ? "Searching live sources… up to 3 minutes" : "Searching…") : "Scout jobs"}</button>
         </div>
       </div>
+      {showTerms && <ContractTerms />}
       {err && <p className="page-sub" style={{ color: "var(--danger, #c0392b)" }}>{err}</p>}
       {runId && (
         <div className="card" style={{ marginBottom: 14 }}>
@@ -839,6 +871,8 @@ export default function Scout() {
       <AutopilotPanel runId={res && res.jobs && res.jobs.length ? runId : ""} count={res?.jobs?.length || 0}
         sourcesButton={<button className="btn sm ghost" onClick={openSources}>{showSrc ? "Hide sources" : "Where do these jobs come from?"}</button>} />
       {showSrc && <SourcesPanel s={src} />}
+      {res && res.engagement_counts && <p className="page-sub" style={{ margin: "0 0 4px" }}>By engagement: {Object.entries(res.engagement_counts)
+        .sort((a, b) => Number(b[1]) - Number(a[1])).map(([k, n]) => `${k === "unknown" ? "not stated" : k.replace(/_/g, " ")} ${Number(n) || 0}`).join(" · ")}</p>}
       {res && <p className="page-sub">{txt(res.count)} job(s){Number(res.index_total) > 1000 ? ` (the index had ${txt(res.index_total)} matches; the first 1000 are loaded - narrow the search to see the rest)` : ""} · page {page + 1} of {Math.max(1, Math.ceil((res.jobs?.length || 0) / PER))} · <span className="tag">{txt(res.note)}</span></p>}
       {res && (res.jobs?.length || 0) > PER && <Pager page={page} setPage={setPage} n={Math.ceil(res.jobs.length / PER)} />}
       {res?.jobs?.slice(page * PER, page * PER + PER).map(j => (
@@ -848,7 +882,9 @@ export default function Scout() {
             {j.level ? <span className="tag">{txt(j.level)}</span> : null}
             {j.remote ? <span className="tag">remote</span> : null}
             {j.recruiter ? <span className="tag">recruiter</span> : null}
-            {j.source === "live" ? <span className="tag">live</span> : null}<br/>
+            {j.source === "live" ? <span className="tag">live</span> : null}
+            {engSummary(j.engagement) ? <span className="tag" style={{ background: "#0d9488", color: "#fff" }}
+              title={(j.engagement.signals || []).map(txt).join("; ")}>{engSummary(j.engagement)}</span> : null}<br/>
             <small style={{ color: "var(--muted)" }}>{txt(j.company)} · {txt(j.location)}{j.posted ? (j.dated === false ? ` · seen since ${txt(j.posted)}` : ` · posted ${txt(j.posted)}`) : ""}</small>
           </div>
           <div className="row">
@@ -869,4 +905,55 @@ export default function Scout() {
       )}
     </>
   );
+}
+
+
+// HIS CONTRACT TERMS (2026-12-18). The same bank questions Electronic asks; code compares them with what a
+// posting SAYS (rate, duration, contract or not). The card is what a company looking for a contractor would
+// read - the first brick of "companies finding contractors"; it is not published anywhere yet.
+function ContractTerms() {
+  const [d, setD] = useState(null);
+  const [vals, setVals] = useState({});
+  const [msg, setMsg] = useState("");
+  const load = async () => {
+    try { const r = await getJSON("/api/profile/contract"); setD(r); setVals({ ...(r.prefs || {}) }); }
+    catch (e) { setMsg(txt(e?.message || e)); }
+  };
+  useEffect(() => { load(); }, []);
+  const save = async () => {
+    setMsg("saving…");
+    try {
+      for (const q of d.questions || []) {
+        const k = txt(q.key), v = txt(vals[k]).trim();
+        if (v && v !== txt((d.prefs || {})[k])) await postJSON("/api/profile/answer", { key: k, answer: v });
+      }
+      await load(); setMsg("saved - the next search and every contract Electronic scores use these terms");
+    } catch (e) { setMsg(txt(e?.message || e)); }
+  };
+  if (!d) return <div className="card" style={{ marginBottom: 16 }}>{msg || "loading your contract terms…"}</div>;
+  const c = d.card || {};
+  return (
+    <div className="card" style={{ marginBottom: 16 }}>
+      <b>Your contract terms</b>
+      <p className="page-sub" style={{ margin: "4px 0 10px" }}>A contract whose stated day rate is below your minimum, or which is shorter than you accept, is skipped by code - never by a model. Unstated rates and durations are never refused.</p>
+      <div className="row" style={{ flexWrap: "wrap", gap: 12 }}>
+        {(d.questions || []).map((q) => (
+          <label key={txt(q.key)} style={{ display: "flex", flexDirection: "column", gap: 4, flex: "1 1 220px" }} title={txt(q.help)}>
+            {txt(q.question)}
+            {Array.isArray(q.options) && q.options.length
+              ? <select className="input" value={txt(vals[q.key])} onChange={(e) => setVals({ ...vals, [q.key]: e.target.value })}>
+                  <option value="">-</option>{q.options.map((o) => <option key={txt(o)} value={txt(o)}>{txt(o)}</option>)}</select>
+              : <input className="input" inputMode={q.type === "number" ? "numeric" : undefined} value={txt(vals[q.key])}
+                  onChange={(e) => setVals({ ...vals, [q.key]: e.target.value })} />}
+          </label>))}
+      </div>
+      <div className="row" style={{ gap: 10, marginTop: 10, alignItems: "center" }}>
+        <button className="btn sm" onClick={save}>Save my contract terms</button>
+        <span className="page-sub" style={{ margin: 0 }}>{msg}</span>
+      </div>
+      <p className="page-sub" style={{ marginTop: 10 }}>What a company looking for a contractor would see: {c.available_for_contract ? "available for contract work" : "not available for contract work"}
+        {txt(c.headline) ? ` · ${txt(c.headline)}` : ""}{txt(c.min_day_rate) ? ` · from ${txt(c.currency)} ${txt(c.min_day_rate)}/day` : ""}
+        {txt(c.min_contract_months) ? ` · ${txt(c.min_contract_months)}+ months` : ""}{txt(c.remote) ? ` · ${txt(c.remote)}` : ""}
+        {c.complete ? "" : " (incomplete - answer the open/rate/currency questions)"}</p>
+    </div>);
 }

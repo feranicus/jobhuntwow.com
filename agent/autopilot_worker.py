@@ -970,6 +970,11 @@ def n_qualify(s):
     # Scout's FIT column must still say why it qualified after the apply said "not confirmed" (2026-12-13)
     score = {"votes": q.get("votes"), "domain": q.get("domain"), "rule": q.get("rule", ""), "qv": q.get("qv", 1),
              "verdict": q.get("verdict", ""), "why": q.get("why", "")}
+    # THE TRACK IT WAS SCORED ON (2026-12-18): contract or permanent, and the engagement code read from the
+    # posting - Job Scout's results filter and FIT badge read these keys from the stored score.
+    for k in ("track", "engagement", "ev"):
+        if q.get(k) is not None:
+            score[k] = q.get(k)
     if q.get("verdict") != "qualified":
         return {"outcome": "rejected" if q.get("verdict") == "rejected" else "hold", "outcome_why": q.get("why", ""), "score": score}
     if it.get("phase") == "screen":

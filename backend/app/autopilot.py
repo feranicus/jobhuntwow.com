@@ -324,7 +324,10 @@ RECENT_PAGE = 50
 FINAL_VIEW = ("qualified", "applied", "rejected", "hold", "needs_human", "failed")
 
 
-def status(owner: str, events: int = 60, page: int = 0, state: str = "") -> dict:
+TRACKS = ("contract", "permanent", "unstated")
+
+
+def status(owner: str, events: int = 60, page: int = 0, state: str = "", track: str = "") -> dict:
     owner = str(owner or "").strip().lower()
     out = {"allowed": allowed(owner), "campaigns": [], "workers": [], "events": []}
     if not out["allowed"]:
@@ -371,12 +374,21 @@ def status(owner: str, events: int = 60, page: int = 0, state: str = "") -> dict
         # come with it so the page can label the filter buttons.
         states = [state] if state in FINAL_VIEW else list(FINAL_VIEW)
         where = "owner=? AND state IN (%s)" % ",".join("?" * len(states))
-        total = c.execute("SELECT COUNT(*) FROM items WHERE " + where, [owner] + states).fetchone()[0]
+        args = [owner] + states
+        # THE CONTRACT TRACK, SEPARATELY (2026-12-18): the qualifier stores the track it scored on in the
+        # score JSON (json.dumps -> '"track": "contract"'); the filter is that exact key/value pair.
+        if track in TRACKS:
+            where += " AND score LIKE ?"
+            args.append('%%"track": "%s"%%' % track)
+        total = c.execute("SELECT COUNT(*) FROM items WHERE " + where, args).fetchone()[0]
         pages = max(1, (total + RECENT_PAGE - 1) // RECENT_PAGE)
         page = min(max(0, int(page or 0)), pages - 1)
         out["recent"] = [with_labels(dict(r)) for r in c.execute(
             "SELECT id, title, company, url, state, stage, why, score, job_id, updated FROM items WHERE " + where +
-            " ORDER BY updated DESC LIMIT ? OFFSET ?", [owner] + states + [RECENT_PAGE, page * RECENT_PAGE])]
+            " ORDER BY updated DESC LIMIT ? OFFSET ?", args + [RECENT_PAGE, page * RECENT_PAGE])]
+        out["recent_track"] = track if track in TRACKS else ""
+        out["track_counts"] = {t: c.execute("SELECT COUNT(*) FROM items WHERE owner=? AND score LIKE ?",
+                                            (owner, '%%"track": "%s"%%' % t)).fetchone()[0] for t in TRACKS}
         out["recent_total"], out["recent_page"], out["recent_pages"] = total, page, pages
         out["recent_state"] = state if state in FINAL_VIEW else ""
         out["recent_counts"] = {st: n for st, n in c.execute(
@@ -494,6 +506,29 @@ def short2(text: str) -> str:
     return (out[:1].upper() + out[1:])[:28] if out else ""
 
 
+def campaign_params(campaign: str) -> dict:
+    """The search a campaign was started from ({} when unknown). Never raises: a missing row is {}."""
+    try:
+        with _con() as c:
+            r = c.execute("SELECT params FROM campaigns WHERE id=?", (str(campaign or ""),)).fetchone()
+        d = json.loads(r["params"]) if r and r["params"] else {}
+        return d if isinstance(d, dict) else {}
+    except Exception as e:
+        print("[autopilot] campaign_params(%s): %s: %s" % (campaign, type(e).__name__, str(e)[:120]))
+        return {}
+
+
+def engagement_of_score(sc: dict) -> dict:
+    """{track, label} for the page: the track the qualifier scored it on and the one-line engagement."""
+    if not isinstance(sc, dict) or not sc.get("track"):
+        return {}
+    try:
+        from . import engagement as _e
+        return {"track": str(sc.get("track")), "label": _e.summary(sc.get("engagement") or {})}
+    except Exception as e:
+        return {"track": str(sc.get("track")), "label": "", "error": type(e).__name__}
+
+
 def fit_of(score, state: str = "", why: str = "") -> dict:
     """{verdict, why, short}. From the stored score: its own verdict/why when the worker recorded them, else
     rebuilt from the votes (the vote that agrees with the verdict). '' verdict = not scored yet."""
@@ -526,7 +561,8 @@ def fit_of(score, state: str = "", why: str = "") -> dict:
             if votes:
                 pick = max if verdict == "qualified" else min
                 fwhy = str(pick(votes, key=lambda v: int(v.get("score") or 0) if str(v.get("score") or "").lstrip("-").isdigit() else 0).get("why") or "")
-    return {"verdict": verdict, "why": fwhy, "short": short2(fwhy) or ({"qualified": "Good fit", "rejected": "Not a fit"}.get(verdict, ""))}
+    return dict({"verdict": verdict, "why": fwhy, "short": short2(fwhy) or ({"qualified": "Good fit", "rejected": "Not a fit"}.get(verdict, ""))},
+                **engagement_of_score(sc))
 
 
 _RESULT_RULES = (
