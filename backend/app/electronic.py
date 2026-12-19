@@ -857,6 +857,24 @@ async def generate(req: GenerateReq, _user: str = Depends(require_user)):
         raise HTTPException(status_code=400, detail="invalid job_id")
     outdir = job_dir(req.email, jid)
     os.makedirs(outdir, exist_ok=True)
+    # RE-TAILORED IN PLACE (the 2026-12-19 repair): the documents this folder held are REPLACED. Files the
+    # old manifest listed as resume/cover letter are removed first, so a renamed employer can never leave
+    # the bad "AWS Certified Cloud Practitioner" letter beside the new one on the same card.
+    _oldm = os.path.join(outdir, "job.json")
+    if req.job_id and os.path.isfile(_oldm):
+        try:
+            with open(_oldm, encoding="utf-8") as _fh:
+                _old = json.load(_fh) or {}
+            for _f in _old.get("files") or []:
+                _f = os.path.basename(str(_f))
+                if _f.startswith(("resume_", "cover_letter_")) and _f.endswith((".pdf", ".docx")):
+                    try:
+                        os.remove(os.path.join(outdir, _f))
+                    except FileNotFoundError:
+                        pass
+            runlog.line(rid, "[retailor] rebuilding %s in place - the previous documents were removed" % jid)
+        except Exception as e:
+            runlog.line(rid, "[retailor] the previous manifest could not be read (%s) - files are overwritten" % type(e).__name__)
 
     # 4-MODEL CONSENSUS. One model AUTHORS, a DIFFERENT model from a DIFFERENT VENDOR AUDITS
     # against the JD + profile, then the author revises - bounded rounds. This replaced a single

@@ -343,6 +343,21 @@ function AutopilotPanel({ runId, count, sourcesButton }) {
     } catch (e) { setMsg(txt(e?.message || e)); }
   };
   const skip = async (id) => { try { await postJSON(`/api/autopilot/item/${encodeURIComponent(txt(id))}/skip`, {}); setMsg("skipping - the worker moves to the next job within ~20 s"); setS(await getJSON(statusUrl())); } catch (e) { setMsg(txt(e?.message || e)); } };
+  // THE REPAIR (2026-12-19): re-score the undecided, re-tailor every unsent job in place, send NOTHING until he says so.
+  const repair = async () => {
+    try {
+      const p = await postJSON("/api/autopilot/repair?dry_run=true", {});
+      if (!(Number(p.retailor) || Number(p.requalify))) { setMsg(txt(p.why || "nothing to repair")); return; }
+      if (!confirm(`Repair: re-score and re-tailor ${Number(p.retailor)} unsent job(s) that already have documents, and re-score ${Number(p.requalify)} job(s) with no verdict (Models disagree / unavailable).`
+        + (Number(p.maybe_sent) ? `\n\n${Number(p.maybe_sent)} job(s) whose Submit was clicked but never confirmed are left alone - they may already be with the employer.` : "")
+        + (Number(p.from_pipeline) ? `\n\n${Number(p.from_pipeline)} of them are Pipeline cards you tailored on the Tailor page.` : "")
+        + (Number(p.no_link) ? `\n${Number(p.no_link)} Pipeline card(s) have no posting link and cannot be re-tailored automatically.` : "")
+        + `\n\nNothing is sent until you press "Send the repaired ones".`)) return;
+      const r = await postJSON("/api/autopilot/repair", {});
+      setMsg(r.campaign ? `Repair started: ${Number(r.retailor)} to re-tailor, ${Number(r.requalify)} to re-score. Nothing is sent until you press Send.` : txt(r.why || "nothing to repair"));
+      setS(await getJSON(statusUrl()));
+    } catch (e) { setMsg(txt(e?.message || e)); }
+  };
   const act = async (cid, a) => { try { await postJSON(`/api/autopilot/campaign/${encodeURIComponent(cid)}/${a}`, {}); setS(await getJSON(statusUrl())); } catch (e) { setMsg(txt(e?.message || e)); } };
   const worker = (s.workers || [])[0];
   const camp = (s.campaigns || [])[0];
@@ -370,6 +385,7 @@ function AutopilotPanel({ runId, count, sourcesButton }) {
         <a className="btn sm ghost" href="/novnc/live" target="_blank" rel="noopener noreferrer">NoVNC Live Browser</a>
         {s.main && <RestartTwin />}
         {camp && <button className="btn sm ghost" onClick={() => setOpen(!open)}>{open ? "Hide" : "Show"} applying progress</button>}
+        <button className="btn sm ghost" onClick={repair} title="every unsent job whose documents are older than the header fix is re-scored and re-tailored in place; every 'Models disagree / unavailable' job is re-scored. Nothing is sent until you press Send.">Repair: re-score + re-tailor unsent jobs</button>
         <button className="btn sm ghost" onClick={rescore} title="re-judge every job an older qualifier rejected - each gets the current rules and a plain one-line reason (your Skips stay skipped)">Re-score old rejections</button>
         {/* THE STANDBY POOL (2026-12-13): another user's search runs on a sleeping Chrome slot, wiped
             when they pause, stop or log out. The home bridge, the route and the logs below are HIS. */}
@@ -439,6 +455,8 @@ function AutopilotPanel({ runId, count, sourcesButton }) {
             {camp.state === "active" ? <button className="btn sm ghost" onClick={() => act(camp.id, "pause")}>Pause</button>
               : camp.state === "paused" ? <button className="btn sm ghost" onClick={() => act(camp.id, "resume")}>Resume</button> : null}
             {camp.state !== "stopped" && <button className="btn sm ghost" onClick={() => act(camp.id, "stop")}>Stop</button>}
+            {camp.parked && <button className="btn sm" title="the re-tailored documents are on their Pipeline cards - send them now, best score first"
+              onClick={() => { if (confirm("Send the repaired applications now?")) act(camp.id, "send"); }}>Send the repaired ones</button>}
             {(camp.working || []).map((w) => <span key={txt(w.id)} className="page-sub" style={{ margin: 0 }}>now: {txt(w.title)} - {txt(w.company)} ({txt(w.stage) || "starting"}) <button className="btn sm ghost" title="stop this job now and move to the next one" onClick={() => skip(w.id)}>Skip</button></span>)}
           </div>
           <div className="row" style={{ gap: 6, flexWrap: "wrap", margin: "6px 0" }}>

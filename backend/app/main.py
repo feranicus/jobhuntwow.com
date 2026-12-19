@@ -888,6 +888,20 @@ def autopilot_start(req: AutopilotStartReq, user: str = Depends(require_user)):
     return out
 
 
+@app.post("/api/autopilot/repair")
+def autopilot_repair(dry_run: bool = False, user: str = Depends(require_user)):
+    """RE-TAILOR every unsent job whose documents predate the header fix, and RE-SCORE every job with no
+    verdict (Models disagree / unavailable). Nothing is sent until he presses Send (2026-12-19)."""
+    from . import autopilot as _ap
+    if not _ap.allowed(user):
+        raise HTTPException(status_code=403, detail="the autopilot is not enabled for this account")
+    out = _ap.repair(user, dry_run=dry_run)
+    if out.get("campaign"):
+        from . import pool as _pool
+        out["pool"] = _pool.acquire(user)
+    return out
+
+
 @app.post("/api/autopilot/rescore")
 def autopilot_rescore(user: str = Depends(require_user)):
     """Re-judge every rejection an older qualifier made (his request, 2026-12-12)."""
@@ -900,6 +914,8 @@ def autopilot_rescore(user: str = Depends(require_user)):
 @app.post("/api/autopilot/campaign/{campaign}/{action}")   # own prefix: "worker/claim" must never match it
 def autopilot_control(campaign: str, action: str, user: str = Depends(require_user)):
     from . import autopilot as _ap
+    if action == "send":                   # the repair run's documents are checked: send them (2026-12-19)
+        return {"ok": _ap.send_repaired(user, campaign)}
     state = {"pause": "paused", "resume": "active", "stop": "stopped"}.get(action)
     if not state:
         raise HTTPException(status_code=404, detail="unknown action")
@@ -1178,11 +1194,17 @@ async def autopilot_tailor(req: WorkerReq, _w: str = Depends(require_worker)):
     answers = {"US employer - the cover letter MUST include this, in substance, as its own short paragraph": note} if note else None
     # THE BASELINE OF THIS SEARCH (2026-12-13): his own resume leads the profile, his cover letter is the voice.
     from . import autopilot as _ap0
-    prof, extra, evidence = _ap0.baseline_tailor_inputs(it.get("campaign", ""), req.profile)
+    prof, extra, evidence = _ap0.baseline_tailor_inputs(_ap0.baseline_campaign(it.get("campaign", ""), it.get("id", "")),
+                                                        req.profile)
     if extra:
         answers = dict(answers or {}, **extra)
-    g = _el.GenerateReq(jd=jd, profile=prof, cover_format=req.cover_format or "letter", answers=answers,
-                        evidence=evidence or None)
+    # RE-TAILORED IN PLACE (2026-12-19, the repair): a job that already has documents gets them rebuilt in
+    # ITS OWN folder - same Pipeline card, the bad files replaced - never a second card beside the old one.
+    _jid = str(it.get("job_id") or "")
+    if _jid and not os.path.isdir(_el.job_dir(it["owner"], _jid)):
+        _jid = ""
+    g = _el.GenerateReq(jd=jd, profile=prof, cover_format=req.cover_format or "top5", answers=answers,
+                        evidence=evidence or None, job_id=_jid)
     out = await _el.generate(g, _user=it["owner"])
     files = []
     try:

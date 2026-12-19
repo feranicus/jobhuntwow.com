@@ -2230,8 +2230,12 @@ _bl37 = [c for c in _st37b.get("campaigns", []) if c["id"] == _cid37]
 ck(_bl37 and set(_bl37[0].get("baseline", {})) == {"resume", "cover"} and "text" not in json.dumps(_bl37[0]["baseline"]),
    "Job Scout shows which files this search uses (names, never the text)", _bl37 and _bl37[0].get("baseline"))
 _m37 = open(os.path.join(ROOT, "backend", "app", "main.py"), encoding="utf-8").read()
-ck("baseline_tailor_inputs(it.get(\"campaign\", \"\"), req.profile)" in _m37.split("def autopilot_tailor")[1][:2500]
-   and "profile=prof" in _m37.split("def autopilot_tailor")[1][:2500],
+# REWRITTEN 2026-12-19 (class 9 - assert the property, not the spelling): the call now routes the campaign
+# through baseline_campaign(), so a REPAIR run's job still uses ITS OWN search's baseline (test_repair.py).
+import re as _re37  # noqa: E402
+_t37 = _m37.split("def autopilot_tailor")[1][:3000]
+ck(_re37.search(r"baseline_tailor_inputs\(\s*_ap0\.baseline_campaign\(\s*it\.get\(\"campaign\"", _t37) is not None
+   and "profile=prof" in _t37,
    "WIRED: the autopilot's Tailor call writes every document of the search from its baseline")
 _bo = tempfile.mkdtemp()
 _said37 = []

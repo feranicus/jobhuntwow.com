@@ -1782,6 +1782,10 @@ def reusable(st, item=None) -> dict:
     Reused ONLY when the previous run got as far as TAILORED documents - a run that stopped earlier
     (e.g. a rejection re-queued for a newer qualifier) starts from the top."""
     v = dict(getattr(st, "values", None) or {}) if st else {}
+    if (item or {}).get("retailor"):
+        # THE REPAIR (2026-12-19): its documents are the bad ones and its verdict is from an older qualifier -
+        # fetched again, scored again, tailored again. Nothing from the previous run is reused.
+        return {}
     if (item or {}).get("phase") in ("apply", "tailor") and v.get("jd") and v.get("score") and v.get("outcome") == "screened":
         # SCREENED EARLIER IN THIS RUN: its posting and its score are reused - never fetched or scored twice
         # (and documents it already had are kept: re-queued after a hold, it must not be tailored twice)

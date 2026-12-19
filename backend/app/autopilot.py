@@ -286,6 +286,160 @@ def rescore(owner: str) -> dict:
     return {"ok": True, "campaign": cid, "queued": len(olds)}
 
 
+# THE REPAIR (2026-12-19, his words: "retailor all resumes and cover letters for me for the jobs that I didn't
+# applied yet ... Everything also that is Squarely ... models disagree need to be requalified and scored and
+# then retailored"). The documents made before the header fix carry "AWS Certified Cloud Practitioner" as
+# his name. One run, three groups, NOTHING SENT until he presses Send:
+#   retailor  - a job the models QUALIFIED that is not applied (waiting, needs you, on hold, failed) and
+#               already has documents: fetched again, re-scored by today's qualifier, tailored again IN
+#               PLACE (same Pipeline card, same job folder, the bad files replaced).
+#   requalify - a job whose verdict never happened (Models disagree / Models unavailable / the AI allowance):
+#               screened again, and tailored if it qualifies.
+#   untouched - applied, rejected (by the models or by him), skipped, and any card he moved past Tailored.
+REPAIR_HOLDS = ("Models disagree", "Models unavailable", "AI allowance")
+
+
+MAYBE_SENT = re.compile(r"submit (was|has been) clicked|clicked submit|after submit", re.I)
+
+
+def repair_plan(rows, moved=None, active=None) -> dict:
+    """PURE. rows: item dicts (id, state, why, score, job_id). moved(job_id) -> True when his Pipeline card
+    is past Tailored (he moved it: never touched). -> {"retailor": [ids], "requalify": [ids], "maybe_sent": [ids]}.
+    A job whose Submit WAS clicked but never confirmed may already be with the employer: it is listed, never
+    re-tailored or re-sent (a second application is worse than a missing one)."""
+    out = {"retailor": [], "requalify": [], "maybe_sent": []}
+    for r in rows:
+        st, why, jid = r.get("state"), str(r.get("why") or ""), str(r.get("job_id") or "")
+        if st == "queued" and active is not None and r.get("campaign") not in active:
+            out["requalify"].append(r["id"])      # waiting in a search that is no longer running
+            continue
+        if st not in ("qualified", "needs_human", "hold", "failed"):
+            continue
+        if why.startswith(("Skipped by you", "Paused by you", REJECTED_BY_YOU, DUPLICATE_OF)):
+            continue
+        if MAYBE_SENT.search(why):
+            out["maybe_sent"].append(r["id"])
+            continue
+        if jid and moved and moved(jid):
+            continue
+        f = fit_of(r.get("score"), st, why)
+        verdict, fwhy = f.get("verdict") or "", str(f.get("why") or "")
+        if verdict == "qualified":
+            if jid:
+                out["retailor"].append(r["id"])
+            continue                     # qualified, no documents yet: the normal run tailors it in the new format
+        if verdict == "rejected":
+            continue
+        if fwhy.startswith(REPAIR_HOLDS) or why.startswith(REPAIR_HOLDS) or st == "hold":
+            out["requalify"].append(r["id"])
+    return out
+
+
+def _card_moved(job_id: str) -> bool:
+    try:
+        from . import tracker as _t
+        row = _t.get(job_id) or {}
+        return bool(row) and _t.canon_stage(row.get("stage") or "tailored") not in ("tailored", "")
+    except Exception as e:
+        print("[autopilot] repair: card %s unreadable (%s) - left alone" % (job_id, type(e).__name__), flush=True)
+        return True                      # cannot look = do not touch
+
+
+def _manual_tailored_cards(owner: str, rows: list) -> tuple:
+    """-> ([{job_id, url, title, company, location}], cards_without_a_link). Pipeline cards still at Tailored,
+    never sent, whose job no autopilot item holds (made on the Tailor page)."""
+    try:
+        from . import tracker as _t
+        trows = _t.rows(email=owner, limit=20000)
+    except Exception as e:
+        print("[autopilot] repair: pipeline unreadable (%s) - its own cards are not included" % type(e).__name__, flush=True)
+        return [], 0
+    held = {str(r.get("job_id") or "") for r in rows if r.get("job_id")}
+    keys = {str(r.get("url_key") or "") for r in rows}
+    out, no_link = [], 0
+    for t in trows:
+        jid = str(t.get("job_id") or "")
+        if not jid or jid in held or int(t.get("sent_ts") or 0) > 0:
+            continue
+        try:
+            if _t.canon_stage(t.get("stage") or "tailored") != "tailored":
+                continue
+        except Exception:
+            continue
+        u = str(t.get("jd_url") or "")
+        if not u.startswith(("http://", "https://")):
+            no_link += 1
+            continue
+        if url_key(u) in keys:
+            continue
+        keys.add(url_key(u))
+        out.append({"job_id": jid, "url": u, "title": str(t.get("title") or ""), "company": str(t.get("employer") or ""),
+                    "location": str(t.get("location") or "")})
+    return out, no_link
+
+
+def repair(owner: str, dry_run: bool = False) -> dict:
+    owner = str(owner or "").strip().lower()
+    if not allowed(owner):
+        return {"ok": False, "why": "the autopilot is not enabled for this account"}
+    now = int(time.time())
+    with _lock, _con() as c:
+        rows = [dict(r) for r in c.execute("SELECT id, state, why, score, job_id, campaign, url_key FROM items WHERE owner=?",
+                                           (owner,))]
+        active = {r["id"] for r in c.execute("SELECT id FROM campaigns WHERE state='active'")}
+        plan = repair_plan(rows, moved=_card_moved, active=active)
+        # PIPELINE CARDS HE TAILORED ON THE TAILOR PAGE are not autopilot jobs: each one with a link becomes
+        # one (qualified, re-tailor in place, parked) so the same repair covers them; one with no link is counted
+        cards, no_link = _manual_tailored_cards(owner, rows)
+        n_rt, n_rq = len(plan["retailor"]) + len(cards), len(plan["requalify"])
+        n_ms = len(plan["maybe_sent"])
+        if dry_run or not (n_rt or n_rq):
+            return {"ok": True, "campaign": "", "retailor": n_rt, "requalify": n_rq, "maybe_sent": n_ms,
+                    "from_pipeline": len(cards), "no_link": no_link, "dry_run": dry_run,
+                    "why": "" if (n_rt or n_rq) else "nothing to repair - no unsent job has old documents or an open verdict"}
+        cid = "ap-" + uuid.uuid4().hex[:10]
+        # each job keeps the SEARCH it came from: that search's baseline resume / cover letter still leads
+        frm = {r["id"]: r["campaign"] for r in rows if r["id"] in set(plan["retailor"] + plan["requalify"])}
+        c.execute("INSERT INTO campaigns VALUES (?,?,?,?,?,?)",
+                  (cid, owner, now, "REPAIR: re-tailor %d, re-score %d - nothing is sent until you press Send" % (n_rt, n_rq),
+                   json.dumps({"retailor_only": True, "repair": True, "from": frm}), "active"))
+        for i in plan["retailor"]:
+            c.execute("UPDATE items SET campaign=?, state='qualified', stage=?, attempts=0, lease_until=0, worker='', "
+                      "handoff=0, updated=? WHERE id=?", (cid, RETAILOR, now, i))
+        for i in plan["requalify"]:
+            c.execute("UPDATE items SET campaign=?, state='queued', stage='', attempts=0, lease_until=0, worker='', "
+                      "why='', handoff=0, updated=? WHERE id=?", (cid, now, i))
+        for cd in cards:
+            c.execute("INSERT INTO items (id, campaign, owner, url, url_key, title, company, location, ats, state, stage, "
+                      "job_id, created, updated) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                      ("it-" + uuid.uuid4().hex[:12], cid, owner, cd["url"][:1000], url_key(cd["url"]), cd["title"][:300],
+                       cd["company"][:200], cd["location"][:200], "", "qualified", RETAILOR, cd["job_id"], now, now))
+        _event(c, "", cid, "REPAIR started by him: %d job(s) re-scored and re-tailored in place (new header, "
+               "'Application for ...', top 5), %d job(s) with no verdict re-scored. NOTHING is sent until he presses Send."
+               % (n_rt, n_rq))
+    _log(evt="autopilot_repair", campaign=cid, owner=owner, retailor=n_rt, requalify=n_rq, maybe_sent=n_ms,
+         from_pipeline=len(cards), no_link=no_link)
+    return {"ok": True, "campaign": cid, "retailor": n_rt, "requalify": n_rq, "maybe_sent": n_ms,
+            "from_pipeline": len(cards), "no_link": no_link}
+
+
+def send_repaired(owner: str, cid: str) -> bool:
+    """He looked at the re-tailored documents and says go: the run becomes an ordinary one and applies."""
+    owner = str(owner or "").strip().lower()
+    with _lock, _con() as c:
+        r = c.execute("SELECT params FROM campaigns WHERE id=? AND owner=?", (cid, owner)).fetchone()
+        if not r:
+            return False
+        try:
+            p = json.loads(r["params"] or "{}") or {}
+        except (ValueError, TypeError):
+            p = {}
+        p["retailor_only"] = False
+        c.execute("UPDATE campaigns SET params=?, state='active' WHERE id=?", (json.dumps(p), cid))
+        _event(c, "", cid, "SEND pressed by him: the repaired applications are sent, best score first")
+    return True
+
+
 def retryable(state: str, why: str, score=None) -> bool:
     """PURE. Outcomes about OUR blindness - and a model rejection made by an OLDER qualifier version
     (2026-12-11: v1 called his banking-IT experience 'not cyber/cloud'). His own Skip never is."""
@@ -342,9 +496,14 @@ def status(owner: str, events: int = 60, page: int = 0, state: str = "", track: 
                 (cp["id"],))]
             bl = {k: {"name": n, "chars": len(t or "")} for k, n, t in c.execute(
                 "SELECT kind, name, text FROM baselines WHERE campaign=?", (cp["id"],))}
+            try:
+                _pp = json.loads(cp["params"] or "{}") or {}
+            except (ValueError, TypeError):
+                _pp = {}
             out["campaigns"].append({"id": cp["id"], "query": cp["query"], "created": cp["created"],
                                      "state": cp["state"], "counts": counts, "total": sum(counts.values()),
-                                     "working": cur, "baseline": bl})
+                                     "working": cur, "baseline": bl,
+                                     "parked": bool(isinstance(_pp, dict) and _pp.get("retailor_only"))})
         now = time.time()
         out["main"] = is_main(owner)
         try:
@@ -435,6 +594,12 @@ def latest_campaign(owner: str = "") -> dict:
         r = c.execute("SELECT id, owner, query FROM campaigns " + ("WHERE owner=? " if owner else "") +
                       "ORDER BY created DESC LIMIT 1", ((owner,) if owner else ())).fetchone()
         return dict(r) if r else {}
+
+
+def baseline_campaign(campaign: str, item_id: str = "") -> str:
+    """The campaign whose baseline documents a job uses: a REPAIR run points each job back at its own search."""
+    fr = (campaign_params(campaign).get("from") or {}) if campaign else {}
+    return str(fr.get(item_id) or campaign or "") if isinstance(fr, dict) else str(campaign or "")
 
 
 def baseline_tailor_inputs(campaign: str, profile) -> tuple:
@@ -706,7 +871,10 @@ def _owner_sql(owners) -> tuple:
 
 def phase_for(state: str, stage: str, job_id: str) -> str:
     """PURE. screen -> tailor -> apply (his order, 2026-12-14). A qualified job without documents is
-    TAILORED (and parked); one with documents is APPLIED. A job abandoned mid-way resumes where it was."""
+    TAILORED (and parked); one with documents is APPLIED. A job abandoned mid-way resumes where it was.
+    stage 'retailor' (2026-12-19, repair): it HAS documents, but they are the bad ones - tailor again."""
+    if state == "qualified" and stage == RETAILOR:
+        return "tailor"
     if state == "qualified":
         return "apply" if job_id else "tailor"
     if state == "working" and stage == "applying":
@@ -717,6 +885,19 @@ def phase_for(state: str, stage: str, job_id: str) -> str:
 
 
 RETRY_HOLD_S = int(os.getenv("AUTOPILOT_RETRY_HOLD_S", "900"))
+RETAILOR = "retailor"
+
+
+def _no_send_campaigns(c) -> set:
+    """Campaigns whose documents are tailored and PARKED: the repair run sends nothing until he says so."""
+    out = set()
+    for r in c.execute("SELECT id, params FROM campaigns WHERE state='active'"):
+        try:
+            if (json.loads(r["params"] or "{}") or {}).get("retailor_only"):
+                out.add(r["id"])
+        except (ValueError, TypeError):
+            continue
+    return out
 
 
 def claim(worker: str, owners=None) -> dict:
@@ -759,8 +940,11 @@ def claim(worker: str, owners=None) -> dict:
             # HIS ORDER (2026-12-14): 1 score every job, 2 TAILOR every qualified job (its Pipeline card and
             # documents exist before anything is sent), 3 only then send, best score first. A qualified job
             # without documents is tailored first; sending starts when none is left.
-            untailored = [r for r in waiting if not r["job_id"]]
-            rows = sorted(untailored or waiting, key=lambda r: (-best_score(r["score"]), r["created"]))[:20]
+            untailored = [r for r in waiting if not r["job_id"] or r["stage"] == RETAILOR]
+            # A REPAIR RUN SENDS NOTHING (2026-12-19): its jobs are re-tailored and parked until he presses Send
+            parked = _no_send_campaigns(c)
+            sendable = [r for r in waiting if r["campaign"] not in parked]
+            rows = sorted(untailored or sendable, key=lambda r: (-best_score(r["score"]), r["created"]))[:20]
         if not rows:
             imp = [r for r in _improve_candidates(c, now)
                    if owners is None or str(r["owner"]).lower() in [str(o).lower() for o in owners]]
@@ -788,7 +972,8 @@ def claim(worker: str, owners=None) -> dict:
                 "RESUMED" if resumed else "claimed", r["title"], r["company"], r["attempts"] + 1,
                 (" from stage %s, the previous worker's lease expired" % r["stage"]) if resumed else ""))
             d = dict(r)
-            d.update(state="working", attempts=r["attempts"] + 1, phase=phase_for(r["state"], r["stage"], r["job_id"]))
+            d.update(state="working", attempts=r["attempts"] + 1, phase=phase_for(r["state"], r["stage"], r["job_id"]),
+                     retailor=(r["state"] == "qualified" and r["stage"] == RETAILOR))
             d["route"] = _route(c, r["owner"]) if is_main(r["owner"]) else "server"
             return {"item": d}
         if owners is not None and not all(is_main(o) for o in owners):

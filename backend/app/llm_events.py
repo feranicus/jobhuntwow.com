@@ -46,10 +46,15 @@ RATES = {
     "deepseek-3.2":      (0.425, 1.36),
     "deepseek-4-flash":  (0.112, 0.224),
     "llama-4-maverick":  (0.20, 0.60),
-    "mistral-3-14B":     (0.10, 0.30),
+    "mistral-3-14B":     (0.20, 0.20),   # DO invoice Dec 2026: "Ministral 3 14B ... @ $0.0002/thousand" both ways
     "gemma-4-31B-it":    (0.10, 0.30),
     "kimi-k2.5":         (0.30, 1.20),
-    "kimi-k2.6":         (0.30, 1.20),
+    "kimi-k2.6":         (0.95, 4.00),   # DO invoice Dec 2026: $0.00095 in / $0.004 out per thousand
+    # THE CHAIN HEAD WAS NEVER HERE (19 Dec 2026). Every answer/driver/extract/content/chat call runs on
+    # deepseek-v4.1-flash-1017, so every one was written priced=false and the bill check counted
+    # jobhw.org's biggest line as "unpriced calls". DO invoice Dec 2026: $0.0003 in / $0.0012 out per
+    # thousand. A PREFIX, so a later snapshot suffix prices the same until somebody measures otherwise.
+    "deepseek-v4.1-flash": (0.30, 1.20),
     "glm-5.2":           (0.30, 1.20),
     "qwen3-vl-30b":      (0.10, 0.30),
     "nemotron-3-nano-omni": (0.10, 0.30),

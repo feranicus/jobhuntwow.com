@@ -173,6 +173,17 @@ The same shape for every user of jobhw.org, his Silverlink letter is the referen
 - **Electronic's onboarding asks for the project portfolio** (upload PDF/Word, or paste) and the
   statement for reason 1. Both optional; both feed every letter.
 
+### Repairing documents made before a fix (Job Scout -> "Repair: re-score + re-tailor unsent jobs")
+
+One button, previewed before it runs: every job the models qualified that is NOT applied (waiting, needs
+you, on hold, failed) is fetched again, re-scored by today's qualifier and re-tailored IN PLACE (same
+Pipeline card, the old files removed); every job with no verdict (Models disagree / unavailable) is
+re-scored; Pipeline cards made on the Tailor page that are still at Tailored and have a posting link are
+included. Left alone: applied jobs, rejections (the models' and yours), your skips, cards you moved past
+Tailored, and any job whose Submit was clicked but never confirmed (it may already be with the employer).
+**Nothing is sent** until you press "Send the repaired ones" on that run. `POST /api/autopilot/repair`
+(`?dry_run=true` previews), `POST /api/autopilot/campaign/<id>/send`.
+
 ## Contract and freelance work (`backend/app/engagement.py`)
 
 Job Scout's **Engagement** selector searches by the kind of engagement, the way contract desks (Hays,
