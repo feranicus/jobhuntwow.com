@@ -11,6 +11,10 @@ Both writers consume ONE intermediate form: a flat list of BLOCKS
     ("meta",    text)   dates / location line under an h3
     ("p",       text)   paragraph
     ("li",      text)   bullet
+    ("app",     text)   "Application for <role> at <company>" - bold, under the contact line
+    ("lead",    text)   a bold paragraph (the top-5 intro line)
+    ("num",     (headline, why))  a numbered top-5 reason: bold lead, then the proof
+    ("banner",  path)   the cover letter's banner image, full width, first thing on the page
     ("spacer",  "")     vertical gap
 
 So DOCX and PDF can never drift: `struct_to_blocks()` / `markdown_to_blocks()` produce the
@@ -34,9 +38,10 @@ import os
 import re
 
 try:
-    from . import docnames
+    from . import docnames, doclang
 except Exception:                      # pragma: no cover - imported as a plain module by scripts
     import docnames                    # type: ignore
+    import doclang                     # type: ignore
 from typing import Any
 
 from docx import Document
@@ -113,33 +118,51 @@ def _headline_of(d: dict) -> str:
     return _s(b.get("headline") or b.get("title"))
 
 
-def _resume_blocks(d: dict) -> list:
+def _lang(d: dict) -> str:
+    return _s(d.get("lang")) or "en"
+
+
+def _app_line(d: dict) -> str:
+    """"Application for <role> at <company>" (his order, 2026-12-19) - on BOTH documents, in their language."""
+    return _s(d.get("application")) or doclang.application_line(d.get("job_title"), d.get("company"), _lang(d))
+
+
+def _header(d: dict) -> list:
     out = [("h1", _name_of(d))]
-    hl = _headline_of(d)
+    hl = _s(d.get("headline")) or _headline_of(d)
     if hl:
         out.append(("meta", hl))
     c = _contact_line(d)
     if c:
         out.append(("contact", c))
+    app = _app_line(d)
+    if app:
+        out.append(("app", app))
+    return out
+
+
+def _resume_blocks(d: dict) -> list:
+    L = doclang.labels(_lang(d))
+    out = _header(d)
 
     summary = _s(d.get("summary") or d.get("professional_summary"))
     if summary:
-        out += [("h2", "PROFESSIONAL SUMMARY"), ("p", summary)]
+        out += [("h2", L["summary"]), ("p", summary)]
 
     # KEY ACHIEVEMENTS lead the document: a recruiter's first pass is ~7 seconds and the top
     # third has to sell. Rendered as bullets so they are scannable.
     hls = [x for x in (_s(y) for y in _list(d.get("highlights") or d.get("key_achievements"))) if x]
     if hls:
-        out.append(("h2", "KEY ACHIEVEMENTS"))
+        out.append(("h2", L["achievements"]))
         out += [("li", x) for x in hls[:5]]
 
     skills = [x for x in (_s(y) for y in _list(d.get("skills") or d.get("skills_top"))) if x]
     if skills:
-        out += [("h2", "CORE SKILLS"), ("p", " - ".join(skills[:24]))]
+        out += [("h2", L["skills"]), ("p", " - ".join(skills[:24]))]
 
     exp = [e for e in _list(d.get("experience")) if isinstance(e, dict)]
     if exp:
-        out.append(("h2", "PROFESSIONAL EXPERIENCE"))
+        out.append(("h2", L["experience"]))
         for e in exp:
             head = _join([e.get("title") or e.get("role"), e.get("company")], " - ")
             if head:
@@ -161,7 +184,7 @@ def _resume_blocks(d: dict) -> list:
     # employer — a missing employer reads as an unexplained gap and gets the candidate screened out.
     earlier = [e for e in _list(d.get("earlier")) if isinstance(e, dict)]
     if earlier:
-        out.append(("h2", "EARLIER EXPERIENCE"))
+        out.append(("h2", L["earlier"]))
         for e in earlier:
             line = _join([e.get("title") or e.get("role"), e.get("company")], " - ")
             dates = _s(e.get("dates"))
@@ -169,7 +192,7 @@ def _resume_blocks(d: dict) -> list:
 
     proj = [p for p in _list(d.get("projects")) if isinstance(p, dict)]
     if proj:
-        out.append(("h2", "SELECTED PROJECTS"))
+        out.append(("h2", L["projects"]))
         for p in proj:
             nm = _s(p.get("name") or p.get("title"))
             if nm:
@@ -180,7 +203,7 @@ def _resume_blocks(d: dict) -> list:
 
     edu = [e for e in _list(d.get("education")) if isinstance(e, dict)]
     if edu:
-        out.append(("h2", "EDUCATION"))
+        out.append(("h2", L["education"]))
         for e in edu:
             head = _join([e.get("credential") or e.get("degree"), e.get("field_of_study")], ", ")
             if head:
@@ -193,53 +216,41 @@ def _resume_blocks(d: dict) -> list:
 
     certs = [x for x in (_s(y) for y in _list(d.get("certifications"))) if x]
     if certs:
-        out.append(("h2", "CERTIFICATIONS"))
+        out.append(("h2", L["certifications"]))
         out += [("li", c) for c in certs]
 
     langs = [x for x in (_s(y) for y in _list(d.get("languages"))) if x]
     if langs:
-        out += [("h2", "LANGUAGES"), ("p", " - ".join(langs))]
+        out += [("h2", L["languages"]), ("p", " - ".join(langs))]
 
     return out
 
 
 def _cover_blocks(d: dict) -> list:
-    out = [("h1", _name_of(d))]
-    hl = _headline_of(d)
-    if hl:
-        out.append(("meta", hl))
-    c = _contact_line(d)
-    if c:
-        out.append(("contact", c))
-
-    out.append(("meta", _s(d.get("date")) or _dt.date.today().strftime("%d %B %Y")))
-    to = _join([d.get("company"), d.get("job_title")], " - ")
-    if to:
-        out.append(("p", to))
+    """THE LETTER HE SENDS (2026-12-19, his Silverlink letter is the reference): banner, name, headline,
+    contact, the application line, date, salutation, one opening line, "Top five reasons ..." in bold and
+    five NUMBERED reasons with a bold lead, the close, the closing and his name."""
+    L, lang = doclang.labels(_lang(d)), _lang(d)
+    out = []
+    if _s(d.get("banner")):
+        out.append(("banner", _s(d.get("banner"))))
+    out += _header(d)
+    out.append(("meta", _s(d.get("date")) or doclang.date_line(lang)))
     out.append(("spacer", ""))
+    out.append(("p", doclang.salutation(d.get("salutation"), lang)))
 
-    sal = _s(d.get("salutation")) or "Dear Hiring Team"
-    if not sal.lower().startswith("dear"):
-        sal = "Dear " + sal
-    out.append(("p", sal.rstrip(",") + ","))
-
-    # TOP-5 FORMAT. He asked for it by name: "Top 5 reasons why the company should hire me for X".
-    # It renders as an opening line, five NUMBERED reasons (headline then proof), and a close --
-    # numbered on purpose, because the whole point of the format is that the reader can count them.
+    # TOP-5 FORMAT: numbered on purpose - the reader can count them - with the claim in bold.
     reasons = [r for r in _list(d.get("reasons")) if isinstance(r, dict)]
     if reasons:
         op = _s(d.get("opening"))
         if op:
             out.append(("p", op))
-        out.append(("spacer", ""))
-        for i, r in enumerate(reasons, 1):
-            head = _s(r.get("headline"))
-            why = _s(r.get("why"))
-            line = "%d. %s" % (i, head) if head else "%d." % i
-            if why:
-                line = (line + " - " + why) if head else ("%d. %s" % (i, why))
-            out.append(("li", line))
-        out.append(("spacer", ""))
+        out.append(("lead", _s(d.get("top5_intro")) or L["top5_intro"]))
+        for r in reasons:
+            head, why = _s(r.get("headline")), _s(r.get("why"))
+            if head and why and not re.search(r"[.!?:]$", head):
+                head += "."
+            out.append(("num", (head, why)))
         cl = _s(d.get("close"))
         if cl:
             out.append(("p", cl))
@@ -250,8 +261,8 @@ def _cover_blocks(d: dict) -> list:
         for p in paras:
             if p:
                 out.append(("p", p))
-
-    out += [("spacer", ""), ("p", _s(d.get("closing")) or "Sincerely,"), ("p", _name_of(d))]
+    closing = L["closing"]          # one closing per language, as in his letters ("Kind regards,")
+    out += [("spacer", ""), ("p", closing), ("lead", _name_of(d))]
     return out
 
 
@@ -347,12 +358,44 @@ def _write_docx(blocks: list, path: str, photo: str = "") -> str:
             _add_photo_docx(doc, photo)
         except Exception:
             pass          # a bad image must never cost the candidate the whole document
+    num = 0
     for kind, text in blocks:
+        if kind == "banner":
+            if os.path.isfile(_s(text)):
+                try:
+                    from docx.shared import Mm
+                    doc.add_paragraph().add_run().add_picture(_s(text), width=Mm(174))
+                except Exception as e:      # a bad image must never cost him the letter
+                    print("[documents] banner skipped: %s" % type(e).__name__, flush=True)
+            continue
+        if kind == "num":
+            head, why = (list(text) + ["", ""])[:2] if isinstance(text, (list, tuple)) else ("", _s(text))
+            num += 1
+            p = doc.add_paragraph()
+            p.paragraph_format.left_indent = Pt(16)
+            p.paragraph_format.first_line_indent = Pt(-14)
+            p.paragraph_format.space_after = Pt(3)
+            p.add_run("%d.  " % num).bold = True
+            if _s(head):
+                p.add_run(_s(head) + (" " if _s(why) else "")).bold = True
+            if _s(why):
+                p.add_run(_s(why))
+            continue
         text = _s(text)
         if kind == "spacer":
             doc.add_paragraph("")
             continue
         if not text:
+            continue
+        if kind in ("app", "lead"):
+            p = doc.add_paragraph()
+            r = p.add_run(text)
+            r.bold = True
+            if kind == "app":
+                r.font.size = Pt(11)
+                r.font.color.rgb = ACCENT
+                p.paragraph_format.space_before = Pt(2)
+                p.paragraph_format.space_after = Pt(8)
             continue
         if kind == "h1":
             p = doc.add_paragraph()
@@ -419,6 +462,10 @@ _PDF_STYLES = {
                          spaceBefore=6, spaceAfter=1),
     "p": ParagraphStyle("p", fontName=FONT_PDF, fontSize=10, leading=13.5, spaceAfter=4),
     "li": ParagraphStyle("li", fontName=FONT_PDF, fontSize=10, leading=13.5, spaceAfter=2),
+    "app": ParagraphStyle("app", fontName=FONT_PDF_B, fontSize=10.5, leading=14, textColor="#1F364D",
+                          spaceBefore=2, spaceAfter=8),
+    "lead": ParagraphStyle("lead", fontName=FONT_PDF_B, fontSize=10, leading=13.5, spaceAfter=3),
+    "num": ParagraphStyle("num", fontName=FONT_PDF, fontSize=10, leading=13.5, spaceAfter=3),
 }
 
 
@@ -458,7 +505,35 @@ def _write_pdf(blocks: list, path: str, title: str = "", photo: str = "") -> str
                 bulletFontName=FONT_PDF, bulletFontSize=9))
             del pending[:]
 
+    nums = []
+
+    def flush_nums():
+        if nums:
+            flow.append(ListFlowable(
+                [ListItem(Paragraph(t, _PDF_STYLES["num"]), leftIndent=14) for t in nums],
+                bulletType="1", start="1", leftIndent=16, bulletFontName=FONT_PDF_B, bulletFontSize=10,
+                bulletColor="#1F364D"))
+            del nums[:]
+
     for kind, text in blocks:
+        if kind == "num":
+            flush()
+            head, why = (list(text) + ["", ""])[:2] if isinstance(text, (list, tuple)) else ("", _s(text))
+            nums.append(("<b>%s</b> " % _esc(head) if _s(head) else "") + _esc(why))
+            continue
+        flush_nums()
+        if kind == "banner":
+            if os.path.isfile(_s(text)):
+                try:
+                    from reportlab.platypus import Image as _Img
+                    from reportlab.lib.utils import ImageReader
+                    iw, ih = ImageReader(_s(text)).getSize()
+                    w = A4[0] - 34 * mm
+                    flow.append(_Img(_s(text), width=w, height=w * ih / float(iw)))
+                    flow.append(Spacer(1, 6))
+                except Exception as e:
+                    print("[documents] banner skipped: %s" % type(e).__name__, flush=True)
+            continue
         text = _s(text)
         if kind == "li":
             if text:
@@ -473,6 +548,7 @@ def _write_pdf(blocks: list, path: str, title: str = "", photo: str = "") -> str
         flow.append(Paragraph(_esc(text.upper() if kind == "h2" else text),
                               _PDF_STYLES.get(kind, _PDF_STYLES["p"])))
     flush()
+    flush_nums()
     if not flow:
         flow = [Paragraph("", _PDF_STYLES["p"])]
     doc.build(flow)

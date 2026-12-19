@@ -37,7 +37,7 @@ from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
-from . import docnames, documents, jd_ingest, portfolio, resume_consensus as RC, runlog
+from . import doclang, docnames, documents, jd_ingest, portfolio, resume_consensus as RC, runlog
 from .settings import DATA_DIR
 from .auth import require_user
 
@@ -252,8 +252,47 @@ def _contacts_from_text(text: str) -> dict:
     return out
 
 
+# THE HEADER COMES FROM THE CONTACT SECTIONS ONLY (2026-12-19). His mudflap resume and letter were titled
+# "AWS Certified Cloud Practitioner": `_basics` matched `name:` on ANY line of candidate.md, and the first
+# such line is a CERTIFICATION entry (`  - name: AWS Certified Cloud Practitioner`, indented under
+# ## certifications). The same scan took the location from an EDUCATION entry ("Burlington, VT, USA") and
+# printed the phone WITH its inline comment ('+4915785541545"  # HIS number ...'). candidate.md is written
+# for a human (class 36): only top-level "- key: value" lines of the identity/contact/links sections are
+# header facts, the '# comment' and the quotes are stripped, and full_name outranks any `name`.
+_HEADER_SECTIONS = {"", "identity", "contact", "links", "basics", "profile", "personal", "header"}
+_HEADER_KEYS = ("full_name", "name", "headline", "title", "email", "phone", "location", "city", "country",
+                "linkedin", "website", "portfolio", "github")
+
+
+def _clean_value(v: str) -> str:
+    v = re.sub(r"\s+#.*$", "", str(v or "")).strip()
+    if len(v) >= 2 and v[0] == v[-1] and v[0] in "\"'":
+        v = v[1:-1]
+    return v.strip().strip('"').strip("'").strip()
+
+
+def _labelled_header(text: str) -> dict:
+    """`- key: value` lines at COLUMN ZERO inside the header sections. Indented lines are list entries of
+    another section (education, certifications, work_experience) and are never header facts."""
+    out, sec = {}, ""
+    for raw in str(text or "").splitlines():
+        if raw.startswith("## "):
+            sec = raw[3:].strip().lower()
+            continue
+        if raw.startswith("# ") or raw.startswith("---"):
+            continue
+        m = re.match(r"^-\s*([a-z_]+)\s*:\s*(.+?)\s*$", raw, re.I)
+        if not m or sec not in _HEADER_SECTIONS:
+            continue
+        k, v = m.group(1).lower(), _clean_value(m.group(2))
+        if k in _HEADER_KEYS and v and v.upper() != "ASK":
+            out.setdefault(k, v)
+    return out
+
+
 def _basics(profile: Any) -> dict:
-    """Pull the contact block out of a dict profile, or out of markdown 'key: value' lines."""
+    """The contact block: a dict profile, the identity/contact/links sections of candidate.md, or - for a
+    real resume with no labels - the first lines of the document itself."""
     keys = ("name", "full_name", "headline", "title", "email", "phone", "location", "city",
             "country", "linkedin", "website", "portfolio")
     out = {}
@@ -262,25 +301,83 @@ def _basics(profile: Any) -> dict:
         for k in keys:
             v = src.get(k)
             if isinstance(v, (str, int, float)) and str(v).strip():
-                out[k] = str(v).strip()
+                out[k] = _clean_value(str(v))
     else:
         txt = str(profile or "")
-        for line in txt.split("\n"):
-            m = _RE_LABEL.match(line)
-            if m and m.group(1).lower() in keys:
-                out.setdefault(m.group(1).lower(), m.group(2).strip().strip('"'))
-        # A real resume has no "email:" labels -> parse the contact block out of the text itself.
+        out = _labelled_header(txt)
+        labelled = bool(out.get("full_name") or out.get("name"))
+        # A real resume has no "email:" labels -> parse the contact block out of the text itself. With a
+        # labelled identity the text is only allowed to fill a gap, never to name or title the person.
         for k, v in _contacts_from_text(txt).items():
+            if labelled and k in ("name", "headline", "location"):
+                continue
             out.setdefault(k, v)
-    if "name" not in out and "full_name" in out:
-        out["name"] = out["full_name"]
+    if out.get("full_name"):
+        out["name"] = out["full_name"]               # the person's full name outranks any other `name`
     if "headline" not in out and "title" in out:
         out["headline"] = out["title"]
     if "location" not in out:
-        loc = " ".join(x for x in (out.get("city"), out.get("country")) if x)
+        loc = ", ".join(x for x in (out.get("city"), out.get("country")) if x)
         if loc:
             out["location"] = loc
+    if not out.get("website") and out.get("github"):
+        out["website"] = out["github"]
     return out
+
+
+def _profile_lists(text: str) -> dict:
+    """EDUCATION, CERTIFICATIONS AND LANGUAGES FROM candidate.md (2026-12-19). The resume struct took them
+    from a DICT profile only, so every resume built from his candidate.md (text) had no Education, no
+    Certifications and no Languages section at all - the mudflap resume among them. Deterministic: the
+    `## education` entries (edu_N / cert_N with indented fields), `## certifications`, and `## languages`
+    ("- English: Fluent"; level None = he does not speak it, never printed)."""
+    edu, certs, langs = [], [], []
+    sec, cur = "", None
+
+    def close():
+        if not cur:
+            return
+        if cur.get("_kind") == "cert" or (cur.get("name") and not cur.get("school")):
+            nm = cur.get("name", "")
+            if nm:
+                certs.append(nm + ((" - " + cur["issuer"]) if cur.get("issuer") else ""))
+        elif cur.get("school") or cur.get("degree"):
+            yrs = "-".join(x for x in (cur.get("from_year", ""), cur.get("to_year", "")) if x)
+            edu.append({"degree": cur.get("degree", ""), "field_of_study": cur.get("field_of_study", ""),
+                        "school": cur.get("school", ""), "years": yrs, "location": cur.get("location", "")})
+
+    for raw in str(text or "").splitlines():
+        if raw.startswith("## "):
+            close()
+            cur, sec = None, raw[3:].strip().lower()
+            continue
+        if sec in ("education", "certifications"):
+            m = re.match(r"^-\s*([a-z_]+\d*)\s*:\s*(.*?)\s*$", raw, re.I)
+            if m:
+                close()
+                key, val = m.group(1).lower(), _clean_value(m.group(2))
+                if val:                                  # "- AWS Certified Cloud Practitioner" style line
+                    cur = None
+                    if sec == "certifications" or key.startswith("cert"):
+                        certs.append(val)
+                    continue
+                cur = {"_kind": "cert" if (sec == "certifications" or key.startswith("cert")) else "edu"}
+                continue
+            m = re.match(r"^\s+([a-z_]+)\s*:\s*(.+?)\s*$", raw, re.I)
+            if m and cur is not None:
+                cur[m.group(1).lower()] = _clean_value(m.group(2))
+                continue
+            m = re.match(r"^-\s+(.+?)\s*$", raw)
+            if m and sec == "certifications" and ":" not in m.group(1):
+                certs.append(_clean_value(m.group(1)))
+        elif sec == "languages":
+            m = re.match(r"^-\s*([A-Za-zÀ-ÿ ]+?)\s*:\s*(.+?)\s*$", raw)
+            if m:
+                lvl = _clean_value(m.group(2))
+                if lvl and lvl.lower() not in ("none", "no", "0"):
+                    langs.append("%s (%s)" % (m.group(1).strip().title(), lvl))
+    close()
+    return {"education": edu, "certifications": list(dict.fromkeys(certs)), "languages": langs}
 
 
 _missing_employers = RC.missing_employers
@@ -357,7 +454,59 @@ class GenerateReq(BaseModel):
     use_portfolio: bool = True
     portfolio_ids: Any = None      # ["p123", ...] or None = let the selector choose
     # "letter" (prose) or "top5" = Top 5 reasons to hire me for this role. His words, his format.
-    cover_format: str = "letter"
+    # SINCE 2026-12-19 EVERY LETTER IS TOP 5 ("the Cover letter should be always in format of top 5
+    # reasons ... for every candidate"): COVER_FORMAT decides, a request cannot turn it off.
+    cover_format: str = "top5"
+
+
+# ONE FORMAT FOR EVERY LETTER. JHW_COVER_FORMAT=letter is the operator's way back, never the caller's.
+COVER_FORMAT = os.environ.get("JHW_COVER_FORMAT", "top5").strip().lower() or "top5"
+# THE BANNER on every cover letter (his "the one" picture - one red match among black ones). A user who
+# uploaded their own (<user_dir>/cover_banner.jpg|png) gets theirs. JHW_COVER_BANNER=0 turns it off.
+DEFAULT_BANNER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets", "cover_banner.jpg")
+
+
+def banner_for(email: str) -> str:
+    if os.environ.get("JHW_COVER_BANNER", "1") == "0":
+        return ""
+    for ext in ("jpg", "jpeg", "png"):
+        p = os.path.join(user_dir(email), "cover_banner." + ext)
+        if os.path.isfile(p):
+            return p
+    return DEFAULT_BANNER if os.path.isfile(DEFAULT_BANNER) else ""
+
+
+def signature_for(email: str, profile_txt: str, lang: str) -> tuple:
+    """-> (text, translate). HIS reason #1: `## cover_letter` in the profile first, then the profile bank.
+    A German letter uses the German version when he wrote one; otherwise the model translates his English
+    one (translate=True) and the manifest says so."""
+    sig = doclang.signature(profile_txt, lang)
+    en = doclang.signature_any(profile_txt)
+    if not (sig or en):
+        try:
+            from . import profiles as _P
+            ba = _P.bank_answers(email)
+            sig = str(ba.get("signature_reason_" + lang) or "") if lang != "en" else str(ba.get("signature_reason") or "")
+            en = str(ba.get("signature_reason") or "")
+        except Exception as e:
+            print("[tailor] profile bank unreadable for the signature: %s" % type(e).__name__, flush=True)
+    sig, en = sig.strip(), en.strip()
+    if sig:
+        return sig, False
+    if en:
+        return en, lang != "en"
+    return "", False
+
+
+def fix_first_reason(cover: dict, pair) -> dict:
+    """Reason #1 IS his statement, whatever a model wrote there (draft, revision or edit)."""
+    if not isinstance(cover, dict) or not pair or not (pair[0] or pair[1]):
+        return cover
+    rs = [r for r in (cover.get("reasons") or []) if isinstance(r, dict)]
+    if not rs:
+        return cover
+    rs[0] = {"headline": pair[0], "why": pair[1]}
+    return dict(cover, reasons=rs, signature_reason=list(pair))
 
 
 async def _company_from_model(jd_text: str) -> str:
@@ -592,6 +741,8 @@ async def generate(req: GenerateReq, _user: str = Depends(require_user)):
     """Tailor resume + cover letter to the JD and write DOCX + PDF for both."""
     if isinstance(_user, str):      # FastAPI injected the session identity: it wins over the body.
         req.email = _user           # (a direct in-process call gets the raw Depends marker; tests do that)
+    if COVER_FORMAT == "top5":
+        req.cover_format = "top5"   # every letter, every candidate (2026-12-19)
     t0 = time.time()
     # THE RUN LOG, from the first line. Everything below says what it DID, as it does it.
     rid = runlog.start(req.run_id, req.email, "JOBHUNTWOW TAILOR")
@@ -745,10 +896,25 @@ async def generate(req: GenerateReq, _user: str = Depends(require_user)):
                            ("  <- %s" % f.get("why")) if not f.get("applied") else ""))
         runlog.event(rid, **dict(f, evt="tailor_" + str(f.get("evt") or "step")))
 
-    con = await RC.tailor(ptxt, jd, cover_format=req.cover_format, on_event=_chain_event)
+    # THE POSTING'S LANGUAGE AND HIS REASON #1 travel to the writers inside the jd (keys with "_").
+    lang = doclang.detect(str(jd.get("text") or ""))
+    sig, sig_translate = signature_for(req.email, ptxt, lang)
+    runlog.line(rid, "[language] the posting is %s - both documents are written in %s"
+                % (doclang.labels(lang)["language_name"], doclang.labels(lang)["language_name"]))
+    runlog.line(rid, "[top5] reason #1: %s" % ("his own statement, word for word" if sig and not sig_translate else
+                                               "his own statement, translated by the model" if sig else
+                                               "none on file - the models write all five"))
+    if sig and sig not in ptxt:
+        # a statement from the profile BANK is his fact like any other: the auditor must be able to find it
+        ptxt += "\n\n## cover_letter\n- signature_reason: %s\n" % sig.replace("\n", " ")
+    jd_for_models = dict(jd, _lang=lang, _signature=sig, _signature_translate=sig_translate)
+    con = await RC.tailor(ptxt, jd_for_models, cover_format=req.cover_format, on_event=_chain_event)
     runlog.progress(rid, 70, "documents drafted, audited and revised")
     tailored = con["resume"] or {}
     cover = con["cover"] or {}
+    sig_pair = doclang.split_reason(sig) if (sig and not sig_translate) else None
+    if sig_pair:
+        cover = fix_first_reason(cover, sig_pair)
 
     errors = dict(con["errors"])
     if not con["resume"] and not con["cover"]:
@@ -760,6 +926,7 @@ async def generate(req: GenerateReq, _user: str = Depends(require_user)):
                                     "per_document": errors, "attempts": con["attempts"]})
 
     basics = _basics(req.profile)
+    _plists = _profile_lists(req.profile if isinstance(req.profile, str) else "")
     # MEASURED DEFECT, FIXED HERE: documents.py renders `highlights` (line 126) and `earlier`
     # (line 157), and this struct never set either. So the 3-5 CAR highlights that are supposed to
     # LEAD the resume - the top third a recruiter reads in the first 7 seconds - were requested
@@ -770,15 +937,17 @@ async def generate(req: GenerateReq, _user: str = Depends(require_user)):
     # `all_employers` is carried so the employer-drop check runs against what was RENDERED.
     resume_struct = {
         "basics": basics,
+        "lang": lang,
+        "headline": tailored.get("headline") or "",
         "summary": tailored.get("summary") or _pget(req.profile, "summary", ""),
         "highlights": tailored.get("highlights") or _pget(req.profile, "highlights", []),
         "skills": tailored.get("skills") or _pget(req.profile, "skills", []),
         "experience": tailored.get("experience") or _pget(req.profile, "experience", []),
         "earlier": tailored.get("earlier") or [],
         "all_employers": tailored.get("all_employers") or [],
-        "education": _pget(req.profile, "education", []),
-        "certifications": _pget(req.profile, "certifications", []),
-        "languages": _pget(req.profile, "languages", []),
+        "education": _pget(req.profile, "education", []) or _plists["education"],
+        "certifications": _pget(req.profile, "certifications", []) or _plists["certifications"],
+        "languages": _pget(req.profile, "languages", []) or _plists["languages"],
     }
     # MEASURED DEFECT, FIXED HERE (2026-09-22): this struct carried ONLY `paragraphs`, so a TOP-5
     # letter -- whose entire body lives in `reasons`, with `opening` and `close` around it -- was
@@ -789,6 +958,10 @@ async def generate(req: GenerateReq, _user: str = Depends(require_user)):
     # document rather than trusting the struct.
     cover_struct = {
         "basics": basics,
+        "lang": lang,
+        "headline": tailored.get("headline") or "",
+        "banner": banner_for(req.email),
+        "signature_reason": list(sig_pair) if sig_pair else None,
         "company": jd.get("company", ""),
         "job_title": jd.get("title", ""),
         "salutation": cover.get("salutation") or "Hiring Team",
@@ -819,6 +992,12 @@ async def generate(req: GenerateReq, _user: str = Depends(require_user)):
         _emp = docnames.employer_from_url(str(jd.get("url") or ""))
         _emp_src = "url" if _emp else "none"
     _seq = docnames.next_seq(_prior_jobs(req.email, exclude=jid), _emp, jd.get("title", ""))
+    # "Application for <position> at <company>" on BOTH documents (2026-12-19) - the employer from the ladder.
+    _app = doclang.application_line(jd.get("title", ""), _emp, lang)
+    for _st in (resume_struct, cover_struct):
+        _st["application"], _st["job_title"], _st["company"] = _app, jd.get("title", ""), _emp
+    runlog.line(rid, "[header] %s | %s | %s" % (basics.get("name") or "NO NAME", _app or "no application line",
+                                                resume_struct.get("headline") or "no headline"))
     written = documents.write_all(resume_struct, cover_struct, outdir, photo=photo,
                                   company=_emp, title=jd.get("title", ""), seq=_seq)
     if written.get("errors"):
@@ -865,6 +1044,10 @@ async def generate(req: GenerateReq, _user: str = Depends(require_user)):
         "consensus_ms": con["elapsed_ms"],
         "answers_used": len(answered),
         "cover_format": ("top5" if RC.is_top5(req.cover_format) else "letter"),
+        "language": lang,
+        "signature": ("verbatim" if sig_pair else "translated" if sig else "none"),
+        "banner_used": bool(cover_struct.get("banner")),
+        "header": {"name": basics.get("name", ""), "application": _app},
         # WHICH PROJECTS WENT IN, AND WHY THEY WERE PICKED. A derived fact is labelled as derived:
         # `matched` carries the posting's own words that selected each project, so he can see the
         # reasoning and drop anything he disagrees with.
@@ -988,8 +1171,11 @@ async def revise(req: ReviseReq, _user: str = Depends(require_user)):
         cand_r = RC.normalise_resume(cand_r)
         # basics/education/certifications/languages are NOT the model's to rewrite - they come from
         # the profile, so they are carried over rather than trusted from the edit.
-        for k in ("basics", "education", "certifications", "languages"):
+        for k in ("basics", "education", "certifications", "languages", "lang", "application", "job_title",
+                  "company"):
             cand_r.setdefault(k, prev_resume.get(k))
+        if not cand_r.get("headline"):
+            cand_r["headline"] = prev_resume.get("headline", "")
         ok, why = RC.contract_ok_resume(cand_r)
         if not ok:
             rejected.append("resume edit rejected: %s - the previous version was kept" % why)
@@ -1010,8 +1196,9 @@ async def revise(req: ReviseReq, _user: str = Depends(require_user)):
     if isinstance(cand_c, dict):
         cand_c = RC.normalise_cover(cand_c)
         cand_c.setdefault("basics", prev_cover.get("basics"))
-        for k in ("company", "job_title"):
+        for k in ("company", "job_title", "lang", "headline", "banner", "application", "signature_reason"):
             cand_c.setdefault(k, prev_cover.get(k))
+        cand_c = fix_first_reason(cand_c, prev_cover.get("signature_reason"))
         # An edit that touched only one reason must not lose the opening and the close around them.
         for k in ("opening", "close"):
             if not cand_c.get(k):
@@ -1029,8 +1216,12 @@ async def revise(req: ReviseReq, _user: str = Depends(require_user)):
                     _fmt = (json.load(_fh) or {}).get("cover_format") or "letter"
         except Exception:
             _fmt = "top5" if (prev_cover.get("reasons")) else "letter"
-        if prev_cover.get("reasons") and not RC.is_top5(_fmt):
-            _fmt = "top5"          # the document itself is the last word on its own shape
+        # the document itself is the last word on its own shape: five reasons are a top-5 letter, and an
+        # older prose letter (written before every letter became top 5) is edited as the prose it is
+        if prev_cover.get("reasons"):
+            _fmt = "top5"
+        elif prev_cover.get("paragraphs"):
+            _fmt = "letter"
         ok, why = RC.contract_ok_cover(cand_c, fmt=_fmt)
         if not ok:
             rejected.append("cover-letter edit rejected: %s - the previous version was kept" % why)

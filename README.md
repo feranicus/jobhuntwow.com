@@ -149,6 +149,30 @@ drifted, and the copy he actually runs was the stale one (no `git`/`memory` verb
 suites unregistered, and it printed a verb that has never existed). One file, invoked from either
 place.
 
+## Every tailored resume and cover letter (2026-12-19)
+
+The same shape for every user of jobhw.org, his Silverlink letter is the reference:
+
+- **The header is the person.** Name, contact and location come only from the top-level lines of the
+  `## identity`, `## contact` and `## links` sections of candidate.md (inline `# comments` and quotes
+  stripped; `full_name` outranks any other `name:`). The line under the name is a headline written
+  for THIS role. Education, certifications and languages come from candidate.md too.
+- **"Application for <position> at <company>"** under the header of BOTH documents
+  ("Bewerbung als ... bei ..." in German).
+- **The cover letter is always the top 5** ("Top five reasons I am the best candidate for this role:"),
+  numbered, each with a bold lead. **Reason 1 is the candidate's own statement, word for word**:
+  `## cover_letter` -> `- signature_reason:` in candidate.md (and `signature_reason_de` for German), or the
+  same question in Electronic's onboarding. Code writes it into the letter after every model round.
+  Reasons 2-5 are tailored per posting, past projects from the portfolio first.
+  `JHW_COVER_FORMAT=letter` is the operator's way back to prose; a request cannot choose it.
+- **The banner** (`backend/app/assets/cover_banner.jpg`) heads every cover letter; a user's own
+  `cover_banner.jpg|png` in their data folder replaces it, `JHW_COVER_BANNER=0` turns it off. The
+  resume stays image-free for the ATS.
+- **A posting written in German gets German documents** (`doclang.detect`, deterministic): German
+  prompts, headings, salutation, date and closing.
+- **Electronic's onboarding asks for the project portfolio** (upload PDF/Word, or paste) and the
+  statement for reason 1. Both optional; both feed every letter.
+
 ## Contract and freelance work (`backend/app/engagement.py`)
 
 Job Scout's **Engagement** selector searches by the kind of engagement, the way contract desks (Hays,

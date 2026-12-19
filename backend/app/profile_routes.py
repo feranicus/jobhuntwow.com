@@ -50,7 +50,21 @@ def r_profile(user: str = Depends(require_user)):
 
 @router.post("/api/profile/answer")
 def r_answer(req: AnswerReq, user: str = Depends(require_user)):
-    if req.key and req.key in P.BANK_BY_KEY:
+    if req.key == "project_portfolio" and len((req.answer or "").strip()) >= 80:
+        # PASTED PROJECTS ARE HIS OWN WORDS, so typing them is his save: split deterministically
+        # (portfolio.parse_text - every field a substring of what he typed), ADD to what is stored, and
+        # record in the bank how many projects that gave. A short answer ("12 projects saved from x.pdf",
+        # sent by the chat after an upload) is stored as it is.
+        from . import portfolio as _pf
+        got = _pf.parse_text(req.answer, "pasted in Electronic")
+        have = _pf.load(user)
+        stored = _pf.save(user, have + list(got.get("items") or []))
+        if not got.get("items"):
+            raise HTTPException(status_code=400, detail="I could not find a project in that text - put each project "
+                                                        "under its own title line, or upload the PDF/Word file")
+        ok, why = P.answer_bank(user, req.key, "%d project(s) in your portfolio: %s" % (
+            len(stored), "; ".join(str(i.get("title") or "")[:60] for i in stored[:6])))
+    elif req.key and req.key in P.BANK_BY_KEY:
         ok, why = P.answer_bank(user, req.key, req.answer)
     elif req.question.strip():
         ok, why = P.learn(user, req.question, req.answer, source="web")

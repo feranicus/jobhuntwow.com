@@ -323,6 +323,8 @@ export default function ElectronicChat() {
                       <div>{txt(nx.question)}</div>
                       {nx.help && <small className="ec-help">{txt(nx.help)}</small>}
                       {nx.sensitive && <small className="ec-sensitive">🔒 {SENSITIVE_NOTE}</small>}
+                      {txt(nx.type) === "portfolio" && <PortfolioAsk disabled={pbusy}
+                        onDone={(msg) => answerProfile(txt(nx.key), msg)} />}
                       {opts.length > 0 && (
                         <div className="ec-opts">
                           {opts.map((o, i) => (
@@ -421,4 +423,47 @@ export default function ElectronicChat() {
       )}
     </>
   );
+}
+
+
+// THE PROJECT PORTFOLIO, ASKED IN ONBOARDING (2026-12-19). Upload -> the server PROPOSES the projects it
+// found (portfolio.parse_text, every field his own words) -> he presses Save -> they are ADDED to his
+// portfolio and the answer records how many. Pasting projects into the answer box works too.
+function PortfolioAsk({ onDone, disabled }) {
+  const [prop, setProp] = useState(null);
+  const [msg, setMsg] = useState("");
+  const upload = async (f) => {
+    if (!f) return;
+    setProp(null); setMsg("reading " + f.name + "…");
+    const fd = new FormData(); fd.append("file", f);
+    try {
+      const r = await fetch("/api/electronic/portfolio/upload", { method: "POST", credentials: "include", body: fd });
+      const d = await r.json();
+      if (!r.ok || d.detail) { setMsg(txt(d.detail || ("upload failed (" + r.status + ")"))); return; }
+      setProp({ name: txt(d.name || f.name), items: Array.isArray(d.proposed) ? d.proposed : [] });
+      setMsg(Array.isArray(d.proposed) && d.proposed.length ? "" : (txt(d.note) || "no project found in that file"));
+    } catch (e) { setMsg(txt(e && e.message ? e.message : e)); }
+  };
+  const save = async () => {
+    try {
+      const have = await getJSON("/api/electronic/portfolio");
+      const items = [...(Array.isArray(have && have.items) ? have.items : []), ...prop.items];
+      const r = await fetch("/api/electronic/portfolio", { method: "PUT", credentials: "include",
+        headers: { "Content-Type": "application/json" }, body: JSON.stringify({ items }) });
+      const d = await r.json();
+      if (!r.ok) { setMsg(txt(d.detail || ("save failed (" + r.status + ")"))); return; }
+      onDone(prop.items.length + " project(s) saved from " + prop.name + " - " + (Number(d.count) || 0) + " in your portfolio");
+      setProp(null);
+    } catch (e) { setMsg(txt(e && e.message ? e.message : e)); }
+  };
+  return (
+    <div className="ec-opts" style={{ flexDirection: "column", alignItems: "flex-start", gap: 6 }}>
+      <input type="file" accept=".pdf,.docx,.doc,.txt,.md" disabled={disabled} onChange={(e) => upload(e.target.files && e.target.files[0])} />
+      {prop && prop.items.length > 0 && (
+        <>
+          <small>Found {prop.items.length} project(s) in {prop.name}: {prop.items.slice(0, 6).map((i) => txt(i && i.title)).join("; ")}{prop.items.length > 6 ? "…" : ""}</small>
+          <button disabled={disabled} onClick={save}>Save these {prop.items.length} project(s)</button>
+        </>)}
+      {msg && <small>{msg}</small>}
+    </div>);
 }

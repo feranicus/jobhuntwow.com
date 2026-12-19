@@ -191,6 +191,20 @@ BANK = [
      "type": "number", "required": True, "group": "Experience"},
     {"key": "current_title", "section": "screening_defaults", "question": "Your current (or last) job title?",
      "type": "text", "required": True, "group": "Experience"},
+    # ---- the cover letter (2026-12-19): every letter is the TOP 5 reasons; #1 is THEIR statement, word for
+    # word, and 2-5 come from their PAST PROJECTS where a project matches the posting.
+    {"key": "project_portfolio", "section": "cover_letter", "type": "portfolio", "required": False,
+     "group": "Your cover letter",
+     "question": "Upload your project portfolio (PDF or Word) - or paste your projects here, one per paragraph.",
+     "help": "Every cover letter is the top 5 reasons you are the best person for the job. Where one of your "
+             "past projects matches the posting (a database migration for a role that runs migrations), that "
+             "project becomes one of the five."},
+    {"key": "signature_reason", "section": "cover_letter", "type": "text", "required": False,
+     "group": "Your cover letter",
+     "question": "In two or three sentences: what sets you apart from every other applicant?",
+     "help": "It opens the top 5 of EVERY cover letter, word for word. Example: 'What sets me apart from every "
+             "other applicant. I am a Getting Things Done bulldozer ...'. Start with one short sentence - it is "
+             "printed in bold."},
     {"key": "highest_education", "section": "screening_defaults", "question": "Your highest completed education?",
      "type": "choice", "options": ["High school", "Vocational / Diploma", "Bachelor", "Master", "PhD"],
      "required": False, "group": "Experience"},
@@ -477,6 +491,9 @@ def render_candidate_md(owner: str, email: str = "") -> str:
                           ("disability_status", g("disability_status"))],
         "links": [("linkedin", g("linkedin")), ("website", g("website"))],
         "contract_preferences": [(k, g(k)) for k in CONTRACT_KEYS],
+        # reason #1 of every top-5 cover letter (doclang.signature reads it); the portfolio itself lives in
+        # the portfolio store, this only records that it was given
+        "cover_letter": [("signature_reason", g("signature_reason"))],
         # LAST, so workday_wd.candidate_answers() (later sections win) and answer_ladder read these
         "screening_defaults": [
             ("gender", g("gender")), ("legal gender", g("gender")), ("pronoun", g("pronouns")), ("pronouns", g("pronouns")),
@@ -508,7 +525,7 @@ def render_candidate_md(owner: str, email: str = "") -> str:
            "# site chat, on Telegram, or on a form - is stored on the server and lands here. Edit it in the",
            "# Electronic chat; a model never invents a salary, a self-declaration or a password.", ""]
     for s in ("identity", "contact", "work_authorization", "us_presence", "logistics", "eeo_voluntary", "links",
-              "contract_preferences"):
+              "contract_preferences", "cover_letter"):
         lines = ["- %s: %s" % (k, _q(v)) for k, v in sect[s] if str(v or "").strip()]
         if lines:
             out += ["## " + s] + lines + [""]

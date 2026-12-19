@@ -362,6 +362,7 @@ def normalise_resume(d: dict) -> dict:
     for key in ("skills", "highlights", "keywords_matched", "gaps", "all_employers"):
         d[key] = _strs(d.get(key))
     d["summary"] = str(d.get("summary") or "").strip()
+    d["headline"] = re.sub(r"\s+", " ", str(d.get("headline") or "")).strip()[:160]
     return d
 
 
@@ -720,9 +721,20 @@ COVER_RULES = (
 )
 
 
+def lang_rule(jd: dict) -> str:
+    """THE POSTING'S LANGUAGE IS THE DOCUMENT'S (2026-12-19): a posting written in German gets a German
+    resume and letter. Code decides the language (doclang.detect) and puts it in jd['_lang']."""
+    if str((jd or {}).get("_lang") or "en") == "de":
+        return ("LANGUAGE: the posting is written in GERMAN. Write EVERY text value of your JSON in "
+                "professional German (formal 'Sie' register, German business conventions). Employer names, "
+                "product names, certifications and job titles stay exactly as in the profile. JSON keys stay "
+                "in English.\n\n")
+    return "LANGUAGE: write every text value in English.\n\n"
+
+
 def resume_user(profile_txt: str, jd: dict) -> str:
     jd = jd or {}
-    return (
+    return lang_rule(jd) + (
         "CANDIDATE PROFILE (the ONLY permitted source of facts):\n"
         "%s\n\n"
         "TARGET JOB\n"
@@ -730,6 +742,8 @@ def resume_user(profile_txt: str, jd: dict) -> str:
         "description:\n%s\n\n"
         "Return JSON with EXACTLY this shape:\n"
         "{\n"
+        '  "headline": "ONE line under the name, at most 14 words, aimed at THIS role and true to the profile, '
+        'e.g. Technical Project Manager | Database Programmes, Security Controls & Migration",\n'
         '  "summary": "3-4 sentence professional summary aimed at THIS job, true to the profile",\n'
         '  "skills": ["12-20 skills taken from the profile, ordered by relevance to the JD"],\n'
         '  "experience": [\n'
@@ -765,34 +779,57 @@ COVER_TOP5_RULES = (
     "   'experienced professional' is one reason and four pieces of filler.\n"
     "4. Every fact comes from the profile or the project portfolio. If the posting asks for\n"
     "   something the profile does not evidence, it does not become a reason - leave it out.\n"
+    "4a. PAST PROJECTS FIRST (his order, 2026-12-19): read the candidate's PROJECT PORTFOLIO and the\n"
+    "   projects in his profile. Where a past project matches a requirement of this posting (a\n"
+    "   database migration project for a role that runs database migrations, an SD-WAN rollout for\n"
+    "   a network role), that PROJECT is the reason: the headline names it in a few words\n"
+    "   ('Oracle exit at Telefonica Germany.'), the proof says what he did on it and the result.\n"
+    "   Use a general strength only where no project answers a requirement.\n"
     "5. A short opening line before the five and a short close after them. No 'I am writing to\n"
     "   apply', no restating the resume, no adjectives standing in for evidence.\n"
 )
+
+
+def signature_rule(jd: dict) -> str:
+    """REASON #1 IS HIS, WORD FOR WORD (2026-12-19). Code overwrites reasons[0] after every round anyway
+    (electronic.fix_first_reason), so a model that paraphrases it changes nothing; the prompt says so,
+    so the model spends its effort on reasons 2-5."""
+    sig = str((jd or {}).get("_signature") or "").strip()
+    if not sig:
+        return ""
+    if (jd or {}).get("_signature_translate"):
+        return ("REASON #1 IS FIXED: it is the candidate's own statement below. Put a FAITHFUL translation of "
+                "it into the document's language as reasons[0] (headline = its first sentence, why = the rest) - "
+                "translate only, add nothing, drop nothing. Reasons 2-5 are yours to write.\n"
+                "HIS STATEMENT: %s\n\n" % sig)
+    return ("REASON #1 IS FIXED: reasons[0] is the candidate's own statement below, copied EXACTLY (headline = "
+            "its first sentence, why = the rest). Write reasons 2-5 - the four strongest arguments for THIS "
+            "posting - yourself.\nHIS STATEMENT: %s\n\n" % sig)
 
 
 def cover_user(profile_txt: str, jd: dict, fmt: str = "letter") -> str:
     """The cover-letter prompt. `fmt` is "letter" (prose) or "top5" (five ranked reasons)."""
     jd = jd or {}
     if str(fmt or "").lower() in ("top5", "top-5", "top_5"):
-        return (
-            "CANDIDATE PROFILE (the ONLY permitted source of facts):\n%s\n\n"
+        return lang_rule(jd) + signature_rule(jd) + (
+            "CANDIDATE PROFILE AND PROJECT PORTFOLIO (the ONLY permitted source of facts):\n%s\n\n"
             "TARGET JOB\ntitle: %s\ncompany: %s\nlocation: %s\ndescription:\n%s\n\n"
             "Write the cover letter as TOP 5 REASONS TO HIRE THIS CANDIDATE FOR THIS ROLE.\n"
             "Return JSON with EXACTLY this shape:\n"
             "{\n"
             '  "salutation": "Hiring Team, or a named person if the JD gives one",\n'
-            '  "opening": "One or two sentences: the role, and why the five below answer it.",\n'
+            '  "opening": "ONE sentence: the essence of what he has delivered that this role needs.",\n'
             '  "reasons": [\n'
-            '    {"headline": "<=12 words, the claim the employer cares about",\n'
-            '     "why": "1-2 sentences of proof from the profile: what he did, where, the result '
+            '    {"headline": "a few words naming the reason or the past PROJECT, ending with a full stop",\n'
+            '     "why": "1-2 sentences of proof from the profile or portfolio: what he did, where, the result '
             'with a number where the profile gives one"}\n'
-            "    // EXACTLY 5, strongest first, each answering a DIFFERENT requirement\n"
+            "    // EXACTLY 5, each answering a DIFFERENT requirement of the posting\n"
             "  ],\n"
-            '  "close": "Two sentences at most: what he would do first, and a clear next step.",\n'
-            '  "closing": "Sincerely,"\n'
+            '  "close": "ONE sentence: what he would welcome talking about with them, specific to this role.",\n'
+            '  "closing": "Kind regards,"\n'
             "}\n"
             "No sentence may contain a fact absent from the profile."
-            % (str(profile_txt or "")[:9000], jd.get("title", ""), jd.get("company", ""),
+            % (str(profile_txt or "")[:14000], jd.get("title", ""), jd.get("company", ""),
                jd.get("location", ""), (jd.get("text") or "")[:6000])) + COVER_TOP5_RULES
     return (
         "CANDIDATE PROFILE (the ONLY permitted source of facts):\n%s\n\n"
@@ -878,7 +915,7 @@ REVISE_SYS = (
 
 def revise_user(draft: dict, critique: dict, profile_txt: str, jd: dict, kind: str) -> str:
     jd = jd or {}
-    return (
+    return lang_rule(jd) + (
         "CANDIDATE PROFILE (the ONLY permitted source of facts):\n%s\n\n"
         "TARGET JOB: %s at %s\n\n"
         "YOUR DRAFT (JSON):\n%s\n\n"

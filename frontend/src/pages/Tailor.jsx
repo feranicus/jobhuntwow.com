@@ -35,7 +35,7 @@ export default function Tailor() {
   const [portImport, setPortImport] = useState(null); // what an uploaded PDF/Word file proposed
   const [usePort, setUsePort] = useState(true);
   // "letter" = the usual prose letter · "top5" = Top 5 reasons to hire me for this role.
-  const [coverFormat, setCoverFormat] = useState("letter");
+  const coverFormat = "top5";
   // THE RUN LOG. The browser mints the id, sends it with the run, and polls for the lines while
   // the run is in flight — so the console shows what the platform IS DOING, not a percentage.
   const [logLines, setLogLines] = useState([]);
@@ -393,20 +393,12 @@ export default function Tailor() {
         )}
       </div>
 
+      {/* EVERY LETTER IS THE TOP 5 (2026-12-19) - the server writes no other format, so there is nothing to choose */}
       <div className="card">
-        <label className="lbl">COVER LETTER FORMAT</label>
-        <label style={{ display: "block", marginTop: 6 }}>
-          <input type="radio" name="coverfmt" checked={coverFormat === "letter"}
-                 onChange={() => setCoverFormat("letter")} />{" "}
-          Classic letter — 3-4 short paragraphs, 250-350 words.
-        </label>
-        <label style={{ display: "block", marginTop: 6 }}>
-          <input type="radio" name="coverfmt" checked={coverFormat === "top5"}
-                 onChange={() => setCoverFormat("top5")} />{" "}
-          <b>Top 5 reasons to hire me</b> — five ranked reasons, each answering a different
-          requirement in the posting, each backed by a real achievement from your profile or
-          portfolio.
-        </label>
+        <label className="lbl">COVER LETTER</label>
+        <p style={{ marginTop: 6 }}><b>Top 5 reasons I am the best candidate for this role</b> - reason 1 is your own
+          statement (Electronic asks for it once), reasons 2-5 are tailored to this posting from your past projects
+          and profile. Written in the posting's language; a German posting gets German documents.</p>
       </div>
 
       <button className="btn" onClick={run} disabled={!!busy}>

@@ -87,8 +87,12 @@ top5_prompt = RC.cover_user("PROFILE", JD, "top5")
 check("TOP 5 REASONS" in top5_prompt.upper() and '"reasons"' in top5_prompt,
       "choosing top5 asks for five ranked reasons, not paragraphs")
 check("EXACTLY FIVE" in top5_prompt.upper(), "and says exactly five, in the rules")
+# DOCTRINE REWRITTEN 2026-12-19 (class 15). It was "the option is opt-in, never the new default" (his
+# 2026-09 words: "an optional bullet point"). His order now: "the Cover letter should be always in format of
+# top 5 reasons ... for every candidate". The prose prompt still exists (JHW_COVER_FORMAT=letter is the
+# operator's way back, and an older prose letter is still EDITED as prose); generate() writes top 5.
 check('"paragraphs"' in prompt and "TOP 5" not in prompt.upper(),
-      "while the default letter is unchanged - the option is opt-in, never the new default")
+      "the prose prompt still exists for the operator's way back (JHW_COVER_FORMAT=letter)")
 
 
 def five(n=5, why="Ran the 40-site SD-WAN migration at Colt and cut WAN spend 22 percent."):
@@ -138,14 +142,20 @@ check(ok2, "while a genuine revision of the five is accepted")
 
 # ============================================================ 6. and they are RENDERED
 blocks = DOC.struct_to_blocks(RC.normalise_cover(five(5)), "cover")
-lis = [t for k, t in blocks if k == "li"]
-check(len(lis) == 5, "the file carries five bullets", "got %d" % len(lis))
-check(all(t.startswith("%d." % (i + 1)) for i, t in enumerate(lis)),
-      "numbered 1..5, because the whole point of the format is that they can be counted",
-      str(lis[:1]))
+# DOCTRINE REWRITTEN 2026-12-19 (class 15): the reasons were rendered as "li" bullets "1. head - why".
+# His Silverlink letter is the reference now: NUMBERED reasons with a BOLD lead, block kind "num".
+lis = [t for k, t in blocks if k == "num"]
+check(len(lis) == 5, "the file carries five numbered reasons", "got %d" % len(lis))
 d = tempfile.mkdtemp()
 DOC.cover_docx(RC.normalise_cover(five(5)), os.path.join(d, "c.docx"))
 DOC.cover_pdf(RC.normalise_cover(five(5)), os.path.join(d, "c.pdf"))
+# the NUMBER is the renderer's now (the bold lead follows it) - so it is read from the FILE
+import docx as _docx5                                                           # noqa: E402
+_paras = [p.text for p in _docx5.Document(os.path.join(d, "c.docx")).paragraphs]
+_numbered = [t for t in _paras if re.match(r"^\d\.\s", t)]
+check([t[:1] for t in _numbered] == ["1", "2", "3", "4", "5"] and "Reason number 1" in _numbered[0],
+      "numbered 1..5 IN THE FILE, because the whole point of the format is that they can be counted",
+      str(_numbered[:2]))
 check(os.path.getsize(os.path.join(d, "c.docx")) > 5000
       and os.path.getsize(os.path.join(d, "c.pdf")) > 800,
       "both the DOCX and the PDF are written, not just the struct")
@@ -380,7 +390,8 @@ try:
           "the second run reached the writer at all", "%s %s" % (r2["status"], r2["body"][:110]))
     check("Cut WAN spend" not in seen.get("ptxt", "x") ,
           "unticking the box really keeps the portfolio out")
-    check(seen.get("cover_format") == "letter", "and the default format is the classic letter")
+    check(seen.get("cover_format") == "top5",
+          "and with no format asked for, the letter is TOP 5 - every letter, every candidate (2026-12-19)")
 finally:
     electronic.RC.tailor = _real
 
@@ -538,8 +549,9 @@ try:
 
     # 2. the RENDERED BLOCKS - what the DOCX and the PDF are actually built from
     blocks = DOC.struct_to_blocks(cov, "cover")
-    lis = [t for k, t in blocks if k == "li"]
-    body_chars = sum(len(t) for k, t in blocks if k in ("li", "p"))
+    lis = [t for k, t in blocks if k == "num"]
+    body_chars = (sum(len(t) for k, t in blocks if k in ("li", "p"))
+                  + sum(len(h) + len(w) for k, (h, w) in ((k, t) for k, t in blocks if k == "num")))
     check(len(lis) == 5, "the rendered document carries five numbered points", "got %d" % len(lis))
     check(body_chars > 400,
           "AND IT HAS A BODY AT ALL - the letter he got was 414 characters of letterhead and "

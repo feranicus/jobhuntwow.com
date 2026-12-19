@@ -216,6 +216,12 @@
 - website: https://cybergod.ai
 - github: https://github.com/feranicus
 
+## cover_letter
+# HIS WORDS, 2026-12-19: reason #1 of EVERY cover letter's top five, word for word (backend doclang.signature).
+# A German posting gets signature_reason_de. Edit here; it ships to the twin with `python ship.py --autopilot`.
+- signature_reason: "What sets me apart from every other applicant. I am a Getting Things Done bulldozer. I love the technology, so my hands stay dirty, and I never leave my team behind. When it is needed, like a good magician, I will pull a mammoth out of the hat, whatever it takes."
+- signature_reason_de: "Was mich von allen anderen Bewerbern unterscheidet. Ich bin ein Getting-Things-Done-Bulldozer. Ich liebe die Technologie, deshalb mache ich mir weiterhin die Hände schmutzig, und ich lasse mein Team nie im Stich. Wenn es darauf ankommt, ziehe ich wie ein guter Zauberer ein Mammut aus dem Hut, koste es, was es wolle."
+
 ## documents
 - resume_default: "C:\\Users\\feran\\Downloads\\Resumes and positions\\Evgeny Vainshtein - CV 2026.pdf"
 - resume_master_html: "agent/templates/resume.html"  # CSS source; facts in resume_data.json
