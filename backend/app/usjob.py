@@ -21,22 +21,54 @@ US_RX = re.compile(r"\b(united states|u\.s\.a?\.?|usa|us-remote|remote[ ,(-]+us\
 # just as often Germany, Israel, India and Canada ("Munich, DE"), and a European job wrongly read as
 # American would get his Delaware address. Those four states count when written in full.
 US_CODE_RX = re.compile(r",\s*(%s)\b" % "|".join(c for c in _CODES.split("|") if c not in ("DE", "IL", "IN", "CA")))
-NOT_US_RX = re.compile(r"\b(georgia,? (tbilisi|country)|tbilisi|new south wales|western australia|"
+# HIS MASABI JOB (2026-12-20): Ashby wrote the location as "US - East Coast" and nothing above read it as the
+# US, so the letter lost his US paragraph and the header kept his German address. A capital "US" standing alone
+# in a LOCATION is the country (case-sensitive: "us" in text is a pronoun); so are the US coasts, US time zones
+# and "North America" (no Canadian city in it - is_ca() is asked first).
+US_WORD_RX = re.compile(r"(?<![A-Za-z])(US|U\.S\.|USA)(?![A-Za-z])")
+US_AREA_RX = re.compile(r"\b(east coast|west coast|midwest|north america|eastern time|pacific time|central time|"
+                        r"mountain time)\b", re.I)
+US_ZONE_RX = re.compile(r"(?<![A-Za-z])(EST|EDT|PST|PDT|CST|CDT|MST|MDT|ET|PT)(?![A-Za-z])")
+# the posting's OWN words when the board gave no location: "Location: US - East Coast", "US - West Coast",
+# "East Coast hours", "work EST hours" - each anchored, never a bare "us"
+US_TEXT_RX = re.compile(r"\blocation\s*[:\-\u2013\n]\s*(us|usa|u\.s\.a?\.?|united states|north america)\b|"
+                        r"\b(us|u\.s\.)\s*[-\u2013]\s*(east|west) coast\b|\b(east|west) coast\b[^.\n]{0,25}\b(hours|time ?zone|"
+                        r"based|time)\b|\b(est|pst|et|pt|eastern|pacific)\b[^.\n]{0,15}\b(hours|time ?zone|working hours)\b",
+                        re.I)
+NOT_US_RX = re.compile(r"\b(excl\.?|excluding|except|outside( of)?|not in|non-?)\s*(the\s*)?(us|u\.s\.a?\.?|usa|united states)\b|"
+                       r"\b(georgia,? (tbilisi|country)|tbilisi|new south wales|western australia|"
                        r"washington,? uk|birmingham,? uk)\b", re.I)
 
 
-def is_us(location: str = "", text: str = "") -> bool:
-    """The LOCATION decides; the posting text only when the location says nothing (remote, blank)."""
-    loc = str(location or "")
+def with_title(location: str = "", title: str = "") -> str:
+    """HIS QUANTEXA CARD (2026-12-20): "Technical Project Manager - New York" with NO location from the board.
+    When the location is blank or only says remote/anywhere, the TITLE's place words are read as the location."""
+    loc = str(location or "").strip()
+    if title and (not loc or re.fullmatch(r"(?i)[\s(\[]*(remote|anywhere|worldwide|hybrid|on-?site)?[\s)\]]*", loc)):
+        return (loc + " " + str(title)).strip()
+    return loc
+
+
+def is_us(location: str = "", text: str = "", title: str = "") -> bool:
+    """The LOCATION decides (with the title when it is blank); the posting text only when neither says."""
+    loc = with_title(location, title)
     if NOT_US_RX.search(loc):
         return False
-    if US_RX.search(loc) or US_CODE_RX.search(loc):
+    if US_RX.search(loc) or US_CODE_RX.search(loc) or US_WORD_RX.search(loc) or US_AREA_RX.search(loc) \
+            or US_ZONE_RX.search(loc):
+        return True
+    # ", CA" and ", IL" (his Mudflap job, 2026-12-20: "Palo Alto, CA" was read as NOT the US): California and
+    # Illinois, UNLESS the place is a Canadian / Israeli one ("Toronto, CA", "Tel Aviv, IL"). DE and IN stay
+    # out: "Munich, DE" and "Pune, IN" are far more common in these feeds than Delaware and Indiana.
+    if re.search(r",\s*CA\b", loc) and not (CA_RX.search(loc) or CA_CODE_RX.search(loc)):
+        return True
+    if re.search(r",\s*IL\b", loc) and not IL_RX.search(loc):
         return True
     if loc.strip() and not re.search(r"remote|anywhere|worldwide", loc, re.I):
         return False
     t = str(text or "")[:4000]
     return bool(re.search(r"\b(united states|u\.s\. based|us-based|within the us|in the us\b|usa\b|"
-                          r"authori[sz]ed to work in the (us|united states))", t, re.I))
+                          r"authori[sz]ed to work in the (us|united states))", t, re.I) or US_TEXT_RX.search(t))
 
 
 # AN ISRAEL JOB (his rule, 2026-12-12): his Israeli address and phone (candidate.md `## il_presence`).
@@ -55,10 +87,11 @@ def is_il(location: str = "", text: str = "") -> bool:
     return bool(re.search(r"\b(based in israel|in israel\b|israel[- ]based|tel aviv office)", str(text or "")[:4000], re.I))
 
 
-def region(location: str = "", text: str = "") -> str:
+def region(location: str = "", text: str = "", title: str = "") -> str:
     """'US' / 'IL' / '' - which of his contact blocks a form gets. US is checked first (his rule since 2026-12-11)."""
-    if is_us(location, text):
+    if is_us(location, text, title):
         return "US"
+    location = with_title(location, title)
     return "IL" if is_il(location, text) else ""
 
 
@@ -71,8 +104,8 @@ CA_RX = re.compile(r"\b(canada|canadian|toronto|vancouver|montr[eé]al|ottawa|ca
 CA_CODE_RX = re.compile(r",\s*(ON|BC|QC|AB|MB|SK|NS|NB|NL|PE)\b")
 
 
-def is_ca(location: str = "", text: str = "") -> bool:
-    loc = str(location or "")
+def is_ca(location: str = "", text: str = "", title: str = "") -> bool:
+    loc = with_title(location, title)
     if CA_RX.search(loc) or CA_CODE_RX.search(loc):
         return True
     if loc.strip() and not re.search(r"remote|anywhere|worldwide", loc, re.I):
@@ -81,13 +114,13 @@ def is_ca(location: str = "", text: str = "") -> bool:
                           r"authori[sz]ed to work in canada)", str(text or "")[:4000], re.I))
 
 
-def north_america(location: str = "", text: str = "") -> str:
+def north_america(location: str = "", text: str = "", title: str = "") -> str:
     """'US' / 'CA' / '' - the jobs whose letter says how he works for a North American employer."""
-    if is_ca(location, ""):
+    if is_ca(location, "", title):
         return "CA"
-    if is_us(location, text):
+    if is_us(location, text, title):
         return "US"
-    return "CA" if is_ca(location, text) else ""
+    return "CA" if is_ca(location, text, title) else ""
 
 
 # WHAT A NORTH AMERICAN POSTING CAN ASK THAT HE CANNOT GIVE (2026-12-19). He is in Germany, works as a
@@ -135,6 +168,22 @@ def presence(profile_text: str, section: str = "us_presence") -> dict:
     return out
 
 
+def us_contact(pres: dict) -> dict:
+    """His US contact block for a North American job's DOCUMENTS (2026-12-20: "the address in resume and in
+    cover letter is wrong, it suppose to be in USA"): CyberGod LLC's address and his US phone, from
+    `## us_presence`. {} when the section has no address - never a half-invented one."""
+    p = pres or {}
+    street, city = p.get("us_address_line", ""), p.get("us_city", "")
+    if not (street and city):
+        return {}
+    tail = " ".join(x for x in (p.get("us_state_code") or p.get("us_state", ""), p.get("us_postal_code", "")) if x)
+    loc = ", ".join(x for x in (p.get("us_company", ""), street, city, tail, "USA") if x)
+    out = {"location": loc}
+    if p.get("us_phone"):
+        out["phone"] = p["us_phone"]
+    return out
+
+
 if __name__ == "__main__":
     import os
     import sys
@@ -167,6 +216,25 @@ if __name__ == "__main__":
        and excludes("Hybrid or remote - your choice.") == ""
        and excludes("We value security and compliance; you will manage vendor contracts.") == "",
        "remote and contractor-friendly postings are NOT excluded (precision)")
+    ck(region("Palo Alto, CA", "") == "US" and region("Chicago, IL", "") == "US" and north_america("Toronto, CA", "") == "CA"
+       and region("Tel Aviv, IL", "") == "IL" and region("Munich, DE", "") == "", "', CA' is California and ', IL' Illinois - unless the city is Canadian / Israeli")
+    ck(north_america("", "", "Technical Project Manager - New York") == "US"
+       and north_america("Remote", "", "Senior PM - Toronto") == "CA"
+       and north_america("Berlin, Germany", "", "PM - New York team") == "" and north_america("", "", "Cloud PM") == "",
+       "his Quantexa card: a blank location reads the TITLE's place ('- New York'); a real location still wins")
+    # his Masabi job (2026-12-20): Ashby's "US - East Coast" was read as NOT the US
+    ck(all(north_america(l, "") == "US" for l in ("US - East Coast", "US - West Coast", "US Remote", "North America",
+                                                 "Remote (EST)")),
+       "a capital US, a US coast, a US time zone and North America in the LOCATION are the US")
+    ck(all(north_america(l, "") == "" for l in ("Remote - Europe (excl. US)", "Worldwide except USA", "Munich, DE",
+                                                "Remote - EMEA", "Paris, France")),
+       "...and 'excl. US', Germany's DE and Europe are NOT")
+    ck(is_us("", "About us. Location: US - East Coast.") and not is_us("", "Join us and help us grow our team"),
+       "the posting's own 'Location: US' counts when the board gave none; the pronoun 'us' never does")
+    ck(us_contact({"us_company": "CyberGod LLC", "us_address_line": "16192 Coastal Highway", "us_city": "Lewes",
+                   "us_state_code": "DE", "us_postal_code": "19958", "us_phone": "+13025157794"})
+       == {"location": "CyberGod LLC, 16192 Coastal Highway, Lewes, DE 19958, USA", "phone": "+13025157794"}
+       and us_contact({"us_city": "Lewes"}) == {}, "his US contact block, and nothing half-invented without a street")
     here = os.path.dirname(os.path.abspath(__file__))
     cand = os.path.join(here, "..", "..", "agent", "userdata", "candidate.md")
     p = presence(open(cand, encoding="utf-8").read()) if os.path.exists(cand) else {}

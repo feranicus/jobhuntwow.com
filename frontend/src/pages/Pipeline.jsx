@@ -280,6 +280,7 @@ export default function Pipeline() {
         Every application, from the job description to the documents we sent. This is the same
         record the end-of-day digest reports. <b>Drag a card into another column to move it.</b>
       </p>
+      <Rebuild />
       {err && <div className="err">{err}</div>}
       {note && <p className="muted">{note}</p>}
       {/* THE BOARD IS ITS OWN SCROLL AREA (2026-12-14): it used to grow with its tallest column, so
@@ -557,3 +558,30 @@ export default function Pipeline() {
     </>
   );
 }
+
+// OLD DOCUMENTS ARE REBUILT ON THE SERVER (2026-12-20, rebuild.py): every unsent card made before the header /
+// top-5 / US fixes gets new documents in place - automatically every 30 min, or now with this button. Nothing is sent.
+function Rebuild() {
+  const [s, setS] = useState(null);
+  const load = async () => { try { setS(await getJSON("/api/electronic/rebuild")); } catch (e) { setS({ note: txt(e?.message || e) }); } };
+  useEffect(() => { load(); const t = setInterval(load, 15000); return () => clearInterval(t); }, []);
+  if (!s) return null;
+  const stale = Number(s.stale_now) || 0;
+  const start = async () => {
+    if (!confirm(`Rebuild the documents of ${stale} unsent card(s) made before the fixes (name and 'Application for' header, top-5 letter, your US paragraph and address on US jobs)? Each card keeps its place; nothing is sent.`)) return;
+    try { setS(await postJSON("/api/electronic/rebuild", {})); } catch (e) { setS({ ...s, note: txt(e?.message || e) }); }
+  };
+  const last = (s.items || []).slice(-1)[0];
+  return (
+    <div className="card" style={{ margin: "6px 0 12px", padding: "10px 14px" }}>
+      {s.running
+        ? <span>Rebuilding old documents: <b>{Number(s.done) || 0}</b> done, {Number(s.failed) || 0} failed, {Number(s.left) || 0} left{s.current ? ` - now: ${txt(s.current)}` : ""}</span>
+        : stale > 0
+          ? <span><b>{stale}</b> unsent card(s) still have OLD documents. <button className="btn sm" onClick={start}>Rebuild them now</button> (it also runs by itself every 30 min)</span>
+          : <span className="muted">Every unsent card has current documents.</span>}
+      {s.note && <div className="muted">{txt(s.note)}</div>}
+      {last && <div className="muted">last: {txt(last.title)} - {txt(last.company)}: {last.ok ? "rebuilt" : "NOT rebuilt - " + txt(last.why)}</div>}
+    </div>
+  );
+}
+

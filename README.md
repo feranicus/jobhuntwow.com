@@ -809,3 +809,25 @@ Telegram as a document, using the same Gmail service account and bot the site us
 `sync_secrets.collect()`, never printed). A `--test` run is saved, not sent. Off in CI; `SHIP_LOG=0`
 turns it off. Delivery never changes ship.py's exit code; a failed send says why in the last lines.
 
+## Electronic learns from your rejections
+
+Reject a job WITH a reason (Pipeline -> Rejected, "I rejected it myself", the chat, Telegram) and
+`backend/app/lessons.py` stores it for your account. A skill you say you lack ("I do not know SAP",
+"no Salesforce experience") - and only if that word was in the rejected job - rejects every new job
+with that word in its TITLE, by code, with your own words as the reason. Every reason is also shown
+to the scoring models as overriding their calibration, so similar jobs score low. "The employer
+rejected me" teaches nothing. Job Scout -> "What Electronic learned" lists them, each with Forget.
+"Low Pay Reject" applies them to the jobs already queued and on the board as well.
+
+US and Canadian jobs: the letter carries your `us_cover_letter_note` paragraph and BOTH documents carry
+your US contact block from `## us_presence` (company, street, city, state, ZIP, US phone). Locations like
+"US - East Coast", "US Remote", "North America" or "Remote (EST)" count as US. After every tailor, the
+rendered files are read back; a missing paragraph or address is named on the card (`region_check`).
+
+## Old documents are rebuilt automatically
+
+`backend/app/rebuild.py`: every 30 minutes jobhw.org rebuilds, in place, the documents of every UNSENT Pipeline
+card still at Tailored that was made before the current rules (name/"Application for" header, top-5 letter, US
+paragraph + US address on US/Canadian jobs). The Pipeline page shows how many are left and has a "Rebuild them
+now" button. Nothing is sent; sent, moved and Submit-clicked cards are never touched. Off on the staging twin.
+

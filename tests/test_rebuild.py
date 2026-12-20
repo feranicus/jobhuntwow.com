@@ -1,0 +1,164 @@
+"""OLD DOCUMENTS ARE REBUILT BY THE SERVER (2026-12-20). His words: "why this resume and cover letter is not redone?
+... this is old shit with AWS Practicioner ... make an automated script now to go over all those resumes and cover
+letters". rebuild.py finds every unsent Pipeline card whose documents predate the fixes and rebuilds them in place
+through electronic.generate - no twin, no worker claim. Temp stores, a stub generator, no network."""
+import asyncio
+import json
+import os
+import sys
+import tempfile
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "backend"))
+_TMP = tempfile.mkdtemp()
+HIM = "feranicus@gmail.com"
+os.environ.update({"DATA_DIR": _TMP, "AUTOPILOT_DB": os.path.join(_TMP, "autopilot.sqlite"),
+                   "JHW_TRACKER_DB": os.path.join(_TMP, "tracker.sqlite"), "ALERTS_ENABLED": "0",
+                   "SESSION_SECRET": "t" * 40, "AUTOPILOT_USERS": HIM, "JHW_EGRESS_LOOKUP": "0", "JHW_JEVSTEP": "0"})
+from app import rebuild as RB, tracker, electronic as E, autopilot as ap  # noqa: E402
+
+FAILS = []
+
+
+def ck(c, m, d=""):
+    print(("  ok    " if c else "  FAIL  ") + m + (("   %s" % (d,)) if d != "" else ""))
+    if not c:
+        FAILS.append(m)
+
+
+GOOD = {"header": {"name": "Evgeny Vainshtein", "application": "Application for X at Y"}, "cover_format": "top5",
+        "region_check": "n/a"}
+OLD = {"cover_format": "letter"}                                         # before the header fix: no header at all
+JD = "We are hiring a Director of Engineering to own the SDLC of our fintech platform. " * 5
+
+
+def card(jid, title, company, location, manifest, stage="tailored"):
+    tracker.record_tailored({"job_id": jid, "email": HIM, "jd": {"url": "https://x.org/" + jid, "title": title,
+                             "company": company, "location": location, "text": JD}, "files": ["resume_a.pdf"]}, jd_text=JD)
+    d = E.job_dir(HIM, jid)
+    os.makedirs(d, exist_ok=True)
+    json.dump(manifest, open(os.path.join(d, "job.json"), "w"))
+    if stage != "tailored":
+        tracker.set_stage(jid, stage)
+
+
+# --- 1. what counts as old --------------------------------------------------------------------------------------
+ck(RB.stale_reasons(OLD, {}) and RB.stale_reasons({}, {}), "no header record / no manifest = old")
+ck(any("Certified" in w for w in RB.stale_reasons(dict(GOOD, header={"name": "AWS Certified Cloud Practitioner",
+                                                                     "application": "A"}), {})),
+   "the 'AWS Certified Cloud Practitioner' name in the header is old")
+ck(RB.stale_reasons(dict(GOOD, cover_format="letter"), {}) == ["the cover letter is not the top-5 format"], "a prose letter is old")
+ck(RB.stale_reasons(GOOD, {"location": "Palo Alto, CA"}) == ["a US job without his US paragraph and US address"],
+   "his Mudflap card (Palo Alto, CA) without the US paragraph/address is old")
+ck(RB.stale_reasons(GOOD, {"title": "Technical Project Manager - New York", "location": ""})
+   == ["a US job without his US paragraph and US address"], "his Quantexa card (no location, '- New York' in the title) is old")
+ck(RB.stale_reasons(GOOD, {"title": "Senior Technical Product/Project Manager", "location": "Remote",
+                           "jd_text": "Remote - Engineering - Full time. New York, New York, United States. About Bask..."})
+   == ["a US job without his US paragraph and US address"], "his Bask Health card (Remote, 'New York, United States' in the posting) is old")
+ck(RB.stale_reasons(dict(GOOD, region_check="ok"), {"location": "Palo Alto, CA"}) == [] and
+   RB.stale_reasons(GOOD, {"location": "Berlin, Germany"}) == [], "current documents are left alone")
+
+# --- 2. which cards ---------------------------------------------------------------------------------------------
+card("j-mudflap", "Director of Engineering", "mudflap", "Palo Alto, CA", dict(GOOD))
+card("j-old", "IT Project Manager", "Acme", "Remote", OLD)
+card("j-good", "Cloud PM", "Good", "Berlin, Germany", GOOD)
+card("j-moved", "PM", "Moved", "Remote", OLD, stage="hr_screen")
+card("j-sent", "PM", "Sent", "Remote", OLD)
+tracker.record_sent("j-sent") if hasattr(tracker, "record_sent") else None
+with __import__("sqlite3").connect(os.environ["JHW_TRACKER_DB"]) as c:
+    c.execute("UPDATE applications SET sent_ts=? WHERE job_id='j-sent'", (1700000000,))
+p = RB.plan(HIM)
+ids = [x["job_id"] for x in p]
+ck(set(ids) == {"j-mudflap", "j-old"}, "only the unsent, unmoved, OLD cards are planned", ids)
+ck(ids[0] == "j-mudflap", "US jobs first")
+ck(RB.plan("other@x.org") == [], "another account's plan never sees his cards")
+
+# --- 3. the run: the same generate, in place, re-checked afterwards ---------------------------------------------
+calls = []
+
+
+async def fake_gen(g, _user=""):
+    calls.append((g.job_id, _user, g.cover_format, g.jd.get("location"), g.profile[:20]))
+    m = dict(GOOD, region_check="ok" if g.jd.get("location") == "Palo Alto, CA" else "n/a")
+    json.dump(m, open(os.path.join(E.job_dir(_user, g.job_id), "job.json"), "w"))
+    return {"job_id": g.job_id, "files": ["resume_x.pdf", "cover_letter_x.pdf"]}
+
+os.makedirs(ap.logs_dir(), exist_ok=True)
+open(os.path.join(ap.logs_dir(), "candidate.log"), "w").write("# candidate.md\n## identity\n- full_name: Evgeny\n" + "x" * 500)
+r = asyncio.run(RB.run(HIM, generate=fake_gen))
+ck(r["state"] == "done" and r["done"] == 2 and r["failed"] == 0, "both old cards rebuilt", {k: r[k] for k in ("state", "done", "failed")})
+ck([c[0] for c in calls] == ["j-mudflap", "j-old"] and all(c[1] == HIM and c[2] == "top5" for c in calls),
+   "IN PLACE (the card's own job_id), for him, top-5", calls)
+ck(calls[0][3] == "Palo Alto, CA", "the card's location goes with it, so the US rules apply")
+ck(all(c[4].startswith("# candidate.md") for c in calls), "with the candidate.md the TWIN uses (uploaded), not a guess")
+ck(RB.plan(HIM) == [], "afterwards nothing is old - a second round does nothing")
+
+
+async def lying_gen(g, _user=""):
+    return {"job_id": g.job_id, "files": []}          # writes nothing new: the manifest stays old
+
+card("j-old2", "Data PM", "Beta", "Remote", OLD)
+r = asyncio.run(RB.run(HIM, generate=lying_gen))
+ck(r["failed"] == 1 and "still" in r["items"][-1]["why"], "a 'rebuild' that left the documents old is a FAILURE, said so", r["items"][-1])
+
+calls.clear()
+asyncio.run(RB.run(HIM, generate=fake_gen))
+ck("j-old2" not in [c[0] for c in calls], "...and it is NOT re-tailored (and paid for) again every round")
+RB.request(HIM)
+asyncio.run(RB.run(HIM, generate=fake_gen))
+ck("j-old2" in [c[0] for c in calls], "...until he presses the button, which tries it again")
+
+# --- 3b. THE REAL generate (stub models), with his real candidate.md: a US card comes back CURRENT --------------
+from app import resume_consensus as RC  # noqa: E402
+_real_tailor = E.RC.tailor
+
+
+async def stub_tailor(ptxt, jd, **kw):
+    return {"resume": {"headline": "Engineering leader", "summary": "s" * 400, "highlights": ["h"], "skills": ["a"],
+                       "experience": [{"title": "PM", "company": "Amazon Web Services", "bullets": ["b" * 200]}],
+                       "earlier": [], "all_employers": ["Amazon Web Services"]},
+            "cover": RC.normalise_cover({"salutation": "Hiring Team", "opening": "o",
+                                         "reasons": [{"headline": "Reason %d." % i, "why": "w" * 80} for i in range(1, 6)],
+                                         "close": "c", "closing": "Kind regards,"}),
+            "authors": {"resume": "m", "cover": "m"}, "attempts": [], "audit": {}, "audit_rounds": 0,
+            "audit_refused": False, "quality": {}, "errors": {}, "elapsed_ms": 1}
+cand = os.path.join(ROOT, "agent", "userdata", "candidate.md")
+if os.path.exists(cand):
+    E.RC.tailor = stub_tailor
+    open(os.path.join(ap.logs_dir(), "candidate.log"), "w", encoding="utf-8").write(open(cand, encoding="utf-8").read())
+    card("j-us-real", "Director of Engineering", "mudflap2", "Palo Alto, CA", dict(GOOD))
+    r = asyncio.run(RB.run(HIM, limit=1))
+    it = r["items"][-1]
+    ck(it["job_id"] == "j-us-real" and it["ok"], "the REAL generate rebuilds his US card and it comes back current", it)
+    m = json.load(open(os.path.join(E.job_dir(HIM, "j-us-real"), "job.json")))
+    ck(m.get("region") == "US" and m.get("region_check") == "ok" and "Coastal Highway" in m.get("region_contact", ""),
+       "...with his US paragraph and his US address, checked on the DOCX", {k: m.get(k) for k in ("region", "region_check", "region_contact")})
+    E.RC.tailor = _real_tailor
+else:
+    print("  SKIP the real-generate rebuild (agent/userdata/candidate.md not in this checkout)")
+
+card("j-old3", "Ops PM", "Gamma", "Remote", OLD)
+
+
+class HTTPExc(Exception):
+    detail = {"error": "no model in the chain produced a usable document", "per_document": {"resume": "BudgetExceeded: spent"}}
+
+
+async def broke_gen(g, _user=""):
+    raise HTTPExc()
+
+r = asyncio.run(RB.run(HIM, generate=broke_gen))
+ck(r["state"] == "paused" and r["failed"] == 1 and "allowance" in r["note"],
+   "a spent allowance PAUSES the run after the first refusal and says it continues by itself", r.get("note"))
+
+# --- 4. wired --------------------------------------------------------------------------------------------------
+main = open(os.path.join(ROOT, "backend", "app", "main.py"), encoding="utf-8").read()
+ck("def electronic_rebuild_status(user: str = Depends(require_user))" in main
+   and "async def electronic_rebuild_start(user: str = Depends(require_user))" in main, "the routes are per signed-in account")
+ck("_rebuild.scheduler()" in main, "it runs by itself: the scheduler starts with the app")
+pj = open(os.path.join(ROOT, "frontend", "src", "pages", "Pipeline.jsx"), encoding="utf-8").read()
+ck("<Rebuild />" in pj and "/api/electronic/rebuild" in pj, "the Pipeline shows how many cards are old, with the button and progress")
+src = open(os.path.join(ROOT, "backend", "app", "rebuild.py"), encoding="utf-8").read()
+ck('os.environ.get("JHW_BOARDS_SWEEP") == "0"' in src, "never on the staging twin (no synthetic rebuilds paid for)")
+print("test_rebuild: %d failure(s)" % len(FAILS))
+sys.exit(1 if FAILS else 0)

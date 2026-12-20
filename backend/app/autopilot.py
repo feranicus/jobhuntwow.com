@@ -446,6 +446,11 @@ def lowpay_reject(owner: str, dry_run: bool = False) -> dict:
         except Exception:
             return {}
 
+    from . import lessons as _les
+    try:
+        learned = _les.for_owner(owner)      # what his own rejections taught it, applied to the backlog too
+    except Exception:
+        learned = {}
     with _lock, _con() as c:
         rows = [dict(r) for r in c.execute("SELECT id, state, why, score, job_id, campaign, title, location, url_key "
                                            "FROM items WHERE owner=? AND state IN ('queued','qualified','needs_human',"
@@ -459,7 +464,8 @@ def lowpay_reject(owner: str, dry_run: bool = False) -> dict:
             cd = card(r.get("job_id") or "")
             if cd and _t.canon_stage(cd.get("stage") or "tailored") not in ("tailored", ""):
                 continue                                   # he moved that card himself
-            reason = _lp.reject(r.get("title") or "", r.get("location") or "", cd.get("jd_text") or "")
+            reason = _lp.reject(r.get("title") or "", r.get("location") or "", cd.get("jd_text") or "") \
+                or _les.title_reason(learned, r.get("title") or "")
             if reason:
                 rej.append((r, reason))
             elif not cd.get("jd_text") and (r["state"] != "queued" or r.get("campaign") not in active):
@@ -474,14 +480,16 @@ def lowpay_reject(owner: str, dry_run: bool = False) -> dict:
                         _t.canon_stage(t.get("stage") or "tailored") != "tailored":
                     continue
                 full = card(jid)
-                reason = _lp.reject(t.get("title") or "", t.get("location") or "", full.get("jd_text") or "")
+                reason = _lp.reject(t.get("title") or "", t.get("location") or "", full.get("jd_text") or "") \
+                    or _les.title_reason(learned, t.get("title") or "")
                 if reason:
                     cards.append((jid, reason))
         except Exception as e:
             print("[autopilot] lowpay: pipeline unreadable (%s)" % type(e).__name__, flush=True)
         n_low = sum(1 for _, w in rej if w.startswith("Low pay")) + sum(1 for _, w in cards if w.startswith("Low pay"))
         n_hyb = sum(1 for _, w in rej if w.startswith("Hybrid")) + sum(1 for _, w in cards if w.startswith("Hybrid"))
-        out = {"ok": True, "low_pay": n_low, "hybrid": n_hyb, "rejected": len(rej), "cards": len(cards),
+        n_les = sum(1 for _, w in rej + cards if w.startswith("Like a job you rejected"))
+        out = {"ok": True, "low_pay": n_low, "hybrid": n_hyb, "learned": n_les, "rejected": len(rej), "cards": len(cards),
                "rescore": len(rescore), "campaign": "", "dry_run": dry_run,
                "examples": [{"title": r.get("title", ""), "why": w} for r, w in rej[:8]]}
         if dry_run:
@@ -1334,6 +1342,14 @@ def sync_from_pipeline(job_id: str, stage: str, reason: str = "") -> dict:
                 out.append(h["id"])
         elif h["state"] != "applied" and mark_applied_by_him(owner, h["id"], via="Pipeline", record=False).get("ok"):
             out.append(h["id"])
+    if stage == "rejected" and not hits:
+        # A CARD FROM THE TAILOR PAGE has no queue item - his reason still teaches the qualifier
+        try:
+            from . import lessons as _les
+            _les.record(owner, row.get("title", ""), row.get("employer", ""), reason,
+                        jd=row.get("jd_text") or "", via="Pipeline")
+        except Exception as e:
+            _log(evt="lesson_error", err="%s: %s" % (type(e).__name__, str(e)[:120]))
     return {"synced": out, "why": "" if out else "no Job Scout item for this card (or it is already applied)"}
 
 
@@ -1562,7 +1578,21 @@ def reject_item(owner: str, item_id: str, reason: str = "", via: str = "chat", a
         _event(c, item_id, r["campaign"], "REJECTED by him (%s)%s - never applied, never re-scored"
                % (via, (": " + reason) if reason else ""))
     _log(evt="autopilot_reject", item=item_id, via=via, before=st, reason=reason[:80])
+    _learn(owner, dict(r), reason, via)         # 'the employer rejected me' is filtered there: not a fit lesson
     return {"ok": True, "state_before": st, "why": why}
+
+
+def _learn(owner: str, item: dict, reason: str, via: str) -> None:
+    """Every rejection with his reason teaches the qualifier (lessons.py). Never raises."""
+    try:
+        jd = ""
+        if item.get("job_id"):
+            from . import tracker as _tr
+            jd = (_tr.get(item["job_id"]) or {}).get("jd_text") or ""
+        from . import lessons as _les
+        _les.record(owner, item.get("title", ""), item.get("company", ""), reason, jd=jd, via=via)
+    except Exception as e:
+        _log(evt="lesson_error", err="%s: %s" % (type(e).__name__, str(e)[:120]))
 
 
 def reject_by_him(owner: str, item_id: str, reason: str, via: str = "button on the job screen") -> dict:

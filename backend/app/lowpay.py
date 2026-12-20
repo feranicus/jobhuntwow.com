@@ -106,9 +106,25 @@ def _num(v, k):
     return x * 1000 if k else x
 
 
+# A JOB BOARD PAGE LISTS OTHER JOBS' SALARIES BELOW THE POSTING (2026-12-20, his AmerisourceBergen job:
+# "$76K - $119K per year" on top, then "Similar remote jobs ... $150K - $235K"). The highest salary on the
+# PAGE was another job's, so a 119k posting passed a 120k floor. Everything after the first such heading
+# belongs to somebody else.
+_OTHER_JOBS = re.compile(r"(?im)^\W*(similar (remote )?jobs|browse similar jobs|other jobs|related jobs|more jobs (at|from|like)|"
+                         r"jobs like this|you (may|might) also like|recommended jobs|\d+ (remote )?jobs at|"
+                         r"remote companies like|people also viewed)\b")
+
+
+def own_part(text: str) -> str:
+    """The posting itself, without the board's 'similar jobs' listings that follow it."""
+    t = str(text or "")
+    m = _OTHER_JOBS.search(t, 200)        # never cut inside the first lines (a title can be 'Other jobs...')
+    return t[:m.start()] if m else t
+
+
 def salaries(text: str) -> list:
     """[(annual_top, 'USD', how)] for every salary the posting STATES in EUR or USD. PURE."""
-    t = str(text or "")[:30000]
+    t = own_part(text)[:30000]
     out = []
     for m in _AMT_RX.finditer(t):
         cur = (m.group("cur") or m.group("cur2") or "").lower()
@@ -198,6 +214,18 @@ def _selftest() -> int:
         print(("  ok   " if c else "  FAIL ") + m + (" - %s" % d if d else ""))
         if not c:
             fails.append(m)
+
+    page = ("# Engineering Project Manager\nCencora, formerly AmerisourceBergen, is a global pharmaceutical company.\n"
+            "Employee count: 5000+\nSalary: $76K \u2013 $119K per year\nUnited States only\n\n## Job description\n"
+            "Typical scope of management ranges from less than $1MM to greater than $20MM per project.\n"
+            "### Salary Range*\n$76,200 - 119,460\n\n### Browse similar jobs\n## Similar remote jobs\n"
+            "### BTO Communications Lead\nSalary: $119K \u2013 $187K per year\n### Senior Director\n"
+            "Salary: $150K \u2013 $235K per year\n")
+    ck(reject("Engineering Project Manager", "United States only", page).startswith("Low pay: salary up to USD 119"),
+       "his AmerisourceBergen page: the OTHER jobs' $235K below it never lifts the posting's own $119K",
+       reject("Engineering Project Manager", "United States only", page))
+    ck(own_part("x" * 300 + "\nOther jobs at Acme\nSalary: $300K") == "x" * 300 + "\n",
+       "everything after a 'similar / other jobs' heading is somebody else's")
 
     R = reject
     ck(R("Senior Solution Consultant").startswith("Low pay: consultant"), "a consultant title")

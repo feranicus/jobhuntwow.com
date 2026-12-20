@@ -290,6 +290,42 @@ def _labelled_header(text: str) -> dict:
     return out
 
 
+def _docx_text(path: str) -> str:
+    try:
+        import docx
+        d = docx.Document(path)
+        parts = [p.text for p in d.paragraphs]
+        for t in d.tables:
+            for row in t.rows:
+                parts += [c.text for c in row.cells]
+        return "\n".join(parts)
+    except Exception as e:
+        return "UNREADABLE %s" % type(e).__name__
+
+
+def region_check(na: str, note: str, contact: dict, files: dict) -> list:
+    """[] or the problems with a North American job's DELIVERED documents: his paragraph in the letter, his
+    US address on both. Reads the rendered .docx files - the struct is not the artifact."""
+    if not na:
+        return []
+    out = []
+    docs = {os.path.basename(p): p for p in (files or {}).values() if str(p).endswith(".docx")}
+    cover = next((p for n, p in docs.items() if n.startswith("cover_letter")), "")
+    resume = next((p for n, p in docs.items() if n.startswith("resume")), "")
+    if not note:
+        out.append("%s job, but candidate.md has no us_cover_letter_note - the letter carries NO US/Canada paragraph" % na)
+    elif cover and note[:60] not in _docx_text(cover):
+        out.append("%s job, but the rendered cover letter does NOT contain his US/Canada paragraph" % na)
+    if not contact:
+        out.append("%s job, but candidate.md ## us_presence has no US address - the documents show his German one" % na)
+    else:
+        street = contact["location"].split(",")[1].strip() if "," in contact["location"] else contact["location"]
+        for name, p in (("resume", resume), ("cover letter", cover)):
+            if p and street not in _docx_text(p):
+                out.append("%s job, but the rendered %s does NOT show his US address" % (na, name))
+    return out
+
+
 def _basics(profile: Any) -> dict:
     """The contact block: a dict profile, the identity/contact/links sections of candidate.md, or - for a
     real resume with no labels - the first lines of the document itself."""
@@ -929,7 +965,7 @@ async def generate(req: GenerateReq, _user: str = Depends(require_user)):
     # companies he worked for, based in Germany, B2B freelancer since 2019, US/Canadian hours, no visa needed -
     # is PRINTED BY CODE in the letter, word for word from candidate.md `## us_presence` (us_cover_letter_note).
     from . import usjob as _us
-    na = _us.north_america(str(jd.get("location") or ""), str(jd.get("text") or ""))
+    na = _us.north_america(str(jd.get("location") or ""), str(jd.get("text") or ""), str(jd.get("title") or ""))
     region_note = (_us.presence(ptxt).get("us_cover_letter_note", "") if na else "").strip()
     if na:
         runlog.line(rid, "[region] %s job - %s" % (na, "his US/Canada paragraph is printed in the letter" if region_note
@@ -953,6 +989,14 @@ async def generate(req: GenerateReq, _user: str = Depends(require_user)):
                                     "per_document": errors, "attempts": con["attempts"]})
 
     basics = _basics(req.profile)
+    # A NORTH AMERICAN JOB GETS HIS US CONTACT BLOCK ON BOTH DOCUMENTS (2026-12-20, his Masabi job): CyberGod
+    # LLC's Delaware address and his US phone, from `## us_presence` - by code, never left to a model.
+    us_contact = _us.us_contact(_us.presence(ptxt)) if na else {}
+    if us_contact:
+        basics = dict(basics, **us_contact)
+        runlog.line(rid, "[region] header uses his US address: %s" % us_contact.get("location"))
+    elif na:
+        runlog.line(rid, "[region] %s job but NO US address in ## us_presence - the header keeps the profile's" % na)
     _plists = _profile_lists(req.profile if isinstance(req.profile, str) else "")
     # MEASURED DEFECT, FIXED HERE: documents.py renders `highlights` (line 126) and `earlier`
     # (line 157), and this struct never set either. So the 3-5 CAR highlights that are supposed to
@@ -1032,6 +1076,11 @@ async def generate(req: GenerateReq, _user: str = Depends(require_user)):
         errors.update(written["errors"])
     if not written.get("files"):
         raise HTTPException(status_code=500, detail="document rendering failed: %s" % errors)
+    # THE GUARDRAIL READS THE DELIVERED FILES (class: read the delivered artifact). A US/Canadian job whose
+    # documents lack his US address or his paragraph is named on the card - never silently shipped again.
+    region_problems = region_check(na, region_note, us_contact, written.get("files") or {})
+    for rp in region_problems:
+        runlog.line(rid, "[region] CHECK FAILED: %s" % rp)
 
     manifest = {
         "job_id": jid,
@@ -1060,7 +1109,7 @@ async def generate(req: GenerateReq, _user: str = Depends(require_user)):
         "warnings": (_truth_check(resume_struct, req.profile)
                      + ["Employer missing from the resume: %s" % m
                         for m in _missing_employers(resume_struct)]
-                     + _audit_warnings(con)),
+                     + _audit_warnings(con) + region_problems),
         "employers_missing": _missing_employers(resume_struct),
         # THE CONSENSUS RECORD. Never hidden: the auditor's corroborated findings, what it flagged
         # that we REFUSED to act on, and every rejected revision. Hiding these would defeat the
@@ -1075,6 +1124,8 @@ async def generate(req: GenerateReq, _user: str = Depends(require_user)):
         "language": lang,
         "region": na,
         "region_note_used": bool(region_note),
+        "region_contact": us_contact.get("location", ""),
+        "region_check": "ok" if na and not region_problems else ("FAILED" if region_problems else "n/a"),
         "signature": ("verbatim" if sig_pair else "translated" if sig else "none"),
         "banner_used": bool(cover_struct.get("banner")),
         "header": {"name": basics.get("name", ""), "application": _app},

@@ -360,17 +360,18 @@ function AutopilotPanel({ runId, count, sourcesButton }) {
   };
   // HIS "LOW PAY REJECT" (2026-12-20, his account only): consultant roles, Eastern Europe, LATAM, a stated
   // salary under 120k EUR/USD -> "Low pay"; clearly hybrid -> "Hybrid". Previewed, then confirmed.
+  const [showLessons, setShowLessons] = useState(false);
   const lowPay = async () => {
     try {
       const p = await postJSON("/api/autopilot/lowpay?dry_run=true", {});
       const ex = (p.examples || []).slice(0, 6).map((e) => `- ${txt(e.title)}: ${txt(e.why)}`).join("\n");
       if (!(Number(p.rejected) || Number(p.cards) || Number(p.rescore))) { setMsg("Low Pay Reject: nothing to reject or re-score"); return; }
-      if (!confirm(`Low Pay Reject:\n${Number(p.low_pay)} rejected as LOW PAY, ${Number(p.hybrid)} as HYBRID`
+      if (!confirm(`Low Pay Reject:\n${Number(p.low_pay)} rejected as LOW PAY, ${Number(p.hybrid)} as HYBRID, ${Number(p.learned) || 0} as LIKE A JOB YOU REJECTED`
         + ` (${Number(p.cards)} of them Pipeline cards from the Tailor page).\n`
         + `${Number(p.rescore)} job(s) whose posting was never read are re-scored with the same rules (nothing is sent).`
         + (ex ? `\n\nFor example:\n${ex}` : ""))) return;
       const r = await postJSON("/api/autopilot/lowpay", {});
-      setMsg(`Low Pay Reject: ${Number(r.low_pay)} low pay, ${Number(r.hybrid)} hybrid rejected; ${Number(r.rescore)} re-scored.`);
+      setMsg(`Low Pay Reject: ${Number(r.low_pay)} low pay, ${Number(r.hybrid)} hybrid, ${Number(r.learned) || 0} like a job you rejected; ${Number(r.rescore)} re-scored.`);
       setS(await getJSON(statusUrl()));
     } catch (e) { setMsg(txt(e?.message || e)); }
   };
@@ -394,6 +395,7 @@ function AutopilotPanel({ runId, count, sourcesButton }) {
   };
   return (
     <>
+      {showLessons && <Lessons />}
       <div className="row" style={{ gap: 10, flexWrap: "wrap", alignItems: "center", margin: "8px 0 14px" }}>
         {sourcesButton}
         <button className="btn sm" disabled={!runId || !(Number(count) > 0)} onClick={start}
@@ -404,6 +406,8 @@ function AutopilotPanel({ runId, count, sourcesButton }) {
         {s && s.main && <button className="btn sm ghost" onClick={lowPay}
           title="consultant roles, Eastern Europe, LATAM and any stated salary under 120k EUR/USD -> rejected as Low pay; clearly hybrid jobs -> rejected as Hybrid. The same rules now run on every job Electronic scores.">Low Pay Reject</button>}
         <button className="btn sm ghost" onClick={repair} title="every unsent job whose documents are older than the header fix is re-scored and re-tailored in place; every 'Models disagree / unavailable' job is re-scored. Nothing is sent until you press Send.">Repair: re-score + re-tailor unsent jobs</button>
+        <button className="btn sm ghost" onClick={() => setShowLessons(!showLessons)}
+          title="every job you reject WITH a reason teaches Electronic: a skill you say you do not have is rejected by code next time, and the scoring models read your reasons">{showLessons ? "Hide" : "What Electronic learned"}</button>
         <button className="btn sm ghost" onClick={rescore} title="re-judge every job an older qualifier rejected - each gets the current rules and a plain one-line reason (your Skips stay skipped)">Re-score old rejections</button>
         {/* THE STANDBY POOL (2026-12-13): another user's search runs on a sleeping Chrome slot, wiped
             when they pause, stop or log out. The home bridge, the route and the logs below are HIS. */}
@@ -993,3 +997,35 @@ function ContractTerms() {
         {c.complete ? "" : " (incomplete - answer the open/rate/currency questions)"}</p>
     </div>);
 }
+
+// WHAT ELECTRONIC LEARNED FROM HIS REJECTIONS (2026-12-20, lessons.py): every rejection with a reason, the
+// skill terms code now rejects on, and a Forget button - a lesson he cannot see or undo is not his.
+function Lessons() {
+  const [rows, setRows] = useState(null);
+  const [msg, setMsg] = useState("");
+  const load = async () => {
+    try { const r = await getJSON("/api/autopilot/lessons"); setRows(Array.isArray(r.lessons) ? r.lessons : []); }
+    catch (e) { setMsg(txt(e?.message || e)); }
+  };
+  useEffect(() => { load(); }, []);
+  const forget = async (k) => {
+    try { await postJSON("/api/autopilot/lessons/forget", { key: txt(k) }); await load(); setMsg("forgotten"); }
+    catch (e) { setMsg(txt(e?.message || e)); }
+  };
+  if (!rows) return <div className="card" style={{ marginBottom: 14 }}>{msg || "loading what Electronic learned…"}</div>;
+  return (
+    <div className="card" style={{ marginBottom: 14 }}>
+      <b>What Electronic learned from your rejections ({rows.length})</b>
+      <p className="page-sub" style={{ margin: "4px 0 10px" }}>Reject a job with a reason (Pipeline, the job screen, the chat or Telegram) and it is learned. A skill you say you do not have ("I do not know SAP") rejects new jobs with that word in the TITLE, by code. Every reason is also shown to the scoring models, so similar jobs score low. "The employer rejected me" teaches nothing - that is their answer, not your fit.</p>
+      {rows.length === 0 && <p className="page-sub">Nothing yet.</p>}
+      {rows.map((r) => (
+        <div key={txt(r.key)} className="row" style={{ gap: 10, alignItems: "center", padding: "4px 0", borderTop: "1px solid var(--line, #eee)" }}>
+          <span style={{ flex: 1 }}><b>{txt(r.title)}</b>{r.company ? ` · ${txt(r.company)}` : ""} - "{txt(r.reason)}"
+            {(r.terms || []).length > 0 && <span style={{ color: "#c0392b" }}> · rejects titles with: {(r.terms || []).map(txt).join(", ")}</span>}</span>
+          <button className="btn sm ghost" onClick={() => forget(r.key)}>Forget</button>
+        </div>))}
+      {msg && <p className="page-sub">{msg}</p>}
+    </div>
+  );
+}
+

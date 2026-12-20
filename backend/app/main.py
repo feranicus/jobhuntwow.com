@@ -258,6 +258,19 @@ except Exception as _e:      # observability must NEVER stop the app from bootin
     print('{"evt":"telemetry_init","result":"error","err":"%s"}' % repr(_e)[:160], flush=True)
 
 
+# ---- OLD DOCUMENTS ARE REBUILT BY THE SERVER (rebuild.py, 2026-12-20): every 30 min for the main account(s),
+# in place, nothing sent. Its own try: a rebuild that cannot start must never stop the app from booting.
+try:
+    from . import rebuild as _rebuild
+
+    @app.on_event("startup")
+    async def _start_rebuild():
+        import asyncio as _aio
+        _aio.create_task(_rebuild.scheduler())
+except Exception as _e:
+    print('{"evt":"rebuild_init","result":"error","err":"%s"}' % repr(_e)[:160], flush=True)
+
+
 # ---- Job Scout's ATS index (ats_feed.py): one daemon thread downloads job-board-aggregator's
 # daily feed into DATA_DIR/ats_index.sqlite and rebuilds only when the feed moves. Its own try:
 # a feed that cannot be fetched must never stop the app from booting.
@@ -1183,7 +1196,54 @@ async def autopilot_qualify(req: WorkerReq, _w: str = Depends(require_worker)):
         prof += _prof.contract_section(it.get("owner", ""))
     return await _q.qualify(it.get("title", ""), it.get("company", ""), req.jd_text, prof,
                             engagement_mode=mode, location=it.get("location", ""),
-                            owner_rules=_ap.is_main(it.get("owner", "")))
+                            owner_rules=_ap.is_main(it.get("owner", "")),
+                            lessons=_lessons_for(it.get("owner", "")))
+
+
+def _lessons_for(owner: str) -> dict:
+    """His lessons for the qualifier; a broken store is no lessons, never a failed qualify."""
+    try:
+        from . import lessons as _les
+        return _les.for_owner(owner)
+    except Exception as e:
+        print('{"evt": "lessons_unreadable", "err": "%s"}' % type(e).__name__, flush=True)
+        return {}
+
+
+class LessonForgetReq(BaseModel):
+    key: str
+
+
+@app.get("/api/electronic/rebuild")
+def electronic_rebuild_status(user: str = Depends(require_user)):
+    """How many of HIS unsent cards still carry old documents, and the rebuild's progress."""
+    from . import rebuild as _rb
+    return _rb.status(user)
+
+
+@app.post("/api/electronic/rebuild")
+async def electronic_rebuild_start(user: str = Depends(require_user)):
+    """Rebuild every stale, unsent card of THIS account now (rebuild.py) - in the background, nothing is sent."""
+    import asyncio as _aio
+    from . import rebuild as _rb
+    _rb.request(user)
+    if user not in _rb._running:
+        _aio.create_task(_rb.run(user))
+        await _aio.sleep(0)
+    return _rb.status(user)
+
+
+@app.get("/api/autopilot/lessons")
+def autopilot_lessons(user: str = Depends(require_user)):
+    """What Electronic learned from HIS rejections (each account sees only its own)."""
+    from . import lessons as _les
+    return {"lessons": _les.list_for(user)}
+
+
+@app.post("/api/autopilot/lessons/forget")
+def autopilot_lessons_forget(req: LessonForgetReq, user: str = Depends(require_user)):
+    from . import lessons as _les
+    return {"ok": _les.forget(user, req.key)}
 
 
 @app.post("/api/autopilot/worker/tailor")
@@ -1206,7 +1266,7 @@ async def autopilot_tailor(req: WorkerReq, _w: str = Depends(require_worker)):
     # A US JOB'S FORMS get his US contact block (region). The LETTER's US/Canada paragraph is printed by
     # electronic.generate itself, word for word (2026-12-19) - no longer handed to a model to paraphrase.
     from . import usjob as _us
-    reg = _us.region(it.get("location", ""), text)       # 'US' / 'IL' / '' (his contact block per country)
+    reg = _us.region(it.get("location", ""), text, it.get("title", ""))       # 'US' / 'IL' / '' (his contact block per country)
     answers = None
     # THE BASELINE OF THIS SEARCH (2026-12-13): his own resume leads the profile, his cover letter is the voice.
     from . import autopilot as _ap0

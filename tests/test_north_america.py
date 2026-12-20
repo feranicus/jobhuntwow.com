@@ -51,9 +51,14 @@ E.RC.tailor = fake
 TXT = "We are hiring a remote Director of Engineering to own the SDLC and scale our cloud platform. " * 4
 
 
-def letter(location):
+def docx_text(d, f):
+    with zipfile.ZipFile(os.path.join(d, f)) as z:
+        return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", z.read("word/document.xml").decode("utf-8")))
+
+
+def letter(location, profile=None):
     m = asyncio.run(E.generate(E.GenerateReq(jd={"title": "Director", "company": "Acme", "location": location,
-                                                 "text": TXT}, profile=PROFILE), _user="na@x.org"))
+                                                 "text": TXT}, profile=profile or PROFILE), _user="na@x.org"))
     d = E.job_dir("na@x.org", m["job_id"])
     f = [x for x in m["files"] if x.startswith("cover_letter_") and x.endswith(".docx")][0]
     with zipfile.ZipFile(os.path.join(d, f)) as z:
@@ -70,6 +75,32 @@ for loc, want in (("Austin, TX", "US"), ("Remote - United States", "US"), ("Toro
 m, t = letter("Berlin, Germany")
 ck(m["region"] == "" and "CyberGod" not in t and "NORTH AMERICAN" not in seen[-1], "a European job gets no US paragraph")
 
+# --- HIS MASABI JOB (2026-12-20): Ashby said "US - East Coast"; the letter had no paragraph, both headers his
+# German address. Now: the US paragraph AND CyberGod LLC's address + US phone on BOTH documents, read from the DOCX.
+PROFILE_US = PROFILE.replace("- us_company: CyberGod LLC\n", "- us_company: CyberGod LLC\n- us_address_line: 16192 Coastal "
+                             "Highway\n- us_city: Lewes\n- us_state_code: DE\n- us_postal_code: \"19958\"\n- us_phone: \"+13025157794\"  # US\n")
+m, t = letter("US - East Coast", PROFILE_US)
+d = E.job_dir("na@x.org", m["job_id"])
+rt = docx_text(d, [x for x in m["files"] if x.startswith("resume_") and x.endswith(".docx")][0])
+ck(m["region"] == "US" and NOTE in t, "'US - East Coast' is a US job and HIS paragraph is in the letter", m["region"])
+ck("16192 Coastal Highway" in t and "16192 Coastal Highway" in rt and "+13025157794" in rt and "Friedberg" not in rt,
+   "BOTH documents carry CyberGod LLC's US address and his US phone - not Friedberg")
+ck(m["region_check"] == "ok" and not [w for w in m["warnings"] if "US" in w and "job, but" in w],
+   "the guardrail read both DOCX files and found nothing missing", m.get("region_check"))
+mq = asyncio.run(E.generate(E.GenerateReq(jd={"title": "Technical Project Manager - New York", "company": "quantexa",
+                                              "location": "", "text": TXT}, profile=PROFILE_US), _user="na@x.org"))
+ck(mq["region"] == "US" and mq["region_check"] == "ok", "his Quantexa card: no location, '- New York' in the TITLE -> US paragraph + US address",
+   (mq["region"], mq["region_check"]))
+m2, t2 = letter("Berlin, Germany", PROFILE_US)
+rt2 = docx_text(E.job_dir("na@x.org", m2["job_id"]), [x for x in m2["files"] if x.startswith("resume_") and x.endswith(".docx")][0])
+ck("Friedberg" in rt2 and "Coastal Highway" not in rt2 and m2["region_check"] == "n/a", "a German job keeps his German address")
+m3, _ = letter("Remote (EST)", PROFILE_US.replace("- us_cover_letter_note:", "- us_note_gone:"))
+ck(m3["region_check"] == "FAILED" and any("NO US/Canada paragraph" in w for w in m3["warnings"]),
+   "a US job with no paragraph on file is NAMED on the card - never shipped silently", m3.get("region_check"))
+ck(E.region_check("US", NOTE, {"location": "CyberGod LLC, 16192 Coastal Highway, Lewes, DE 19958, USA"},
+                  {"c": os.path.join(E.job_dir("na@x.org", m2["job_id"]), [x for x in m2["files"]
+                   if x.startswith("cover_letter_") and x.endswith(".docx")][0])}) != [],
+   "NEGATIVE: the guardrail fails a cover letter that lacks the paragraph and the address")
 ck(usjob.north_america("Remote (Canada)", "You must be authorized to work in the United States or Canada.") == "CA",
    "a Canadian LOCATION wins over a posting that also names the US")
 # --- the qualifier ------------------------------------------------------------------------------
