@@ -10,9 +10,11 @@
 # ------------------------------------------------------------------ stage 1: build the SPA
 FROM node:20-slim AS fe
 WORKDIR /fe
-# package-lock.json is optional in this repo -> `npm install`, not `npm ci`.
-COPY frontend/package.json frontend/package-lock.json* ./
-RUN npm install --no-audit --no-fund
+# THE COMMITTED LOCKFILE IS WHAT IS BUILT (2026-12-20): `npm ci` installs exactly package-lock.json and fails if
+# it disagrees with package.json - `npm install` could resolve something nobody audited. tests/test_vuln_floors.py
+# reads that same lockfile.
+COPY frontend/package.json frontend/package-lock.json ./
+RUN npm ci --no-audit --no-fund
 COPY frontend/ ./
 # FRONTEND FRESHNESS, written by the SAME RUN as the build and only after it succeeds, so an old
 # dist/ can never carry it. The gate recomputes this over the shipped frontend/ (frontend_fresh).

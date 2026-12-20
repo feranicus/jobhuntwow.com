@@ -1,25 +1,34 @@
-fastapi==0.115.*
-uvicorn[standard]==0.30.*
-httpx==0.27.*
-pydantic==2.*
-python-dotenv==1.*
+# EVERY LINE IS AN EXACT PIN (2026-12-20). A range ('==0.115.*') is whatever pip resolved the day the layer
+# was built, frozen by Docker's cache - git could not say what ran. Resolved for python 3.12 / linux x86_64
+# with `uv pip compile`, every version checked against PyPI's advisory data. tests/test_vuln_floors.py
+# refuses a range and the known-vulnerable versions.
+# STARLETTE WAS HELD AT 0.46.2 BY fastapi==0.115.* (it caps starlette<0.47.0): 7 CVEs incl.
+# CVE-2026-48818 (SSRF/credential theft via UNC paths in StaticFiles) and the multipart DoS ones
+# (CVE-2025-54121, CVE-2026-54283), reachable here through every UploadFile route. fastapi 0.141
+# drops the cap; starlette 1.7.0 is the pair herkos.net and s4biz.io already run (2026-12-20).
+fastapi==0.141.1
+starlette==1.7.0
+uvicorn[standard]==0.30.6
+httpx==0.27.2
+pydantic==2.14.4
+python-dotenv==1.2.4
 # --- auth (Stage 1): signed session cookies + OTP email via the Gmail API ---
 # Password hashing uses stdlib hashlib.scrypt on purpose - no bcrypt/argon2 dependency.
 # Gmail send uses httpx (already above) for the HTTP call; google-auth mints the token.
 # `requests` is NOT optional: google.auth.transport.requests (the transport used to refresh
 # the delegated token) imports it, and without it creds.refresh() raises ImportError, which
 # auth.send_otp swallows -> every signup shows 'Could not send the verification email.'
-itsdangerous==2.*
-google-auth==2.*
-requests==2.*
-python-docx==1.1.*     # ATS-safe DOCX resume/cover (electronic.py) AND reading .docx uploads
-cryptography==51.*      # the ATS-password vault (vault.py): Fernet + HKDF, per-user keys
-pypdf==5.*             # extract text from an uploaded .pdf resume (pure python, no OS deps)
-python-pptx==1.0.*     # read the text + SPEAKER NOTES out of a .pptx attached to a card
-openpyxl==3.1.*        # read the values out of an .xlsx attached to a card
-python-multipart==0.0.*  # REQUIRED by FastAPI for UploadFile; without it the route 500s
-reportlab==4.2.*       # pure-Python PDF (no cairo/pango/wkhtmltopdf needed)
-pillow==13.*           # validate + embed the CV photo (reportlab pulls it in; pin it).
+itsdangerous==2.2.0
+google-auth==2.63.7
+requests==2.34.2
+python-docx==1.1.2     # ATS-safe DOCX resume/cover (electronic.py) AND reading .docx uploads
+cryptography==51.0.1      # the ATS-password vault (vault.py): Fernet + HKDF, per-user keys
+pypdf==6.21.4             # 5.9.0 carried 67 CVEs (crafted-PDF DoS); PdfReader runs on UPLOADED CVs
+python-pptx==1.0.2     # read the text + SPEAKER NOTES out of a .pptx attached to a card
+openpyxl==3.1.5        # read the values out of an .xlsx attached to a card
+python-multipart==0.0.37  # REQUIRED by FastAPI for UploadFile; without it the route 500s
+reportlab==4.2.5       # pure-Python PDF (no cairo/pango/wkhtmltopdf needed)
+pillow==13.0.0           # validate + embed the CV photo (reportlab pulls it in; pin it).
                        # 12.3.0 carried FIVE CRITICALs (heap overflows in TIFF/FPX/JPEG
                        # decode, argument injection into Ghostscript); fixed in 13.0.0 and
                        # the Trivy gate stopped the promotion on them, which is its job.
@@ -27,7 +36,38 @@ pillow==13.*           # validate + embed the CV photo (reportlab pulls it in; p
                        # its own wheel METADATA), and 13.0.0 needs Python >=3.11 - the
                        # image is python:3.12-slim, so both hold.
 # geoip country lookup for observability.py (DB-IP Lite, no API key). §6.
-maxminddb==2.*
+maxminddb==2.8.2
 # Stapply's job dataset (stapply.py): DuckDB reads the remote Parquet with HTTP range requests
 # and only the columns/rows we keep. httpfs is installed at image build (Dockerfile.web).
-duckdb==1.5.*
+duckdb==1.5.6
+
+# --- transitive, pinned from the same resolution (what the image really installs; markers keep a
+#     Windows developer machine from being asked for uvloop) ---
+annotated-doc==0.0.7
+annotated-types==0.8.0
+anyio==4.16.0
+certifi==2026.11.20
+cffi==2.1.1 ; platform_python_implementation != 'PyPy'
+chardet==7.7.0
+charset-normalizer==3.5.3
+click==8.5.1
+colorama==0.4.6 ; sys_platform == 'win32'
+et-xmlfile==2.0.0
+h11==0.16.0
+httpcore==1.0.9
+httptools==0.9.0
+idna==3.22
+lxml==6.2.1
+pyasn1==0.6.5
+pyasn1-modules==0.4.2
+pycparser==3.12 ; implementation_name != 'PyPy' and platform_python_implementation != 'PyPy'
+pydantic-core==2.50.5
+pyyaml==6.0.5
+sniffio==1.3.1
+typing-extensions==4.16.0
+typing-inspection==0.4.5
+urllib3==2.8.1
+uvloop==0.24.0 ; platform_python_implementation != 'PyPy' and sys_platform != 'cygwin' and sys_platform != 'win32'
+watchfiles==1.3.0
+websockets==17.4
+xlsxwriter==3.3.7

@@ -61,3 +61,6 @@ docs/onboarding/*.pptx
 
 # every `python ship.py` run, saved by release_log.py (emailed + sent to Telegram; never committed)
 release-logs/
+
+# CVE status reports: a map of our open vulnerabilities. Never into git.
+security-reports/

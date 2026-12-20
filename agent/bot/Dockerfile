@@ -1,6 +1,7 @@
 # Candidate agent — Cassandra-style. Tiny by design: no browser, no terminal, no agent framework.
 FROM python:3.12-slim
-RUN pip install --no-cache-dir httpx
+# exact pin (2026-12-20): a bare `httpx` was whatever pip found the day the layer was built
+RUN pip install --no-cache-dir httpx==0.29.0
 WORKDIR /app
 COPY jhw_bot.py /app/jhw_bot.py
 # his documents (files he sends in Telegram) - ONE home, shared with the form engine

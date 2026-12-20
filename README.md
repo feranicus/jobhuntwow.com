@@ -831,3 +831,7 @@ card still at Tailored that was made before the current rules (name/"Application
 paragraph + US address on US/Canadian jobs). The Pipeline page shows how many are left and has a "Rebuild them
 now" button. Nothing is sent; sent, moved and Submit-clicked cards are never touched. Off on the staging twin.
 
+
+## Dependencies are exact pins
+
+`backend/requirements.txt` pins every package (direct and transitive) exactly; the frontend and the Stagehand service build their committed lockfiles with `npm ci`. `tests/test_vuln_floors.py` refuses ranges and the known-vulnerable versions (starlette, pypdf, vite, postcss, undici...).

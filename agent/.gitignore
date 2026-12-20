@@ -2,6 +2,8 @@
 linkedin_cookies.json
 *.json
 !package.json
+# the Stagehand service's LOCKFILE is source: its Dockerfile runs `npm ci` on it (2026-12-20, undici fix)
+!stagehand-svc/package-lock.json
 # test fixtures are SOURCE: public ATS form schemas the gate reads (CI checkout must have them)
 !flows/fixtures/**/*.json
 .env

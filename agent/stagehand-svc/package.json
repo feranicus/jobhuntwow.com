@@ -3,10 +3,15 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "scripts": { "start": "node --experimental-strip-types server.ts" },
+  "scripts": {
+    "start": "node --experimental-strip-types server.ts"
+  },
   "dependencies": {
-    "@browserbasehq/stagehand": "^3.7.0",
+    "@browserbasehq/stagehand": "3.7.5",
     "@filed/playjev": "0.1.0",
-    "playwright": "^1.50.0"
+    "playwright": "1.66.1"
+  },
+  "overrides": {
+    "undici": "6.29.2"
   }
 }

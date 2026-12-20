@@ -259,6 +259,9 @@ function AutopilotPanel({ runId, count, sourcesButton }) {
     if (new URLSearchParams(window.location.search).get("item")) window.history.back();
     setOpenItem("");
   };
+  // EVERY HOOK ABOVE THE FIRST EARLY RETURN (2026-12-20): this useState sat below `if (!s ...) return`, so the
+  // second render called one hook more than the first -> React #310 and a white Job Scout in production.
+  const [showLessons, setShowLessons] = useState(false);
   const [view, setView] = useState("live");       // what the live window shows ("live" = the event feed)
   const [viewText, setViewText] = useState("");
   const pageRef = useRef(0), filterRef = useRef(""), trackRef = useRef("");
@@ -360,7 +363,6 @@ function AutopilotPanel({ runId, count, sourcesButton }) {
   };
   // HIS "LOW PAY REJECT" (2026-12-20, his account only): consultant roles, Eastern Europe, LATAM, a stated
   // salary under 120k EUR/USD -> "Low pay"; clearly hybrid -> "Hybrid". Previewed, then confirmed.
-  const [showLessons, setShowLessons] = useState(false);
   const lowPay = async () => {
     try {
       const p = await postJSON("/api/autopilot/lowpay?dry_run=true", {});
