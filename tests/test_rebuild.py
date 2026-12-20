@@ -196,6 +196,44 @@ async def _starts():
 ok, held = asyncio.run(_starts())
 ck(ok and held >= 1, "start() keeps a STRONG reference to its task (a bare create_task can be garbage-collected mid-run)")
 
+# --- 3d. HIS 16:36 RUN: 45 of 45 'the posting text was never stored on this card' - read it again from the link ---
+import sqlite3 as _sq  # noqa: E402
+card("j-nolink-text", "Cloud PM", "Acme", "Remote", OLD)
+card("j-thin", "Senior Solution Architect", "dynata", "Remote", OLD)
+card("j-bare", "", "", "", OLD)
+with _sq.connect(os.environ["JHW_TRACKER_DB"]) as c:
+    c.execute("UPDATE applications SET jd_text='' WHERE job_id IN ('j-nolink-text','j-thin','j-bare')")
+    c.execute("UPDATE applications SET jd_url='' WHERE job_id IN ('j-thin','j-bare')")
+fetched = []
+
+
+async def fake_fetch(url):
+    fetched.append(url)
+    return {"status": "ok", "text": "We are hiring a Cloud PM to run AWS migrations for banks. " * 20,
+            "location": "Berlin, Germany"}
+
+RB._FETCH = fake_fetch
+got = []
+
+
+async def rec_gen(g, _user=""):
+    got.append((g.job_id, len(g.jd.get("text") or ""), g.jd.get("location")))
+    return await fake_gen(g, _user)
+
+RB.request(HIM)
+r = asyncio.run(RB.run(HIM, generate=rec_gen))
+RB._FETCH = None
+by = {j: (n, loc) for j, n, loc in got}
+res = {it["job_id"]: it for it in r["items"]}
+ck(fetched == ["https://x.org/j-nolink-text"] and by.get("j-nolink-text", (0,))[0] > 1000,
+   "a card with NO stored text is read again from its LINK and rebuilt (it was 'never stored', 45 of 45)", by.get("j-nolink-text"))
+ck(res.get("j-thin", {}).get("ok") and by.get("j-thin", (0,))[0] >= 40,
+   "a card with no text and no link is rebuilt from its own title and employer, like the worker pads a thin scrape",
+   res.get("j-thin"))
+ck(res.get("j-bare") and not res["j-bare"]["ok"] and "no title" in res["j-bare"]["why"],
+   "only a card with no text, no title and no link is refused - and says so", res.get("j-bare"))
+ck("read again from the posting" in RB.read_log(HIM), "the log says WHERE the posting came from")
+
 # --- 4. wired --------------------------------------------------------------------------------------------------
 main = open(os.path.join(ROOT, "backend", "app", "main.py"), encoding="utf-8").read()
 ck("def electronic_rebuild_status(user: str = Depends(require_user))" in main

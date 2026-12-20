@@ -581,6 +581,7 @@ function Rebuild() {
         : stale > 0
           ? <span><b>{stale}</b> unsent card(s) still have OLD documents. <button className="btn sm" onClick={start}>Rebuild them now</button> (it also runs by itself every 30 min)</span>
           : <span className="muted">Every unsent card has current documents.</span>}
+      {!s.running && s.finished > 0 && <div className="muted">Last run, {new Date(Number(s.finished) * 1000).toLocaleTimeString()}: <b>{Number(s.done) || 0} rebuilt</b>, {Number(s.failed) || 0} failed (the log below says why for each).</div>}
       {s.note && <div className="muted">{txt(s.note)}</div>}
       {last && <div className="muted">last: {txt(last.title) || "(no title)"} - {txt(last.company) || "(no employer)"}: {last.ok ? "rebuilt" : "NOT rebuilt - " + txt(last.why)}</div>}
       {Number(s.skipped) > 0 && !s.running && <div className="muted">{Number(s.skipped)} card(s) failed before and are skipped by the automatic rounds - "Rebuild them now" tries them again.</div>}

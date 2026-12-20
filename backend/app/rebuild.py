@@ -161,18 +161,53 @@ def profile_for(owner: str) -> str:
     return _prof.render_candidate_md(owner, owner)
 
 
+_FETCH = None        # tests inject a stub; None = jd_ingest.from_url (the Tailor page's own URL reader)
+
+
+async def _read_posting(card: dict) -> tuple:
+    """(text, how, location) - the card's stored posting; if that is thin, the posting READ AGAIN from its link
+    (Greenhouse / Lever / Ashby / SmartRecruiters / Workday APIs, else the page); if that fails too, the card's own
+    title, employer, location and link - exactly what the worker pads a thin scrape with. ('' , why, '') only
+    when there is not even a title."""
+    stored = str(card.get("jd_text") or "").strip()
+    url = str(card.get("jd_url") or card.get("sent_url") or "").strip()
+    if len(stored) >= 400:
+        return stored, "stored on the card", ""
+    got, note = {}, ""
+    if url:
+        try:
+            from . import jd_ingest as _ji
+            got = await asyncio.wait_for((_FETCH or _ji.from_url)(url), timeout=60) or {}
+        except Exception as e:
+            note = "%s: %s" % (type(e).__name__, str(e)[:120])
+        ftxt = str(got.get("text") or "").strip()
+        if got.get("status") == "ok" and len(ftxt) > len(stored) and len(ftxt) >= 200:
+            return ftxt, "read again from the posting (%s)" % url[:120], str(got.get("location") or "")
+        note = note or str(got.get("note") or got.get("status") or "")[:160]
+    title, emp = str(card.get("title") or "").strip(), str(card.get("employer") or "").strip()
+    if not (title or stored):
+        return "", "no posting text, no title and the link could not be read (%s)" % (note or "no link"), ""
+    pad = ("Job title: %s\nEmployer: %s\nLocation: %s\nPosting: %s\n\n%s"
+           % (title, emp, card.get("location") or "", url, stored)).strip()
+    return pad, ("the card's own text, thin (%d chars) - the link could not be read: %s"
+                 % (len(stored), note or "no link") if url else "the card's title and employer only - it has no link"), ""
+
+
 async def rebuild_one(owner: str, job: dict, profile: str, generate=None) -> tuple:
     """(ok, why). The SAME path as the worker's tailor: in place, the search's baseline, the card's own posting."""
     from . import tracker as _t, electronic as _el, jd_ingest as _ji, autopilot as _ap, llm_meter as _lm
     card = _t.get(job["job_id"]) or {}
-    text = str(card.get("jd_text") or "").strip()
-    if len(text) < 200:
-        return False, "the posting text was never stored on this card - re-read it on the card first"
+    text, how, loc = await _read_posting(card)
+    if not text:
+        return False, how
+    say(owner, "      posting: %s (%d chars)" % (how, len(text)))
     jd = _ji.from_text(text, title=card.get("title", ""), company=card.get("employer", ""), url=card.get("jd_url", ""))
+    if jd.get("status") != "ok":
+        return False, "the posting could not be parsed: %s" % jd.get("note", "")
     jd["title"] = card.get("title") or jd.get("title", "")
     jd["company"] = card.get("employer") or jd.get("company", "")
-    if card.get("location"):
-        jd["location"] = card["location"]
+    if card.get("location") or loc:
+        jd["location"] = card.get("location") or loc
     prof, answers, evidence = profile, None, None
     if job.get("campaign"):
         prof, extra, evidence = _ap.baseline_tailor_inputs(_ap.baseline_campaign(job["campaign"], job.get("item", "")), profile)
