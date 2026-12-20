@@ -564,7 +564,9 @@ export default function Pipeline() {
 function Rebuild() {
   const [s, setS] = useState(null);
   const load = async () => { try { setS(await getJSON("/api/electronic/rebuild")); } catch (e) { setS({ note: txt(e?.message || e) }); } };
-  useEffect(() => { load(); const t = setInterval(load, 15000); return () => clearInterval(t); }, []);
+  const running = !!(s && s.running);
+  useEffect(() => { load(); const t = setInterval(load, running ? 4000 : 15000); return () => clearInterval(t); }, [running]);
+  const [showLog, setShowLog] = useState(false);
   if (!s) return null;
   const stale = Number(s.stale_now) || 0;
   const start = async () => {
@@ -580,7 +582,14 @@ function Rebuild() {
           ? <span><b>{stale}</b> unsent card(s) still have OLD documents. <button className="btn sm" onClick={start}>Rebuild them now</button> (it also runs by itself every 30 min)</span>
           : <span className="muted">Every unsent card has current documents.</span>}
       {s.note && <div className="muted">{txt(s.note)}</div>}
-      {last && <div className="muted">last: {txt(last.title)} - {txt(last.company)}: {last.ok ? "rebuilt" : "NOT rebuilt - " + txt(last.why)}</div>}
+      {last && <div className="muted">last: {txt(last.title) || "(no title)"} - {txt(last.company) || "(no employer)"}: {last.ok ? "rebuilt" : "NOT rebuilt - " + txt(last.why)}</div>}
+      {Number(s.skipped) > 0 && !s.running && <div className="muted">{Number(s.skipped)} card(s) failed before and are skipped by the automatic rounds - "Rebuild them now" tries them again.</div>}
+      <div className="row" style={{ gap: 10, marginTop: 6 }}>
+        <button className="btn sm ghost" onClick={() => setShowLog(!showLog)}>{showLog ? "Hide" : "Show"} the rebuild log</button>
+        <a className="btn sm ghost" href="/api/electronic/rebuild/log">Download the log</a>
+      </div>
+      {showLog && <pre style={{ maxHeight: 260, overflow: "auto", fontSize: 12, background: "#0f172a", color: "#e2e8f0",
+        padding: 10, borderRadius: 8, marginTop: 6, whiteSpace: "pre-wrap" }}>{txt(s.log) || "(nothing logged yet)"}</pre>}
     </div>
   );
 }

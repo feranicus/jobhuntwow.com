@@ -266,7 +266,8 @@ try:
     @app.on_event("startup")
     async def _start_rebuild():
         import asyncio as _aio
-        _aio.create_task(_rebuild.scheduler())
+        _t = _aio.create_task(_rebuild.scheduler())
+        _rebuild._tasks.add(_t)                  # a strong reference, or the scheduler can be collected
 except Exception as _e:
     print('{"evt":"rebuild_init","result":"error","err":"%s"}' % repr(_e)[:160], flush=True)
 
@@ -1227,10 +1228,19 @@ async def electronic_rebuild_start(user: str = Depends(require_user)):
     import asyncio as _aio
     from . import rebuild as _rb
     _rb.request(user)
-    if user not in _rb._running:
-        _aio.create_task(_rb.run(user))
-        await _aio.sleep(0)
+    _rb.start(user)                  # holds a STRONG reference to the task (a bare create_task can be collected)
+    await _aio.sleep(0)
     return _rb.status(user)
+
+
+@app.get("/api/electronic/rebuild/log")
+def electronic_rebuild_log(user: str = Depends(require_user)):
+    """The rebuild's whole log for THIS account, as a download."""
+    from fastapi.responses import Response
+    from . import rebuild as _rb
+    body = _rb.read_log(user) or "(the rebuild has not run for this account yet)\n"
+    return Response(body, media_type="text/plain; charset=utf-8",
+                    headers={"Content-Disposition": 'attachment; filename="rebuild-%s.log"' % time.strftime("%Y%m%d-%H%M")})
 
 
 @app.get("/api/autopilot/lessons")

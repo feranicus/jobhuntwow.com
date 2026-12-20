@@ -28,16 +28,69 @@ import time
 
 REBUILD_EVERY_S = int(os.environ.get("JHW_REBUILD_EVERY_S", "1800"))
 _running: set = set()
+_tasks: set = set()          # STRONG references: asyncio keeps only a weak one, and a garbage-collected task simply
+                             # stops mid-run with nothing logged - his "after a few it stops" (2026-12-20)
+JOB_TIMEOUT_S = int(os.environ.get("JHW_REBUILD_JOB_TIMEOUT_S", "900"))
+LOG_MAX = 2_000_000
 _state: dict = {}            # owner -> {state, total, done, failed, left, current, note, started, finished, items}
+
+
+def log_path(owner: str) -> str:
+    import hashlib
+    from . import autopilot as _ap
+    d = os.path.join(os.path.dirname(_ap.db_path()) or ".", "rebuild")
+    os.makedirs(d, exist_ok=True)
+    return os.path.join(d, hashlib.sha256(str(owner or "").lower().encode()).hexdigest()[:20] + ".log")
+
+
+def say(owner: str, line: str) -> None:
+    """One line of the rebuild's LIVE log (his order: "I need also live log here and a possibility to download")."""
+    try:
+        p = log_path(owner)
+        if os.path.exists(p) and os.path.getsize(p) > LOG_MAX:
+            with open(p, "rb") as f:
+                keep = f.read()[-LOG_MAX // 2:]
+            with open(p, "wb") as f:
+                f.write(keep)
+        with open(p, "a", encoding="utf-8") as f:
+            f.write("%s  %s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), line))
+    except Exception as e:
+        _log(evt="rebuild_log_unwritable", err="%s: %s" % (type(e).__name__, str(e)[:120]))
+
+
+def read_log(owner: str, tail: int = 0) -> str:
+    try:
+        with open(log_path(owner), encoding="utf-8", errors="replace") as f:
+            t = f.read()
+    except OSError:
+        return ""
+    if tail:
+        t = "\n".join(t.splitlines()[-tail:])
+    return t
+
+
+def start(owner: str, generate=None) -> bool:
+    """Start a run in the background, holding a STRONG reference to its task. False if one is already running."""
+    owner = str(owner or "").strip().lower()
+    if owner in _running:
+        return False
+    t = asyncio.get_event_loop().create_task(run(owner, generate=generate))
+    _tasks.add(t)
+    t.add_done_callback(_tasks.discard)
+    return True
 
 
 def stale_reasons(manifest: dict, card: dict) -> list:
     """PURE. [] = the documents are current."""
     m = manifest if isinstance(manifest, dict) else {}
     out = []
-    h = m.get("header") if isinstance(m.get("header"), dict) else {}
-    if not h or not str(h.get("application") or "").strip():
-        out.append("made before the header fix (no 'Application for' line)")
+    h = m.get("header") if isinstance(m.get("header"), dict) else None
+    # THE HEADER RECORD, NOT ITS 'Application for' TEXT (2026-12-20): a card whose posting names no role gets an
+    # EMPTY application line by design (doclang.application_line), so "no application text" called every rebuilt
+    # copy of such a card old again - "rebuilt but still: made before the header fix", forever.
+    if h is None:
+        out.append("made before the header fix (no header record)")
+        h = {}
     if re.search(r"certified|practitioner|candidate$", str(h.get("name") or ""), re.I):
         out.append("the header's name is '%s'" % h.get("name"))
     if m.get("cover_format") != "top5":
@@ -128,11 +181,15 @@ async def rebuild_one(owner: str, job: dict, profile: str, generate=None) -> tup
     g = _el.GenerateReq(jd=jd, profile=prof, cover_format="top5", answers=answers, evidence=evidence or None,
                         job_id=job["job_id"])
     try:
-        out = await (generate or _el.generate)(g, _user=owner)
+        out = await asyncio.wait_for((generate or _el.generate)(g, _user=owner), timeout=JOB_TIMEOUT_S)
+    except asyncio.TimeoutError:
+        return False, "the tailor did not finish within %d s - skipped, the next round tries again" % JOB_TIMEOUT_S
     except Exception as e:
         d = getattr(e, "detail", None)
-        msg = json.dumps(d)[:300] if d is not None else "%s: %s" % (type(e).__name__, str(e)[:200])
+        msg = json.dumps(d)[:600] if d is not None else "%s: %s" % (type(e).__name__, str(e)[:300])
         return False, msg
+    for w in (out.get("warnings") or [])[:6]:
+        say(owner, "      warning: %s" % str(w)[:200])
     left = stale_reasons(_manifest(owner, job["job_id"]), _t.get(job["job_id"]) or card)
     if left:
         return False, "rebuilt but still: " + "; ".join(left)
@@ -162,9 +219,19 @@ async def run(owner: str, generate=None, limit: int = 0) -> dict:
                   started=time.time(), finished=0, items=[])
         _log(evt="rebuild_start", owner=owner, total=len(jobs))
         profile = profile_for(owner)
-        for j in jobs:
-            st["current"] = "%s - %s" % (j["title"], j["company"])
-            ok, why = await rebuild_one(owner, j, profile, generate=generate)
+        say(owner, "=== rebuild started: %d old card(s) (%d skipped after failing before - the button retries them); "
+                   "profile: %s, %d chars" % (len(jobs), len(gave_up), "the twin's candidate.md" if "## " in profile[:4000]
+                                              else "the profile bank", len(profile)))
+        for n, j in enumerate(jobs, 1):
+            label = "%s - %s" % (j["title"] or "(no title)", j["company"] or "(no employer)")
+            st["current"] = label
+            say(owner, "[%d/%d] %s  (%s)  why: %s" % (n, len(jobs), label, j["job_id"], "; ".join(j["why"])))
+            t0 = time.time()
+            try:
+                ok, why = await rebuild_one(owner, j, profile, generate=generate)
+            except Exception as e:                   # one card must never end the run for all the others
+                ok, why = False, "%s: %s" % (type(e).__name__, str(e)[:300])
+            say(owner, "      %s in %ds: %s" % ("REBUILT" if ok else "FAILED", int(time.time() - t0), why))
             st["items"] = (st["items"] + [{"job_id": j["job_id"], "title": j["title"], "company": j["company"],
                                            "was": j["why"], "ok": ok, "why": why}])[-200:]
             st["done" if ok else "failed"] += 1
@@ -175,9 +242,11 @@ async def run(owner: str, generate=None, limit: int = 0) -> dict:
             if not ok and _budget_refused(why):
                 st.update(state="paused", note="paused: the daily AI allowance is spent - it continues by itself "
                                                "in the next round (%d min)" % (REBUILD_EVERY_S // 60))
+                say(owner, "=== PAUSED: %s" % st["note"])
                 break
         else:
             st["state"] = "done"
+        say(owner, "=== rebuild %s: %d rebuilt, %d failed, %d left" % (st["state"], st["done"], st["failed"], st["left"]))
         st["current"], st["finished"] = "", time.time()
         _log(evt="rebuild_end", owner=owner, state=st["state"], done=st["done"], failed=st["failed"], left=st["left"])
         return dict(st)
@@ -194,7 +263,8 @@ def status(owner: str) -> dict:
         st["stale_now"] = None
         st["note"] = (st.get("note") or "") + " (could not count: %s)" % type(e).__name__
     st["running"] = owner in _running
-    st.pop("gave_up", None)
+    st["skipped"] = len(st.pop("gave_up", None) or {})
+    st["log"] = read_log(owner, tail=40)
     return st
 
 

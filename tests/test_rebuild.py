@@ -58,6 +58,10 @@ ck(RB.stale_reasons(GOOD, {"title": "Senior Technical Product/Project Manager", 
 ck(RB.stale_reasons(dict(GOOD, region_check="ok"), {"location": "Palo Alto, CA"}) == [] and
    RB.stale_reasons(GOOD, {"location": "Berlin, Germany"}) == [], "current documents are left alone")
 
+ck(RB.stale_reasons(dict(GOOD, header={"name": "Evgeny Vainshtein", "application": ""}), {}) == [],
+   "his 'API' card: a posting with NO role has an empty 'Application for' line by design - rebuilt, it is CURRENT "
+   "(it was 'rebuilt but still: made before the header fix', forever)")
+
 # --- 2. which cards ---------------------------------------------------------------------------------------------
 card("j-mudflap", "Director of Engineering", "mudflap", "Palo Alto, CA", dict(GOOD))
 card("j-old", "IT Project Manager", "Acme", "Remote", OLD)
@@ -151,13 +155,56 @@ r = asyncio.run(RB.run(HIM, generate=broke_gen))
 ck(r["state"] == "paused" and r["failed"] == 1 and "allowance" in r["note"],
    "a spent allowance PAUSES the run after the first refusal and says it continues by itself", r.get("note"))
 
+# --- 3c. one card that crashes does not end the run; every step is in the LIVE log ------------------------------
+card("j-crash", "Crash PM", "Boom", "Remote", OLD)
+card("j-after", "After PM", "Fine", "Remote", OLD)
+seen = []
+
+
+async def crashing_gen(g, _user=""):
+    seen.append(g.job_id)
+    if g.job_id == "j-crash":
+        raise ValueError("the renderer fell over")
+    return await fake_gen(g, _user)
+
+_real_one = RB.rebuild_one
+
+
+async def crashing_one(owner, job, profile, generate=None):       # a crash OUTSIDE generate (rebuild_one's own code)
+    if job["job_id"] == "j-crash":
+        seen.append("j-crash")
+        raise ValueError("the renderer fell over")
+    return await _real_one(owner, job, profile, generate=generate)
+
+RB.rebuild_one = crashing_one
+RB.request(HIM)
+r = asyncio.run(RB.run(HIM, generate=crashing_gen))
+RB.rebuild_one = _real_one
+ck("j-crash" in seen and "j-after" in seen and r["state"] == "done", "a card that CRASHES is logged and the run goes on to the next", seen)
+lg = RB.read_log(HIM)
+ck("=== rebuild started" in lg and "FAILED" in lg and "the renderer fell over" in lg and "REBUILT" in lg
+   and "=== rebuild done" in lg, "the live log names every card, why it was old, what happened and how it ended", lg[-400:])
+st = RB.status(HIM)
+ck("REBUILT" in st["log"] and st["running"] is False, "...and /rebuild carries its last lines for the page")
+
+
+async def _starts():
+    ok = RB.start("tasks@x.org", generate=fake_gen)
+    held = len(RB._tasks)
+    await asyncio.sleep(0.05)
+    return ok, held
+ok, held = asyncio.run(_starts())
+ck(ok and held >= 1, "start() keeps a STRONG reference to its task (a bare create_task can be garbage-collected mid-run)")
+
 # --- 4. wired --------------------------------------------------------------------------------------------------
 main = open(os.path.join(ROOT, "backend", "app", "main.py"), encoding="utf-8").read()
 ck("def electronic_rebuild_status(user: str = Depends(require_user))" in main
    and "async def electronic_rebuild_start(user: str = Depends(require_user))" in main, "the routes are per signed-in account")
-ck("_rebuild.scheduler()" in main, "it runs by itself: the scheduler starts with the app")
+ck("_rebuild.scheduler()" in main and "_rebuild._tasks.add(_t)" in main, "it runs by itself: the scheduler starts with the app, held")
+ck('@app.get("/api/electronic/rebuild/log")' in main and "_rb.start(user)" in main, "the log downloads; the button starts a held task")
 pj = open(os.path.join(ROOT, "frontend", "src", "pages", "Pipeline.jsx"), encoding="utf-8").read()
-ck("<Rebuild />" in pj and "/api/electronic/rebuild" in pj, "the Pipeline shows how many cards are old, with the button and progress")
+ck("<Rebuild />" in pj and "/api/electronic/rebuild" in pj and "/api/electronic/rebuild/log" in pj and "s.log" in pj,
+   "the Pipeline shows how many cards are old, the button, progress, the LIVE log and its download")
 src = open(os.path.join(ROOT, "backend", "app", "rebuild.py"), encoding="utf-8").read()
 ck('os.environ.get("JHW_BOARDS_SWEEP") == "0"' in src, "never on the staging twin (no synthetic rebuilds paid for)")
 print("test_rebuild: %d failure(s)" % len(FAILS))
