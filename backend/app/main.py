@@ -888,6 +888,21 @@ def autopilot_start(req: AutopilotStartReq, user: str = Depends(require_user)):
     return out
 
 
+@app.post("/api/autopilot/lowpay")
+def autopilot_lowpay(dry_run: bool = False, user: str = Depends(require_user)):
+    """HIS "Low Pay Reject" button (2026-12-20, his account only): consultant roles, Eastern Europe, LATAM, a
+    stated salary under 120k EUR/USD, clearly hybrid jobs -> rejected with 'Low pay' / 'Hybrid'; jobs whose
+    posting the server has never read are re-scored (the same rules run in the qualifier). Nothing is sent."""
+    from . import autopilot as _ap
+    if not _ap.is_main(user):
+        raise HTTPException(status_code=403, detail="Low Pay Reject is his own rule set")
+    out = _ap.lowpay_reject(user, dry_run=dry_run)
+    if out.get("campaign"):
+        from . import pool as _pool
+        out["pool"] = _pool.acquire(user)
+    return out
+
+
 @app.post("/api/autopilot/repair")
 def autopilot_repair(dry_run: bool = False, user: str = Depends(require_user)):
     """RE-TAILOR every unsent job whose documents predate the header fix, and RE-SCORE every job with no
@@ -1167,7 +1182,8 @@ async def autopilot_qualify(req: WorkerReq, _w: str = Depends(require_worker)):
         from . import profiles as _prof
         prof += _prof.contract_section(it.get("owner", ""))
     return await _q.qualify(it.get("title", ""), it.get("company", ""), req.jd_text, prof,
-                            engagement_mode=mode)
+                            engagement_mode=mode, location=it.get("location", ""),
+                            owner_rules=_ap.is_main(it.get("owner", "")))
 
 
 @app.post("/api/autopilot/worker/tailor")
@@ -1185,13 +1201,13 @@ async def autopilot_tailor(req: WorkerReq, _w: str = Depends(require_worker)):
         text = ("Job title: %s\nEmployer: %s\nPosting: %s\n\n%s"
                 % (it.get("title", ""), it.get("company", ""), it.get("url", ""), text)).strip()
     jd = _ji.from_text(text, title=it.get("title", ""), company=it.get("company", ""), url=it.get("url", ""))
-    # A US JOB (his rule, 2026-12-11): the cover letter states where he works from and how he can be
-    # engaged - his own words from candidate.md `## us_presence`, handed over as a confirmed fact.
+    if not jd.get("location") and it.get("location"):
+        jd["location"] = it["location"]              # the queue knows where the job is: US/Canada is decided from it
+    # A US JOB'S FORMS get his US contact block (region). The LETTER's US/Canada paragraph is printed by
+    # electronic.generate itself, word for word (2026-12-19) - no longer handed to a model to paraphrase.
     from . import usjob as _us
     reg = _us.region(it.get("location", ""), text)       # 'US' / 'IL' / '' (his contact block per country)
-    us = reg == "US"
-    note = _us.presence(req.profile if isinstance(req.profile, str) else "").get("us_cover_letter_note", "") if us else ""
-    answers = {"US employer - the cover letter MUST include this, in substance, as its own short paragraph": note} if note else None
+    answers = None
     # THE BASELINE OF THIS SEARCH (2026-12-13): his own resume leads the profile, his cover letter is the voice.
     from . import autopilot as _ap0
     prof, extra, evidence = _ap0.baseline_tailor_inputs(_ap0.baseline_campaign(it.get("campaign", ""), it.get("id", "")),

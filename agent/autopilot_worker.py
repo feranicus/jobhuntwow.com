@@ -972,7 +972,7 @@ def n_qualify(s):
              "verdict": q.get("verdict", ""), "why": q.get("why", "")}
     # THE TRACK IT WAS SCORED ON (2026-12-18): contract or permanent, and the engagement code read from the
     # posting - Job Scout's results filter and FIT badge read these keys from the stored score.
-    for k in ("track", "engagement", "ev"):
+    for k in ("track", "engagement", "ev", "region"):
         if q.get(k) is not None:
             score[k] = q.get(k)
     if q.get("verdict") != "qualified":

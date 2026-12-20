@@ -423,6 +423,99 @@ def repair(owner: str, dry_run: bool = False) -> dict:
             "from_pipeline": len(cards), "no_link": no_link}
 
 
+# HIS "LOW PAY REJECT" BUTTON (2026-12-20, his account only). The rules live in lowpay.py (one home) and run in
+# the qualifier for every job scored from now on; this applies them to what is ALREADY in the queue and on his
+# board. Evidence: the title, the location, and the posting text the server holds (a tailored job's Pipeline
+# card). A job whose posting the server never read is RE-SCORED (fetched, the same rules, then the models) in a
+# parked run - nothing is sent until he presses Send. Untouched: applied jobs, rejections, his skips, a job
+# whose Submit was clicked (it may already be with the employer), cards he moved past Tailored.
+def lowpay_reject(owner: str, dry_run: bool = False) -> dict:
+    from . import lowpay as _lp
+    owner = str(owner or "").strip().lower()
+    if not is_main(owner):
+        return {"ok": False, "why": "Low Pay Reject is his own rule set"}
+    now = int(time.time())
+    try:
+        from . import tracker as _t
+    except Exception:
+        _t = None
+
+    def card(jid):
+        try:
+            return (_t.get(jid) or {}) if (_t and jid) else {}
+        except Exception:
+            return {}
+
+    with _lock, _con() as c:
+        rows = [dict(r) for r in c.execute("SELECT id, state, why, score, job_id, campaign, title, location, url_key "
+                                           "FROM items WHERE owner=? AND state IN ('queued','qualified','needs_human',"
+                                           "'hold','failed')", (owner,))]
+        active = {r["id"] for r in c.execute("SELECT id FROM campaigns WHERE state='active'")}
+        rej, rescore = [], []
+        for r in rows:
+            why = str(r.get("why") or "")
+            if why.startswith(("Skipped by you", "Paused by you", REJECTED_BY_YOU, DUPLICATE_OF)) or MAYBE_SENT.search(why):
+                continue
+            cd = card(r.get("job_id") or "")
+            if cd and _t.canon_stage(cd.get("stage") or "tailored") not in ("tailored", ""):
+                continue                                   # he moved that card himself
+            reason = _lp.reject(r.get("title") or "", r.get("location") or "", cd.get("jd_text") or "")
+            if reason:
+                rej.append((r, reason))
+            elif not cd.get("jd_text") and (r["state"] != "queued" or r.get("campaign") not in active):
+                rescore.append(r)
+        # Pipeline cards he tailored on the Tailor page (no queue item): the same rules on their stored posting
+        held = {str(r["job_id"] or "") for r in c.execute("SELECT job_id FROM items WHERE owner=?", (owner,))}
+        cards = []
+        try:
+            for t in (_t.rows(email=owner, limit=20000) if _t else []):
+                jid = str(t.get("job_id") or "")
+                if not jid or jid in held or int(t.get("sent_ts") or 0) > 0 or \
+                        _t.canon_stage(t.get("stage") or "tailored") != "tailored":
+                    continue
+                full = card(jid)
+                reason = _lp.reject(t.get("title") or "", t.get("location") or "", full.get("jd_text") or "")
+                if reason:
+                    cards.append((jid, reason))
+        except Exception as e:
+            print("[autopilot] lowpay: pipeline unreadable (%s)" % type(e).__name__, flush=True)
+        n_low = sum(1 for _, w in rej if w.startswith("Low pay")) + sum(1 for _, w in cards if w.startswith("Low pay"))
+        n_hyb = sum(1 for _, w in rej if w.startswith("Hybrid")) + sum(1 for _, w in cards if w.startswith("Hybrid"))
+        out = {"ok": True, "low_pay": n_low, "hybrid": n_hyb, "rejected": len(rej), "cards": len(cards),
+               "rescore": len(rescore), "campaign": "", "dry_run": dry_run,
+               "examples": [{"title": r.get("title", ""), "why": w} for r, w in rej[:8]]}
+        if dry_run:
+            return out
+        for r, reason in rej:
+            try:
+                sc = json.loads(r.get("score") or "{}") or {}
+            except (ValueError, TypeError):
+                sc = {}
+            if not isinstance(sc, dict):
+                sc = {}
+            sc.update(verdict="rejected", why=reason, rule="his rule (Low Pay Reject): " + reason)
+            c.execute("UPDATE items SET state='rejected', why=?, score=?, lease_until=0, worker='', handoff=0, updated=? "
+                      "WHERE id=?", (reason, json.dumps(sc), now, r["id"]))
+            _event(c, r["id"], r.get("campaign") or "", "REJECTED by his Low Pay Reject rule: %s - %s" % (r.get("title"), reason))
+            if r.get("job_id") and _t:
+                _t.set_stage(r["job_id"], "rejected", note=reason)
+        for jid, reason in cards:
+            _t.set_stage(jid, "rejected", note=reason)
+        if rescore:
+            cid = "ap-" + uuid.uuid4().hex[:10]
+            c.execute("INSERT INTO campaigns VALUES (?,?,?,?,?,?)",
+                      (cid, owner, now, "LOW PAY CHECK: re-score %d job(s) whose posting was never read - nothing is sent "
+                       "until you press Send" % len(rescore),
+                       json.dumps({"retailor_only": True, "lowpay": True,
+                                   "from": {r["id"]: r.get("campaign") or "" for r in rescore}}), "active"))
+            for r in rescore:
+                c.execute("UPDATE items SET campaign=?, state='queued', stage='', attempts=0, lease_until=0, worker='', "
+                          "why='', handoff=0, updated=? WHERE id=?", (cid, now, r["id"]))
+            out["campaign"] = cid
+    _log(evt="autopilot_lowpay", owner=owner, low_pay=n_low, hybrid=n_hyb, cards=len(cards), rescore=len(rescore))
+    return out
+
+
 def send_repaired(owner: str, cid: str) -> bool:
     """He looked at the re-tailored documents and says go: the run becomes an ordinary one and applies."""
     owner = str(owner or "").strip().lower()
@@ -689,7 +782,10 @@ def engagement_of_score(sc: dict) -> dict:
         return {}
     try:
         from . import engagement as _e
-        return {"track": str(sc.get("track")), "label": _e.summary(sc.get("engagement") or {})}
+        lab = _e.summary(sc.get("engagement") or {})
+        if sc.get("region") in ("US", "CA"):          # a North American job is labelled as one (2026-12-19)
+            lab = " · ".join(x for x in (lab, {"US": "US job, B2B remote", "CA": "Canada job, B2B remote"}[sc["region"]]) if x)
+        return {"track": str(sc.get("track")), "label": lab, "region": str(sc.get("region") or "")}
     except Exception as e:
         return {"track": str(sc.get("track")), "label": "", "error": type(e).__name__}
 

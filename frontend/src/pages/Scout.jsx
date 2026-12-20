@@ -358,6 +358,22 @@ function AutopilotPanel({ runId, count, sourcesButton }) {
       setS(await getJSON(statusUrl()));
     } catch (e) { setMsg(txt(e?.message || e)); }
   };
+  // HIS "LOW PAY REJECT" (2026-12-20, his account only): consultant roles, Eastern Europe, LATAM, a stated
+  // salary under 120k EUR/USD -> "Low pay"; clearly hybrid -> "Hybrid". Previewed, then confirmed.
+  const lowPay = async () => {
+    try {
+      const p = await postJSON("/api/autopilot/lowpay?dry_run=true", {});
+      const ex = (p.examples || []).slice(0, 6).map((e) => `- ${txt(e.title)}: ${txt(e.why)}`).join("\n");
+      if (!(Number(p.rejected) || Number(p.cards) || Number(p.rescore))) { setMsg("Low Pay Reject: nothing to reject or re-score"); return; }
+      if (!confirm(`Low Pay Reject:\n${Number(p.low_pay)} rejected as LOW PAY, ${Number(p.hybrid)} as HYBRID`
+        + ` (${Number(p.cards)} of them Pipeline cards from the Tailor page).\n`
+        + `${Number(p.rescore)} job(s) whose posting was never read are re-scored with the same rules (nothing is sent).`
+        + (ex ? `\n\nFor example:\n${ex}` : ""))) return;
+      const r = await postJSON("/api/autopilot/lowpay", {});
+      setMsg(`Low Pay Reject: ${Number(r.low_pay)} low pay, ${Number(r.hybrid)} hybrid rejected; ${Number(r.rescore)} re-scored.`);
+      setS(await getJSON(statusUrl()));
+    } catch (e) { setMsg(txt(e?.message || e)); }
+  };
   const act = async (cid, a) => { try { await postJSON(`/api/autopilot/campaign/${encodeURIComponent(cid)}/${a}`, {}); setS(await getJSON(statusUrl())); } catch (e) { setMsg(txt(e?.message || e)); } };
   const worker = (s.workers || [])[0];
   const camp = (s.campaigns || [])[0];
@@ -385,6 +401,8 @@ function AutopilotPanel({ runId, count, sourcesButton }) {
         <a className="btn sm ghost" href="/novnc/live" target="_blank" rel="noopener noreferrer">NoVNC Live Browser</a>
         {s.main && <RestartTwin />}
         {camp && <button className="btn sm ghost" onClick={() => setOpen(!open)}>{open ? "Hide" : "Show"} applying progress</button>}
+        {s && s.main && <button className="btn sm ghost" onClick={lowPay}
+          title="consultant roles, Eastern Europe, LATAM and any stated salary under 120k EUR/USD -> rejected as Low pay; clearly hybrid jobs -> rejected as Hybrid. The same rules now run on every job Electronic scores.">Low Pay Reject</button>}
         <button className="btn sm ghost" onClick={repair} title="every unsent job whose documents are older than the header fix is re-scored and re-tailored in place; every 'Models disagree / unavailable' job is re-scored. Nothing is sent until you press Send.">Repair: re-score + re-tailor unsent jobs</button>
         <button className="btn sm ghost" onClick={rescore} title="re-judge every job an older qualifier rejected - each gets the current rules and a plain one-line reason (your Skips stay skipped)">Re-score old rejections</button>
         {/* THE STANDBY POOL (2026-12-13): another user's search runs on a sleeping Chrome slot, wiped
@@ -501,7 +519,7 @@ function AutopilotPanel({ runId, count, sourcesButton }) {
                 return (
                 <tr key={txt(r.id)} style={{ borderTop: "1px solid #e2e8f0" }}>
                   <td><a href={/^https?:\/\//.test(txt(r.url)) ? txt(r.url) : "#"} target="_blank" rel="noopener noreferrer">{txt(r.title)}</a> - {txt(r.company)}
-                    {txt(f.track) === "contract" ? <span className="tag" title="scored on the contract track" style={{ marginLeft: 6 }}>{txt(f.label) || "Contract"}</span> : null}</td>
+                    {txt(f.track) === "contract" || txt(f.region) ? <span className="tag" title={txt(f.region) ? "a North American job: scored as remote B2B work from Germany through CyberGod LLC" : "scored on the contract track"} style={{ marginLeft: 6 }}>{txt(f.label) || "Contract"}</span> : null}</td>
                   <td style={{ whiteSpace: "nowrap" }}><Label color={fitColor(f)} word={txt(f.short) || "-"}
                     tip={txt(f.why)} onClick={() => openJob(r.id)} /></td>
                   <td style={{ whiteSpace: "nowrap" }}><Label color={resColor(res, r.state)} word={txt(res.short) || "-"}

@@ -147,7 +147,7 @@
 ## us_presence
 # HIS RULE, 2026-12-11: for every job with a US employer / US location. He owns CyberGod LLC (Delaware;
 # address = its registered office, per the Certificate of Formation). He does NOT live in the US and
-# needs no US visa: he works remotely from Europe/Israel during US hours, or B2B through the LLC.
+# needs no US visa: he works remotely from Germany during US/Canadian hours, B2B through the LLC.
 # He also has companies in Germany, Portugal and Estonia.
 - us_company: CyberGod LLC
 - us_address_line: 16192 Coastal Highway
@@ -164,7 +164,8 @@
                                          # company's state; the cover letter says plainly he works from Europe via B2B
 - us_requires_visa_sponsorship: "No"     # ALWAYS No - he will not work FROM the US
 - us_authorized_to_work_in_us: "No"      # as written in work_authorization; he works remotely from Europe
-- us_cover_letter_note: "I work remotely from Europe during EU working hours, so no US visa or sponsorship is needed. I can be engaged on a B2B contract through my US company, CyberGod LLC (Delaware), or through my companies in Germany, Portugal or Estonia."
+# HIS WORDS, 2026-12-19 - printed by CODE as its own paragraph in EVERY cover letter for a US or CANADIAN job
+- us_cover_letter_note: "I have a US-based company, CyberGod LLC, registered in Delaware (16192 Coastal Highway, Lewes, DE 19958), and I have worked for many US companies before, among them AWS, Red Hat and NetApp, all Gartner Magic Quadrant leaders. I am based in Europe, in Germany, and work as a freelancer on a B2B contract basis, providing my services through CyberGod LLC. I can easily work US or Canadian hours. I am not based in the US and do not hold a US visa, and I do not need one: I have been working as a freelancer since 2019."
 
 ## il_presence
 # HIS RULE, 2026-12-12: for every job in ISRAEL - his Israeli address and phone.

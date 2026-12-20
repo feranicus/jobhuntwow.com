@@ -251,6 +251,9 @@ def _cover_blocks(d: dict) -> list:
             if head and why and not re.search(r"[.!?:]$", head):
                 head += "."
             out.append(("num", (head, why)))
+        # US / CANADA: his own paragraph, word for word (electronic.generate decides when)
+        if _s(d.get("region_note")):
+            out.append(("p", _s(d.get("region_note"))))
         cl = _s(d.get("close"))
         if cl:
             out.append(("p", cl))

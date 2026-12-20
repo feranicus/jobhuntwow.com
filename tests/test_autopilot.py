@@ -371,9 +371,15 @@ _el.generate = _real_gen
 jd0 = _seen_g[0].jd if _seen_g else {}
 ck(held and tr["status"] == 200 and isinstance(jd0, dict) and jd0.get("company") == "Acme Cloud" and jd0.get("title") == "Technical Project Manager"
    and "acme/jobs/77" in str(jd0.get("url")), "the Tailor is handed the employer, the role and the URL - not bare scraped text", (tr["status"], {k: jd0.get(k) for k in ("title", "company", "url")} if isinstance(jd0, dict) else jd0))
+# DOCTRINE REWRITTEN 2026-12-19 (class 15). It was: the route hands his US paragraph to the MODEL as an answer
+# ("the cover letter MUST include this, in substance") - so a model paraphrased it. His order now: the paragraph
+# is printed by CODE, word for word (electronic.generate + documents, test_north_america.py). The route's job is
+# to hand over the job's LOCATION and his profile (which carries the note) - asserted here.
 ck(json.loads(tr["body"] or b"{}").get("region") == "" and json.loads(tr_us["body"] or b"{}").get("region") == "US" and _g_us is not None
-   and "CyberGod LLC" in str(_g_us.answers) and "B2B" in str(_g_us.answers),
-   "a US job (Austin, TX): the Tailor gets his US paragraph as a confirmed fact, and the worker is told US", (tr_us["body"], getattr(_g_us, "answers", None)))
+   and isinstance(_g_us.jd, dict) and _g_us.jd.get("location") == "Austin, TX"
+   and "us_cover_letter_note" in str(_g_us.profile) and "CyberGod LLC" not in str(_g_us.answers or ""),
+   "a US job (Austin, TX): the Tailor gets the location and his profile (the paragraph is printed by code), the worker is told US",
+   (tr_us["body"], getattr(_g_us, "answers", None)))
 import yaml  # noqa: E402
 comp = yaml.safe_load(open(os.path.join(ROOT, "agent", "docker-compose.autopilot.yml"), encoding="utf-8"))
 svc = comp["services"]

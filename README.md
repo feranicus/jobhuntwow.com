@@ -173,6 +173,33 @@ The same shape for every user of jobhw.org, his Silverlink letter is the referen
 - **Electronic's onboarding asks for the project portfolio** (upload PDF/Word, or paste) and the
   statement for reason 1. Both optional; both feed every letter.
 
+### His Low Pay / Hybrid rules (`backend/app/lowpay.py`, his account only)
+
+Rejected with a reason that starts **"Low pay:"**: consultant roles (title), jobs located in Eastern Europe or
+LATAM (the LOCATION decides; a location that also names somewhere else is kept), and a posting that states a
+salary in EUR or USD whose top is under 120k (hourly x 2080, daily x 220, monthly x 12; bonus, equity, funding
+and other currencies are never read as salary). Rejected as **"Hybrid:"**: a job whose location, title or
+work-arrangement line clearly says hybrid with no remote option ("hybrid cloud" is a skill, not a location).
+The rules run in the qualifier for every job Electronic scores for him. The **Low Pay Reject** button (Job Scout,
+his account only) applies them to what is already queued and on his Pipeline board: previewed with counts and
+examples, then rejected (cards move to Rejected); jobs whose posting the server never read are re-scored in a
+parked run that sends nothing. Applied jobs, his skips and any job whose Submit was clicked are never touched.
+
+### US and Canadian jobs (`backend/app/usjob.py`)
+
+`north_america(location, text)` classifies a job as US or Canadian (location first, the posting text only for a
+remote/blank location). For those jobs:
+
+- **The cover letter prints the candidate's own paragraph, word for word**, after the five reasons:
+  candidate.md `## us_presence` -> `us_cover_letter_note` (his: CyberGod LLC in Delaware, AWS / Red Hat /
+  NetApp, based in Germany, B2B freelancer since 2019, US or Canadian hours, no visa needed). The writer is
+  told not to write its own version of it.
+- **The qualifier refuses, by code, what a remote B2B freelancer cannot give**: living in the US/Canada,
+  citizenship, a security clearance, W2-only / no C2C, and on-site or hybrid work with no remote option.
+  Everything else is scored by the models with that basis in the prompt, and the score is labelled
+  "US job, B2B remote" / "Canada job, B2B remote".
+- A US job's FORMS still get his US contact block (`region()`); Canada has no contact block of its own.
+
 ### Repairing documents made before a fix (Job Scout -> "Repair: re-score + re-tailor unsent jobs")
 
 One button, previewed before it runs: every job the models qualified that is NOT applied (waiting, needs

@@ -62,6 +62,62 @@ def region(location: str = "", text: str = "") -> str:
     return "IL" if is_il(location, text) else ""
 
 
+# CANADA (his rule, 2026-12-19: "all US based jobs or canadian based"). NOT part of region(): region()
+# picks a FORM's contact block (US / IL), and Canada has none of its own. north_america() is what the cover
+# letter and the qualifier use.
+CA_RX = re.compile(r"\b(canada|canadian|toronto|vancouver|montr[eé]al|ottawa|calgary|edmonton|winnipeg|quebec|qu[eé]bec|"
+                   r"mississauga|waterloo|kitchener|halifax|victoria,? bc|ontario|british columbia|alberta|manitoba|"
+                   r"saskatchewan|nova scotia|new brunswick|newfoundland)\b", re.I)
+CA_CODE_RX = re.compile(r",\s*(ON|BC|QC|AB|MB|SK|NS|NB|NL|PE)\b")
+
+
+def is_ca(location: str = "", text: str = "") -> bool:
+    loc = str(location or "")
+    if CA_RX.search(loc) or CA_CODE_RX.search(loc):
+        return True
+    if loc.strip() and not re.search(r"remote|anywhere|worldwide", loc, re.I):
+        return False
+    return bool(re.search(r"\b(based in canada|in canada\b|canada[- ]based|within canada|"
+                          r"authori[sz]ed to work in canada)", str(text or "")[:4000], re.I))
+
+
+def north_america(location: str = "", text: str = "") -> str:
+    """'US' / 'CA' / '' - the jobs whose letter says how he works for a North American employer."""
+    if is_ca(location, ""):
+        return "CA"
+    if is_us(location, text):
+        return "US"
+    return "CA" if is_ca(location, text) else ""
+
+
+# WHAT A NORTH AMERICAN POSTING CAN ASK THAT HE CANNOT GIVE (2026-12-19). He is in Germany, works as a
+# freelancer on a B2B contract through CyberGod LLC, covers US/Canadian hours and needs no visa - so the
+# blockers are presence, citizenship, a clearance, and "employees only". Decided by CODE, before any model.
+_EXCLUDE = (
+    (re.compile(r"\b(must|need to|needs to|required to|have to)\s+(be\s+)?(currently\s+)?(reside|live|be located|"
+                r"located|be based|based|be physically (located|present))\b[^.]{0,40}?\b(u\.?s\.?a?|united states|canada|"
+                r"the us|the state of|commuting distance)\b", re.I), "Must live in the US/Canada"),
+    (re.compile(r"\b(u\.?s\.?|united states|american|canadian)\s+citizen(s|ship)?\s+(only|is required|required)\b|"
+                r"\bmust be an? (u\.?s\.?|united states|american|canadian) citizen\b", re.I), "Citizens only"),
+    (re.compile(r"\b(active|current|secret|top secret|ts/sci|public trust)\s+(security\s+)?clearance\b|"
+                r"\bclearance (is )?required\b", re.I), "Security clearance required"),
+    (re.compile(r"\bw-?2 only\b|\bno (c2c|corp[- ]to[- ]corp|1099|third[- ]part(y|ies))\b", re.I),
+     "Employees only (W2 / no C2C)"),
+)
+_PRESENCE = re.compile(r"\b(on-?site|in-office|in office|hybrid)\b", re.I)
+
+
+def excludes(text: str) -> str:
+    """'' or the reason a North American posting excludes a remote B2B freelancer from Germany."""
+    t = str(text or "")[:20000]
+    for rx, why in _EXCLUDE:
+        if rx.search(t):
+            return why
+    if _PRESENCE.search(t) and not re.search(r"\bremote\b", t, re.I):
+        return "On-site in North America"
+    return ""
+
+
 def presence(profile_text: str, section: str = "us_presence") -> dict:
     """candidate.md `## us_presence` -> {key: value}, inline # comments and quotes stripped (class 36)."""
     m = re.search(r"^##\s*%s\s*$(.*?)(?=^##\s|\Z)" % re.escape(section), str(profile_text or ""), re.M | re.S)
@@ -97,6 +153,20 @@ if __name__ == "__main__":
     ck(is_us("Remote", "Must be authorized to work in the United States") and not is_us("Remote", "Remote in the EU"),
        "a remote job is decided by its own text")
     ck(not is_us("Kraków, PL") and not is_us("Toronto, ON"), "a two-letter code that is not a state is not the US")
+    ck(north_america("Toronto, ON") == "CA" and north_america("Austin, TX") == "US" and north_america("Berlin, Germany") == ""
+       and north_america("Remote", "You must be authorized to work in Canada") == "CA"
+       and north_america("Remote - United States") == "US", "North America: US and Canada, by location then text")
+    ck(region("Toronto, ON") == "", "Canada never changes a FORM's contact block (region stays US/IL only)")
+    ck(excludes("Candidates must reside in the United States.") == "Must live in the US/Canada"
+       and excludes("Must be a US citizen.") == "Citizens only"
+       and excludes("An active Secret clearance is required.") == "Security clearance required"
+       and excludes("W2 only, no C2C.") == "Employees only (W2 / no C2C)"
+       and excludes("This role is on-site in our Austin office five days a week.") == "On-site in North America",
+       "what a North American posting can ask that a remote B2B freelancer cannot give")
+    ck(excludes("Fully remote. Work from anywhere. Contractors welcome.") == ""
+       and excludes("Hybrid or remote - your choice.") == ""
+       and excludes("We value security and compliance; you will manage vendor contracts.") == "",
+       "remote and contractor-friendly postings are NOT excluded (precision)")
     here = os.path.dirname(os.path.abspath(__file__))
     cand = os.path.join(here, "..", "..", "agent", "userdata", "candidate.md")
     p = presence(open(cand, encoding="utf-8").read()) if os.path.exists(cand) else {}

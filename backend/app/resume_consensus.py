@@ -807,11 +807,21 @@ def signature_rule(jd: dict) -> str:
             "posting - yourself.\nHIS STATEMENT: %s\n\n" % sig)
 
 
+def region_rule(jd: dict) -> str:
+    """A US/Canadian job: code prints his own paragraph about how he works for a North American employer, so
+    the model must not write its own version (or promise relocation)."""
+    if not str((jd or {}).get("_region_note") or "").strip():
+        return ""
+    return ("NORTH AMERICAN EMPLOYER: a fixed paragraph in the candidate's own words is printed after the five "
+            "reasons (his US company, where he works from, B2B freelance, US/Canadian hours, no visa needed). Do NOT "
+            "write about location, relocation, visas, work authorisation or time zones yourself.\n\n")
+
+
 def cover_user(profile_txt: str, jd: dict, fmt: str = "letter") -> str:
     """The cover-letter prompt. `fmt` is "letter" (prose) or "top5" (five ranked reasons)."""
     jd = jd or {}
     if str(fmt or "").lower() in ("top5", "top-5", "top_5"):
-        return lang_rule(jd) + signature_rule(jd) + (
+        return lang_rule(jd) + signature_rule(jd) + region_rule(jd) + (
             "CANDIDATE PROFILE AND PROJECT PORTFOLIO (the ONLY permitted source of facts):\n%s\n\n"
             "TARGET JOB\ntitle: %s\ncompany: %s\nlocation: %s\ndescription:\n%s\n\n"
             "Write the cover letter as TOP 5 REASONS TO HIRE THIS CANDIDATE FOR THIS ROLE.\n"

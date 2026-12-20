@@ -70,6 +70,12 @@ TECH_MIN_SCORE = int(os.getenv("AUTOPILOT_TECH_MIN_SCORE", "5"))
 # A CONTRACT IS SCORED ON ITS OWN TRACK (2026-12-18). An agency places a contractor for a SPECIFIC
 # delivery from day one, so the bar does not drop for a technical title: it is the contract bar.
 CONTRACT_MIN_SCORE = int(os.getenv("AUTOPILOT_CONTRACT_MIN_SCORE", "6"))
+NA_RUBRIC = (
+    " THIS IS A %s JOB. He lives in Germany and works as a freelancer on a B2B contract through his Delaware "
+    "company CyberGod LLC (since 2019), covers US/Canadian working hours and needs no visa. He has worked for AWS, "
+    "Red Hat and NetApp. Score whether THIS role can be done that way: remote or contractor-friendly work scores "
+    "on its fit as usual; a role that needs physical presence, US/Canadian residence or employment status, or a "
+    "clearance scores 0-2.")
 # How a contract desk (Hays, Robert Walters, Michael Page, GULP) screens a contractor - the rubric the
 # models get INSTEAD of a permanent hire's, so the two tracks are judged by different questions.
 CONTRACT_RUBRIC = (
@@ -241,21 +247,37 @@ def _track(eng: dict) -> str:
 
 
 async def qualify(title: str, company: str, jd: str, profile: str, ask=None, jev_vote=None,
-                  engagement_mode: str = "any") -> dict:
+                  engagement_mode: str = "any", location: str = "", owner_rules: bool = False) -> dict:
     """-> {verdict: qualified|rejected|hold, why, votes:[...], domain:[...], engagement, track}. Never raises.
     `ask(role, messages) -> text` is the model seam (tests inject it; default = llm.complete).
     TWO TRACKS (2026-12-18): a contract is gated by HIS contract preferences (rate floor, minimum
     duration, open to contract at all) in code, then scored with the contract desk's rubric and bar."""
     from . import engagement as _e
     eng = engagement_of(title, jd)
-    tag = {"engagement": _e.small(eng), "track": _track(eng), "ev": _e.ENGAGEMENT_V}
+    from . import usjob as _us
+    na = _us.north_america(location, jd)
+    tag = {"engagement": _e.small(eng), "track": _track(eng), "ev": _e.ENGAGEMENT_V, "region": na}
     v = title_veto(title)
     if v:
         return dict(tag, verdict="rejected", why=short_why("rejected", "", [], veto=v),
                     rule="title is outside his field ('%s')" % v, votes=[], domain=[], qv=QUALIFIER_V)
+    # HIS STANDING RULES (2026-12-20, his account only): consultant roles, Eastern Europe and LATAM, a stated
+    # salary under 120k EUR/USD -> "Low pay"; a clearly hybrid job -> "Hybrid". Code, before any model.
+    if owner_rules:
+        from . import lowpay as _lp
+        lp = _lp.reject(title, location, jd)
+        if lp:
+            return dict(tag, verdict="rejected", why=lp, rule="his rule: " + lp, votes=[], domain=[], qv=QUALIFIER_V)
     # HIS CONTRACT RULES, IN CODE (never a model): what he wrote in `## contract_preferences` against what
     # the posting SAYS. An unstated rate, duration or kind is never refused.
     cf = _e.contract_fit(eng, _e.prefs_from_text(profile if isinstance(profile, str) else ""), engagement_mode)
+    # A US / CANADIAN JOB (his rule, 2026-12-19): he works from Germany as a B2B freelancer through CyberGod
+    # LLC, covers US/Canadian hours, needs no visa. What a posting can demand that he cannot give - living
+    # there, citizenship, a clearance, employees only, on-site - is refused by CODE, before any model.
+    if not cf and na:
+        _x = _us.excludes(jd)
+        if _x:
+            cf = "%s - you work remotely from Germany, B2B" % _x
     if cf:
         return dict(tag, verdict="rejected", why=cf, rule="engagement: " + cf, votes=[], domain=[], qv=QUALIFIER_V)
     hits = domain_hits(" ".join([title or "", jd or ""]))
@@ -272,6 +294,8 @@ async def qualify(title: str, company: str, jd: str, profile: str, ask=None, jev
             t = 0.6 if role == "answer3" else 0.1
             return await llm.complete(role, messages, temperature=t, max_tokens=300)
     msgs = _vote_prompt(title, company, jd, profile, eng)
+    if na:
+        msgs[0]["content"] += NA_RUBRIC % {"US": "US", "CA": "Canadian"}[na]
     tech = bool(TECH_TITLE.search(str(title or "")))
     bar = CONTRACT_MIN_SCORE if tag["track"] == "contract" else None
     votes = []

@@ -925,7 +925,16 @@ async def generate(req: GenerateReq, _user: str = Depends(require_user)):
     if sig and sig not in ptxt:
         # a statement from the profile BANK is his fact like any other: the auditor must be able to find it
         ptxt += "\n\n## cover_letter\n- signature_reason: %s\n" % sig.replace("\n", " ")
-    jd_for_models = dict(jd, _lang=lang, _signature=sig, _signature_translate=sig_translate)
+    # A US OR CANADIAN JOB (his rule, 2026-12-19): his own paragraph - CyberGod LLC in Delaware, the US
+    # companies he worked for, based in Germany, B2B freelancer since 2019, US/Canadian hours, no visa needed -
+    # is PRINTED BY CODE in the letter, word for word from candidate.md `## us_presence` (us_cover_letter_note).
+    from . import usjob as _us
+    na = _us.north_america(str(jd.get("location") or ""), str(jd.get("text") or ""))
+    region_note = (_us.presence(ptxt).get("us_cover_letter_note", "") if na else "").strip()
+    if na:
+        runlog.line(rid, "[region] %s job - %s" % (na, "his US/Canada paragraph is printed in the letter" if region_note
+                                                       else "NO us_cover_letter_note in the profile - nothing printed"))
+    jd_for_models = dict(jd, _lang=lang, _signature=sig, _signature_translate=sig_translate, _region_note=region_note)
     con = await RC.tailor(ptxt, jd_for_models, cover_format=req.cover_format, on_event=_chain_event)
     runlog.progress(rid, 70, "documents drafted, audited and revised")
     tailored = con["resume"] or {}
@@ -980,6 +989,7 @@ async def generate(req: GenerateReq, _user: str = Depends(require_user)):
         "headline": tailored.get("headline") or "",
         "banner": banner_for(req.email),
         "signature_reason": list(sig_pair) if sig_pair else None,
+        "region_note": region_note,
         "company": jd.get("company", ""),
         "job_title": jd.get("title", ""),
         "salutation": cover.get("salutation") or "Hiring Team",
@@ -1063,6 +1073,8 @@ async def generate(req: GenerateReq, _user: str = Depends(require_user)):
         "answers_used": len(answered),
         "cover_format": ("top5" if RC.is_top5(req.cover_format) else "letter"),
         "language": lang,
+        "region": na,
+        "region_note_used": bool(region_note),
         "signature": ("verbatim" if sig_pair else "translated" if sig else "none"),
         "banner_used": bool(cover_struct.get("banner")),
         "header": {"name": basics.get("name", ""), "application": _app},
@@ -1214,7 +1226,7 @@ async def revise(req: ReviseReq, _user: str = Depends(require_user)):
     if isinstance(cand_c, dict):
         cand_c = RC.normalise_cover(cand_c)
         cand_c.setdefault("basics", prev_cover.get("basics"))
-        for k in ("company", "job_title", "lang", "headline", "banner", "application", "signature_reason"):
+        for k in ("company", "job_title", "lang", "headline", "banner", "application", "signature_reason", "region_note"):
             cand_c.setdefault(k, prev_cover.get(k))
         cand_c = fix_first_reason(cand_c, prev_cover.get("signature_reason"))
         # An edit that touched only one reason must not lose the opening and the close around them.
