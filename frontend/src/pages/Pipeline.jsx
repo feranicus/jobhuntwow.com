@@ -585,12 +585,43 @@ function Rebuild() {
       {s.note && <div className="muted">{txt(s.note)}</div>}
       {last && <div className="muted">last: {txt(last.title) || "(no title)"} - {txt(last.company) || "(no employer)"}: {last.ok ? "rebuilt" : "NOT rebuilt - " + txt(last.why)}</div>}
       {Number(s.skipped) > 0 && !s.running && <div className="muted">{Number(s.skipped)} card(s) failed before and are skipped by the automatic rounds - "Rebuild them now" tries them again.</div>}
+      <Baseline />
       <div className="row" style={{ gap: 10, marginTop: 6 }}>
         <button className="btn sm ghost" onClick={() => setShowLog(!showLog)}>{showLog ? "Hide" : "Show"} the rebuild log</button>
         <a className="btn sm ghost" href="/api/electronic/rebuild/log">Download the log</a>
       </div>
       {showLog && <pre style={{ maxHeight: 260, overflow: "auto", fontSize: 12, background: "#0f172a", color: "#e2e8f0",
         padding: 10, borderRadius: 8, marginTop: 6, whiteSpace: "pre-wrap" }}>{txt(s.log) || "(nothing logged yet)"}</pre>}
+    </div>
+  );
+}
+
+// HIS BASELINE RESUME FOR EVERY JOB (2026-12-20, baseline.py): which file every tailor leads with, and a way to
+// replace it. A new baseline makes every unsent card old, so the rebuild redoes them all.
+function Baseline() {
+  const [b, setB] = useState(null);
+  const [msg, setMsg] = useState("");
+  const load = async () => { try { setB(await getJSON("/api/electronic/baseline")); } catch (e) { setB({}); } };
+  useEffect(() => { load(); }, []);
+  const up = async (ev) => {
+    const f = ev.target.files && ev.target.files[0];
+    if (!f) return;
+    setMsg("reading " + f.name + "…");
+    const fd = new FormData(); fd.append("file", f);
+    try {
+      const r = await fetch("/api/electronic/baseline", { method: "POST", credentials: "include", body: fd });
+      const j = await r.json();
+      if (!r.ok) { setMsg(txt(j.detail || "upload failed")); return; }
+      setMsg(`stored - ${Number(j.roles) || 0} role(s) read. Every unsent card will be rebuilt from it.`); load();
+    } catch (e) { setMsg(txt(e?.message || e)); }
+  };
+  return (
+    <div className="muted" style={{ marginTop: 6 }}>
+      Baseline resume for every job: {b && b.name ? <b>{txt(b.name)}</b> : <i>none yet</i>}
+      {b && b.roles ? ` (${Number(b.roles)} roles - kept exactly, only the wording is tailored)` : ""} ·{" "}
+      <label style={{ cursor: "pointer", textDecoration: "underline" }}>{b && b.name ? "replace" : "upload"}
+        <input type="file" accept=".pdf,.docx,.txt,.md" onChange={up} style={{ display: "none" }} /></label>
+      {msg && <span> · {msg}</span>}
     </div>
   );
 }

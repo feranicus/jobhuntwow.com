@@ -604,6 +604,27 @@ def extract_text(name: str, blob: bytes) -> tuple[str, str]:
     return blob.decode("utf-8", "replace").strip(), "text"
 
 
+@router.get("/baseline")
+def baseline_get(_user: str = Depends(require_user)):
+    """His baseline resume: the name, when, how many roles were read (never the text back)."""
+    from . import baseline as _bl
+    return _bl.info(_user) or {}
+
+
+@router.post("/baseline")
+async def baseline_upload(file: UploadFile = File(...), _user: str = Depends(require_user)):
+    """THE BASELINE RESUME FOR EVERY JOB (2026-12-20): PDF / DOCX / TXT in, stored for this account."""
+    from . import baseline as _bl
+    blob = await file.read()
+    if len(blob) > 8 * 1024 * 1024:
+        raise HTTPException(400, "File is larger than 8 MB.")
+    text, _kind = extract_text(file.filename or "", blob)
+    try:
+        return _bl.save(_user, file.filename or "baseline", text)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
 @router.post("/profile/upload")
 async def profile_upload(file: UploadFile = File(...)):
     """PDF / DOCX / TXT / MD in -> plain text out, so the tailor never sees raw bytes."""
@@ -812,6 +833,12 @@ async def generate(req: GenerateReq, _user: str = Depends(require_user)):
         runlog.line(rid, "[stop] no profile was supplied - we never invent candidate facts")
         raise HTTPException(status_code=400,
                             detail="profile is required - we never invent candidate facts")
+    # HIS BASELINE RESUME LEADS EVERY RUN (2026-12-20, baseline.py) - the Tailor page, the worker and the rebuild.
+    from . import baseline as _bl
+    req.profile, bl_sha = _bl.profile_with(req.email, req.profile)
+    if bl_sha:
+        runlog.line(rid, "[baseline] his baseline resume leads the profile (%s, %s)"
+                    % (_bl.info(req.email).get("name"), bl_sha))
     ptxt = _profile_text(req.profile)
 
     # Gap answers are FACTS THE CANDIDATE CONFIRMED (e.g. "I ran projects for Aldi and AON" —
@@ -1020,6 +1047,23 @@ async def generate(req: GenerateReq, _user: str = Depends(require_user)):
         "certifications": _pget(req.profile, "certifications", []) or _plists["certifications"],
         "languages": _pget(req.profile, "languages", []) or _plists["languages"],
     }
+    # HIS ROLES, BY CODE (2026-12-20): with a baseline, every job title, employer and date range is the baseline's,
+    # in its order - the model renamed "Founder and Senior Programme Manager" to "Principal Technical Architect" for
+    # an SAP project manager job. The model's tailored bullets survive for every role it matched.
+    bl_roles_n = 0
+    if bl_sha:
+        _bt = _bl.get(req.email).get("text", "")
+        _roles = _bl.parse_roles(_bt)
+        if _roles:
+            resume_struct["experience"], _notes = _bl.enforce_roles(resume_struct["experience"], _roles)
+            bl_roles_n = len(_roles)
+            _early = _bl.earlier_line(_bt)
+            if _early:
+                resume_struct["earlier"] = _early
+            resume_struct["all_employers"] = [r["company"] for r in _roles]
+            for _n in _notes:
+                runlog.line(rid, "[baseline] " + _n)
+            runlog.line(rid, "[baseline] experience = the baseline's %d roles, in its order" % len(_roles))
     # MEASURED DEFECT, FIXED HERE (2026-09-22): this struct carried ONLY `paragraphs`, so a TOP-5
     # letter -- whose entire body lives in `reasons`, with `opening` and `close` around it -- was
     # rendered as a header, a salutation, "Sincerely" and NOTHING IN BETWEEN. The model wrote five
@@ -1124,6 +1168,8 @@ async def generate(req: GenerateReq, _user: str = Depends(require_user)):
         "language": lang,
         "region": na,
         "region_note_used": bool(region_note),
+        "baseline_sha": bl_sha,
+        "baseline_roles": bl_roles_n,
         "region_contact": us_contact.get("location", ""),
         "region_check": "ok" if na and not region_problems else ("FAILED" if region_problems else "n/a"),
         "signature": ("verbatim" if sig_pair else "translated" if sig else "none"),

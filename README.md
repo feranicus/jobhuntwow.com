@@ -835,3 +835,7 @@ now" button. Nothing is sent; sent, moved and Submit-clicked cards are never tou
 ## Dependencies are exact pins
 
 `backend/requirements.txt` pins every package (direct and transitive) exactly; the frontend and the Stagehand service build their committed lockfiles with `npm ci`. `tests/test_vuln_floors.py` refuses ranges and the known-vulnerable versions (starlette, pypdf, vite, postcss, undici...).
+
+## Baseline resume
+
+One resume per account leads every tailored resume and cover letter (`backend/app/baseline.py`). Its job titles, employers and dates are kept exactly by code; only the wording is tailored. His file is `agent/userdata/baseline_resume.pdf` (gitignored) and `python ship.py` sends it to jobhw.org when it changes; anyone can upload theirs on the Pipeline page. A new baseline makes every unsent card old, and the automatic rebuild redoes them.

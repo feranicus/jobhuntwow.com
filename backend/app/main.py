@@ -1215,6 +1215,28 @@ class LessonForgetReq(BaseModel):
     key: str
 
 
+class AccountBaselineReq(BaseModel):
+    name: str
+    b64: str
+
+
+@app.post("/api/autopilot/worker/account-baseline")
+def autopilot_account_baseline(req: AccountBaselineReq, _w: str = Depends(require_worker)):
+    """HIS baseline resume, pushed by `python ship.py` from agent/userdata/baseline_resume.* (gitignored). Main worker
+    token only; stored for every main account. Returns what was stored, or the reason it was refused."""
+    import base64 as _b64
+    from . import autopilot as _ap, baseline as _bl, electronic as _el
+    _main_worker_only(_w)
+    blob = _b64.b64decode(req.b64 or "")
+    if len(blob) > 8 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="larger than 8 MB")
+    text, _kind = _el.extract_text(req.name, blob)
+    try:
+        return {o: _bl.save(o, req.name, text) for o in sorted(_ap.USERS)}
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
 @app.get("/api/electronic/rebuild")
 def electronic_rebuild_status(user: str = Depends(require_user)):
     """How many of HIS unsent cards still carry old documents, and the rebuild's progress."""
@@ -1273,10 +1295,15 @@ async def autopilot_tailor(req: WorkerReq, _w: str = Depends(require_worker)):
     jd = _ji.from_text(text, title=it.get("title", ""), company=it.get("company", ""), url=it.get("url", ""))
     if not jd.get("location") and it.get("location"):
         jd["location"] = it["location"]              # the queue knows where the job is: US/Canada is decided from it
+    # 'Remote' NAMES NO PLACE (2026-12-20, Bask Health: "Remote" on the board, "New York, New York, United States" on
+    # the posting): ask the posting's own ATS where it is, so a US job gets his US paragraph and address.
+    _loc2 = await _ji.posting_location(jd.get("location") or "", it.get("url", ""))
+    if _loc2 and _loc2 != (jd.get("location") or ""):
+        jd["location"] = _loc2
     # A US JOB'S FORMS get his US contact block (region). The LETTER's US/Canada paragraph is printed by
     # electronic.generate itself, word for word (2026-12-19) - no longer handed to a model to paraphrase.
     from . import usjob as _us
-    reg = _us.region(it.get("location", ""), text, it.get("title", ""))       # 'US' / 'IL' / '' (his contact block per country)
+    reg = _us.region(jd.get("location") or it.get("location", ""), text, it.get("title", ""))       # 'US' / 'IL' / '' (his contact block per country)
     answers = None
     # THE BASELINE OF THIS SEARCH (2026-12-13): his own resume leads the profile, his cover letter is the voice.
     from . import autopilot as _ap0

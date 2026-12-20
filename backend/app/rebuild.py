@@ -95,6 +95,9 @@ def stale_reasons(manifest: dict, card: dict) -> list:
         out.append("the header's name is '%s'" % h.get("name"))
     if m.get("cover_format") != "top5":
         out.append("the cover letter is not the top-5 format")
+    bsha = card.get("_baseline_sha") or ""
+    if bsha and m.get("baseline_sha") != bsha:
+        out.append("made before his baseline resume (%s)" % bsha)
     try:
         from . import usjob as _us
         jd = m.get("jd") if isinstance(m.get("jd"), dict) else {}
@@ -127,6 +130,8 @@ def plan(owner: str) -> list:
                 items[r["job_id"]] = dict(r)
     except Exception:
         pass
+    from . import baseline as _bl
+    bsha = (_bl.info(owner) or {}).get("sha") or ""      # a NEW baseline makes every unsent card old
     out = []
     for row in _t.rows(email=owner, limit=20000):
         jid = str(row.get("job_id") or "")
@@ -137,12 +142,12 @@ def plan(owner: str) -> list:
             continue                                  # Submit was clicked: it may already be with the employer
         if not os.path.isdir(_el.job_dir(owner, jid)):
             continue
-        card = _t.get(jid) or row
+        card = dict(_t.get(jid) or row, _baseline_sha=bsha)
         why = stale_reasons(_manifest(owner, jid), card)
         if why:
             out.append({"job_id": jid, "title": row.get("title") or "", "company": row.get("employer") or "",
                         "location": card.get("location") or "", "why": why, "item": it.get("id") or "",
-                        "campaign": it.get("campaign") or ""})
+                        "campaign": it.get("campaign") or "", "baseline_sha": bsha})
     out.sort(key=lambda x: (not any("US" in w or "CA job" in w for w in x["why"]), x["job_id"]), reverse=False)
     return out
 
@@ -162,6 +167,39 @@ def profile_for(owner: str) -> str:
 
 
 _FETCH = None        # tests inject a stub; None = jd_ingest.from_url (the Tailor page's own URL reader)
+_LOCATE = None       # tests inject a stub; None = jd_ingest.location_of (the posting's own location, from its ATS)
+_located: set = set()   # cards whose posting location was already asked this process (one lookup each)
+BACKFILL_MAX = int(os.environ.get("JHW_REBUILD_LOCATE_MAX", "150"))
+
+
+async def backfill_locations(owner: str) -> int:
+    """HIS BASK HEALTH CARD (2026-12-20): the card said 'Remote', the posting says 'New York, New York, United
+    States' - so the card was never seen as a US job, and 45 cards came back 'rebuilt' still without his US paragraph.
+    Every unsent card whose location names NO place, and that has a link, gets the posting's own location from its
+    ATS, written onto the card - THEN the stale check runs, and a US job is rebuilt as one. Returns how many changed."""
+    from . import tracker as _t, jd_ingest as _ji, usjob as _us
+    todo = []
+    for row in _t.rows(email=owner, limit=20000):
+        jid, url = str(row.get("job_id") or ""), str(row.get("jd_url") or "")
+        if (jid and url and jid not in _located and not int(row.get("sent_ts") or 0)
+                and _t.canon_stage(row.get("stage") or "tailored") == "tailored" and _us.place_unknown(row.get("location"))):
+            todo.append((jid, url, str(row.get("location") or "")))
+    todo = todo[:BACKFILL_MAX]
+    changed = 0
+    for i in range(0, len(todo), 5):
+        batch = todo[i:i + 5]
+        locs = await asyncio.gather(*[_ji.posting_location(old, url, lookup=_LOCATE)
+                                      for jid, url, old in batch], return_exceptions=True)
+        for (jid, url, old), loc in zip(batch, locs):
+            _located.add(jid)
+            if isinstance(loc, str) and loc and loc != old:
+                _t.set_location(jid, loc)
+                changed += 1
+                say(owner, "      location of %s read from the posting: '%s' (the card said '%s')" % (jid, loc, old or "-"))
+    if todo:
+        say(owner, "=== posting locations checked for %d card(s) that said only 'Remote' or nothing: %d now name a place"
+            % (len(todo), changed))
+    return changed
 
 
 async def _read_posting(card: dict) -> tuple:
@@ -225,7 +263,8 @@ async def rebuild_one(owner: str, job: dict, profile: str, generate=None) -> tup
         return False, msg
     for w in (out.get("warnings") or [])[:6]:
         say(owner, "      warning: %s" % str(w)[:200])
-    left = stale_reasons(_manifest(owner, job["job_id"]), _t.get(job["job_id"]) or card)
+    left = stale_reasons(_manifest(owner, job["job_id"]),
+                         dict(_t.get(job["job_id"]) or card, _baseline_sha=job.get("baseline_sha", "")))
     if left:
         return False, "rebuilt but still: " + "; ".join(left)
     return True, "rebuilt: " + ", ".join(sorted(f for f in (out.get("files") or []) if f.endswith(".pdf")))
@@ -247,6 +286,10 @@ async def run(owner: str, generate=None, limit: int = 0) -> dict:
         gave_up = st.setdefault("gave_up", {})
         if st.pop("requested", False):
             gave_up.clear()
+        try:
+            await backfill_locations(owner)
+        except Exception as e:
+            say(owner, "=== the location check failed (%s: %s) - continuing without it" % (type(e).__name__, str(e)[:160]))
         jobs = [j for j in plan(owner) if j["job_id"] not in gave_up]
         if limit:
             jobs = jobs[:limit]
@@ -317,7 +360,10 @@ async def scheduler():
             from . import autopilot as _ap
             owners = set(_ap.USERS) | {o for o, s in _state.items() if s.get("requested")}
             for o in sorted(owners):
-                if o not in _running and plan(o):
+                if o in _running:
+                    continue
+                await backfill_locations(o)          # a 'Remote' card may be a US job: ask its posting first
+                if plan(o):
                     await run(o)
         except Exception as e:
             _log(evt="rebuild_auto", result="error", err="%s: %s" % (type(e).__name__, str(e)[:160]))

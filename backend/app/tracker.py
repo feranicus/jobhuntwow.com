@@ -398,6 +398,18 @@ def set_stage(job_id: str, stage: str, note: str = "") -> bool:
         return False
 
 
+def set_location(job_id: str, location: str) -> bool:
+    """The posting's own location, read from its ATS when the card only said 'Remote' (2026-12-20, Bask Health)."""
+    try:
+        with _conn() as c:
+            c.executescript(_SCHEMA)
+            return c.execute("UPDATE applications SET location=?, updated_ts=? WHERE job_id=?",
+                             (str(location or "")[:300], int(time.time()), str(job_id))).rowcount > 0
+    except Exception as e:
+        _log(evt="tracker_error", where="set_location", err=repr(e)[:180])
+        return False
+
+
 def set_fields(job_id: str, employer=None, title=None, note=None) -> bool:
     """Correct a row by hand. The derivations are guesses; a human's word is not.
 

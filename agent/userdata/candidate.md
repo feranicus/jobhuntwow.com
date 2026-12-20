@@ -63,35 +63,84 @@
     issuer: Amazon Web Services
     from_year: 2021
     to_year: 2022
+- cert_2:
+    name: ZEDEDA Certified Edge Computing Associate, Edge Administration Specialist and Edge Orchestration Essentials
+    issuer: ZEDEDA
 
 ## work_experience
+# GENERATED from his baseline resume (agent/userdata/baseline_resume.*) by `python ship.py` -
+# one to one with it: edit the BASELINE, never this section (baseline.sync_candidate rewrites it).
 - work_1:
-    title: "Principal Technical Architect — Cyber, Cloud, Digital Transformation & AI (Presales Director)"
-    company: Stars4Business OÜ
+    title: "Founder and Senior Programme Manager, Cloud and AI"
+    company: S4Biz Group OÜ
     currently_work_here: true
-    from_month: 1
-    from_year: 2016
-    to_month: ""
+    from_year: 2024
     to_year: ""
     description: >-
-      Senior T&T director-level freelance across DACH — multi-million cloud
-      transformations (AWS/Azure/GCP), DevSecOps, zero-trust security,
-      Kubernetes (EKS/AKS), and offensive-cyber programs.
+      Post-M&A transition and transformation for a major plastics manufacturer, three merged businesses across
+      the US and EU: Cloud Centre of Excellence built, 200 applications migrated to Microsoft Azure, CI/CD built
+      from scratch on Azure DevOps, and three ERP systems consolidated onto one Microsoft Dynamics. Major EU
+      airline: Cloud Centre of Excellence created, two data centres migrated to Microsoft Azure, MuleSoft
+      replaced by Azure Logic Apps, ERP migrated to Microsoft Dynamics. Volkswagen D3 edge programme: over
+      10,000 edge points of presence across more than 140 countries on K3s and EVE-OS with Fortinet Secure
+      SD-WAN, rollout, lifecycle management and observability. New database software development programme for
+      50 million subscribers at a major telecommunications provider: functional and technical specification,
+      cross- functional streams across data modelling, OSS, CI/CD and migration, delivered to go-live.
+      cybergod.ai, AI attack-surface management and EU compliance SaaS in production: one input, a company name,
+      returns a board-grade cyber risk package with zero packets sent to the target. Passive reconnaissance:
+      Shodan, Censys, certificate transparency, BGP and passive DNS; risk priced in euros with FAIR; MITRE
+      ATT&CK mapping; automated NIS2, Cyber Resilience Act and EU AI Act assessment. Four LLMs, three voting,
+      one cross-vendor auditor; Python, FastAPI, React, PostgreSQL, Docker; EU-hosted, GDPR-compliant.
 - work_2:
-    title: "Cyber Security Client Partner"
-    company: Colt Technology Services
-    currently_work_here: true
-    from_month: 2
-    from_year: 2026
-    to_month: ""
-    to_year: ""
+    title: "Senior Customer Solutions Manager, Telecom"
+    company: Amazon Web Services (AWS)
+    currently_work_here: false
+    from_year: 2021
+    to_year: "2024"
     description: >-
-      Client partner for cyber-security solutions across DACH enterprise
-      accounts (per LinkedIn export, Feb 2026–Present).
-- work_earlier_note: >-
-    Earlier roles at Telefónica / AWS, RedHat, NetApp, ENEA, Luxair — NO clean
-    dates available; do NOT invent. Omit from structured form fields unless the
-    candidate supplies dates; the uploaded CV covers them.
+      Telefónica Germany, EUR 200M+: 400 plus applications moved from three data centres to AWS, including ERP,
+      OSS and BSS and Oracle to PostgreSQL, with CI/CD and security rebuilt. Tech Mahindra and Wipro delivered
+      to one plan, one dependency map and one risk register.
+- work_3:
+    title: "Global Cloud Architect"
+    company: NetApp
+    currently_work_here: false
+    from_year: 2020
+    to_year: "2021"
+    description: >-
+      Hybrid-cloud, storage and data-protection architectures for large enterprises, business case to approved
+      design.
+- work_4:
+    title: "Principal NFV Telecom Manager"
+    company: Red Hat
+    currently_work_here: false
+    from_year: 2019
+    to_year: "2020"
+    description: >-
+      Deutsche Telekom and Orange: a portfolio of 26 programmes at 135% of target, vEPC, vIMS, SDN, SD-WAN,
+      OpenShift Kubernetes and IT clouds, including the OpenStack private clouds behind the EPC core and IMS
+      voice.
+- work_5:
+    title: "Director, Sales and Business Development, Public Cloud EMEA"
+    company: Canonical Ltd
+    currently_work_here: false
+    from_year: 2016
+    to_year: "2019"
+    description: >-
+      Ubuntu cloud line across EMEA: NFV, private and public cloud, containers, PaaS, OpenStack and Kubernetes.
+      Displaced Cisco, VMware and NetApp at a national defence ministry and a defence radar manufacturer, both
+      onto an Ubuntu OpenStack private cloud.
+- work_6:
+    title: "Senior Solutions Sales Manager, IT, NFV and Big Data, EMEA Elite Team"
+    company: Huawei Technologies
+    currently_work_here: false
+    from_year: 2014
+    to_year: "2016"
+    description: >-
+      Data centre, OpenStack, NFV, PaaS and big-data platforms sold and delivered to tier-1 carriers, leading
+      the presales teams behind them. Western Europe Data Centre Award, 2015.
+- work_earlier: >-
+    Earlier career: Evolving Systems, programme manager for MTS Russia on subscriber provisioning and M2M · presales and sales engineering at Cogent Communications, a tier-1 ISP in Frankfurt, technical owner for 12 global account managers · Mobotix AG, IP video for projects above 400 cameras across CIS · WaveIP, OFDM wireless professional services · Telmap (Intel), navigation delivered to MTS, Vodafone, Orange and Airtel · Starhome (Comverse), GSM value-added services for tier-1 operators · ComServe LR Group, Angola, WiMAX built from nothing for MSTelcom and Sonangol plus the national RF spectrum programme · Verint (Comverse), SIGINT integration abroad including LUKOIL · D-Link, technical country manager at CTO level · Bezeq International, wireless and firewall support
 
 ## skills
 - Zero Trust / SASE / SD-WAN

@@ -405,7 +405,7 @@ def do_tests() -> bool:
                 # its refusal to render "I could not look" as a zero, and the wiring check that
                 # proves the gate runs BEFORE the spend at every chokepoint.
                 "backend/app/llm_meter.py", "backend/app/hosts.py", "backend/app/resolve.py", "backend/app/usjob.py", "backend/app/security.py",
-                "backend/app/spend_watch.py", "tests/test_security_console.py", "tests/test_admin_users.py", "tests/test_scout_run.py", "tests/test_boards_sweep.py", "tests/test_data_status.py", "tests/test_startup_db.py", "tests/test_careers_pages.py", "tests/test_techmap.py", "tests/test_credits.py", "tests/test_stapply.py", "tests/test_titles_and_resume.py", "tests/test_fixtures_tracked.py", "tests/test_twin_lock.py", "tests/test_autopilot.py", "tests/test_pool.py", "tests/test_electronic_chat.py", "tests/test_electronic_actions.py", "tests/test_fleet.py", "tests/test_electronic_allowance.py", "tests/test_duplicates.py", "tests/test_vault.py", "tests/test_session_stable.py", "backend/app/engagement.py", "tests/test_engagement.py", "backend/app/doclang.py", "tests/test_tailor_format.py", "tests/test_repair.py", "tests/test_north_america.py", "backend/app/lowpay.py", "tests/test_lowpay.py", "tests/test_lessons.py", "tests/test_rebuild.py", "tests/test_hooks_order.py", "tests/test_vuln_floors.py", "tests/test_profiles.py", "tests/test_no_recorded_passwords.py", "release_log.py",
+                "backend/app/spend_watch.py", "tests/test_security_console.py", "tests/test_admin_users.py", "tests/test_scout_run.py", "tests/test_boards_sweep.py", "tests/test_data_status.py", "tests/test_startup_db.py", "tests/test_careers_pages.py", "tests/test_techmap.py", "tests/test_credits.py", "tests/test_stapply.py", "tests/test_titles_and_resume.py", "tests/test_fixtures_tracked.py", "tests/test_twin_lock.py", "tests/test_autopilot.py", "tests/test_pool.py", "tests/test_electronic_chat.py", "tests/test_electronic_actions.py", "tests/test_fleet.py", "tests/test_electronic_allowance.py", "tests/test_duplicates.py", "tests/test_vault.py", "tests/test_session_stable.py", "backend/app/engagement.py", "tests/test_engagement.py", "backend/app/doclang.py", "tests/test_tailor_format.py", "tests/test_repair.py", "tests/test_north_america.py", "backend/app/lowpay.py", "tests/test_lowpay.py", "tests/test_lessons.py", "tests/test_rebuild.py", "tests/test_baseline.py", "tests/test_hooks_order.py", "tests/test_vuln_floors.py", "tests/test_profiles.py", "tests/test_no_recorded_passwords.py", "release_log.py",
                 # the ATS's OWN published form schema (Greenhouse API / Ashby GraphQL / Rippling page
                 # data, fixtures captured live) and the one ad/tracker list the apply browser aborts
                 "agent/flows/formschema.py", "agent/flows/adblock.py", "agent/flows/intents.py", "agent/flows/jevstep.py", "agent/flows/snapshot.py", "agent/flows/docstore.py", "agent/flows/improve.py", "agent/flows/confirm.py", "agent/flows/fixplan.py", "agent/flows/standing.py",
@@ -916,6 +916,8 @@ def main() -> int:
         import learned_sync
         say("\n" + "-" * 74 + "\n  candidate.md - merging the answers the autopilot learned\n" + "-" * 74)
         learned_sync.sync(say=say)
+        # ...and ONE TO ONE with his baseline resume (work_experience, certifications) - before the commit
+        learned_sync.sync_candidate_from_baseline(say=say)
     except Exception as e:
         say("  [!] learned answers not merged: %s: %s" % (type(e).__name__, str(e)[:120]))
 
@@ -1092,6 +1094,14 @@ def _ship_rest(a):
             say("\n[X] VERIFY FAILED - jobhw.org is deployed but the autopilot worker never reached it, so")
             say("    this release is NOT confirmed and no safe point was tagged.")
             return 1
+    # HIS BASELINE RESUME FOR EVERY JOB (2026-12-20): agent/userdata/baseline_resume.* (gitignored) -> jobhw.org,
+    # AFTER the verified deploy (the route is new in a release), only when it changed; never fails the release.
+    if os.environ.get("SHIP_GATES_OFFLINE") != "1":
+        try:
+            import learned_sync as _ls2
+            _ls2.push_baseline(say=say)
+        except Exception as e:
+            say("  [!] baseline resume not sent: %s: %s" % (type(e).__name__, str(e)[:120]))
     tag_known_good()
     # THE BANNER NAMES THE HOST THAT WAS ACTUALLY VERIFIED. It said jobhuntwow.com while
     # _public_ok() probed jobhw.org - the one line the operator reads, naming a domain the

@@ -234,6 +234,59 @@ ck(res.get("j-bare") and not res["j-bare"]["ok"] and "no title" in res["j-bare"]
    "only a card with no text, no title and no link is refused - and says so", res.get("j-bare"))
 ck("read again from the posting" in RB.read_log(HIM), "the log says WHERE the posting came from")
 
+# --- 3e. HIS BASK HEALTH CARD (17:55): "rebuilt", still Friedberg. The card said 'Remote'; the posting's HEADER says
+#          'New York, New York, United States' and no description carries it. Workable's own job JSON does.
+from app import jd_ingest as JI, usjob as US  # noqa: E402
+WK = {"title": "Senior Technical Product/Project Manager", "remote": True, "workplace": "remote",
+      "location": {"city": "New York", "country": "United States", "countryCode": "US", "region": "New York"}}
+ck(JI.workable_location(WK) == "Remote - New York, New York, United States"
+   and US.north_america(JI.workable_location(WK), "", "") == "US",
+   "Workable's job JSON gives the posting's own location, and it reads as the US", JI.workable_location(WK))
+ck(JI._RE_WORKABLE.search("https://apply.workable.com/bask-health-1/j/FFF8DD3AD1/").group("sc") == "FFF8DD3AD1",
+   "a Workable link is recognised (his Bask URL)")
+import inspect as _insp  # noqa: E402
+ck("_workable" in _insp.getsource(JI.from_url).split("for parser in")[1].split(":")[0],
+   "WIRED: from_url (the Tailor page's link reader, and the posting-location lookup) tries the Workable reader")
+BZ = {"id": "e32f8e535613", "name": "Technical Project Manager (Agile Delivery)", "salary": "$110,000 - $150,000 / year",
+      "location": {"country": {"name": "United States", "id": "US"}, "state": {"id": "TX", "name": "Texas"},
+                   "city": "Dallas", "is_remote": True, "name": "Dallas, TX"}}
+ck(JI.breezy_location(BZ) == "Remote - Dallas, TX, United States" and US.north_america(JI.breezy_location(BZ), "", "") == "US",
+   "his URRLY card: Breezy's public feed gives 'Dallas, TX' - read as the US", JI.breezy_location(BZ))
+ck(JI.breezy_location({"location": {"country": {"name": "Philippines"}, "name": "Manila, undefined", "is_remote": True}})
+   == "Remote - Manila, Philippines", "...and Breezy's 'undefined' never reaches a document")
+ck(JI._RE_BREEZY.search("https://urrly.breezy.hr/p/e32f8e535613-technical-project-manager-agile-delivery").group("pid")
+   == "e32f8e535613" and "_breezy" in _insp.getsource(JI.from_url).split("for parser in")[1].split(":")[0],
+   "a Breezy link is recognised and WIRED into the link reader")
+ck(asyncio.run(JI.posting_location("Remote", "https://apply.workable.com/x/j/ABC")) == "Remote",
+   "under the test suites' no-network flag the lookup is NOT made (tests never reach the internet)")
+card("j-bask", "Senior Technical Product/Project Manager", "Bask Health", "Remote",
+     dict(GOOD, region_check="n/a"))
+with _sq.connect(os.environ["JHW_TRACKER_DB"]) as c:
+    c.execute("UPDATE applications SET jd_text=?, jd_url=? WHERE job_id='j-bask'",
+              ("About Bask: a SaaS platform for digital health. You must know how to code. " * 8,
+               "https://apply.workable.com/bask-health-1/j/FFF8DD3AD1/"))
+ck("j-bask" not in [x["job_id"] for x in RB.plan(HIM)], "fixture: as the card stood, it looked CURRENT - the defect")
+asked = []
+
+
+async def fake_locate(url):
+    asked.append(url)
+    return "Remote - New York, New York, United States"
+
+RB._LOCATE = fake_locate
+got.clear()
+RB.request(HIM)
+r = asyncio.run(RB.run(HIM, generate=rec_gen))
+RB._LOCATE = None
+ck(asked == ["https://apply.workable.com/bask-health-1/j/FFF8DD3AD1/"], "the posting's location is asked ONCE, for the 'Remote' card", asked)
+ck("j-bask" in [j for j, n, loc in got] and dict((j, loc) for j, n, loc in got)["j-bask"] == "Remote - New York, New York, United States",
+   "...the card is now a US job, is REBUILT, and the tailor gets the posting's location", got)
+ck((tracker.get("j-bask") or {}).get("location") == "Remote - New York, New York, United States", "...and the card keeps it")
+ck("location of j-bask read from the posting" in RB.read_log(HIM), "the log says where the location came from")
+main_src = open(os.path.join(ROOT, "backend", "app", "main.py"), encoding="utf-8").read()
+ck("_ji.posting_location(jd.get(\"location\") or \"\", it.get(\"url\", \"\"))" in main_src,
+   "WIRED: the worker's tailor asks the posting's location too, so a NEW 'Remote' US job is right the first time")
+
 # --- 4. wired --------------------------------------------------------------------------------------------------
 main = open(os.path.join(ROOT, "backend", "app", "main.py"), encoding="utf-8").read()
 ck("def electronic_rebuild_status(user: str = Depends(require_user))" in main

@@ -154,6 +154,87 @@ def sync(path: str = CAND, fetcher=None, say=print) -> int:
     return len(added)
 
 
+BASELINE_GLOB = os.path.join(HERE, "agent", "userdata", "baseline_resume.*")
+
+
+def baseline_text(path: str) -> str:
+    """The text of his baseline file - the same readers the server uses (pypdf / python-docx / plain)."""
+    low = path.lower()
+    if low.endswith(".pdf"):
+        from pypdf import PdfReader
+        return "\n".join((p.extract_text() or "") for p in PdfReader(path).pages)
+    if low.endswith(".docx"):
+        import docx
+        return "\n".join(p.text for p in docx.Document(path).paragraphs)
+    return open(path, encoding="utf-8", errors="replace").read()
+
+
+def sync_candidate_from_baseline(path: str = CAND, say=print) -> list:
+    """candidate.md ONE TO ONE with his baseline resume (2026-12-20, his order): `## work_experience` is rewritten from
+    the baseline's roles and its certifications are added - BEFORE the commit, so git, the twin and every form carry
+    the same history as every tailored resume. Returns the changes. Never raises."""
+    import glob
+    files = sorted(f for f in glob.glob(BASELINE_GLOB) if os.path.splitext(f)[1].lower() in (".pdf", ".docx", ".txt", ".md"))
+    if not files or not os.path.exists(path):
+        return []
+    try:
+        sys.path.insert(0, os.path.join(HERE, "backend"))
+        from app import baseline as _bl
+        md = open(path, encoding="utf-8").read()
+        new, changes = _bl.sync_candidate(md, baseline_text(files[0]))
+        if new != md:
+            with open(path + ".part", "w", encoding="utf-8", newline="") as f:
+                f.write(new)
+            os.replace(path + ".part", path)
+        say("  candidate.md vs baseline resume: %s" % ("; ".join(changes) if changes else "one to one, nothing to change"))
+        return changes
+    except Exception as e:
+        say("  [!] candidate.md not synced with the baseline: %s: %s" % (type(e).__name__, str(e)[:160]))
+        return []
+
+
+def push_baseline(say=print, poster=None, base: str = "", token: str = "") -> str:
+    """HIS BASELINE RESUME (2026-12-20): agent/userdata/baseline_resume.pdf|docx|txt (gitignored - it carries his
+    contact details) is pushed to jobhw.org when it CHANGED, and every tailor of his leads with it from then on.
+    Returns 'sent' / 'unchanged' / 'none' / 'error: ...'. Never raises."""
+    import base64
+    import glob
+    import hashlib
+    files = sorted(glob.glob(BASELINE_GLOB))
+    files = [f for f in files if os.path.splitext(f)[1].lower() in (".pdf", ".docx", ".txt", ".md")]
+    if not files:
+        return "none"
+    f = files[0]
+    blob = open(f, "rb").read()
+    sha = hashlib.sha256(blob).hexdigest()[:16]
+    mark = os.path.join(HERE, "out", ".baseline_pushed")
+    try:
+        if open(mark, encoding="utf-8").read().strip() == sha:
+            say("  baseline resume: unchanged (%s) - already on jobhw.org" % os.path.basename(f))
+            return "unchanged"
+    except OSError:
+        pass
+    try:
+        base = (base or _env("JHW_AUTOPILOT_API") or "https://jobhw.org").rstrip("/")
+        token = token or _env("AUTOPILOT_TOKEN")
+        if not token:
+            raise RuntimeError("no AUTOPILOT_TOKEN in .env")
+        body = json.dumps({"name": os.path.basename(f), "b64": base64.b64encode(blob).decode()}).encode()
+        req = urllib.request.Request(base + "/api/autopilot/worker/account-baseline", data=body, method="POST",
+                                     headers={"Authorization": "Bearer " + token, "Content-Type": "application/json"})
+        with (poster or urllib.request.urlopen)(req, timeout=60) as r:
+            d = json.loads(r.read().decode("utf-8", "replace") or "{}")
+        os.makedirs(os.path.dirname(mark), exist_ok=True)
+        open(mark, "w", encoding="utf-8").write(sha)
+        roles = sorted({str(v.get("roles")) for v in d.values() if isinstance(v, dict)})
+        say("  baseline resume: %s sent to jobhw.org (%s role(s) read) - every unsent card is rebuilt from it"
+            % (os.path.basename(f), "/".join(roles) or "?"))
+        return "sent"
+    except Exception as e:
+        say("  [!] baseline resume NOT sent: %s: %s - the next ship tries again" % (type(e).__name__, str(e)[:160]))
+        return "error: %s" % type(e).__name__
+
+
 def selftest() -> int:
     fails = []
     md = "## contact\n- phone: x\n\n## learned_answers\n# header\n- Can you pass a background check? :: Yes, I can\n"

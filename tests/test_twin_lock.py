@@ -124,6 +124,16 @@ if acq:
     ck(w and int(st["timeout-minutes"]) * 60 > int(w.group(1)) + 1200,
        "the job's timeout leaves >= 20 min for the gate after the longest wait", (st["timeout-minutes"], w and w.group(1)))
 
+import re  # noqa: E402
+# 2026-12-20 run #80: the PRODUCTION job failed in 3 s on a lock his herkos.net ship held - it must WAIT too
+pr = wf["jobs"]["production"]
+pacq = [s_ for s_ in pr["steps"] if "teamlock.py --acquire" in str(s_.get("run", ""))]
+pw = re.search(r"--wait\s+(\d+)", pacq[0]["run"]) if pacq else None
+ck(pw and int(pw.group(1)) >= teamlock.STALE_S,
+   "the production job WAITS for a held droplet lock, at least as long as a lock takes to go stale", pacq and pacq[0]["run"])
+ck(pw and int(pr["timeout-minutes"]) * 60 > int(pw.group(1)) + 600,
+   "...and its timeout leaves >= 10 min for the deploy after the longest wait", (pr.get("timeout-minutes"), pw and pw.group(1)))
+
 gi = open(os.path.join(ROOT, "tests", "test_gate_integrity.py"), encoding="utf-8").read()
 ck("ship._twin_lock_take = lambda a: None" in gi,
    "the suite that RUNS ship.main() stubs the lock - a test must never take the real twin's lock")

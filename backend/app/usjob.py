@@ -40,6 +40,12 @@ NOT_US_RX = re.compile(r"\b(excl\.?|excluding|except|outside( of)?|not in|non-?)
                        r"washington,? uk|birmingham,? uk)\b", re.I)
 
 
+def place_unknown(location: str = "") -> bool:
+    """True when a location names no place at all: blank, 'Remote', 'Anywhere', '(Hybrid)'..."""
+    return bool(re.fullmatch(r"(?i)[\s(\[]*(remote|anywhere|worldwide|hybrid|on-?site|flexible)?[\s)\]]*",
+                             str(location or "")))
+
+
 def with_title(location: str = "", title: str = "") -> str:
     """HIS QUANTEXA CARD (2026-12-20): "Technical Project Manager - New York" with NO location from the board.
     When the location is blank or only says remote/anywhere, the TITLE's place words are read as the location."""

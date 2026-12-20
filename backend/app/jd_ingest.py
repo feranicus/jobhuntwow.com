@@ -638,6 +638,116 @@ async def _ashby(client, url: str):
             "note": "Ashby public job-board API (unauthenticated)."}
 
 
+_RE_WORKABLE = re.compile(r"apply\.workable\.com/(?:api/v1/accounts/)?(?P<acc>[A-Za-z0-9_.-]+)/(?:j|jobs)/(?P<sc>[A-Za-z0-9]+)", re.I)
+
+
+def workable_location(d: dict) -> str:
+    """'New York, New York, United States' from Workable's job JSON (city, region, country). PURE."""
+    loc = d.get("location") if isinstance(d.get("location"), dict) else {}
+    parts = [str(loc.get(k) or "").strip() for k in ("city", "region", "country")]
+    out = ", ".join(p for p in parts if p)
+    if d.get("remote") or str(d.get("workplace") or "").lower() == "remote":
+        out = ("Remote - " + out) if out else "Remote"
+    return out
+
+
+async def _workable(client, url: str):
+    """HIS BASK HEALTH CARD (2026-12-20): the page shows "Remote / New York, New York, United States" in its HEADER,
+    which no description carries - so the job was never seen as a US job. Workable's public job JSON has the
+    location (city, region, country), the workplace and the salary."""
+    m = _RE_WORKABLE.search(url)
+    if not m:
+        return None
+    api = "https://apply.workable.com/api/v1/accounts/%s/jobs/%s" % (m.group("acc"), m.group("sc"))
+    r = await _get(client, api)
+    if r.status_code != 200:
+        return _blank("error", "workable", url,
+                      "Workable's public job API returned HTTP %s. Paste the JD text instead." % r.status_code)
+    d = r.json()
+    loc = workable_location(d)
+    body = "\n\n".join(x for x in (html_to_text(d.get("description") or ""),
+                                     html_to_text(d.get("requirements") or ""),
+                                     html_to_text(d.get("benefits") or "")) if x)
+    head = ["Location: %s" % loc] if loc else []
+    if d.get("salary_from") or d.get("salary_to"):
+        head.append("Salary: %s %s - %s per %s" % (d.get("salary_currency_iso_code") or "", d.get("salary_from") or "",
+                                                    d.get("salary_to") or "", d.get("salary_frequency") or "year"))
+    return {"status": "ok" if body else "needs_paste", "source": "workable", "url": url,
+            "title": _clean(d.get("title")), "company": _clean(m.group("acc").rsplit("-", 1)[0].replace("-", " ").title()),
+            "location": _clean(loc), "text": _clean("\n".join(head) + "\n\n" + body)[:MAX_TEXT],
+            "note": "Workable public job API (unauthenticated)."}
+
+
+_RE_BREEZY = re.compile(r"(?P<co>[A-Za-z0-9-]+)\.breezy\.hr/p/(?P<pid>[A-Za-z0-9]+)", re.I)
+
+
+def breezy_location(job: dict) -> str:
+    """'Remote - Dallas, TX, United States' from one entry of Breezy's public /json feed. PURE."""
+    loc = job.get("location") if isinstance(job.get("location"), dict) else {}
+    country = loc.get("country") if isinstance(loc.get("country"), dict) else {}
+    name = str(loc.get("name") or "").replace(", undefined", "").strip()
+    cname = str(country.get("name") or loc.get("countryLabel") or "").strip()
+    parts = [name] if name else []
+    if cname and cname not in name:
+        parts.append(cname)
+    out = ", ".join(parts)
+    if loc.get("is_remote"):
+        out = ("Remote - " + out) if out else "Remote"
+    return out
+
+
+async def _breezy(client, url: str):
+    """HIS URRLY CARD (2026-12-20): Breezy shows "Dallas, TX" in the page header only. Its public /json feed lists
+    every open position with city, state, country, remote and salary - the location comes from there, the
+    description from the page itself."""
+    m = _RE_BREEZY.search(url)
+    if not m:
+        return None
+    co, pid = m.group("co"), m.group("pid")
+    r = await _get(client, "https://%s.breezy.hr/json" % co)
+    if r.status_code != 200:
+        return _blank("error", "breezy", url, "Breezy's public feed returned HTTP %s. Paste the JD text." % r.status_code)
+    hit = next((j for j in (r.json() or []) if str(j.get("id")) == pid or str(j.get("friendly_id", "")).startswith(pid)), None)
+    if hit is None:
+        return _blank("needs_paste", "breezy", url, "Breezy board '%s' does not list position '%s' (closed?)." % (co, pid))
+    loc = breezy_location(hit)
+    page = await _generic_html(client, url)
+    body = str(page.get("text") or "") if page.get("status") == "ok" else ""
+    head = ["Location: %s" % loc] if loc else []
+    if hit.get("salary"):
+        head.append("Salary: %s" % hit["salary"])
+    return {"status": "ok" if body else "needs_paste", "source": "breezy", "url": url,
+            "title": _clean(hit.get("name")), "company": _clean((hit.get("company") or {}).get("name") or co),
+            "location": _clean(loc), "text": _clean("\n".join(head) + "\n\n" + body)[:MAX_TEXT],
+            "note": "Breezy public feed (location, salary) + the posting page (description)."}
+
+
+async def location_of(url: str, timeout: float = 20.0) -> str:
+    """The posting's OWN location, read from its ATS (Greenhouse, Lever, Ashby, SmartRecruiters, Workday, Workable).
+    '' when it cannot be read. Never raises - an optional lookup never costs a tailored document."""
+    import asyncio as _aio
+    try:
+        out = await _aio.wait_for(from_url(url), timeout=timeout)
+        return str((out or {}).get("location") or "") if (out or {}).get("status") in ("ok", "needs_paste") else ""
+    except Exception:
+        return ""
+
+
+async def posting_location(location: str, url: str, lookup=None) -> str:
+    """The card's location, or - when it names NO place ('Remote', blank) - the posting's own, read from its ATS.
+    Off with JHW_POSTING_LOOKUP=0 (and under the test suites' JHW_EGRESS_LOOKUP=0: tests never reach the net)."""
+    import os as _os
+    from . import usjob as _us
+    loc = str(location or "").strip()
+    if not url or not _us.place_unknown(loc):
+        return loc
+    if _os.environ.get("JHW_POSTING_LOOKUP") == "0" or _os.environ.get("JHW_EGRESS_LOOKUP") == "0":
+        if lookup is None:
+            return loc
+    got = await (lookup or location_of)(url)
+    return got if got and not _us.place_unknown(got) else loc
+
+
 async def _workday(client, url: str):
     """Workday CXS JSON. Public for most tenants, but a tenant can disable it - so a
     failure here is reported honestly, never patched over with a guess."""
@@ -744,7 +854,7 @@ async def from_url(url: str) -> dict:
     try:
         # follow_redirects=False: a redirect to a login/consent domain is not our JD.
         async with httpx.AsyncClient(timeout=TIMEOUT, follow_redirects=False) as client:
-            for parser in (_greenhouse, _lever, _smartrecruiters, _ashby, _workday):
+            for parser in (_greenhouse, _lever, _smartrecruiters, _ashby, _workday, _workable, _breezy):
                 name = parser.__name__.strip("_")
                 try:
                     out = await parser(client, url)

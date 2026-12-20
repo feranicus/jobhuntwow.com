@@ -64,3 +64,6 @@ release-logs/
 
 # CVE status reports: a map of our open vulnerabilities. Never into git.
 security-reports/
+
+# his baseline resume for every job: pushed to jobhw.org by ship.py, NEVER committed (contact details)
+agent/userdata/baseline_resume*

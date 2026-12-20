@@ -239,7 +239,7 @@ jobs:
           && (needs.staging.result == 'success'
               || (github.event.inputs.tag != '' && needs.staging.result == 'skipped')) }}
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 75              # the lock wait (50 min) + the deploy (~10) + margin
     environment: production          # the required reviewer lives here
     concurrency: { group: jhw-droplet, cancel-in-progress: false }
     permissions: { contents: read, packages: read }
@@ -255,12 +255,16 @@ jobs:
           [ -n "$T" ] || T="${{ needs.build.outputs.tag }}"
           echo "value=$T" >> "$GITHUB_OUTPUT"
           echo "deploying tag $T"
+      # WAIT FOR A HELD LOCK, NEVER FAIL ON IT (2026-12-20, run #80). The droplet is shared: his herkos.net or
+      # s4biz.io ship from his PC (feran@perseus1) held the box's lock for 2650 s, and this job failed in 3 s
+      # with "HELD ... not deploying" - a green release painted red. The holder is another release and ends by
+      # itself; a lock past DEPLOY_LOCK_STALE_S (45 min) is broken as stale, so 3000 s always ends in a lock.
       - name: Take the deploy lock
         env:
           SSH_KEY: /home/runner/.ssh/deploy_key
           DROPLET_HOST: ${{ env.DROPLET_HOST }}
           DROPLET_USER: ${{ secrets.DROPLET_USER || 'root' }}
-        run: python3 teamlock.py --acquire
+        run: python3 teamlock.py --acquire --wait 3000
       - name: Deploy jhw-web (the scanned image, PULLED - never built here)
         env:
           SSH_KEY: /home/runner/.ssh/deploy_key
