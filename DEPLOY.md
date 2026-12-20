@@ -249,6 +249,13 @@ on the twin, `teamlock.TWIN_LOCK` = `/opt/jobhuntwow/.staging.lock`:
 - A lock older than 90 minutes is stale and broken automatically (a killed run cannot clean up).
 - An unreachable twin fails OPEN, out loud. Nothing to run by hand. `tests/test_twin_lock.py`.
 
+**An unanswered lock check is not a free twin (2026-12-20).** One `ssh rc=255` at lock time used to
+fail OPEN for the whole ship: the push started the pipeline, the pipeline took the lock nobody held,
+and the two rebooted the twin under each other (local: boot_id "CHANGED AGAIN"; GitHub: pre-reboot
+pass cut at rc=255, panel 4 NO-GO). Now `ship.py` asks again (3 x 15 s); if it is still unanswered it
+takes the lock BEFORE its first twin step (`_twin_lock_retake`), and waits if the pipeline got there
+first. `tests/test_twin_lock.py` asserts it.
+
 ## The standby pool - the autopilot for other users (2026-12-13)
 
 Any signed-in account can now press **Start Qualifying & Applying**. His account keeps its own stack

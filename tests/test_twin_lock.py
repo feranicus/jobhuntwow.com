@@ -156,6 +156,47 @@ if os.name != "nt" and _shl.which("bash"):
 else:
     print("  SKIP the bash run of _ACQUIRE (no POSIX bash here); the CI gate runs it")
 
+# 2026-12-20: ONE rc=255 at lock time failed OPEN, the push started the pipeline, the pipeline took the
+# lock nobody held and rebooted the twin under this ship (boot_id "CHANGED AGAIN"), and this ship's
+# reboot cut the pipeline's pre-reboot pass (4 NO-GO). An UNKNOWN is now retried, and if it stays
+# unknown the lock is taken again BEFORE the first twin step - the pipeline needs minutes to get there.
+_offline = os.environ.pop("SHIP_GATES_OFFLINE", None)
+_rs, _rf = ship._LOCK_RETRY_S, teamlock.runner_for
+ship._LOCK_RETRY_S = 0
+teamlock.runner_for = lambda host: ("runner-for", host)
+try:
+    seq = [{"RESULT": "unknown", "RC": "255"}, {"RESULT": "acquired"}]
+    teamlock.wait_acquire = lambda *x, **k: (True, seq.pop(0))
+    ship._TWIN.update(pending=False, retaken=None)
+    tw = ship._twin_lock_take(types.SimpleNamespace(no_stage=False))
+    ck(tw is not None and not seq and not ship._TWIN["pending"],
+       "an UNANSWERED lock check is asked again, and the second answer is used", (tw, seq))
+    teamlock.wait_acquire = lambda *x, **k: (True, {"RESULT": "unknown", "RC": "255"})
+    tw = ship._twin_lock_take(types.SimpleNamespace(no_stage=False))
+    ck(tw is None and ship._TWIN["pending"], "still unanswered -> fails OPEN for now, but marked PENDING", ship._TWIN)
+    teamlock.wait_acquire = lambda *x, **k: (True, {"RESULT": "acquired"})
+    ok = ship._twin_lock_retake(types.SimpleNamespace(no_stage=False))
+    ck(ok and ship._TWIN["retaken"] is not None and not ship._TWIN["pending"],
+       "...and is TAKEN before the first twin step, so the pipeline finds it held and waits", ship._TWIN)
+    ship._TWIN.update(pending=True, retaken=None)
+    teamlock.wait_acquire = lambda *x, **k: (False, {"RESULT": "held", "HOLDER": "github-actions/x/2"})
+    ck(ship._twin_lock_retake(types.SimpleNamespace(no_stage=False)) is False,
+       "if the pipeline got there first and does not finish, this ship does NOT touch the twin")
+finally:
+    ship._LOCK_RETRY_S, teamlock.runner_for = _rs, _rf
+    teamlock.wait_acquire = real_wait
+    ship._TWIN.update(pending=False, retaken=None)
+    if _offline is not None:
+        os.environ["SHIP_GATES_OFFLINE"] = _offline
+rest_calls = calls(fns["_ship_rest"])
+rt = [ln for n, ln in rest_calls if n == "_twin_lock_retake"]
+first_twin = [ln for n, ln in rest_calls if n in ("snapshot", "do_stage", "stage")]
+ck(rt and first_twin and min(rt) < min(first_twin),
+   "_ship_rest retakes a pending lock BEFORE the snapshot, the gate and the autopilot gate", (rt, first_twin))
+fin = [t for t in ast.walk(fns["main"]) if isinstance(t, ast.Try) and t.finalbody]
+ck(any("retaken" in ast.unparse(ast.Module(body=t.finalbody, type_ignores=[])) for t in fin),
+   "main()'s finally releases a lock taken LATE too, not only the one taken before the push")
+
 print("-" * 70)
 print("%d check(s) failed" % len(FAILS))
 sys.exit(1 if FAILS else 0)

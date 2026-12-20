@@ -800,4 +800,12 @@ updated, whether it is updating now, % done / % left, the time left at the measu
 the next update runs. Backend: `backend/app/datastatus.py`, `GET /api/scout/status` (signed-in).
 A value that cannot be read is shown as unknown with the reason, never as 0.
 
+## Release logs - every `python ship.py` run is saved and sent
+
+`release_log.py` (called by `ship.py` itself, nothing to run separately) saves the WHOLE console of
+every ship - tests, docker builds, the gate, the panel - to `release-logs/ship-YYYYMMDD-HHMMSS.log`
+(gitignored, newest 60 kept), then emails it as an attachment to feranicus@s4biz.io and sends it to
+Telegram as a document, using the same Gmail service account and bot the site uses (read through
+`sync_secrets.collect()`, never printed). A `--test` run is saved, not sent. Off in CI; `SHIP_LOG=0`
+turns it off. Delivery never changes ship.py's exit code; a failed send says why in the last lines.
 

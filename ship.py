@@ -392,7 +392,7 @@ def do_tests() -> bool:
                 # its refusal to render "I could not look" as a zero, and the wiring check that
                 # proves the gate runs BEFORE the spend at every chokepoint.
                 "backend/app/llm_meter.py", "backend/app/hosts.py", "backend/app/resolve.py", "backend/app/usjob.py", "backend/app/security.py",
-                "backend/app/spend_watch.py", "tests/test_security_console.py", "tests/test_admin_users.py", "tests/test_scout_run.py", "tests/test_boards_sweep.py", "tests/test_data_status.py", "tests/test_startup_db.py", "tests/test_careers_pages.py", "tests/test_techmap.py", "tests/test_credits.py", "tests/test_stapply.py", "tests/test_titles_and_resume.py", "tests/test_fixtures_tracked.py", "tests/test_twin_lock.py", "tests/test_autopilot.py", "tests/test_pool.py", "tests/test_electronic_chat.py", "tests/test_electronic_actions.py", "tests/test_fleet.py", "tests/test_electronic_allowance.py", "tests/test_duplicates.py", "tests/test_vault.py", "tests/test_session_stable.py", "backend/app/engagement.py", "tests/test_engagement.py", "backend/app/doclang.py", "tests/test_tailor_format.py", "tests/test_repair.py", "tests/test_north_america.py", "backend/app/lowpay.py", "tests/test_lowpay.py", "tests/test_profiles.py", "tests/test_no_recorded_passwords.py",
+                "backend/app/spend_watch.py", "tests/test_security_console.py", "tests/test_admin_users.py", "tests/test_scout_run.py", "tests/test_boards_sweep.py", "tests/test_data_status.py", "tests/test_startup_db.py", "tests/test_careers_pages.py", "tests/test_techmap.py", "tests/test_credits.py", "tests/test_stapply.py", "tests/test_titles_and_resume.py", "tests/test_fixtures_tracked.py", "tests/test_twin_lock.py", "tests/test_autopilot.py", "tests/test_pool.py", "tests/test_electronic_chat.py", "tests/test_electronic_actions.py", "tests/test_fleet.py", "tests/test_electronic_allowance.py", "tests/test_duplicates.py", "tests/test_vault.py", "tests/test_session_stable.py", "backend/app/engagement.py", "tests/test_engagement.py", "backend/app/doclang.py", "tests/test_tailor_format.py", "tests/test_repair.py", "tests/test_north_america.py", "backend/app/lowpay.py", "tests/test_lowpay.py", "tests/test_profiles.py", "tests/test_no_recorded_passwords.py", "release_log.py",
                 # the ATS's OWN published form schema (Greenhouse API / Ashby GraphQL / Rippling page
                 # data, fixtures captured live) and the one ad/tracker list the apply browser aborts
                 "agent/flows/formschema.py", "agent/flows/adblock.py", "agent/flows/intents.py", "agent/flows/jevstep.py", "agent/flows/snapshot.py", "agent/flows/docstore.py", "agent/flows/improve.py", "agent/flows/confirm.py", "agent/flows/fixplan.py", "agent/flows/standing.py",
@@ -914,7 +914,27 @@ def main() -> int:
     try:
         return _ship_rest(a)
     finally:
-        _twin_lock_release(twin)
+        _twin_lock_release(twin or _TWIN["retaken"])
+
+
+_TWIN = {"pending": False, "retaken": None}
+_LOCK_RETRIES = int(os.environ.get("SHIP_TWIN_LOCK_RETRIES", "3"))
+_LOCK_RETRY_S = int(os.environ.get("SHIP_TWIN_LOCK_RETRY_S", "15"))
+
+
+def _twin_lock_retake(a) -> bool:
+    """The lock could not be checked before the push: take it NOW, before this ship touches the
+    twin. The pipeline needs minutes (gate, build, scan) to reach its staging job, so asking again
+    here wins the race; if the pipeline got there first, WAIT for it. False = do not touch the twin."""
+    if not _TWIN["pending"]:
+        return True
+    _TWIN["pending"] = False
+    try:
+        _TWIN["retaken"] = _twin_lock_take(a)
+    except SystemExit as e:
+        say(str(e).replace("nothing was pushed or deployed", "the commit is pushed, nothing was deployed"))
+        return False
+    return True
 
 
 def _twin_lock_take(a):
@@ -932,9 +952,24 @@ def _twin_lock_take(a):
         ok, info = teamlock.wait_acquire(owner, runner, lock=teamlock.TWIN_LOCK,
                                          stale_s=teamlock.TWIN_STALE_S, wait_s=3600, say=say,
                                          own_takeover=True)
+        # AN UNKNOWN IS RETRIED, AND IF IT STAYS UNKNOWN THE LOCK IS TAKEN AGAIN BEFORE THE FIRST TWIN
+        # STEP (2026-12-20). One ssh rc=255 here failed OPEN, the push started the pipeline, the
+        # pipeline took the lock nobody held and rebooted the twin under this ship's autopilot gate
+        # (boot_id "CHANGED AGAIN") while this ship's reboot cut the pipeline's pre-reboot pass.
+        n = 0
+        while ok and info.get("RESULT") == "unknown" and n < _LOCK_RETRIES:
+            n += 1
+            say("  twin lock: unanswered - asking again in %ds (%d of %d)" % (_LOCK_RETRY_S, n, _LOCK_RETRIES))
+            time.sleep(_LOCK_RETRY_S)
+            ok, info = teamlock.wait_acquire(owner, runner, lock=teamlock.TWIN_LOCK,
+                                             stale_s=teamlock.TWIN_STALE_S, wait_s=3600, say=say,
+                                             own_takeover=True)
         if not ok:
             raise SystemExit("[X] the twin is busy with another release (%s) - nothing was pushed or "
                              "deployed; run again when it finishes" % info.get("HOLDER", "?"))
+        if info.get("RESULT") == "unknown":
+            _TWIN["pending"] = True
+            say("  twin lock: still unanswered - it will be taken BEFORE the first step that touches the twin")
         return (runner, owner) if info.get("RESULT") == "acquired" else None
     except SystemExit:
         raise
@@ -987,6 +1022,8 @@ def _ship_rest(a):
         say("\n[!] STAGING GATE SKIPPED (--no-stage). This change is going to production")
         say("    UNVALIDATED: no health checks ran, it was never rebooted, and no panel read it.")
     else:
+        if not _twin_lock_retake(a):
+            return 2
         # THE EVIDENCE FIRST: a stuck worker is erased by this ship's own reboot (2026-12-12).
         if os.environ.get("SHIP_GATES_OFFLINE") != "1":
             import autopilot_deploy as _apd0
@@ -1054,4 +1091,6 @@ def _ship_rest(a):
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    # EVERY RUN IS SAVED AND SENT (2026-12-20): release-logs/ship-*.log, emailed + sent to Telegram.
+    import release_log
+    sys.exit(release_log.wrap(main, sys.argv[1:], os.path.abspath(__file__)))

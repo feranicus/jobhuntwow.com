@@ -58,3 +58,6 @@ playrecord/
 
 # the onboarding deck is BUILT by docs/onboarding/build_jhw_onboarding_deck.py - the builder is the source of truth
 docs/onboarding/*.pptx
+
+# every `python ship.py` run, saved by release_log.py (emailed + sent to Telegram; never committed)
+release-logs/
