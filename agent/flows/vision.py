@@ -33,7 +33,7 @@ import httpx
 
 PROXY = os.getenv("JHW_PROXY_BASE", "http://backend:8000/v1")
 TOKEN = os.getenv("AGENT_PROXY_TOKEN", "none")
-MODEL = os.getenv("JHW_VISION_MODEL", "jhw-vision")      # -> nemotron-nano-12b-v2-vl
+MODEL = os.getenv("JHW_VISION_MODEL", "jhw-vision")      # -> nemotron-3.5-super-vl (llm.py role table)
 TIMEOUT = float(os.getenv("JHW_VISION_TIMEOUT", "40"))
 ENABLED = os.getenv("JHW_VISION", "1").lower() not in ("0", "false", "no")
 

@@ -71,11 +71,11 @@ from typing import Any, Callable, Optional
 # same day; this chain is now the same four vendors in the same order, so one deprecation email
 # is one change in two repos rather than one change and one that nobody made.
 # LISTED IS NOT CALLABLE: `python probe_models.py` calls each of these before a deploy.
-#   deepseek-v4.1-flash-1017  DeepSeek   the successor; the -1017 suffix IS part of the id
+#   deepseek-v4.1-flash-1214  DeepSeek   the successor; the -1017 suffix IS part of the id
 #   mistral-3-14B             Mistral    measured here at 570ms, already role answer2/driver2
 #   openai-gpt-oss-120b       OpenAI     Apache 2.0 open weights
 #   kimi-k2.6                 Moonshot   last, for the reason recorded above: it fails SLOWLY
-CHAIN = ["deepseek-v4.1-flash-1017", "mistral-3-14B", "openai-gpt-oss-120b", "kimi-k2.6"]
+CHAIN = ["deepseek-v4.1-flash-1214", "mistral-3-14B", "openai-gpt-oss-120b", "kimi-k2.6"]
 
 # Retired on this account, as DATA rather than as a sentence in a comment, because a chain that
 # names one is a chain whose head 404s. Dates are the deprecation emails'.
@@ -763,7 +763,7 @@ def resume_user(profile_txt: str, jd: dict) -> str:
         '     time). These lead the resume - recruiters read them first. Facts only from the profile."],\n'
         '  "gaps": ["JD requirements the profile does NOT evidence - be honest, this is for the candidate only"]\n'
         "}\n"
-        % (str(profile_txt or "")[:14000], jd.get("title", ""), jd.get("company", ""),
+        % (fit_profile(profile_txt, 14000), jd.get("title", ""), jd.get("company", ""),
            jd.get("location", ""), (jd.get("text") or "")[:9000])) + RESUME_RULES
 
 
@@ -787,7 +787,36 @@ COVER_TOP5_RULES = (
     "   Use a general strength only where no project answers a requirement.\n"
     "5. A short opening line before the five and a short close after them. No 'I am writing to\n"
     "   apply', no restating the resume, no adjectives standing in for evidence.\n"
+    "6. THE LAYOUT IS FIXED (his example letters, 2026-12-20): salutation, ONE opening sentence, the five\n"
+    "   reasons, ONE closing sentence. Nothing else: no 'Roles I fit', no education, certificates,\n"
+    "   languages, passport or contract-type lines, no sign-off text - code prints the rest. A letter he\n"
+    "   wrote for another purpose in his baseline is NOT a template for this one.\n"
 )
+
+
+# WHAT THE WRITERS SEE OF HIS PROFILE (2026-12-20). The profile is baseline (8.6k) + candidate.md (25k) + the
+# portfolio, and every prompt cut it at 9-14k characters: the PROJECT PORTFOLIO - the Telefonica / Tosca / LuxAir
+# projects his CNT letter is built from - sat after the cut, so the letter fell back to generic reasons, and the
+# auditor could not find the facts the reasons used. It also carried the form-filling sections (ATS accounts,
+# learned answers, EEO) that no document needs and no model may decide (class 31). One view, every prompt:
+# the selected projects FIRST, then the rest, without the form-filling sections.
+_FORM_ONLY = ("workday_account", "ats_accounts", "learned_answers", "screening_defaults", "eeo_voluntary",
+              "application_questions")
+_PORTFOLIO_MARK = "PROJECT PORTFOLIO - WRITTEN BY THE CANDIDATE"
+
+
+def fit_profile(profile_txt, cap: int) -> str:
+    """PURE. The profile as the writers see it: portfolio first, form-only sections dropped, cut at `cap`."""
+    t = str(profile_txt or "")
+    parts = re.split(r"(?m)^(?=## )", t)
+    keep = [x for x in parts if not re.match(r"## (%s)\b" % "|".join(_FORM_ONLY), x)]
+    t = "".join(keep)
+    i = t.find(_PORTFOLIO_MARK)
+    if i > 0:
+        start = t.rfind("\n\n", 0, i)
+        start = start if start >= 0 else i
+        t = t[start:].strip() + "\n\n" + t[:start].strip()
+    return t[:cap]
 
 
 def signature_rule(jd: dict) -> str:
@@ -839,7 +868,7 @@ def cover_user(profile_txt: str, jd: dict, fmt: str = "letter") -> str:
             '  "closing": "Kind regards,"\n'
             "}\n"
             "No sentence may contain a fact absent from the profile."
-            % (str(profile_txt or "")[:14000], jd.get("title", ""), jd.get("company", ""),
+            % (fit_profile(profile_txt, 14000), jd.get("title", ""), jd.get("company", ""),
                jd.get("location", ""), (jd.get("text") or "")[:6000])) + COVER_TOP5_RULES
     return (
         "CANDIDATE PROFILE (the ONLY permitted source of facts):\n%s\n\n"
@@ -856,7 +885,7 @@ def cover_user(profile_txt: str, jd: dict, fmt: str = "letter") -> str:
         '  "closing": "Sincerely,"\n'
         "}\n"
         "Aim for 250-350 words in total. No sentence may contain a fact absent from the profile."
-        % (str(profile_txt or "")[:9000], jd.get("title", ""), jd.get("company", ""),
+        % (fit_profile(profile_txt, 9000), jd.get("title", ""), jd.get("company", ""),
            jd.get("location", ""), (jd.get("text") or "")[:6000])) + COVER_RULES
 
 
@@ -932,7 +961,7 @@ def revise_user(draft: dict, critique: dict, profile_txt: str, jd: dict, kind: s
         "THE INDEPENDENT REVIEW (corroborated points only - each one was checked against the "
         "profile, the job description and the draft itself):\n%s\n\n"
         "Return the COMPLETE corrected %s JSON, same keys as your draft, nothing else."
-        % (str(profile_txt or "")[:12000], jd.get("title", ""), jd.get("company", ""),
+        % (fit_profile(profile_txt, 12000), jd.get("title", ""), jd.get("company", ""),
            json.dumps(draft, ensure_ascii=False)[:14000],
            json.dumps(critique, ensure_ascii=False, indent=1)[:6000], kind))
 
@@ -1294,7 +1323,7 @@ async def audit_once(resume: dict, cover: dict, profile_txt: str, jd: dict, audi
     """One adversarial review of both documents in ONE call. Never raises."""
     timeout = TIMEOUT if timeout is None else timeout
     draft_json = json.dumps({"resume": resume, "cover": cover}, ensure_ascii=False)[:16000]
-    user = AUDIT_USER % {"profile": str(profile_txt or "")[:12000],
+    user = AUDIT_USER % {"profile": fit_profile(profile_txt, 12000),
                          "title": (jd or {}).get("title", ""),
                          "company": (jd or {}).get("company", ""),
                          "jd": ((jd or {}).get("text") or "")[:7000],

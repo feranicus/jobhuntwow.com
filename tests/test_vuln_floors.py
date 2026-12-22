@@ -81,6 +81,16 @@ dw = code("Dockerfile.web")
 ck("RUN npm ci" in dw and "npm install" not in dw.split("FROM python")[0] and "package-lock.json*" not in dw,
    "Dockerfile.web builds the COMMITTED lockfile (npm ci, lockfile required)")
 
+# --- the base of the shipped image (22 Dec 2026: Debian 13 under python:3.12-slim had 65 HIGH with no fix) ----
+final = dw[dw.rindex("\nFROM "):]
+ck(final.startswith("\nFROM ubuntu:24.04"), "jhw-web runs on ubuntu:24.04, where the OS packages are patched", final[:40])
+ck(re.search(r"ARG OS_PATCH_LEVEL=\d{4}-\d\d-\d\d", final) and "$OS_PATCH_LEVEL" in final
+   and final.index("$OS_PATCH_LEVEL") < final.index("apt-get upgrade -y"),
+   "the OS upgrade layer is keyed by a committed date (a cached layer upgrades nothing)")
+ck("/usr/local/bin/python" in final and "tzdata" in final, "`python` and tzdata are there, as on the slim image")
+ck(0 < final.index("-r requirements.txt") < final.index("pip uninstall -y") < final.index("purge -y python3-pip"),
+   "pip and its vendored certifi leave the image once the manifest is installed")
+
 # --- stagehand ----------------------------------------------------------------------------------------------
 lk2, sh = lock_versions(("agent", "stagehand-svc", "package-lock.json"))
 ck(sh.get("undici") and all(V(v) >= (6, 29, 1) for v in sh["undici"]), "stagehand: undici >= 6.29.1 everywhere", sh.get("undici"))

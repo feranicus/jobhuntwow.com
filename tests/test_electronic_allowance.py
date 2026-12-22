@@ -51,11 +51,11 @@ ck(M.DAILY_USD >= M.AUTOPILOT_DAILY_USD + 2 * M.ELECTRONIC_DAILY_USD
 
 print("\n[2] HIS NUMBERS: 125 ok calls this hour - the chat cap refuses, Electronic's lane does not")
 for i in range(125):
-    M.record("llm.complete", "deepseek-v4.1-flash-1017", {"prompt_tokens": 4000, "completion_tokens": 40}, ms=900, user=U)
+    M.record("llm.complete", "deepseek-v4.1-flash-1214", {"prompt_tokens": 4000, "completion_tokens": 40}, ms=900, user=U)
 M.set_current_user(U)
-ok_chat, why_chat = M.allow(U, model="deepseek-v4.1-flash-1017")
+ok_chat, why_chat = M.allow(U, model="deepseek-v4.1-flash-1214")
 M.set_current_user(U, lane="electronic")
-ok_el, why_el = M.allow(U, model="deepseek-v4.1-flash-1017")
+ok_el, why_el = M.allow(U, model="deepseek-v4.1-flash-1214")
 ck(not ok_chat and "JHW_USER_CALLS_PER_HOUR" in why_chat, "the chat lane is refused at 120/hour (what happened to his 92 jobs)", why_chat)
 ck(ok_el, "the electronic lane carries on", why_el)
 

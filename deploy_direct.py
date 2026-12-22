@@ -71,9 +71,13 @@ STAMP_REL = "backend/app/BUILD_STAMP"
 # Ever Jobs (github.com/ever-co/jobs) - the live sources behind Job Scout. PINNED: the droplet
 # downloads exactly this commit's tarball, so "it worked yesterday" means the same code today.
 # Bump it deliberately, after reading what changed.
-EVER_JOBS_SHA = "6782fc666410a131e39f29db638e3671dee3265a"      # 2026-12-06, PR #180
+# 22 Dec 2026: 6782fc66 -> 9ef12fdb, upstream's dependency security updates (cross-spawn, handlebars,
+# proxy-addr CRITICAL; axios, multer, undici, nx ... HIGH). The search API did not change between the
+# two. deploy/everjobs_pins.py raises the three packages upstream still holds back.
+EVER_JOBS_SHA = "9ef12fdb32726f4ea1ab31801e9975bd3470a41d"      # 2026-12-19, PR #185
 
-SHIP_FILES = ["docker-compose.web.yml", "docker-compose.everjobs.yml", "Dockerfile.web", "index.html",
+SHIP_FILES = ["docker-compose.web.yml", "docker-compose.everjobs.yml", "deploy/everjobs_pins.py",
+              "Dockerfile.web", "index.html",
               "deploy/caddy/jobhuntwow.caddy", "deploy/fix_caddy.py",
               "deploy/whoserves.py"]
 SHIP_DIRS  = ["backend", "frontend"]
@@ -272,6 +276,12 @@ def everjobs_lines() -> list:
         "rm -rf ever-jobs-src && mv ever-jobs-src.new ever-jobs-src && echo '  source fetched' "
         "|| echo '  [!] EVER_JOBS_DEPLOY_FAILED: could not fetch the pinned source'; "
         "else echo '  source already at the pinned commit'; fi",
+        "[ ! -f ever-jobs-src/package-lock.json ] || python3 deploy/everjobs_pins.py ever-jobs-src "
+        "|| echo '  [!] EVER_JOBS_DEPLOY_FAILED: the security pins were not applied - building upstream as it is'",
+        # critfix (herkos.net repo) may hold a patched copy of the PREVIOUS commit's image and re-applies
+        # it hourly. A patch that was not made for this commit goes; critfix measures the new build.
+        "OV=/opt/critfix/overrides/%s-everjobs.yml; [ ! -f $OV ] || grep -q \"ever-jobs:${EJ_SHA:0:12}\" $OV "
+        "|| { rm -f $OV; echo '  dropped the critfix patch made for an older ever-jobs commit'; }" % PROJ,
         "if [ -f ever-jobs-src/Dockerfile ]; then "
         "EVER_JOBS_SHA=${EJ_SHA:0:12} timeout 1800 docker compose -p %s-everjobs -f docker-compose.everjobs.yml up -d --build "
         "&& echo '  ever-jobs: started' || echo '  [!] EVER_JOBS_DEPLOY_FAILED: build or start failed - Job Scout keeps its daily index'; "
@@ -363,7 +373,18 @@ def remote_script(with_caddy: bool, ghcr_tag: str = "") -> str:
     else:
         lines += [
             "echo '== BUILD the image on the droplet (no registry, no CI) =='",
-            f"docker compose -p {PROJ} -f docker-compose.web.yml build",
+            # 22 Dec 2026: the droplet was measured at 0.5 GB free. Only what nothing can use goes:
+            # untagged layers and build cache. No tagged image, no container, no volume.
+            "F=$(df --output=avail -BG /var/lib/docker | tail -1 | tr -dc 0-9); echo \"  disk: ${F:-?} GB free\"; "
+            "if [ \"${F:-99}\" -lt 10 ]; then docker image prune -f >/dev/null 2>&1; "
+            "docker builder prune -af >/dev/null 2>&1; "
+            "echo \"  disk: $(df --output=avail -BG /var/lib/docker | tail -1 | tr -dc 0-9) GB free after "
+            "removing untagged layers and build cache\"; fi",
+            # --pull: a newer ubuntu:24.04 carries the OS fixes. An unreachable registry falls back to the
+            # cached base; a build that is broken for another reason still fails on the second line.
+            f"docker compose -p {PROJ} -f docker-compose.web.yml build --pull "
+            f"|| {{ echo '  [!] base image refresh failed, building from cache'; "
+            f"docker compose -p {PROJ} -f docker-compose.web.yml build; }}",
             "echo '== (re)start jhw-web (NO --remove-orphans: shared host) =='",
         ]
     # --no-build ON THE PULL PATH, EXPLICITLY. compose only rebuilds when the image is absent,

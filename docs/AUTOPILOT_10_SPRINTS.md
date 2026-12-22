@@ -164,7 +164,7 @@ Report with every source: in the session; summarised here.
 4. **Models that declare structured output, and vision as a fallback.** DigitalOcean's catalog,
    verified 12 Dec:
    - `glm-5.3-flash` and `qwen3.8-max` declare structured outputs;
-   - `deepseek-v4.1-flash-1017`, which we already use, has native vision;
+   - `deepseek-v4.1-flash-1214`, which we already use, has native vision;
    - `nemotron-3.5-super-vl` is built for GUI screenshots.
 
    → **Sprint D** runs a bake-off on 20 recorded pages. The fastest model that keeps 100 % valid

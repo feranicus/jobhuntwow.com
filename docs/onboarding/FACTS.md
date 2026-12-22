@@ -39,7 +39,7 @@ One service, measured with `yaml.safe_load`:
 
 | service | image | memory | user | rootfs | notes |
 |---|---|---|---|---|---|
-| `ever-jobs` | `ever-jobs:${EVER_JOBS_SHA}` built from `ever-co/jobs` pinned to `6782fc666410a131e39f29db638e3671dee3265a` | `1g`, cpus 1.0 | `1000:1000` | read-only | no published port, API-key auth on, key minted on the box (`tests/test_ever_jobs_sidecar.py`) |
+| `ever-jobs` | `ever-jobs:${EVER_JOBS_SHA}` built from `ever-co/jobs` pinned to `9ef12fdb32726f4ea1ab31801e9975bd3470a41d` | `1g`, cpus 1.0 | `1000:1000` | read-only | no published port, API-key auth on, key minted on the box (`tests/test_ever_jobs_sidecar.py`) |
 
 ### 1.3 Other compose files in the repo
 
@@ -287,9 +287,9 @@ web onboarding / chat answer -> profiles.learn (source 'onboarding' / 'web')
 | what | value | source |
 |---|---|---|
 | provider | DigitalOcean Serverless Inference (OpenAI-compatible) | `llm.py`, `proxy.py` |
-| tailor chain (4 vendors) | `deepseek-v4.1-flash-1017`, `mistral-3-14B`, `openai-gpt-oss-120b`, `kimi-k2.6` | `resume_consensus.CHAIN` |
+| tailor chain (4 vendors) | `deepseek-v4.1-flash-1214`, `mistral-3-14B`, `openai-gpt-oss-120b`, `kimi-k2.6` | `resume_consensus.CHAIN` |
 | retired, data | `deepseek-3.2` (23 Nov), `gemma-4-31B-it`, `llama-4-maverick` (9 Nov) | `resume_consensus.RETIRED_MODELS`, `tests/test_model_chain.py` |
-| roles | answer / driver / extract / content / chat = deepseek-v4.1-flash-1017; extract_fb / content_fb / fast = mistral-3-14B; vision = nemotron-nano-12b-v2-vl; speak = kimi-k2.6 | `llm.py` role table |
+| roles | answer / driver / extract / content / chat = deepseek-v4.1-flash-1214; extract_fb / content_fb / fast = mistral-3-14B; vision = nemotron-3.5-super-vl; speak = kimi-k2.6 | `llm.py` role table |
 | qualifier | title veto + keyword gate (free), then votes: deepseek first, mistral, kimi on a split; 2 yes win, 2 no reject, one model never decides alone; bar `AUTOPILOT_MIN_SCORE` 6, `AUTOPILOT_TECH_MIN_SCORE` 5 for a technical title | `qualify.py::decide` |
 | release gate panel | 2 soldiers (deepseek, mistral) + 2 auditors (gpt-oss-120b, kimi); advisory; HALTS a green gate only when >= 2 dissent incl. >= 1 NO-GO; `OVERRIDE_PANEL=1` | `deploy/stagegate/quorum.py::decide_from_verdict` |
 

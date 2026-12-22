@@ -27,7 +27,7 @@ def ck(c, m, d=""):
 
 
 GOOD = {"header": {"name": "Evgeny Vainshtein", "application": "Application for X at Y"}, "cover_format": "top5",
-        "region_check": "n/a"}
+        "region_check": "n/a", "cover_layout": "example-2026-12-20", "cover_shape": "ok"}
 OLD = {"cover_format": "letter"}                                         # before the header fix: no header at all
 JD = "We are hiring a Director of Engineering to own the SDLC of our fintech platform. " * 5
 

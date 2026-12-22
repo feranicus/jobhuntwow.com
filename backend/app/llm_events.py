@@ -51,7 +51,7 @@ RATES = {
     "kimi-k2.5":         (0.30, 1.20),
     "kimi-k2.6":         (0.95, 4.00),   # DO invoice Dec 2026: $0.00095 in / $0.004 out per thousand
     # THE CHAIN HEAD WAS NEVER HERE (19 Dec 2026). Every answer/driver/extract/content/chat call runs on
-    # deepseek-v4.1-flash-1017, so every one was written priced=false and the bill check counted
+    # deepseek-v4.1-flash-1214, so every one was written priced=false and the bill check counted
     # jobhw.org's biggest line as "unpriced calls". DO invoice Dec 2026: $0.0003 in / $0.0012 out per
     # thousand. A PREFIX, so a later snapshot suffix prices the same until somebody measures otherwise.
     "deepseek-v4.1-flash": (0.30, 1.20),
@@ -63,6 +63,8 @@ RATES = {
     # still price correctly, and deleting the rate would silently value those calls at zero.
     "openai-gpt-oss-120b": (0.10, 0.70),
     "nemotron-nano-12b-v2-vl": (0.20, 0.60),
+    # ADDED 22 Dec 2026, DigitalOcean Inference Pricing page: the serverless vision role.
+    "nemotron-3.5-super-vl": (0.30, 0.65),
     # ADDED 12 Dec 2026: TypeSafe's Jev (a scoring model, not a text model). $0.042 per million input
     # tokens, output FREE - DigitalOcean's "What is Jev" article quoting TypeSafe's own pricing. The key
     # is a PREFIX: every jev-* id (jev-latest, jev-1.14.0) prices the same.

@@ -102,7 +102,7 @@ One home for the order: `enrich._FALLBACKS` in the cybergod engine. Four models 
 so a provider outage or a model-family blind spot cannot take the product down:
 
 ```
-deepseek-v4.1-flash-1017  ->  openai-gpt-oss-120b  ->  mistral-3-14B  ->  kimi-k2.6
+deepseek-v4.1-flash-1214  ->  openai-gpt-oss-120b  ->  mistral-3-14B  ->  kimi-k2.6
        (DeepSeek)                  (OpenAI)              (Mistral)         (Moonshot)
 ```
 
@@ -125,7 +125,7 @@ same key.
 * **Listed is not callable.** `modelcheck.py` calls each chain model before deploy and prints
   `usable` per model. A marketing name from a pricing page once sat at the head of the chain and
   404'd on every assessment for days.
-* **A suffix is a different model** (`-v4.1-flash` vs `-v4.1-flash-1017`).
+* **A suffix is a different model** (`-v4.1-flash` vs `-v4.1-flash-1214`).
 * **Instruct models only.** Reasoning models break the strict-JSON contract.
 * **Repair what the server names.** kimi demands `temperature=0.6`; the 400 body says so and the retry
   sends exactly that. Never strip fields until something works.

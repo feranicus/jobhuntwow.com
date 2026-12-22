@@ -214,7 +214,7 @@ check("_chain_head()" in qsrc,
       "the gate panel's short-quorum fallback READS the chain head rather than naming a model")
 
 # ---- 6. the suffix is part of the id --------------------------------------------------------
-# `deepseek-v4.1-flash` and `deepseek-v4.1-flash-1017` are DIFFERENT models. A head that lost its
+# `deepseek-v4.1-flash` and `deepseek-v4.1-flash-1214` are DIFFERENT models. A head that lost its
 # suffix would pass every check above and 404 on every call.
 head = CHAIN[0] if CHAIN else ""
 llm_src = open(os.path.join(ROOT, "backend", "app", "llm.py"), encoding="utf-8").read()

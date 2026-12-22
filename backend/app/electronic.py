@@ -326,6 +326,67 @@ def region_check(na: str, note: str, contact: dict, files: dict) -> list:
     return out
 
 
+# HIS EXAMPLE LETTERS ARE THE LAYOUT, AND ONLY THEY ARE (2026-12-20: the CNT SAP letter; the Quantexa one for a
+# US job). Bump COVER_LAYOUT whenever the layout rule changes: every unsent card with an older value is rebuilt.
+COVER_LAYOUT = "example-2026-12-20"
+_NOT_IN_HIS_LETTER = re.compile(r"(?im)^(roles i fit\b|.*\bpassport\b|permanent or contract\b|b\.\s?sc\.|"
+                                r"aws certified|english c[12]\b)")
+
+
+def cover_shape(path: str, name: str, lang: str = "en", region_note: str = "") -> list:
+    """[] or how the DELIVERED letter differs from his example, read from the .docx itself: the picture first,
+    his name, headline, contact, (Application for ...), the date, the salutation, ONE opening, the 'Top five'
+    line, exactly five numbered reasons, his US paragraph for a US/Canadian job, ONE close, the closing, his
+    name - and nothing else."""
+    try:
+        from docx import Document
+        doc = Document(path)
+    except Exception as e:
+        return ["the cover letter cannot be read (%s)" % type(e).__name__]
+    L = doclang.labels(lang)
+    paras = list(doc.paragraphs)
+    out = []
+    if not paras or not paras[0]._p.xpath(".//pic:pic"):
+        out.append("the picture is not the first thing on the letter")
+    txt = [p.text.strip() for p in paras if p.text.strip()]
+    if txt[:1] != [str(name or "").strip()]:
+        out.append("his name is not the first line under the picture")
+    try:
+        i = txt.index(L["top5_intro"])
+    except ValueError:
+        return out + ["no '%s' line" % L["top5_intro"]]
+    nums = []
+    for t in txt[i + 1:]:
+        m = re.match(r"^(\d)\.\s", t)
+        if not m:
+            break
+        nums.append(int(m.group(1)))
+    if nums != [1, 2, 3, 4, 5]:
+        out.append("the reasons are numbered %s, not exactly 1-5" % (nums or "nothing"))
+    before = txt[:i]
+    if not any(t.startswith((L["dear"], L["salutation"])) for t in before):
+        out.append("no salutation before the reasons")
+    sal = max((k for k, t in enumerate(before) if t.startswith((L["dear"], L["salutation"]))), default=-1)
+    if len(before) - sal - 1 != 1:
+        out.append("%d paragraph(s) between the salutation and the reasons, his example has ONE opening"
+                   % (len(before) - sal - 1))
+    after = txt[i + 1 + len(nums):]
+    if region_note:
+        if not after or not after[0].startswith(region_note[:60]):
+            out.append("his US/Canada paragraph does not follow the five reasons")
+        else:
+            after = after[1:]
+    expect_tail = [L["closing"], str(name or "").strip()]
+    if after[-2:] != expect_tail:
+        out.append("the letter does not end '%s' + his name" % L["closing"])
+    if len(after) != 3:
+        out.append("%d paragraph(s) after the reasons, his example has ONE close" % max(0, len(after) - 2))
+    for t in txt:
+        if _NOT_IN_HIS_LETTER.search(t):
+            out.append("a line his example does not have: %r" % t[:60])
+    return out
+
+
 def _basics(profile: Any) -> dict:
     """The contact block: a dict profile, the identity/contact/links sections of candidate.md, or - for a
     real resume with no labels - the first lines of the document itself."""
@@ -1125,6 +1186,12 @@ async def generate(req: GenerateReq, _user: str = Depends(require_user)):
     region_problems = region_check(na, region_note, us_contact, written.get("files") or {})
     for rp in region_problems:
         runlog.line(rid, "[region] CHECK FAILED: %s" % rp)
+    _cv = next((p for p in (written.get("files") or {}).values()
+                if os.path.basename(str(p)).startswith("cover_letter") and str(p).endswith(".docx")), "")
+    shape_problems = (cover_shape(_cv, basics.get("name", ""), lang, region_note)
+                      if _cv else ["no cover letter .docx was written"])
+    runlog.line(rid, "[layout] cover letter %s" % ("matches his example" if not shape_problems else
+                                                   "DIFFERS from his example: " + "; ".join(shape_problems)))
 
     manifest = {
         "job_id": jid,
@@ -1153,7 +1220,8 @@ async def generate(req: GenerateReq, _user: str = Depends(require_user)):
         "warnings": (_truth_check(resume_struct, req.profile)
                      + ["Employer missing from the resume: %s" % m
                         for m in _missing_employers(resume_struct)]
-                     + _audit_warnings(con) + region_problems),
+                     + _audit_warnings(con) + region_problems
+                     + ["Cover letter layout: %s" % x for x in shape_problems]),
         "employers_missing": _missing_employers(resume_struct),
         # THE CONSENSUS RECORD. Never hidden: the auditor's corroborated findings, what it flagged
         # that we REFUSED to act on, and every rejected revision. Hiding these would defeat the
@@ -1174,6 +1242,9 @@ async def generate(req: GenerateReq, _user: str = Depends(require_user)):
         "region_check": "ok" if na and not region_problems else ("FAILED" if region_problems else "n/a"),
         "signature": ("verbatim" if sig_pair else "translated" if sig else "none"),
         "banner_used": bool(cover_struct.get("banner")),
+        "cover_layout": COVER_LAYOUT,
+        "cover_shape": "ok" if not shape_problems else "FAILED",
+        "cover_shape_problems": shape_problems,
         "header": {"name": basics.get("name", ""), "application": _app},
         # WHICH PROJECTS WENT IN, AND WHY THEY WERE PICKED. A derived fact is labelled as derived:
         # `matched` carries the posting's own words that selected each project, so he can see the

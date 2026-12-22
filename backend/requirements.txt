@@ -71,3 +71,11 @@ uvloop==0.24.0 ; platform_python_implementation != 'PyPy' and sys_platform != 'c
 watchfiles==1.3.0
 websockets==17.4
 xlsxwriter==3.3.7
+
+# THE INSTALLER ITSELF, pinned like everything else (22 Dec 2026, estate CVE watch). python:3.12-slim
+# bundles pip 25.0.1 and `docker build --pull` does not move it, so every image carried four MEDIUM
+# pip advisories (CVE-2025-8869, CVE-2026-13346, CVE-2026-3219, CVE-2026-6357; PyPI also lists
+# CVE-2026-1703 and CVE-2026-8643). 26.2.0 is the smallest release that clears all of them (major
+# 25 -> 26). Linux images and `python -m pip` upgrade pip in place; a bare pip.exe on Windows would
+# refuse to modify itself, and nothing in this repo installs this file that way.
+pip==26.2.0

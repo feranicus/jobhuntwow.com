@@ -839,3 +839,5 @@ now" button. Nothing is sent; sent, moved and Submit-clicked cards are never tou
 ## Baseline resume
 
 One resume per account leads every tailored resume and cover letter (`backend/app/baseline.py`). Its job titles, employers and dates are kept exactly by code; only the wording is tailored. His file is `agent/userdata/baseline_resume.pdf` (gitignored) and `python ship.py` sends it to jobhw.org when it changes; anyone can upload theirs on the Pipeline page. A new baseline makes every unsent card old, and the automatic rebuild redoes them.
+
+- **Cover letter layout** (2026-12-20): his example letters (CNT, and Quantexa for a US job) are the only layout. `electronic.cover_shape()` checks every delivered .docx against it; an older or different letter is rebuilt automatically. Test: `tests/test_cover_layout.py`.

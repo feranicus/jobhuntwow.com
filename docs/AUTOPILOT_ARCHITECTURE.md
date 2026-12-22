@@ -49,7 +49,7 @@ The rules that decide everything else:
 |---|---|---|
 | **Production droplet 64.225.108.200** | `jhw-web` (FastAPI + React) behind the shared Caddy: Job Scout, the autopilot **control plane**, qualifier, Tailor, Pipeline, LLM proxy + budget gate, logs, noVNC proxy | `python ship.py` |
 | **Staging twin 165.245.244.174** | the release gate's copy of the website **and** the 24/7 apply agent, compose project `jhw-autopilot` (4 containers) | `python ship.py --autopilot` |
-| **DigitalOcean Serverless Inference** | 4 models, one per vendor: `deepseek-v4.1-flash-1017`, `mistral-3-14B`, `openai-gpt-oss-120b`, `kimi-k2.6` (`backend/app/llm.py` is the one home) | - |
+| **DigitalOcean Serverless Inference** | 4 models, one per vendor: `deepseek-v4.1-flash-1214`, `mistral-3-14B`, `openai-gpt-oss-120b`, `kimi-k2.6` (`backend/app/llm.py` is the one home) | - |
 | **Telegram** | his phone <-> `jhw_bot` (one poller, on the twin) | with the twin |
 
 **The state lives on jobhw.org; the work runs on the twin.**

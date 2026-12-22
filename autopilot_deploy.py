@@ -76,7 +76,7 @@ def env_body(token: str) -> str:
         # the models go through jobhw.org's own metered proxy (budget gate, one ledger)
         "JHW_PROXY_BASE": "https://jobhw.org/v1",
         "AGENT_PROXY_TOKEN": root_env.get("AGENT_PROXY_TOKEN") or agent_env.get("AGENT_PROXY_TOKEN", ""),
-        "JHW_BOT_MODELS": "deepseek-v4.1-flash-1017,mistral-3-14B,kimi-k2.6",
+        "JHW_BOT_MODELS": "deepseek-v4.1-flash-1214,mistral-3-14B,kimi-k2.6",
     })
     # THE HOME BRIDGE: only when he gave an auth key. The proxy is reachable inside the compose network
     # only (no published port); JHW_EXIT_NODE is his PC's Tailscale IP or name.

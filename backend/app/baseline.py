@@ -64,18 +64,35 @@ def info(owner: str) -> dict:
     return {k: b.get(k) for k in ("name", "sha", "ts", "roles")} if b else {}
 
 
+_LETTER = re.compile(r"(?ms)^Dear [^\n]*\n.*?^(?:Kind regards|Best regards|Sincerely|Mit freundlichen Gr\S+)[^\n]*\n[^\n]*\n?")
+
+
+def cv_text(text: str) -> str:
+    """PURE. His baseline WITHOUT the cover letter it opens with (2026-12-20): the v4 file is a letter AND a CV,
+    and the writers copied the letter's own lines ('Roles I fit', the passport line) into every letter. The
+    letter layout is OURS (his example letters); his facts are the CV. Kept whole if no CV follows the letter."""
+    t = str(text or "")
+    m = _LETTER.search(t)
+    if not m or not re.search(r"(?im)^\s*(EXECUTIVE SUMMARY|WORK EXPERIENCE|EXPERIENCE|BERUFSERFAHRUNG)\s*$", t[m.end():]):
+        return t
+    head = t[:m.start()]
+    # the letter's own header (name, headline, contact, its title line) repeats at the top of the CV
+    return t[m.end():].lstrip() if len(head) < 600 else (head + t[m.end():])
+
+
 def profile_with(owner: str, profile) -> tuple:
     """(profile, sha) - his baseline LEADS the profile; his facts (contact, preferences, projects) follow."""
     b = get(owner)
     if not b or not isinstance(profile, (str, type(None))):
         return profile, ""
     facts = str(profile or "")
-    if b["text"][:200] in facts:
+    cv = cv_text(b["text"])
+    if b["text"][:200] in facts or cv[:200] in facts:
         return facts, b["sha"]                                     # already carried (a worker that sent it)
     return ("BASELINE RESUME - HIS OWN, ALWAYS THE SOURCE OF TRUTH (%s). Keep every job title, employer and date "
             "EXACTLY as written here and in this order; tailor only the wording, the emphasis, the summary, the "
             "headline and the order of the skills to the job:\n%s\n\n---\nHIS FACTS (contact, preferences, projects, "
-            "screening answers):\n%s" % (b.get("name", "baseline"), b["text"], facts)), b["sha"]
+            "screening answers):\n%s" % (b.get("name", "baseline"), cv, facts)), b["sha"]
 
 
 # ------------------------------------------------------------------------------------------ the roles, by code

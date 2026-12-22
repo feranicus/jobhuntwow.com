@@ -71,7 +71,7 @@ writer and why the gate snapshots the twin before touching it.
 | service | image | ports | limits | hardening |
 |---|---|---|---|---|
 | `jhw-web` (`docker-compose.web.yml`) | `jhw-web:local`, built on the droplet | none published; Caddy reaches it on the shared network | 1g, 1 cpu | `cap_drop: [ALL]`, `no-new-privileges`, uid 10001 |
-| `ever-jobs` (`docker-compose.everjobs.yml`) | `ever-co/jobs` pinned to commit `6782fc66...` | none published | 1g, 1 cpu | user 1000:1000, read-only rootfs, API key minted on the box |
+| `ever-jobs` (`docker-compose.everjobs.yml`) | `ever-co/jobs` pinned to commit `9ef12fdb...` | none published | 1g, 1 cpu | user 1000:1000, read-only rootfs, API key minted on the box |
 
 Volumes: `jhw_data:/data` holds every SQLite store and artifact; the shared `colt_events` volume carries
 `/var/log/colt/events.log` to the estate's promtail. Compose sets `DATA_DIR=/data`,
@@ -543,9 +543,9 @@ through jobhw.org's `/v1` proxy so the wallet sees it.
 
 | what | value |
 |---|---|
-| the chain, four vendors so no shared failure domain | `deepseek-v4.1-flash-1017`, `mistral-3-14B`, `openai-gpt-oss-120b`, `kimi-k2.6` (`resume_consensus.CHAIN`) |
+| the chain, four vendors so no shared failure domain | `deepseek-v4.1-flash-1214`, `mistral-3-14B`, `openai-gpt-oss-120b`, `kimi-k2.6` (`resume_consensus.CHAIN`) |
 | retired, kept as data | `deepseek-3.2`, `gemma-4-31B-it`, `llama-4-maverick` (`RETIRED_MODELS`; `tests/test_model_chain.py` finds every home of a model id) |
-| roles (`llm.py`) | answer, driver, extract, content, chat: deepseek; fallbacks and fast: mistral; vision: `nemotron-nano-12b-v2-vl`; speak: kimi |
+| roles (`llm.py`) | answer, driver, extract, content, chat: deepseek; fallbacks and fast: mistral; vision: `nemotron-3.5-super-vl`; speak: kimi |
 | qualifier (`qualify.py`) | free title veto and keyword gate first, then votes: deepseek, mistral, kimi on a split; two yes qualify, two no reject, one model never decides alone; bar 6, or 5 for a technical title |
 | release panel (`deploy/stagegate/quorum.py`) | 2 soldiers (deepseek, mistral) and 2 auditors (gpt-oss, kimi); advisory; halts a green gate only when at least 2 dissent including at least 1 NO-GO |
 

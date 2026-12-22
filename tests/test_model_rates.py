@@ -1,6 +1,6 @@
 """Every model jobhw.org can call has a rate, and the rates are DigitalOcean's (19 Dec 2026).
 
-THE INCIDENT. The chain head, deepseek-v4.1-flash-1017, replaced deepseek-3.2 on 8 Dec in llm.py
+THE INCIDENT. The chain head, deepseek-v4.1-flash-1214, replaced deepseek-3.2 on 8 Dec in llm.py
 and never reached llm_events.RATES. So every answer/driver/extract/content/chat call was written
 `priced: false`, the estate bill check (cost_report.py --reconcile in the sibling repo) counted
 jobhw.org's biggest invoice line as "unpriced calls", and the December bill read UNEXPLAINED.
@@ -32,7 +32,7 @@ def test_every_model_jobhw_can_call_is_priced():
 
 def test_the_rates_are_the_invoice_not_a_blog():
     """Read off the December 2026 DigitalOcean invoice line items, per million tokens."""
-    for model, want in {"deepseek-v4.1-flash-1017": (0.30, 1.20),
+    for model, want in {"deepseek-v4.1-flash-1214": (0.30, 1.20),
                         "kimi-k2.6": (0.95, 4.00),
                         "mistral-3-14B": (0.20, 0.20),
                         "typesafe-jev-1.13.0": (0.042, 0.0)}.items():

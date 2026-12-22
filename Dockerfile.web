@@ -22,24 +22,42 @@ RUN npm run build && test -f /fe/dist/index.html \
  && find src index.html package.json vite.config.js -type f 2>/dev/null | LC_ALL=C sort | xargs sha256sum | sha256sum | cut -d' ' -f1 > /fe/srchash
 
 # ------------------------------------------------------------------ stage 2: FastAPI + SPA
-FROM python:3.12-slim
+# UBUNTU 24.04, NOT DEBIAN 13 (22 Dec 2026). python:3.12-slim sits on Debian 13, where 65 HIGH
+# findings (util-linux, krb5, sqlite3, curl, glibc, perl, ncurses ...) have status "affected": no
+# fixed package exists, so no rebuild could clear them. Ubuntu 24.04 ships the same CPython 3.12,
+# patches these packages, and colttechbot on it had 2 HIGH, both fixed by the upgrade below.
+FROM ubuntu:24.04
 ARG SOURCE_URL=https://github.com/feranicus/jobhuntwow-app
 LABEL org.opencontainers.image.source=$SOURCE_URL \
       org.opencontainers.image.title="jhw-web" \
       org.opencontainers.image.description="JobHuntWOW cabinet: FastAPI backend + React SPA"
 
 ENV PYTHONUNBUFFERED=1 \
+    LANG=C.UTF-8 \
     PIP_DISABLE_PIP_VERSION_CHECK=1 \
     FRONTEND_DIST=/app/frontend_dist \
     DATA_DIR=/data
 
-RUN apt-get update \
- && apt-get install -y --no-install-recommends ca-certificates curl \
+# OS_PATCH_LEVEL is the date the OS packages were last refreshed. It is COMMITTED on purpose: an
+# unchanged RUN line is served from the layer cache for months, and `apt-get upgrade` inside a cached
+# layer upgrades nothing. Changing the date is what makes the fixes arrive.
+ARG OS_PATCH_LEVEL=2026-12-22
+# tzdata and the `python` name come with python:3.12-slim and not with ubuntu:24.04; the healthcheck,
+# the build steps below and autopilot_deploy.py's probe all say `python`.
+RUN echo "OS patch level $OS_PATCH_LEVEL" && export DEBIAN_FRONTEND=noninteractive \
+ && apt-get update && apt-get upgrade -y \
+ && apt-get install -y --no-install-recommends ca-certificates curl tzdata python3 python3-pip \
+ && ln -s /usr/bin/python3 /usr/local/bin/python \
  && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
 COPY backend/requirements.txt ./requirements.txt
-RUN pip install --no-cache-dir -r requirements.txt
+# THE INSTALLER LEAVES WITH THE BUILD. pip vendors its own certifi (2026.6.17, CRITICAL CVE-2026-144304),
+# urllib3, msgpack and setuptools, and nothing in this container installs packages at runtime.
+RUN pip3 install --no-cache-dir --break-system-packages -r requirements.txt \
+ && python3 -m pip uninstall -y --break-system-packages pip \
+ && apt-get purge -y python3-pip && apt-get autoremove -y \
+ && python3 -c "import fastapi, uvicorn, ssl, sqlite3"
 # Stapply's 5 GB Parquet is read over HTTP range requests (backend/app/stapply.py): DuckDB's httpfs
 # extension is fetched ONCE here, at build time, into a fixed directory the non-root user can read -
 # the running container normally never downloads code (a build-time miss is retried once, and reported).

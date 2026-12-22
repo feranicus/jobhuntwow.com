@@ -209,7 +209,7 @@ def build():
     d.card(s, 0.55, 2.72, 5.6, 1.78, "Runs the website", [
         "jhw-web · FastAPI + React, image built ON the droplet",
         "1g / 1 cpu · cap_drop ALL · uid 10001 · no published port",
-        "ever-jobs sidecar · ever-co/jobs pinned 6782fc66, read-only",
+        "ever-jobs sidecar · ever-co/jobs pinned 9ef12fdb, read-only",
         "Caddy (shared, videodead-caddy-1) owns :443",
         "jobhw.org adds ONE marker-scoped vhost block"], CYAN)
     d.card(s, 7.18, 2.72, 5.6, 1.78, "Runs Electronic + the release gate", [
@@ -684,7 +684,7 @@ def build():
     # -- 18 models + wallet ------------------------------------------------------------------------------
     s, y = d.slide("D · THE MODELS", "Four vendors, so no shared failure domain.",
                    "All on DigitalOcean Serverless Inference. resume_consensus.CHAIN is the ONE home; llm.py routes roles to it.")
-    vend = [("deepseek-v4.1-flash-1017", "DeepSeek", "head of the chain; answer, driver,\nextract, content, chat", CYAN),
+    vend = [("deepseek-v4.1-flash-1214", "DeepSeek", "head of the chain; answer, driver,\nextract, content, chat", CYAN),
             ("mistral-3-14B", "Mistral", "cheapest screen; fast, fallbacks,\nauditor of a deepseek author", VIOLET),
             ("openai-gpt-oss-120b", "OpenAI", "author in the chain;\ngate auditor", INDIGO),
             ("kimi-k2.6", "Moonshot", "speaks (Telegram humanizer);\ngate auditor; temperature 0.6", GOLD)]
@@ -699,7 +699,7 @@ def build():
         "Tailor: an author drafts, an auditor of a DIFFERENT vendor reviews",
         "Qualifier and choose panel: 2 of 3 vendors decide",
         "Release panel: 2 soldiers + 2 auditors, advisory only",
-        "vision: nemotron-nano-12b-v2-vl · retired as DATA: 3 models"], VIOLET, CARD, 10, 8.2)
+        "vision: nemotron-3.5-super-vl · retired as DATA: 3 models"], VIOLET, CARD, 10, 8.2)
     d.card(s, 6.73, 3.48, 6.05, 1.55, "The wallet (llm_meter.py), code defaults", [
         "$10.00 / day global · $0.75 / day per user · 120 calls / h per user",
         "his account + the twin's proxy: 1500 / h and the whole $10",

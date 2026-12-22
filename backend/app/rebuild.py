@@ -95,6 +95,17 @@ def stale_reasons(manifest: dict, card: dict) -> list:
         out.append("the header's name is '%s'" % h.get("name"))
     if m.get("cover_format") != "top5":
         out.append("the cover letter is not the top-5 format")
+    # HIS EXAMPLE LETTERS ARE THE LAYOUT (2026-12-20): a letter made before that rule, or one whose rendered
+    # .docx differed from it, is redone. The value lives in electronic.COVER_LAYOUT (one home).
+    try:
+        from .electronic import COVER_LAYOUT as _layout
+    except Exception:
+        _layout = "example-2026-12-20"
+    if m.get("cover_layout") != _layout:
+        out.append("the cover letter is not in the layout of his example letters")
+    elif m.get("cover_shape") == "FAILED":
+        out.append("the cover letter differs from his example: %s"
+                   % "; ".join(m.get("cover_shape_problems") or [])[:200])
     bsha = card.get("_baseline_sha") or ""
     if bsha and m.get("baseline_sha") != bsha:
         out.append("made before his baseline resume (%s)" % bsha)

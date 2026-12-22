@@ -224,7 +224,7 @@ cybergod.ai, the bots and jobhw.org.
 `hermes-skills/shodan-assessment/scripts/enrich.py::_FALLBACKS`:
 
 ```
-deepseek-v4.1-flash-1017  ->  openai-gpt-oss-120b  ->  mistral-3-14B  ->  kimi-k2.6
+deepseek-v4.1-flash-1214  ->  openai-gpt-oss-120b  ->  mistral-3-14B  ->  kimi-k2.6
 ```
 
 Four vendors so one outage cannot stop the product. Compose must not restate it; `ship.py` fails the

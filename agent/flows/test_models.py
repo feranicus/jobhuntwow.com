@@ -80,10 +80,10 @@ def main() -> int:
        "falls all the way through to a model that exists")
 
     print("\n[3] a role whose slug IS present is left completely alone")
-    stub({"kimi-k2.6", "deepseek-3.2", "nemotron-nano-12b-v2-vl"})
+    stub({"kimi-k2.6", L.DEFAULT_MODELS["answer"], "nemotron-3.5-super-vl"})
     ck(run(L.verified_model_for("speak")) == "kimi-k2.6", "speak untouched")
-    ck(run(L.verified_model_for("answer")) == "deepseek-3.2", "answer untouched")
-    ck(run(L.verified_model_for("vision")) == "nemotron-nano-12b-v2-vl", "vision untouched")
+    ck(run(L.verified_model_for("answer")) == L.DEFAULT_MODELS["answer"], "answer untouched")
+    ck(run(L.verified_model_for("vision")) == "nemotron-3.5-super-vl", "vision untouched")
 
     print("\n[4] FAILS OPEN in BOTH directions")
     L._CATALOG.clear()
@@ -117,7 +117,12 @@ def main() -> int:
         ck("ROLE_ALIASES" in b and "verified_model_for" in b,
            "an alias goes through the verified resolver")
         ck("return bare or req" in b, "a concrete slug is passed through untouched")
-    ck("_resolve_model_checked(payload.get" in src,
+    # By AST, not a string: the old literal `_resolve_model_checked(payload.get` stopped matching
+    # when the call took a variable, and this check went red with the wiring intact (class 4).
+    chat = next((n for n in ast.walk(ast.parse(src))
+                 if isinstance(n, ast.AsyncFunctionDef) and n.name == "chat_completions"), None)
+    ck(chat is not None and any(isinstance(c, ast.Call) and getattr(c.func, "id", "") == "_resolve_model_checked"
+                                for c in ast.walk(chat)),
        "and it is WIRED INTO the chat path — an unwired resolver resolves nothing")
 
     print("\n[8] every id in DEFAULT_MODELS at least LOOKS like a slug, not a product name")

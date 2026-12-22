@@ -383,8 +383,8 @@ def right_column():
     blocks = [
         ("DIGITALOCEAN SERVERLESS INFERENCE", "OpenAI-compatible; every call through jobhw.org's metered /v1", "violet", [
             ("4 vendors - no shared failure domain", [
-                "deepseek-v4.1-flash-1017", "mistral-3-14B", "openai-gpt-oss-120b", "kimi-k2.6",
-                "roles: answer / driver / extract / content / chat = deepseek; fallbacks + fast = mistral; vision = nemotron-nano-12b-v2-vl; speak = kimi",
+                "deepseek-v4.1-flash-1214", "mistral-3-14B", "openai-gpt-oss-120b", "kimi-k2.6",
+                "roles: answer / driver / extract / content / chat = deepseek; fallbacks + fast = mistral; vision = nemotron-3.5-super-vl; speak = kimi",
                 "retired, kept as DATA: deepseek-3.2, gemma-4-31B-it, llama-4-maverick",
                 "release panel: 2 soldiers (deepseek, mistral) + 2 auditors (gpt-oss, kimi); halts a green gate only on >= 2 dissent incl. >= 1 NO-GO"], "violet"),
             ("JEV - TypeSafe System One (typesafe-jev-1.13.0)", [

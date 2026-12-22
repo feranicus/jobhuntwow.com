@@ -1015,9 +1015,9 @@ _g = ("2026-12-11 10:00:00  qualify       ENTER  it-1  T - C\n"
       "2026-12-11 10:10:06  apply         LEFT   it-2  outcome=hold why=x  (600000ms)\n")
 import calendar as _cal  # noqa: E402
 _t0 = _cal.timegm(time.strptime("2026-12-11 10:00:00", "%Y-%m-%d %H:%M:%S"))
-_rows = [(_t0 + 2, "llm.complete", "deepseek-v4.1-flash-1017", 100, 10, 0.001, 0.001, False, 900, "ok", "u"),
-         (_t0 + 60, "proxy.chat_completions", "deepseek-v4.1-flash-1017", 100, 10, 0.004, 0.004, False, 900, "200", "u"),
-         (_t0 + 7200, "proxy.chat_completions", "deepseek-v4.1-flash-1017", 1, 1, 9.0, 9.0, False, 1, "200", "u")]
+_rows = [(_t0 + 2, "llm.complete", "deepseek-v4.1-flash-1214", 100, 10, 0.001, 0.001, False, 900, "ok", "u"),
+         (_t0 + 60, "proxy.chat_completions", "deepseek-v4.1-flash-1214", 100, 10, 0.004, 0.004, False, 900, "200", "u"),
+         (_t0 + 7200, "proxy.chat_completions", "deepseek-v4.1-flash-1214", 1, 1, 9.0, 9.0, False, 1, "200", "u")]
 _rep = ap.cost_report({"query": "pm", "state": "stopped"}, {"applied": 1, "rejected": 1}, 1, _rows, _g, _t0, _t0 + 3600, usd_month=73.0)
 ck("qualify" in _rep and "$0.0010" in _rep and "apply" in _rep and "$0.0040" in _rep and "$9.0" not in _rep
    and "twin droplet $0.1000" in _rep and "per application $0.1050" in _rep and "10.0 min" in _rep,
