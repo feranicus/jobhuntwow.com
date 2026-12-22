@@ -90,6 +90,8 @@ ck(re.search(r"ARG OS_PATCH_LEVEL=\d{4}-\d\d-\d\d", final) and "$OS_PATCH_LEVEL"
 ck("/usr/local/bin/python" in final and "tzdata" in final, "`python` and tzdata are there, as on the slim image")
 ck(0 < final.index("-r requirements.txt") < final.index("pip uninstall -y") < final.index("purge -y python3-pip"),
    "pip and its vendored certifi leave the image once the manifest is installed")
+ck(any("--ignore-installed" in ln and "-r requirements.txt" in ln for ln in final.splitlines()),
+   "the pinned pip goes in BESIDE Ubuntu's (22 Dec 2026: 'Cannot uninstall pip 24.0 ... installed by debian')")
 
 # --- stagehand ----------------------------------------------------------------------------------------------
 lk2, sh = lock_versions(("agent", "stagehand-svc", "package-lock.json"))
