@@ -21,7 +21,11 @@ from __future__ import annotations
 import json
 import os
 import re
+import sys
 import time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from deepdom import deep  # noqa: E402
 
 MAX_Q = 12
 
@@ -33,11 +37,13 @@ MISSING_JS = r"""
     return r.width > 2 && r.height > 2 && s.visibility !== 'hidden' && s.display !== 'none'; };
   const txt = e => (e && (e.innerText || e.textContent) || '').replace(/\s+/g, ' ').trim();
   const lab = el => {
+    const rt = el.getRootNode(), host = hostOf(el);
     const ids = (el.getAttribute('aria-labelledby') || '').split(/\s+/).filter(Boolean);
-    let t = ids.map(i => txt(document.getElementById(i))).join(' ').trim();
-    if (!t && el.id) t = txt(document.querySelector('label[for="' + CSS.escape(el.id) + '"]'));
+    let t = ids.map(i => txt((rt.getElementById ? rt : document).getElementById(i))).join(' ').trim();
+    if (!t && el.id) t = txt(rt.querySelector('label[for="' + CSS.escape(el.id) + '"]'));
     if (!t) t = txt(el.closest('label'));
-    if (!t) { let u = el; for (let k = 0; k < 6 && u && !t; k++) { u = u.parentElement;
+    if (!t && host) t = host.getAttribute('label') || host.getAttribute('aria-label') || '';
+    if (!t) { let u = el; for (let k = 0; k < 6 && u && !t; k++) { u = upOf(u);
       const q = u && u.querySelector('label, legend, [class*=label], [class*=question]'); t = txt(q); } }
     return (t || el.getAttribute('aria-label') || el.getAttribute('placeholder') || el.name || '').slice(0, 200);
   };
@@ -72,10 +78,60 @@ MISSING_JS = r"""
   return out;
 }
 """
+MISSING_JS = deep(MISSING_JS)
+
+
+
+def right_page(pages: list, host_hint: str = ""):
+    """PURE. The newest page of THIS job's site, or None. ANOTHER JOB'S PAGE IS NEVER A FALLBACK (2026-12-23): the
+    engine's own window closes with the engine, so the last open page was an old form, and four jobs in a
+    row were saved with somebody else's fields - then he was asked that form's questions."""
+    pages = [p for p in pages if str(p.url).startswith("http")]
+    if not host_hint:
+        return pages[-1] if pages else None
+    want = _site(host_hint.split(":")[0])
+    return next((p for p in reversed(pages) if _site(re.sub(r"^https?://([^/:?#]+).*$", r"\1", str(p.url))) == want), None)
+
+
+def _write(d: str, facts: dict, html: str, png: bytes, state: dict) -> dict:
+    """One folder per save: form.json, page.html, screen.png and the site's own session (chmod 600)."""
+    os.makedirs(d, exist_ok=True)
+    with open(os.path.join(d, "page.html"), "w", encoding="utf-8") as fh:
+        fh.write(html or "")
+    if png:
+        with open(os.path.join(d, "screen.png"), "wb") as fh:
+            fh.write(png)
+    facts["session"] = write_session(state, facts.get("url", ""), d)
+    with open(os.path.join(d, "form.json"), "w", encoding="utf-8") as fh:
+        json.dump(facts, fh, indent=1)
+    facts["dir"] = d
+    print("[snapshot] saved %s - %s - %d required field(s) empty, %d error(s), %d filled" % (
+        d, str(facts.get("url") or "")[:80], len(facts.get("missing") or []), len(facts.get("errors") or []), len(facts.get("filled") or [])), flush=True)
+    return facts
+
+
+async def take_live(page, reason: str) -> dict:
+    """SAVED BY THE ENGINE, FROM ITS OWN PAGE, while that page still exists (JHW_ITEM_ID / JHW_OUT from the worker).
+    -> facts or {}. Never raises: a bookkeeping step never costs an application."""
+    item, out = os.getenv("JHW_ITEM_ID", ""), os.getenv("JHW_OUT", "/agent/out")
+    if not item:
+        return {}
+    try:
+        facts = await page.evaluate(MISSING_JS) or {}
+        facts.update(reason=reason, item=item, ts=time.time(), by="engine")
+        try:
+            png = await page.screenshot(full_page=True)
+        except Exception:
+            png = b""
+        d = os.path.join(out, "snapshots", re.sub(r"[^\w.-]", "_", item), time.strftime("%Y%m%d-%H%M%S"))
+        return _write(d, facts, await page.content(), png, await page.context.storage_state())
+    except Exception as e:
+        print("[snapshot] the engine could not save its page: %s: %s" % (type(e).__name__, str(e)[:120]), flush=True)
+        return {}
 
 
 def take(cdp: str, out_dir: str, item_id: str, reason: str, host_hint: str = "", connect=None) -> dict:
-    """SAVE. -> {'dir', 'url', 'missing', 'filled', 'errors'} or {} when there is no page. Never raises."""
+    """SAVE. -> {'dir', 'url', 'missing', 'filled', 'errors'} or {} when there is no page of this job. Never raises."""
     try:
         from playwright.sync_api import sync_playwright
     except Exception as e:
@@ -84,27 +140,18 @@ def take(cdp: str, out_dir: str, item_id: str, reason: str, host_hint: str = "",
     try:
         with sync_playwright() as pw:
             b = (connect or pw.chromium.connect_over_cdp)(cdp)
-            pages = [p for c in b.contexts for p in c.pages if str(p.url).startswith("http")]
-            page = next((p for p in reversed(pages) if host_hint and host_hint in p.url), None) or (pages[-1] if pages else None)
+            page = right_page([p for c in b.contexts for p in c.pages], host_hint)
             if page is None:
+                print("[snapshot] no open page of %s - nothing saved (another job's page is never used)" % (host_hint or "this job"), flush=True)
                 return {}
             facts = page.evaluate(MISSING_JS) or {}
             d = os.path.join(out_dir, "snapshots", re.sub(r"[^\w.-]", "_", item_id), time.strftime("%Y%m%d-%H%M%S"))
-            os.makedirs(d, exist_ok=True)
-            with open(os.path.join(d, "page.html"), "w", encoding="utf-8") as fh:
-                fh.write(page.content())
             try:
-                page.screenshot(path=os.path.join(d, "screen.png"), full_page=True)
+                png = page.screenshot(full_page=True)
             except Exception:
-                pass
+                png = b""
             facts.update(reason=reason, item=item_id, ts=time.time())
-            with open(os.path.join(d, "form.json"), "w", encoding="utf-8") as fh:
-                json.dump(facts, fh, indent=1)
-            facts["session"] = save_session(page, d)
-            facts["dir"] = d
-            print("[snapshot] saved %s - %d required field(s) empty, %d error(s), %d filled" % (
-                d, len(facts.get("missing") or []), len(facts.get("errors") or []), len(facts.get("filled") or [])), flush=True)
-            return facts
+            return _write(d, facts, page.content(), png, page.context.storage_state())
     except Exception as e:
         print("[snapshot] could not save: %s: %s" % (type(e).__name__, str(e)[:120]), flush=True)
         return {}
@@ -134,10 +181,10 @@ def site_only(state: dict, url: str) -> dict:
     return {"cookies": ck, "origins": og}
 
 
-def save_session(page, d: str) -> str:
+def write_session(state: dict, url: str, d: str) -> str:
     """-> 'saved N cookie(s)' / the reason it was not. Never raises, never logs a value."""
     try:
-        st = site_only(page.context.storage_state(), page.url)
+        st = site_only(state, url)
         path = os.path.join(d, "session.json")
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as fh:

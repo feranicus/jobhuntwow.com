@@ -40,7 +40,7 @@ apply:
   by role. The DO key never leaves the droplet; the agent uses a shared AGENT_PROXY_TOKEN.
 
 ## Models (roles -> DO slug, backend/app/llm.py; verify with `python jhw.py models`)
-- `driver` deepseek-4-flash (fast form governance) · `driver2` nemotron-nano-12b-v2-vl (fast vision
+- `driver` deepseek-4-flash (fast form governance) · `driver2` nemotron-3.5-super-vl (fast vision
   fallback) · `driver3` glm-5.2 (strong tool-caller, last resort). Apply runs the chain, restarting on
   the SAME live page if one stalls (max_failures=3 + step cap).
 - `content` deepseek-v4-pro (writing) · `extract` deepseek-4-flash (JD->fields) · fallbacks deepseek-3.2.

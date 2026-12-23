@@ -22,6 +22,16 @@ try:
 except Exception:
     ask = None
 try:
+    import known as KN          # what he already told us, in any wording (flows/known.py)
+except Exception as _e:
+    KN = None
+    print("[llm_driver] known answers unavailable: %s" % type(_e).__name__, flush=True)
+try:
+    import formagent as FA      # Nemotron 3.5 Super VL plans the whole page in one look (flows/formagent.py)
+except Exception as _e:
+    FA = None
+    print("[llm_driver] form agent unavailable: %s" % type(_e).__name__, flush=True)
+try:
     import fixplan as FP        # the improvement plan + per-site playbooks (flows/fixplan.py)
 except Exception as _e:
     FP = None
@@ -31,6 +41,11 @@ try:
 except Exception as _e:
     CF = None
     print("[llm_driver] confirm module unavailable: %s" % type(_e).__name__, flush=True)
+try:
+    import snapshot as SNAP     # the engine saves its own page: nobody else can once it has ended (flows/snapshot.py)
+except Exception as _e:
+    print(f"[llm_driver] snapshot unavailable: {type(_e).__name__}: {_e}", flush=True)
+    SNAP = None
 try:
     import docstore as DOCS     # his documents (files he sent in Telegram): flows/docstore.py
 except Exception as _e:
@@ -173,6 +188,8 @@ TOKEN   = os.getenv("AGENT_PROXY_TOKEN", "none")
 MODEL   = os.getenv("JHW_LLMDRIVER_MODEL", "jhw-driver")
 
 # index every visible interactive element and tag it with data-jhw-idx so we can act on it by index
+from deepdom import DEEP_JS, deep  # noqa: E402,F401  (web components: flows/deepdom.py)
+
 ENUM_JS = r"""
 () => {
   // HONEYPOT / BOT-TRAP GUARD. MEASURED on the live Accenture Workday form 2026-08-16:
@@ -212,19 +229,23 @@ ENUM_JS = r"""
   const clean=(x)=>(x||'').replace(/\s+/g,' ').trim();
   const lab=(el)=>{let t='';
     const lb=el.getAttribute('aria-labelledby');
-    if(lb)t=clean(lb.split(/\s+/).map(i=>{const n=document.getElementById(i);return n?n.innerText:'';}).join(' '));
-    if(!t&&el.id){const l=document.querySelector(`label[for="${el.id}"]`);if(l)t=clean(l.innerText);}
+    const rt=el.getRootNode(), host=rt&&rt.host?rt.host:null;   // a label lives in the SAME shadow root as its field
+    if(lb)t=clean(lb.split(/\s+/).map(i=>{const n=(rt.getElementById?rt:document).getElementById(i);return n?n.innerText:'';}).join(' '));
+    if(!t&&el.id){const l=rt.querySelector('label[for="'+CSS.escape(el.id)+'"]');if(l)t=clean(l.innerText);}
     if(!t){const l=el.closest('label');if(l)t=clean(l.innerText);}
     const own=clean(el.getAttribute('aria-label')||el.getAttribute('placeholder')||'');
     if(!t&&own&&!GENERIC.test(own))t=own;
+    if(!t&&host)t=clean(host.getAttribute('label')||host.getAttribute('aria-label')||(el.tagName==='BUTTON'?host.innerText:''));
     if(!t){ // nearest ancestor that SAYS something besides the widget's own words
       const mine=clean(el.innerText||el.value||'');let up=el;
-      for(let k=0;k<12&&up&&!t;k++){up=up.parentElement;if(!up||up.tagName==='FORM'||up.tagName==='BODY')break;
+      for(let k=0;k<12&&up&&!t;k++){up=up.parentElement||(up.getRootNode().host||null);if(!up||up.tagName==='FORM'||up.tagName==='BODY')break;
         let x=clean(up.innerText);if(mine&&x.startsWith(mine))x=clean(x.slice(mine.length));
         if(x.length>=3&&x.length<=220&&!GENERIC.test(x))t=x;}
     }
     return (t||own).replace(/[*]+\s*$/,'').trim().slice(0,70);};
   const cssOf=(el)=>{const q=(v)=>String(v).replace(/["\\]/g,'\\$&');
+    // a component repeats its id on the host AND on the input inside: '#first-name-input' matched two
+    if(hostOf(el)) return el.id?el.tagName.toLowerCase()+'#'+CSS.escape(el.id):(el.name?el.tagName.toLowerCase()+'[name="'+q(el.name)+'"]':'');
     if(el.id) return '#'+CSS.escape(el.id);
     if(el.name) return el.tagName.toLowerCase()+'[name="'+q(el.name)+'"]';
     const al=el.getAttribute('aria-label');
@@ -251,7 +272,7 @@ ENUM_JS = r"""
     const idx=out.length; el.setAttribute('data-jhw-idx',idx);
     out.push({i:idx,tag:el.tagName.toLowerCase(),type:el.getAttribute('type')||'',
       role:el.getAttribute('role')||'',label:lab(el),
-      text:(el.innerText||'').replace(/\s+/g,' ').trim().slice(0,50),
+      text:(el.innerText||(hostOf(el)&&el.tagName==='BUTTON'?hostOf(el).innerText:'')||'').replace(/\s+/g,' ').trim().slice(0,50),
       val:(el.value||'').slice(0,40),
       checked:(el.type==='checkbox'||el.type==='radio')?!!el.checked:undefined,
       placeholder:el.getAttribute('placeholder')||'',
@@ -320,7 +341,7 @@ ENUM_JS = r"""
             val:f?String(f.value||'').slice(0,40):'', summary:false};
   });
   const review=/review|summary/i.test(location.href) ||
-    !![...document.querySelectorAll('button,[role=button]')].find(b=>/^\s*submit/i.test(b.innerText||''));
+    !![...document.querySelectorAll('button,[role=button]')].find(b=>/^\s*submit/i.test(b.innerText||(hostOf(b)||{}).innerText||''));
   return {url:location.href, review, els:out, missing, errors};
 }
 """
@@ -401,7 +422,7 @@ SELECT_JS = """
 
 PICK_JS = r"""
 (args) => {
-  const {want, anchor, first} = args;
+  const {want, anchor, first, prefer} = args;
   const vis = (el) => {
     const r = el.getBoundingClientRect();
     const st = getComputedStyle(el);
@@ -426,7 +447,7 @@ PICK_JS = r"""
   // option" fallback picked 'Zip/Postal Code:*' - the next field down the form.
   const rowOk = (el) => !el.closest('label') && el.tagName !== 'LABEL' &&
                         !el.querySelector('input,select,textarea,label');
-  const collect = (root) => [...root.querySelectorAll(sel)]
+  const collect = (root) => (root === document ? $$(sel) : [...root.querySelectorAll(sel)])
     .filter(el => vis(el) && el.children.length <= 2 && rowOk(el) && near(el))
     .map(el => ({el, t: (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim()}))
     .filter(o => o.t && o.t.length > 0 && o.t.length < 70)
@@ -455,7 +476,11 @@ PICK_JS = r"""
   let hit = null;
   if (low) {
     const st4 = low.slice(0, 4);
-    hit = cands.find(o => o.t.toLowerCase() === low)
+    // THE RIGHT FRIEDBERG (2026-12-23, seen on a live form): the list read Bavaria, Hesse, Styria and the first match
+    // won. When several rows start with his town, the row that also names his state or country is his.
+    const same = cands.filter(o => o.t.toLowerCase().includes(low));
+    const mine = (prefer || []).map(p => same.find(o => o.t.toLowerCase().includes(p))).find(Boolean);
+    hit = cands.find(o => o.t.toLowerCase() === low) || (same.length > 1 ? mine : null)
        || cands.find(o => o.t.toLowerCase().startsWith(st4))
        || cands.find(o => low.startsWith(o.t.toLowerCase().slice(0, 4)))
        || cands.find(o => o.t.toLowerCase().includes(low) || low.includes(o.t.toLowerCase()));
@@ -541,7 +566,10 @@ SELECT_DEFAULTS = [
     ["visa", "No"],
     ["previously applied", "No"],
     ["criminal", "No"],
-    ["how did you hear", "Internet"],
+    ["how did you hear", "LinkedIn"],
+    ["how did you find", "LinkedIn"],
+    ["how did you learn", "LinkedIn"],
+    ["worked at", "No"],
 ]
 
 SYS = ("You are filling a job application for a candidate, one step at a time. You receive the CURRENT "
@@ -709,6 +737,16 @@ _PLACE_RX = re.compile(r"location|city|country|address|where .*(based|located|li
                        r"\bstate\b|province|ort\b|wohnort|standort", re.I)
 
 
+def _place_words() -> list:
+    """His state and country as a suggestion list may write them, most exact first. From candidate.md, per job region."""
+    d = _defaults()
+    reg = str(os.getenv("JHW_JOB_REGION", "")).lower()
+    pre = reg + "_" if reg in ("us", "il") else ""
+    st = str(d.get(pre + "state") or d.get("state_region") or "").lower() if pre != "il_" else ""
+    alt = {"hessen": ["hesse", "hessen"], "hesse": ["hesse", "hessen"]}.get(st, [st] if st else [])
+    return [x for x in alt + [str(d.get(pre + "country") or d.get("country") or "").lower()] if x]
+
+
 def _place_answer(label: str, defaults: dict) -> str:
     """PURE. A 'Location' / 'City' / 'Where are you based?' question takes HIS city and country from
     candidate.md - never prose from the essay rung (it typed 247 chars into a location box). A US job
@@ -765,7 +803,8 @@ async def _typeahead(page, css: str, want: str, label: str = "") -> dict:
         # ...and neither is a PLACE (2026-12-12: 'Location' took 'My Chanh Hoa, Vinh Long, Vietnam' as the
         # first row; Ashby took 'German, Sofia City, Bulgaria'). Where he lives is a fact, not list order.
         is_last = (n == len(ladder) - 1) and not _SELF_DECL.search(label or "") and not _PLACE_RX.search(label or "")
-        res = await page.evaluate(PICK_JS, {"want": want, "anchor": css, "first": is_last}) or {}
+        res = await page.evaluate(PICK_JS, {"want": want, "anchor": css, "first": is_last,
+                                            "prefer": _place_words() if _PLACE_RX.search(label or "") else []}) or {}
         last = res
         if res.get("picked"):
             await page.wait_for_timeout(500)
@@ -1003,14 +1042,14 @@ SUBMIT_JS = r"""
   const vis = (el) => { const r = el.getBoundingClientRect(); const s = getComputedStyle(el);
     return r.width > 2 && r.height > 2 && s.visibility !== 'hidden' && s.display !== 'none'; };
   const named = idx === null || idx === undefined ? null : document.querySelector('[data-jhw-idx="' + idx + '"]');
-  const txt = (b) => (b.innerText || b.value || b.getAttribute('aria-label') || '').trim();
+  const txt = (b) => (b.innerText || (hostOf(b) || {}).innerText || b.value || b.getAttribute('aria-label') || '').trim();
   let btn = (named && vis(named) && !named.disabled && rx.test(txt(named))) ? named : null;
   btn = btn || [...document.querySelectorAll('button,[role=button],input[type=submit],a')]
     .filter(vis)
     .filter(b => !b.disabled)
     .find(b => rx.test(txt(b)));
   if (!btn) return {ok: false, why: 'no Submit button on this page'};
-  const label = (btn.innerText || btn.value || '').trim();
+  const label = txt(btn);
   try { btn.scrollIntoView({block: 'center'}); } catch (e) {}
   btn.click();
   return {ok: true, label: label};
@@ -1029,7 +1068,7 @@ AFTER_SUBMIT_JS = r"""
     return r.width > 2 && r.height > 2 && s.visibility !== 'hidden' && s.display !== 'none'; };
   const body = (document.body ? (document.body.innerText || '') : '').slice(0, 6000);
   const btnOpen = [...document.querySelectorAll('button,[role=button],input[type=submit]')]
-    .filter(vis).some(b => rx.test((b.innerText || b.value || '').trim()));
+    .filter(vis).some(b => rx.test((b.innerText || (hostOf(b) || {}).innerText || b.value || '').trim()));
   const lab = (el) => { const l = el.labels && el.labels[0]; return ((l && l.innerText) || el.getAttribute('aria-label')
     || el.getAttribute('placeholder') || el.name || '').replace(/\s+/g, ' ').trim().slice(0, 60); };
   const refused = [];
@@ -1042,11 +1081,14 @@ AFTER_SUBMIT_JS = r"""
         .test((box.innerText || '').slice(0, 200)) && !String(el.value || '').trim()) bad = true;
     if (bad) refused.push(lab(el) || el.type);
   });
-  const captcha = [...document.querySelectorAll('iframe')].some(f => vis(f) &&
+  // the badge of an invisible check ("protected by reCAPTCHA") is on the screen but there is nothing in it to tick
+  const captcha = [...document.querySelectorAll('iframe')].some(f => vis(f) && !/size=invisible|checkbox-invisible/i.test(f.src || '') &&
       /recaptcha|hcaptcha|turnstile|challenges\.cloudflare|friendlycaptcha|captcha/i.test(f.src || f.title || ''))
     || /verify you are human|i'?m not a robot|ich bin kein roboter|human verification/i.test(body);
   return {body: body, open: btnOpen || refused.length > 0, refused: [...new Set(refused)].slice(0, 12),
-          captcha: captcha, url: location.href};
+          captcha: captcha, url: location.href,
+          ticked: [...document.querySelectorAll('[name=h-captcha-response],[name=g-recaptcha-response],[name=cf-turnstile-response]')]
+              .some(e => !!e.value)};
 }
 """
 SUBMIT_WAIT_S = int(os.getenv("JHW_SUBMIT_WAIT_S", "300"))
@@ -1054,7 +1096,10 @@ SUBMIT_WAIT_S = int(os.getenv("JHW_SUBMIT_WAIT_S", "300"))
 # or scroll"). The check is brought to the MIDDLE of the screen and the page is not left scrolled away, so
 # he only has to tap it. We never tick it ourselves - the box exists to prove a person is there.
 PRESENT_CAPTCHA_JS = r"""() => {
-  const f = [...document.querySelectorAll('iframe')].find(x => /recaptcha|hcaptcha|turnstile|challenges\.cloudflare|friendlycaptcha|captcha/i.test((x.src||'') + (x.title||'')));
+  const fs = [...document.querySelectorAll('iframe')].filter(x => /recaptcha|hcaptcha|turnstile|challenges\.cloudflare|friendlycaptcha|captcha/i.test((x.src||'') + (x.title||'')));
+  const seen = x => { const b = x.getBoundingClientRect(), s = getComputedStyle(x);
+    return b.width > 2 && b.height > 2 && s.visibility !== 'hidden' && s.display !== 'none' && !/size=invisible|checkbox-invisible/i.test(x.src || ''); };
+  const f = fs.find(seen) || fs[0];            // Lever: the first frame is a hidden one ("iframe 0" in every log)
   const el = f || document.querySelector('[class*=captcha i], [id*=captcha i], .cf-turnstile, .g-recaptcha, .h-captcha');
   if (!el) return 'none';
   el.scrollIntoView({block: 'center', inline: 'center'});
@@ -1173,7 +1218,18 @@ async def _submit(page, r: dict) -> bool:
         # human: the page is held for HIM exactly like a visible captcha, instead of 'reached Review' and a new
         # 4-minute attempt on the next copy of the job.
         sb = await _silent_bot_check(page)
-        if sb.get("why"):
+        if str(sb.get("why") or "").endswith("check is loaded"):
+            # NOTHING TO TICK (2026-12-23): Workable loads a check on every form. No challenge is on the screen, so his
+            # phone cannot help; such checks answer by themselves within seconds. Wait for the site, then say what is
+            # known - the run goes on to "what is still missing?", which is where Workable's own YES / NO boxes turned up.
+            print(f"[llm_driver] no answer from the site yet and nothing to tick ({sb['why']}) - reading the page for 30 s", flush=True)
+            for _ in range(6):
+                await page.wait_for_timeout(5000)
+                st = await _after_submit(page)
+                ok, ev = CF.confirmed(st.get("body", ""), st.get("url", ""), bool(st.get("open", True))) if CF else (False, "")
+                if ok or st.get("captcha") or st.get("refused"):
+                    break
+        elif sb.get("why"):
             print(f"[llm_driver] the submit did not go through and the site runs a bot check ({sb['why']}) - "
                   f"handing it to you as a human check", flush=True)
             st["captcha"] = True
@@ -1190,7 +1246,9 @@ async def _submit(page, r: dict) -> bool:
         print("[llm_driver] BLOCKED: the site shows a captcha / human check after Submit - waiting "
               f"up to {SUBMIT_WAIT_S // 60} min for you to tick it in the live browser", flush=True)
         await _present_captcha(page)
-        t0 = time.time()
+        if SNAP is not None:
+            await SNAP.take_live(page, "captcha after Submit")      # his filled form, saved while its page exists
+        t0, was_ticked, pressed = time.time(), bool(st.get("ticked")), False
         while time.time() - t0 < SUBMIT_WAIT_S:
             await page.wait_for_timeout(5000)
             if int(time.time() - t0) % 30 < 5:
@@ -1199,6 +1257,15 @@ async def _submit(page, r: dict) -> bool:
             ok, ev = CF.confirmed(st.get("body", ""), st.get("url", ""), bool(st.get("open", True)))
             if ok:
                 break
+            if st.get("ticked") and not was_ticked and st.get("open") and not pressed:
+                # HE TICKED IT and the form is still there: the last press of Submit is ours, once
+                pressed = True
+                print("[llm_driver] the human check is done - pressing Submit again", flush=True)
+                await page.wait_for_timeout(1500)
+                st = await _after_submit(page)
+                if st.get("open"):
+                    await page.evaluate(SUBMIT_JS, [CF.SUBMIT_WORDS if CF else "submit|absenden", r.get("_done_i")])
+                continue
             if int(time.time() - t0) % 30 < 5:
                 print(f"[llm_driver] still waiting for the human check ({int(SUBMIT_WAIT_S - (time.time() - t0))}s left)", flush=True)
     body = st.get("body", body)
@@ -1559,6 +1626,7 @@ async def _schema_prefill(page, r: dict, url: str, ats: str, employer: str, fact
         _host = urllib.parse.urlparse(url or "").netloc.lower()
         took = await FSC.fill_direct(page, fields, table, log=lambda t: print("[llm_driver] " + t, flush=True),
                                      on_refused=(lambda f: INT.demote(_host, f)) if INT is not None else None)
+        r.setdefault("actions", []).extend(["fill:schema"] * int(took or 0))     # a form filled before the first step IS filled ('done' needs this)
         print(f"[llm_driver] [schema] {took} field(s) written directly by name", flush=True)
     n_model = sum(1 for v in table.values() if v[1] == "schema-model")
     print(f"[llm_driver] [schema] {fields[0]['source']}: {len(fields)} field(s) published, {len(table) - n_model} answered "
@@ -1625,6 +1693,7 @@ async def _playjev_fill(r: dict, url: str) -> int:
         if d.get("success"):
             print(f"[llm_driver] [playjev] {d.get('actions')} field(s) placed by Jev, filled by Playwright, "
                   f"verified p={d.get('verification')} ({time.time() - t0:.1f}s, NO text model)", flush=True)
+            r.setdefault("actions", []).extend(["fill:playjev"] * int(d.get("actions") or 0))
             return int(d.get("actions") or 0)
         err = str(d.get("error") or d)[:300]
         m = re.search(r"(?:for field: |confidence for )(.+?)(?: \(| is below|$)", err)
@@ -1717,6 +1786,13 @@ def _text_answer(label: str, ats: str = "", employer: str = "",
     v = _salary_answer(label, defaults or None)
     if v:
         return v, "profile"                      # his salary: candidate.md beats an older recording (150000)
+    if KN is not None:
+        try:
+            v = KN.answer(label, employer=employer, facts=defaults or None)[0] if defaults else ""
+            if v:
+                return v, "profile"              # his file, any wording: before a recording made on another form
+        except Exception as e:
+            print(f"[llm_driver] known answers failed: {type(e).__name__}", flush=True)
     if ST is not None:
         try:
             v = ST.language_answer(label)
@@ -1815,6 +1891,15 @@ def _ladder_targets(els: list, miss: list) -> list:
     return out
 
 
+def _phone_may_ring(r: dict, label: str, open_fields: int = 1) -> bool:
+    """HIS PHONE IS THE LAST RUNG, NOT THE FIRST (2026-12-23). The ladder runs before the models, and its human rung
+    blocked for up to 10 minutes on an ordinary question no model had looked at yet. Now a field a model MAY answer
+    gets its passes (form agent, Jev, text model) first; only what only he can answer rings at once. PURE."""
+    if not _model_may_answer(label):
+        return True
+    return (r.get("_passes") or {}).get(label, 0) >= max(3, open_fields + 1)
+
+
 def _budget_asker(r: dict, asker):
     """Wrap `asker` so the counter moves only when a question is REALLY asked.
 
@@ -1893,7 +1978,8 @@ async def _ladder_fill(page, r: dict, els: list, miss: list, *, ats: str = "", e
                 real = [o for o in opts if not re.match(
                     r"\s*(select an option|select\.\.\.|select$|--|please select|choose)", o, re.I)]
                 got = await CH.decide(lab, real or opts, ats=ats, employer=employer, facts=facts,
-                                      defaults=defaults, asker=ask_fn,
+                                      defaults=defaults,
+                                      asker=ask_fn if _phone_may_ring(r, lab, len(targets)) else None,
                                       log=lambda t: print(f"[llm_driver]{t}", flush=True)) or {}
                 value, via = str(got.get("value") or ""), str(got.get("via") or "")
             elif _is_pw(el, lab):
@@ -1923,6 +2009,8 @@ async def _ladder_fill(page, r: dict, els: list, miss: list, *, ats: str = "", e
                     # then typed into the form. The model, which sees the page, gets this field.
                     print(f"[llm_driver] [ladder] {lab!r} names the widget, not a question - not asking him",
                           flush=True)
+                elif not value and ask_fn is not None and not _phone_may_ring(r, lab, len(targets)):
+                    print(f"[llm_driver] [ladder] {lab[:50]!r}: left to the models first, not to his phone", flush=True)
                 elif not value and ask_fn is not None:
                     # RUNG 7. NOTHING COULD ANSWER IT -> ASK, rather than stall or invent. For a
                     # self-declaration this is the ONLY rung left, deliberately.
@@ -1944,7 +2032,7 @@ async def _ladder_fill(page, r: dict, els: list, miss: list, *, ats: str = "", e
             continue
         if not value:
             continue
-        if ST is not None and not is_select and ST.is_start_date(lab):
+        if ST is not None and not is_select and (ST.is_start_date(lab) or re.search(r"birth|geburt", lab, re.I)):
             # Personio parses only dd.mm.yyyy: '11-01-2027' left the box EMPTY and he was asked again
             value = ST.format_date(str(value), lab, str(el.get("placeholder") or ""))
         # THE REPEAT-BREAKER APPLIES TO THE LADDER TOO. A deterministic answer the page keeps
@@ -2408,6 +2496,15 @@ async def run(facts: str, resume_path: str = "",
             if FSC is not None and r.get("_schema_url") != _surl:
                 r["_schema_url"] = _surl
                 await _schema_prefill(page, r, _surl, _ats, _emp, facts, data)
+            # RADIO GROUPS, WITH THEIR QUESTION (2026-12-23): "Have you worked here? Yes / No" is his file's to
+            # answer, not the model's and not his phone's. Only an unanswered group is touched, read back in JS.
+            if KN is not None and r.get("_radios_at") != (pkey, len(miss)):
+                r["_radios_at"] = (pkey, len(miss))
+                _rad = await KN.fill_radios(page, employer=_emp, log=lambda t: print("[llm_driver] " + t, flush=True))
+                if _rad:
+                    r["actions"] += ["fill:radio"] * _rad
+                    await page.wait_for_timeout(300)
+                    continue                     # an answer can reveal or clear a field: read the page again
             if miss and INT is not None and FSC is not None:
                 await _intent_prefill(r, els, miss, _surl)
                 if await _playjev_fill(r, _surl):
@@ -2440,7 +2537,24 @@ async def run(facts: str, resume_path: str = "",
             # JEV PICKS THE STEP FIRST (jevstep.py, jev-ultrafast's policy): one ~0.1-0.5 s call over the same
             # numbered elements; it abstains when unsure or when a value would have to be WRITTEN, and
             # only then is the text model asked. Everything below (repeat-breaker, guards) is unchanged.
-            act = await _jev_next(r, els, snap, url, _ats, _emp, data, step, facts)
+            # THE FORM AGENT GOES FIRST when two or more required fields are still open after everything
+            # deterministic: one picture, one plan, executed below like any other action (formagent.py).
+            act = None
+            for m_ in miss:                      # one more model pass for every field still open (_phone_may_ring)
+                _ps = r.setdefault("_passes", {})
+                _ps[(m_.get("label") or "").strip()] = _ps.get((m_.get("label") or "").strip(), 0) + 1
+            if FA is not None:
+                _q = r.setdefault("_fa_queue", [])
+                if r.get("_fa_url") != _surl:
+                    r["_fa_url"], _q[:] = _surl, []        # a plan belongs to the page it was made for
+                act = FA.next_action(_q, els)
+                if act is None and miss:
+                    _q[:] = await FA.plan(page, r, els, miss, facts, url=snap.get("url") or url, errors=errs,
+                                          known=(lambda lb, op: KN.answer(lb, op, employer=_emp)[0]) if KN is not None else None,
+                                          log=lambda t: print("[llm_driver] " + t, flush=True))
+                    act = FA.next_action(_q, els)
+            if act is None:
+                act = await _jev_next(r, els, snap, url, _ats, _emp, data, step, facts)
             try:
                 act = act or _parse(await _llm(msg))
             except Exception as e:
@@ -2515,7 +2629,22 @@ async def run(facts: str, resume_path: str = "",
                             await page.wait_for_timeout(800)
                             continue
                     # NEVER stop on a stall. The human is one Telegram message away.
+                    if r["_seen"][key] >= 6 and os.getenv("JHW_AUTOPILOT", "") == "1" and (FA is None or r.get("_fa_stuck")):
+                        # UNATTENDED: a page that will not move is parked with its reason, never a message to him
+                        r["note"] = f"stuck on {_lbl!r}: refused {r['_seen'][key] - 1} times"
+                        print(f"[llm_driver] GAVE UP: {r['note']} on {(snap.get('url') or url)[:90]}", flush=True)
+                        break
                     if r["_seen"][key] >= 6:
+                        # LOOK BEFORE ASKING (2026-12-23): the form agent sees the page once more, with the site's
+                        # complaint in front of it, before his phone rings about a stuck form.
+                        if FA is not None and not r.get("_fa_stuck"):
+                            r["_fa_stuck"] = True
+                            _plan = await FA.plan(page, r, els, miss, facts, url=(snap.get("url") or url) + "?stuck", errors=errs,
+                                                  known=(lambda lb, op: KN.answer(lb, op, employer=_emp)[0]) if KN is not None else None,
+                                                  log=lambda t: print("[llm_driver] " + t, flush=True), force=True)
+                            if _plan:
+                                r["_fa_queue"], r["_seen"][key] = _plan, 0
+                                continue
                         if ask:
                             q = (f"I'm stuck on the {r.get('_site', 'application')} form.\n"
                                  f"Action '{a}' on '{_lbl}'"
@@ -2612,6 +2741,17 @@ async def run(facts: str, resume_path: str = "",
             if a == "ask":
                 q = act.get("question", "The application needs a value.")
                 reply = (await ask.ask_human(q, files_ok=True)) if ask else ""
+                if ask and not reply and ask.waited().get("door") in ("nav", "secret"):
+                    # the model wanted HIM to operate the page. Told once to do it itself; the second time the job is parked
+                    r["_nav_asks"] = r.get("_nav_asks", 0) + 1
+                    if r["_nav_asks"] >= 3:
+                        r["note"] = "the form cannot be operated: " + re.sub(r"\s+", " ", str(q))[:140]
+                        print(f"[llm_driver] GAVE UP: {r['note']}", flush=True)
+                        break
+                    facts += ("\n(NOBODY CAN OPERATE THE PAGE FOR YOU and nobody answers questions about buttons, links, pop-ups, "
+                              "sign-in or which page to open. Use another element on this page: the employer's own Apply / "
+                              "I'm interested link, the form fields, or a Close button. Never 'Apply With Indeed / SEEK / LinkedIn'.)")
+                    continue
                 _fp = DOCS.file_answer(reply) if DOCS else ""
                 if _fp:
                     ok_ = await attach_file(page, act.get("i"), _fp)
@@ -2653,6 +2793,11 @@ async def run(facts: str, resume_path: str = "",
                               "moves forward.)")
                     r["actions"].append("blocked_nav")
                     continue
+                if a == "click" and not AUTOSUBMIT and CF is not None and CF.SUBMIT_RX.search(_lbl or ""):
+                    # 'Finish it myself' promises that Submit is HIS: a model's click is held to it like _submit()
+                    print(f"[llm_driver]      -> BLOCKED: {_lbl!r} is his to press (JHW_AUTOSUBMIT=0)", flush=True)
+                    r["ok"], r["note"] = True, "filled in; Submit is left to you"
+                    break
                 if a == "click" and miss and any(k in _txt for k in
                                                  ("next", "continue", "submit", "weiter")):
                     # The model claimed "all required fields are filled" 12 times while 2 were
@@ -2775,6 +2920,8 @@ async def run(facts: str, resume_path: str = "",
                 r["note"] = "SUBMITTED (confirmed on the final page) - " + str(r.get("note") or "")
         except Exception as e:
             print(f"[llm_driver] final confirmation check failed: {type(e).__name__}", flush=True)
+        if SNAP is not None and not r.get("submitted"):
+            await SNAP.take_live(page, str(r.get("note") or "not submitted")[:200])
     except Exception as e:
         r["note"] = f"llm_driver error: {e}"
         print(f"[llm_driver] EXIT: unhandled error: {str(e)[:160]}", flush=True)
@@ -2787,6 +2934,12 @@ async def run(facts: str, resume_path: str = "",
         print(f"[llm_driver] DONE after {r['steps']} step(s) | ok={r['ok']} | "
               f"actions={len(r['actions'])} | note={r['note'] or 'n/a'}", flush=True)
     return r
+
+
+for _n in ("ENUM_JS", "FILL_JS", "SELECT_JS", "PICK_JS", "SWEEP_JS", "CHECK_JS", "DATE_JS", "READ_JS", "CAL_OPEN_JS",
+           "CAL_PICK_JS", "CAL_HEAD_JS", "CAL_NEXT_JS", "SUBMIT_JS", "AFTER_SUBMIT_JS", "PRESENT_CAPTCHA_JS", "INPUT_FOR_IDX_JS"):
+    if _n in globals():
+        globals()[_n] = deep(globals()[_n])
 
 
 if __name__ == "__main__":

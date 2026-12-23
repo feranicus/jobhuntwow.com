@@ -1023,16 +1023,17 @@ def claim(worker: str, owners=None) -> dict:
                       "AND why LIKE ? AND updated<? AND id IN (SELECT i.id FROM items i WHERE 1=1" + osql + ")",
                       [now, _w + "%", now - RETRY_HOLD_S] + oargs)
         # HE ASKED TO FINISH ONE HIMSELF (2026-12-13): it jumps the queue, whatever its campaign's state
-        ho = c.execute("SELECT i.* FROM items i WHERE i.handoff=1 AND i.state='qualified'" + osql +
-                       " ORDER BY i.updated LIMIT 1", oargs).fetchone()
+        # handoff=2 = queued by a TICK SESSION (start_ticks): after anything he picked by hand, oldest first
+        ho = c.execute("SELECT i.* FROM items i WHERE i.handoff IN (1,2) AND i.state='qualified'" + osql +
+                       " ORDER BY i.handoff, i.updated LIMIT 1", oargs).fetchone()
         if ho:
-            c.execute("UPDATE items SET state='working', worker=?, lease_until=?, attempts=1, updated=? WHERE id=?",
+            c.execute("UPDATE items SET state='working', worker=?, lease_until=?, attempts=1, handoff=1, updated=? WHERE id=?",
                       (str(worker)[:60], now + LEASE_S, now, ho["id"]))
             c.execute("DELETE FROM handoffs WHERE item=?", (ho["id"],))
             _event(c, ho["id"], ho["campaign"], "FINISH-IT-YOURSELF: refilling %s - %s in the live browser, then waiting for you"
                    % (ho["title"], ho["company"]))
             d = dict(ho)
-            d.update(state="working", attempts=1, phase="handoff")
+            d.update(state="working", attempts=1, phase="handoff", session=int(ho["handoff"] or 0) == 2)
             d["route"] = _route(c, ho["owner"]) if is_main(ho["owner"]) else "server"
             return {"item": d}
         rows = c.execute("SELECT i.* FROM items i JOIN campaigns cp ON cp.id=i.campaign "
@@ -1048,7 +1049,10 @@ def claim(worker: str, owners=None) -> dict:
             # A REPAIR RUN SENDS NOTHING (2026-12-19): its jobs are re-tailored and parked until he presses Send
             parked = _no_send_campaigns(c)
             sendable = [r for r in waiting if r["campaign"] not in parked]
-            rows = sorted(untailored or sendable, key=lambda r: (-best_score(r["score"]), r["created"]))[:20]
+            # WHAT CAN GO OUT ALONE GOES FIRST (2026-12-23): a site whose recent forms all ended at a captcha is sent
+            # after the others - never dropped, best score first within each group.
+            slow = set() if untailored else captcha_hosts(c)
+            rows = sorted(untailored or sendable, key=lambda r: (_host_of(r["url"]) in slow, -best_score(r["score"]), r["created"]))[:20]
         if not rows:
             imp = [r for r in _improve_candidates(c, now)
                    if owners is None or str(r["owner"]).lower() in [str(o).lower() for o in owners]]
@@ -1173,6 +1177,11 @@ def report(worker: str, item_id: str, state: str = "working", stage: str = "", w
             if state != "working":
                 c.execute("UPDATE items SET handoff=0 WHERE id=?", (item_id,))
                 c.execute("DELETE FROM handoffs WHERE item=?", (item_id,))
+                if state == "needs_human":      # he is not there (any more): the session ends, the rest wait as before
+                    if str(why).startswith(TICK_WHY):       # ...and so does this one: the next 'ticks' opens it again
+                        c.execute("UPDATE items SET state='hold' WHERE id=?", (item_id,))
+                    c.execute("UPDATE items SET handoff=0, state='hold', why=?, updated=? WHERE owner=? AND handoff=2",
+                              (TICK_WHY + " - reply 'ticks' to open them", now, r["owner"]))
         else:
             stop = "skipped" if skipped else ("" if (cp and cp["state"] == "active") else "paused")
         jid = job_id or r["job_id"] or ""
@@ -1229,6 +1238,40 @@ def requeue(worker: str, item_id: str, why: str = "") -> bool:
         _event(c, item_id, r["campaign"], "CONTINUING: %s - %s (%s)" % (r["title"], r["company"], why or "your answers arrived"))
     _log(evt="autopilot_requeue", item=item_id, why=str(why)[:160])
     return True
+
+
+TICK_WHY = "Waiting for your tick"          # the worker's own words for a parked captcha (autopilot_worker.apply)
+
+
+def _host_of(url: str) -> str:
+    """jobs.lever.co/x -> lever.co; acme.bamboohr.com -> bamboohr.com. One ATS = one name, whatever the employer."""
+    h = re.sub(r"^https?://", "", str(url or "").lower()).split("/")[0].split(":")[0]
+    return ".".join(h.split(".")[-2:])
+
+
+def captcha_hosts(c, last: int = 6) -> set:
+    """The sites whose last `last` finished attempts (at least 3) were ALL stopped by a human check. PURE over the rows;
+    one application that went through takes the site off the list again."""
+    seen = {}
+    for r in c.execute("SELECT url, state, why FROM items WHERE stage='applying' AND state IN ('applied','hold','needs_human','failed') "
+                       "ORDER BY updated DESC LIMIT 400").fetchall():
+        seen.setdefault(_host_of(r["url"]), []).append(r["state"] != "applied" and bool(re.search(r"(?i)tick|captcha|human check", str(r["why"] or ""))))
+    return {h for h, v in seen.items() if len(v[:last]) >= 3 and all(v[:last])}
+
+
+def start_ticks(owner: str) -> int:
+    """THE TICK SESSION: every application of his that stopped only at a captcha is queued for the live browser."""
+    now, n = int(time.time()), 0
+    owner = str(owner or "").strip().lower()
+    with _lock, _con() as c:
+        for r in c.execute("SELECT id, campaign FROM items WHERE owner=? AND state='hold' AND handoff=0 AND why LIKE ? ORDER BY updated DESC LIMIT 40",
+                           (owner, TICK_WHY + "%")).fetchall():
+            c.execute("UPDATE items SET state='qualified', handoff=2, attempts=0, lease_until=0, worker='', updated=? WHERE id=?", (now + n, r["id"]))
+            c.execute("DELETE FROM handoffs WHERE item=?", (r["id"],))
+            _event(c, r["id"], r["campaign"], "tick session: queued for the live browser")
+            n += 1
+    _log(evt="autopilot_ticks", owner=owner, queued=n)
+    return n
 
 
 HANDOFF_FROM = ("needs_human", "hold", "failed", "applied", "qualified", "queued")

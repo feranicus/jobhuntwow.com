@@ -187,6 +187,15 @@ def pick_option(answer: str, options: list) -> str:
     key = ("yes" if a in ("yes", "ja") else "no" if a == "no" else "none" if NONE_LEVEL.match(a)
            else "native" if re.search(r"native|mutter", a) else "fluent")
     opts = [str(o) for o in (options or []) if str(o).strip()]
+    m = re.search(r"\b([abc][12])\b", a)
+    if m:                                       # a CEFR level is exact: B2 is never offered as C1 or "fluent"
+        words = {"c2": r"fluent|verhandlungssicher|flie(ß|ss)end", "c1": r"advanced|fortgeschritten|proficient|sehr gut", "b2": r"upper[- ]intermediate|good|\bgut\b|professional working|business",
+                 "b1": r"\bintermediate|mittel", "a2": r"basic|grund", "a1": r"beginner|anfänger|grund"}[m.group(1)]
+        for rx in (r"\b%s\b" % m.group(1), words):
+            hit = [o for o in opts if re.search(r"(?i)" + rx, o)]
+            if hit:
+                return hit[0]
+        return ""
     for rx in _OPT_ORDER[key]:
         for o in opts:
             if re.search(r"(?i)" + rx, o.strip()):

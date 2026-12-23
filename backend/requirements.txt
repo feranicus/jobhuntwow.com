@@ -23,7 +23,7 @@ google-auth==2.63.7
 requests==2.34.2
 python-docx==1.1.2     # ATS-safe DOCX resume/cover (electronic.py) AND reading .docx uploads
 cryptography==51.0.1      # the ATS-password vault (vault.py): Fernet + HKDF, per-user keys
-pypdf==6.21.4             # 5.9.0 carried 67 CVEs (crafted-PDF DoS); PdfReader runs on UPLOADED CVs
+pypdf==7.2.0              # 6.21.4: CVE-2026-150312 (HIGH); 5.9.0 carried 67 CVEs. PdfReader runs on UPLOADED CVs
 python-pptx==1.0.2     # read the text + SPEAKER NOTES out of a .pptx attached to a card
 openpyxl==3.1.5        # read the values out of an .xlsx attached to a card
 python-multipart==0.0.37  # REQUIRED by FastAPI for UploadFile; without it the route 500s

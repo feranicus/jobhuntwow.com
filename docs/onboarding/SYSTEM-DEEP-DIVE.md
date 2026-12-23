@@ -545,7 +545,7 @@ through jobhw.org's `/v1` proxy so the wallet sees it.
 |---|---|
 | the chain, four vendors so no shared failure domain | `deepseek-v4.1-flash-1214`, `mistral-3-14B`, `openai-gpt-oss-120b`, `kimi-k2.6` (`resume_consensus.CHAIN`) |
 | retired, kept as data | `deepseek-3.2`, `gemma-4-31B-it`, `llama-4-maverick` (`RETIRED_MODELS`; `tests/test_model_chain.py` finds every home of a model id) |
-| roles (`llm.py`) | answer, driver, extract, content, chat: deepseek; fallbacks and fast: mistral; vision: `nemotron-3.5-super-vl`; speak: kimi |
+| roles (`llm.py`) | answer, driver, extract, content, chat: deepseek; fallbacks and fast: mistral; vision and the form agent (`form`): `nemotron-3.5-super-vl`; speak: kimi |
 | qualifier (`qualify.py`) | free title veto and keyword gate first, then votes: deepseek, mistral, kimi on a split; two yes qualify, two no reject, one model never decides alone; bar 6, or 5 for a technical title |
 | release panel (`deploy/stagegate/quorum.py`) | 2 soldiers (deepseek, mistral) and 2 auditors (gpt-oss, kimi); advisory; halts a green gate only when at least 2 dissent including at least 1 NO-GO |
 

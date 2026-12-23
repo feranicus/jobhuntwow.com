@@ -4,13 +4,33 @@ Every label is read from docs/onboarding/FACTS.md (the traced inventory). Text i
 the same DejaVu Sans font the renderer uses, and box heights are computed from the wrapped text, so nothing can
 overflow or overlap. Re-run after FACTS.md changes:   python docs/build_architecture_svg.py
 """
+import ast
 import os
+import re
 import sys
+import time
 from xml.sax.saxutils import escape
 
 from PIL import ImageFont
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def model_roles() -> dict:
+    """{role: model} READ from backend/app/llm.py. The diagram once kept showing a model weeks after the code had
+    left it (22 Dec 2026), because the names were typed here a second time."""
+    tree = ast.parse(open(os.path.join(HERE, "..", "backend", "app", "llm.py"), encoding="utf-8").read())
+    node = next(n.value for n in tree.body if isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") == "DEFAULT_MODELS")
+    return ast.literal_eval(node)
+
+
+def model_lines() -> list:
+    by = {}
+    for role, m in model_roles().items():
+        by.setdefault(m, []).append(role)
+    return ["%s: %s" % (m, ", ".join(r)) for m, r in by.items()]
+
+
 FONT_DIR = "/usr/share/fonts/truetype/dejavu"
 _F = {}
 
@@ -235,7 +255,7 @@ def production():
             "2 expired leases resume where they were",
             "3 SCREEN every queued job - nothing tailored or sent while any is unscored",
             "4 TAILOR every qualified job (Pipeline card + resume + cover); rejected get nothing",
-            "5 APPLY, best score first",
+            "5 APPLY, best score first; a site that ended at a captcha 3 times goes last",
             "6 IMPROVE up to 3 rounds (fixplan)",
             "states: queued, working, qualified, applied, rejected, hold, needs_human, failed"], "green"),
           ("Qualifier (qualify.py)", [
@@ -247,6 +267,7 @@ def production():
             "why = two words on Job Scout; every vote on the job's screen"], "host"),
           ("Tailor (electronic.py + resume_consensus.py)", [
             "an AUTHOR drafts; an auditor of a DIFFERENT model AND vendor reviews",
+            "reviewer: Nemotron 3.5 Super VL, 35 s; no review from it -> mistral-3-14B",
             "floors: resume 900, cover 700, top-5 500 chars of prose",
             "a revision that drops an employer or loses >20% is refused",
             "portfolio selected by arithmetic, labelled matched",
@@ -285,7 +306,8 @@ def production():
             "request_handoff: one at a time; a second press is refused",
             "restores the saved state (snapshot.restore): URL, values, site cookies - else refills with Submit off",
             "waits max 15 min; ends on I submitted it, Give up, Stop waiting, skip, stopped search, another hand-off",
-            "French veto runs again at hand-off"], "orange"),
+            "French veto runs again at hand-off",
+            "TICK SESSION ('ticks' on Telegram, or Job Scout): every form parked at a captcha is filled again, submitted and held 4 min; he only ticks; he leaves -> the rest wait"], "orange"),
           ("Logs + restart (his account)", [
             "17 log kinds: 14 uploaded every 60 s, llm / models / cost computed here",
             "candidate = the candidate.md the twin uses now",
@@ -382,11 +404,15 @@ def right_column():
     y = TOP
     blocks = [
         ("DIGITALOCEAN SERVERLESS INFERENCE", "OpenAI-compatible; every call through jobhw.org's metered /v1", "violet", [
-            ("4 vendors - no shared failure domain", [
-                "deepseek-v4.1-flash-1214", "mistral-3-14B", "openai-gpt-oss-120b", "kimi-k2.6",
-                "roles: answer / driver / extract / content / chat = deepseek; fallbacks + fast = mistral; vision = nemotron-3.5-super-vl; speak = kimi",
+            ("Models by role (llm.py) - separate vendors, no shared failure domain", model_lines() + [
+                "openai-gpt-oss-120b: release auditor, resume consensus",
                 "retired, kept as DATA: deepseek-3.2, gemma-4-31B-it, llama-4-maverick",
                 "release panel: 2 soldiers (deepseek, mistral) + 2 auditors (gpt-oss, kimi); halts a green gate only on >= 2 dissent incl. >= 1 NO-GO"], "violet"),
+            ("FORM AGENT - NVIDIA Nemotron 3.5 Super VL (role form)", [
+                "one screenshot with numbered marks -> one short plan for every field still open; code executes it",
+                "never submits, never opens a link, never writes a salary or a self-declaration; his own answer beats its answer",
+                "measured 23 Dec 2026: ~240 output tokens = about 2 s; 2,000+ = 10-13 s, so answers are capped",
+                "falls back to deepseek-v4.1-flash-1214 (native vision)"], "violet"),
             ("JEV - TypeSafe System One (typesafe-jev-1.13.0)", [
                 "POST /v1/systemone: typed answers (yes/no, choice, score) with calibrated confidence - never text",
                 "abstains below confidence 0.6; timeout 8 s",
@@ -456,12 +482,17 @@ def twin(y0):
                 "8 schema-first ATS (Greenhouse API, Ashby GraphQL, Rippling, Lever) -> llm_driver + formschema",
                 "9 anything else -> llm_driver (Stagehand only if JHW_STAGEHAND=1, default off)"], "orange"),
             ("Answer ladder, per page (llm_driver.run), IN ORDER", [
+                "0 KNOWN ANSWERS (known.py): candidate.md in any wording, no model, ~1 ms - every ladder, radio groups, and the one door to his phone (ask.py)",
+                "web components: every reader crosses shadow roots (deepdom.py) - SmartRecruiters' whole form",
                 "1 schema prefill (formschema): the ATS's own form; deterministic fields from his facts, the rest in ONE batched call; self-declarations never in the prompt",
                 "2 intents: Jev routes each required question to one of HIS stored answers; code types it",
                 "3 PlayJev: Jev places values, Playwright fills and reads back",
                 "4 ladder per field: US presence -> place -> salary -> languages -> recorded -> learned -> start date -> written facts -> profile; closed lists: rule -> 3-LLM panel -> the human",
-                "5 jev-step: Jev picks the next action",
-                "6 text model jhw-driver -> driver2 -> driver3 (via /v1) only when Jev abstains",
+                "5 FORM AGENT (formagent.py): two or more fields still open -> Nemotron 3.5 Super VL plans the page in one look",
+                "6 jev-step: Jev picks the next action",
+                "7 text model jhw-driver -> driver2 -> driver3 (via /v1) only when Jev abstains",
+                "8 ANSWER BOOK (answerbook.py): an open question is answered from candidate.md + portfolio + LinkedIn + cover letter",
+                "his phone: only a fact nobody wrote down, or a code. Page trouble is parked, never asked",
                 "Submit only on a recognised button; the SITE's words decide (confirm.py)",
                 "salary, gender, race, veteran, disability, visa: never a model (choose.SENSITIVE)"], "orange")]
     colC = [("Standing rules (standing.py - ONE home)", [
@@ -552,7 +583,7 @@ def flow_legend(x, y, w):
              "2 The twin's worker claims one job at a time over the Worker API; every decision is made on jobhw.org.",
              "3 Every model call goes through jobhw.org's metered /v1 - the wallet gates it before it is made.",
              "4 The engine applies on the EMPLOYER's ATS in a real Chrome; never on a job board.",
-             "5 Questions only he can answer reach Telegram (his) or the site chat (everyone).",
+             "5 Only a question his file does not answer reaches Telegram (his) or the site chat (everyone).",
              "6 He watches or finishes a job in the live browser (noVNC, VPC only).",
              "7 Sites that block the server see his home IP through Tailscale.",
              "8 Job feeds and the employers' replies (Gmail, readonly) flow in."]
@@ -633,8 +664,8 @@ def build():
     badge(gl1, tsy + tsh / 2 - 26, 7)
 
     title = "jobhw.org - ELECTRONIC: THE 24/7 JOB-APPLICATION AGENT (code name: autopilot)"
-    subt = ("As built, 2026-12-14 (git c3e416c, read from docs/onboarding/FACTS.md) - website and control plane on the production droplet, "
-            "Electronic's browsers on the staging twin, four LLM vendors + Jev on DigitalOcean Serverless Inference")
+    subt = ("As built, @DATE@ (docs/onboarding/FACTS.md + the code) - website and control plane on the production droplet, "
+            "Electronic's browsers on the staging twin, five LLM vendors + Jev on DigitalOcean Serverless Inference")
     rules = ("Rules that hold everywhere: models advise, code decides every side effect | APPLIED only on the site's confirmation; Confirmed needs the employer's email | "
              "salary and self-declarations only from the user's own answer | never apply on a job board | a reply never claims an action that did not run | "
              "secrets never in git, a log or argv - the repo is PUBLIC | one home per value")
@@ -656,6 +687,16 @@ def build():
 if __name__ == "__main__":
     out = sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, "autopilot_architecture.svg")
     svg = build()
+    # CHANGED OR NOT, decided by the content without its date: the 3-day check (scheduled) reads this one word
+    try:
+        old = open(out, encoding="utf-8").read()
+    except OSError:
+        old = ""
+    if re.sub(r"As built, \d{4}-\d\d-\d\d", "As built, @DATE@", old) == svg:
+        print("UNCHANGED", out)
+        sys.exit(0)
+    svg = svg.replace("@DATE@", time.strftime("%Y-%m-%d"))
+    print("CHANGED", out)
     open(out, "w", encoding="utf-8", newline="\n").write(svg)
     try:
         import cairosvg

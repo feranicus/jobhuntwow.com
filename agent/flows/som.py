@@ -40,7 +40,7 @@ readers can tell us eight controls exist; they cannot tell us which is the e-mai
 is an image, or that the thing at mark 6 is a cookie banner sitting over the form. That is what a
 human eye supplies, and it is the only thing we are asking the model for.
 
-COST: one call (~722ms measured, `nemotron-nano-12b-v2-vl`). STALL PATH ONLY --
+COST: one call (nemotron-3.5-super-vl; its time is the length of its answer). STALL PATH ONLY --
 FOUR_MODEL_CONSENSUS.md §7.6 rule 2 forbids a model in a request path, and the fill loop is one.
 """
 from __future__ import annotations

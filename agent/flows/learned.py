@@ -91,7 +91,7 @@ def _save(d: dict) -> None:
 
 # WHAT MUST NEVER BE LEARNED (2026-12-13, his candidate.md had grown "textbox :: what is the question?",
 # "Select :: 130000", "Type your response :: what about filling my salary" and - from two questions open
-# at once - "Verfügbar ab :: 02/08/1980", his BIRTH DATE as the start date). ONE home, used by the store
+# at once - "Verfügbar ab :: 01/02/1970", his BIRTH DATE as the start date). ONE home, used by the store
 # (memory.remember), the reader (intents.learned_answers) and the candidate.md sync (learned_sync).
 WIDGET_RX = re.compile(r"^\s*(textbox|text box|select|select\.\.\.|please select|bitte (aus)?w(a|ä)hlen|"
                        r"type your response|type here|combobox|input|dropdown|choose|choose\.\.\.|search|"

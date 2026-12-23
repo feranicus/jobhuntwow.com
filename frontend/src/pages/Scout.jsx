@@ -345,6 +345,12 @@ function AutopilotPanel({ runId, count, sourcesButton }) {
       setS(await getJSON(statusUrl())); setOpen(true);
     } catch (e) { setMsg(txt(e?.message || e)); }
   };
+  const ticks = async () => {
+    try { const r = await postJSON("/api/autopilot/ticks", {}); const n = Number(r.queued) || 0;
+      setMsg(n ? `${n} application(s) open one after another in the live browser. Only tick each captcha; Electronic submits and opens the next.` : "nothing is waiting for a captcha tick");
+      setS(await getJSON(statusUrl()));
+    } catch (e) { setMsg(txt(e?.message || e)); }
+  };
   const skip = async (id) => { try { await postJSON(`/api/autopilot/item/${encodeURIComponent(txt(id))}/skip`, {}); setMsg("skipping - the worker moves to the next job within ~20 s"); setS(await getJSON(statusUrl())); } catch (e) { setMsg(txt(e?.message || e)); } };
   // THE REPAIR (2026-12-19): re-score the undecided, re-tailor every unsent job in place, send NOTHING until he says so.
   const repair = async () => {
@@ -479,6 +485,8 @@ function AutopilotPanel({ runId, count, sourcesButton }) {
             {camp.state === "active" ? <button className="btn sm ghost" onClick={() => act(camp.id, "pause")}>Pause</button>
               : camp.state === "paused" ? <button className="btn sm ghost" onClick={() => act(camp.id, "resume")}>Resume</button> : null}
             {camp.state !== "stopped" && <button className="btn sm ghost" onClick={() => act(camp.id, "stop")}>Stop</button>}
+            {s.main && camp.state === "active" && <button className="btn sm" title="opens every application that waits only for your captcha tick, one after another, in the live browser"
+              onClick={ticks}>Tick the captchas now</button>}
             {camp.parked && <button className="btn sm" title="the re-tailored documents are on their Pipeline cards - send them now, best score first"
               onClick={() => { if (confirm("Send the repaired applications now?")) act(camp.id, "send"); }}>Send the repaired ones</button>}
             {(camp.working || []).map((w) => <span key={txt(w.id)} className="page-sub" style={{ margin: 0 }}>now: {txt(w.title)} - {txt(w.company)} ({txt(w.stage) || "starting"}) <button className="btn sm ghost" title="stop this job now and move to the next one" onClick={() => skip(w.id)}>Skip</button></span>)}

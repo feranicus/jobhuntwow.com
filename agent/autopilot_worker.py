@@ -474,6 +474,14 @@ def chrome_proxy_wanted() -> str:
     return HOME_PROXY if (_ROUTE.get("mode") == "home" and HOME_PROXY) else ""
 
 
+def chrome_is_home() -> bool:
+    """Is the live Chrome ITSELF started behind the home bridge? Read from the file it was started with."""
+    try:
+        return bool(HOME_PROXY) and open(CHROME_PROXY_FILE, encoding="utf-8").read().strip() == HOME_PROXY
+    except OSError:
+        return False
+
+
 def apply_chrome_route(close=None) -> str:
     """Write what Chrome must use; when it CHANGED, close Chrome over CDP - supervisord starts it again
     and run-chrome.sh reads the file. Called only between jobs, never inside one. -> what was done."""
@@ -606,6 +614,9 @@ def verdict_of(output: str) -> tuple:
     if "NOT ELIGIBLE:" in o:
         line = next((l for l in o.splitlines() if "NOT ELIGIBLE:" in l), "")
         return "not_eligible", "Not eligible: " + line.split("NOT ELIGIBLE:", 1)[1].strip()[:200]
+    if "GAVE UP:" in o:
+        line = next((l for l in reversed(o.splitlines()) if "GAVE UP:" in l), "")
+        return "stuck", "Could not be operated: " + line.split("GAVE UP:", 1)[1].strip()[:200]
     if "Filled to Review" in o or "stage=review" in o:
         return "needs_human", "filled to the Review page; the site did not confirm a submission"
     tail = " | ".join(l.strip() for l in o.strip().splitlines()[-3:])[:300]
@@ -629,10 +640,81 @@ CAPTCHA = re.compile(r"(\bask\b|ask_human|BLOCKED|blocked|disabled).*(captcha|hu
 # Things a model must NEVER see or keep in a log: what was typed into a password box.
 _PW = re.compile(r"((?:pass(?:word|wort|e)?|mot de passe|kennwort|contrase\w+|pin|secret)[^'\n]{0,40}'\s*=\s*')[^']*(')", re.I)
 CHECK_WAIT_S = int(os.getenv("AUTOPILOT_CHECK_WAIT_S", "300"))
+# NOBODY THERE = DO NOT WAIT (2026-12-23). MEASURED that day: 53 of 91 apply minutes went by holding seven captcha pages
+# for a tap nobody was there to give. If he wrote to the bot in the last 15 minutes the page is held as before; if not,
+# it is saved and parked after a short look, the next job starts, and ONE message lists what waits. He answers 'ticks'
+# and they open one after another. Ticking stays his: no solver, no bypass.
+CHECK_AWAY_S = int(os.getenv("AUTOPILOT_CHECK_AWAY_S", "25"))
+HERE_S = int(os.getenv("AUTOPILOT_HERE_S", "900"))
+HERE_FILE = os.path.join(OUT, ".he_is_here")           # touched by jhw_bot on every message from him
+TICKS_FILE = os.path.join(OUT, "ticks.json")
+DIGEST_S = int(os.getenv("AUTOPILOT_TICK_DIGEST_S", "10800"))
 LIVE_URL = os.getenv("JHW_LIVE_URL", "https://jobhw.org/novnc/live")
 CONTROL = os.path.join(OUT, "autopilot.control")      # written by jhw_bot when he types next / stop
 BEAT_S = int(os.getenv("AUTOPILOT_BEAT_S", "20"))     # how often the page hears from it, and it from the page
 CURRENT = os.path.join(OUT, "autopilot.current.json")  # what is being applied to NOW - jhw_bot reads it
+
+
+def he_is_here(now=None) -> bool:
+    try:
+        return (now or time.time()) - os.path.getmtime(HERE_FILE) < HERE_S
+    except OSError:
+        return False
+
+
+def check_wait() -> int:
+    """How long a human check is held right now."""
+    return CHECK_WAIT_S if he_is_here() else CHECK_AWAY_S
+
+
+SESSION_HOLD_S = 240
+
+
+def hold_s(item: dict) -> int:
+    """How long THIS job's human check is held: in a tick session he said he is there."""
+    return SESSION_HOLD_S if (item or {}).get("session") else check_wait()
+
+
+def tick_digest(item: dict, now=None, send=None) -> int:
+    """A parked captcha joins the list; ONE message per DIGEST_S names them all. -> how many wait. Never raises."""
+    now = now or time.time()
+    try:
+        try:
+            with open(TICKS_FILE, encoding="utf-8") as fh:
+                d = json.load(fh)
+        except (OSError, ValueError):
+            d = {}
+        waiting = {k: v for k, v in (d.get("waiting") or {}).items() if now - float(v.get("ts") or 0) < 14 * 86400}
+        waiting[item["id"]] = {"t": "%s - %s" % (item.get("title", ""), item.get("company", "")), "ts": now}
+        told = float(d.get("told") or 0)
+        if now - told >= DIGEST_S:
+            told = now
+            names = [v["t"] for v in waiting.values()]
+            (send or tell)("%d application%s filled in and wait%s only for your captcha tick:\n%s%s\n\nReply 'ticks' when you have a minute: "
+                           "I open them one after another in the live browser." % (
+                               len(names), "" if len(names) == 1 else "s", "s" if len(names) == 1 else "",
+                               "\n".join("- " + n for n in names[-8:]), "\n(+%d more)" % (len(names) - 8) if len(names) > 8 else ""))
+        tmp = TICKS_FILE + ".part"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump({"waiting": waiting, "told": told}, fh)
+        os.replace(tmp, TICKS_FILE)
+        return len(waiting)
+    except Exception as e:
+        log("[warn] tick list: %s: %s" % (type(e).__name__, str(e)[:80]))
+        return 0
+
+
+def tick_done(item_id: str) -> None:
+    """The job left the captcha queue (applied, given up): off the list."""
+    try:
+        with open(TICKS_FILE, encoding="utf-8") as fh:
+            d = json.load(fh)
+        if (d.get("waiting") or {}).pop(item_id, None):
+            with open(TICKS_FILE + ".part", "w", encoding="utf-8") as fh:
+                json.dump(d, fh)
+            os.replace(TICKS_FILE + ".part", TICKS_FILE)
+    except (OSError, ValueError):
+        pass
 
 
 def publish_current(item: dict, lines: list) -> None:
@@ -691,9 +773,16 @@ def apply(item: dict) -> tuple:
       * NO_PROGRESS_S without a field filled or a page advanced                     -> stuck
       * STALL_S of total silence, or the APPLY_TIMEOUT_S wall                       -> failed_attempt"""
     env = dict(os.environ, JHW_AUTOPILOT="1", JHW_ASK_TIMEOUT=os.getenv("JHW_ASK_TIMEOUT", "90"),
+               JHW_SUBMIT_WAIT_S=str(hold_s(item)),                # a captcha after Submit is held as long as he is here
+               JHW_ITEM_ID=str(item.get("id") or ""),              # the engine saves its own page under this job (snapshot.take_live)
                JHW_JOB_REGION=str(item.get("region") or ""),       # "US" -> his US company's contact details
+               # "authorised to work in the country of this job?" needs the country (known.py)
+               JHW_JOB_LOCATION=("%s %s %s" % (item.get("location") or "", item.get("title") or "",
+                                               re.sub(r"[-_/]", " ", urllib.parse.urlparse(item.get("url") or "").path)))[:300],
                # a site that only answers through his PC: the engine opens its OWN browser context behind the bridge
-               JHW_BROWSER_PROXY=HOME_PROXY if route_home(bool(item.get("via_home"))) else "",
+               # - unless the whole live Chrome already leaves through his PC: then the job runs in ITS window, which stays
+               # open for him; a private window closes with the engine (Playwright: disposeOnDetach)
+               JHW_BROWSER_PROXY=HOME_PROXY if route_home(bool(item.get("via_home"))) and not chrome_is_home() else "",
                # CONTINUATION: carry on on the open form instead of reloading it
                JHW_RESUME_TAB="1" if item.get("resume_tab") else "",
                # PHASE 3: the fix plan for this round (flows/fixplan.py) - seeded into the ladder's table
@@ -701,6 +790,7 @@ def apply(item: dict) -> tuple:
                JHW_ELECTRONIC_EMAIL="", PYTHONUNBUFFERED="1")   # the website records the application
     if item.get("autosubmit") == "0":
         env["JHW_AUTOSUBMIT"] = "0"           # FINISH-IT-YOURSELF: fill everything, NEVER press Submit
+    _RUN_T0[str(item.get("id") or "")] = time.time()
     lines, last, prog = [], [time.time()], [time.time()]
     host = urllib.parse.urlparse(item["url"]).netloc or item["url"][:60]
     p = subprocess.Popen([sys.executable, AGENT, "apply", item["url"]], stdout=subprocess.PIPE,
@@ -742,12 +832,12 @@ def apply(item: dict) -> tuple:
             out_state, why_killed = "board_only", ("Skipped: %s sends applicants to %s to sign in - Electronic never signs "
                                                    "in to a job board" % (host, flags["board"]))
         elif flags.get("captcha_at"):
-            if not flags.get("told"):
+            if not flags.get("told") and (item.get("session") or he_is_here()):
                 flags["told"] = True
                 tell("TICK NEEDED: %s - %s\n%s shows a human check. Tick it in the live browser:\n%s\n"
                      "I hold the page for %d min, then park this job and go on with the next one."
-                     % (item.get("title", ""), item.get("company", ""), host, LIVE_URL, CHECK_WAIT_S // 60))
-            if now - max(flags["captcha_at"], prog[0]) > CHECK_WAIT_S:
+                     % (item.get("title", ""), item.get("company", ""), host, LIVE_URL, hold_s(item) // 60))
+            if now - max(flags["captcha_at"], prog[0]) > hold_s(item):
                 out_state, why_killed = "captcha", "Waiting for your tick: %s shows a human check - press Start to resume it" % host
         elif now - prog[0] > NO_PROGRESS_S:
             out_state, why_killed = "stuck", "Stuck: no progress for %d min on %s - moved on" % (NO_PROGRESS_S // 60, host)
@@ -1085,13 +1175,25 @@ def _router():
 SAVE_ONLY_STATES = ("captcha", "skipped", "paused")
 
 
+_RUN_T0 = {}                    # item id -> when its last engine run started
+
+
+def take_page(cdp, out, item_id, reason, host="") -> dict:
+    """The page as the ENGINE saved it in this run; else the live browser's page of the SAME site; else {}."""
+    import fixplan as FP
+    import snapshot as SN
+    s = FP.latest_snapshot(item_id, out)
+    if s.get("by") == "engine" and float(s.get("ts") or 0) >= _RUN_T0.get(str(item_id), float("inf")):
+        return s
+    return SN.take(cdp, out, item_id, reason, host)
+
+
 def save_state(job: dict, state: str, why: str, take=None) -> dict:
     """SAVE only (no learning, no continue). Never raises."""
     try:
         _flows()
-        import snapshot as SN
         host = urllib.parse.urlparse(job.get("url") or "").netloc
-        facts = (take or SN.take)(CDP, OUT, job["id"], "%s: %s" % (state, why), host) or {}
+        facts = (take or take_page)(CDP, OUT, job["id"], "%s: %s" % (state, why), host) or {}
         if facts:
             report(job["id"], "working", "applying", line="saved the page for 'Finish it myself': %s, %d value(s), %s"
                    % (str(facts.get("url") or "")[:120], len(facts.get("filled") or []), facts.get("session", "")))
@@ -1123,7 +1225,26 @@ def resume_saved(item: dict, restore=None, latest=None) -> dict:
         return {"ok": False, "why": "%s: %s" % (type(e).__name__, str(e)[:80])}
 
 
-def save_learn_continue(job: dict, state: str, why: str, take=None, router=None, rerun=None) -> tuple:
+def _book(missing: list, labels: list) -> dict:
+    """answerbook.resolve for these labels, in its own thread (this worker may already be inside an event loop)."""
+    if os.getenv("JHW_ANSWERBOOK", "1") != "1":
+        return {}
+    try:
+        _flows()
+        import asyncio
+        import answerbook as AB
+        by = {str(m.get("label") or ""): m for m in missing or [] if isinstance(m, dict)}
+        out = {}
+        t = threading.Thread(target=lambda: out.update(asyncio.run(AB.resolve([by.get(x) or {"label": x} for x in labels], log=log))), daemon=True)
+        t.start()
+        t.join(240)
+        return dict(out)
+    except Exception as e:
+        log("[warn] answer book unavailable: %s: %s" % (type(e).__name__, str(e)[:100]))
+        return {}
+
+
+def save_learn_continue(job: dict, state: str, why: str, take=None, router=None, rerun=None, book=None) -> tuple:
     """1 SAVE the form as it stands (HTML, screenshot, what is missing, what was picked) onto the card.
     2 LEARN: the missing questions go to Jev against HIS stored answers.
     3a every missing field is covered by his answers -> CONTINUE now, on the open form (once).
@@ -1133,7 +1254,7 @@ def save_learn_continue(job: dict, state: str, why: str, take=None, router=None,
         _flows()
         import snapshot as SN
         host = urllib.parse.urlparse(job.get("url") or "").netloc
-        facts = (take or SN.take)(CDP, OUT, job["id"], "%s: %s" % (state, why), host)
+        facts = (take or take_page)(CDP, OUT, job["id"], "%s: %s" % (state, why), host)
         if not facts:
             return state, why
         # THE POSTMORTEM READS THE PAGE FIRST (2026-12-12, his words: "those will clearly be seen as
@@ -1160,6 +1281,15 @@ def save_learn_continue(job: dict, state: str, why: str, take=None, router=None,
         if p["ask"] and early and not any(FP.SENSITIVE.search(x) for x in p["ask"]):
             # PHASE 3 ESCALATION: before the last round the 3-vendor panel gets a go at these - he is not asked yet
             return state, why
+        if p["ask"]:
+            # HIS DOCUMENTS ANSWER FIRST (2026-12-23): what they cover becomes a plan the engine types on the open form
+            got = (book or _book)(facts.get("missing"), p["ask"])
+            if got:
+                p["answerable"].update(got)
+                p["ask"] = [x for x in p["ask"] if x not in got]
+                job = dict(job, fill_plan=FP.save({"round": 0, "url": facts.get("url", ""), "fields": [
+                    {"label": k, "value": v, "source": "his documents"} for k, v in p["answerable"].items()], "ts": int(time.time())}, job["id"], OUT))
+                report(job["id"], "working", "applying", line="answered from your documents: %s" % "; ".join(k[:40] for k in got))
         if p["ask"]:
             _improve(job, "ask", ask=len(p["ask"]))
             write_followup(job, p["ask"], SN.question_text("%s at %s" % (job.get("title", ""), job.get("company", "")), p["ask"]))
@@ -1284,6 +1414,11 @@ def prepare_improve(item: dict, profile: str = "", router=None, ask=None) -> boo
             k = f["source"].split(":")[0]
             src[k] = src.get(k, 0) + 1
         last = rnd >= FP.ROUNDS
+        if plan["unresolved"]:
+            got = _book([m for m in facts.get("missing") or [] if isinstance(m, dict)], plan["unresolved"])
+            plan["fields"] += [{"label": k, "value": v, "source": "his documents"} for k, v in got.items()]
+            plan["unresolved"] = [x for x in plan["unresolved"] if x not in got]
+            plan["sensitive"] = [x for x in plan["sensitive"] if x not in got]
         asked = plan["unresolved"] if (plan["sensitive"] or (last and plan["unresolved"])) else []
         _improve(item, "round", round=rnd, of=FP.ROUNDS, planned=len(plan["fields"]), sources=src,
                  open=len(plan["unresolved"]), asked=asked)
@@ -1442,6 +1577,8 @@ def n_finish(s):
         return {}
     if out in ("stuck", "board_only", "captcha", "blocked"):
         report(it["id"], "hold", "applying", why, score=s.get("score"), job_id=s.get("job_id", ""))
+        if out == "captcha" and not SLOT:
+            tick_digest(it)
         return {}
     if out == "failed_attempt":
         # NOT final: the website hands it out again after the lease, up to MAX_ATTEMPTS.
@@ -1458,6 +1595,7 @@ def n_finish(s):
         except OSError:
             pass
     if out == "applied":
+        tick_done(it["id"])
         tell("APPLIED: %s - %s\n%s\n%s\nIt is in your Pipeline as Applied." % (
             it["title"], it["company"], it["url"], why.split(" | ")[-1].capitalize()))
     # NO "NEEDS YOU" MESSAGES (2026-12-11, his words: "bothered like a parrot"). Those land on the
@@ -1675,6 +1813,21 @@ def handoff(item: dict, wait_s: int = 0, sleep=None, pages=None, run=None, resum
         u, _how = employer_posting(item)
         target = u or target
     remember_job(item, target)
+    if item.get("session"):
+        # A TICK SESSION IS A NORMAL RUN WITH HIM WATCHING (2026-12-23): the engine fills the form again with everything
+        # it knows (his CV included - a saved page cannot give a file back), presses Submit, holds the captcha for his
+        # tick and reads the site's answer. He ticks; nothing else.
+        state, why = (run or apply)(dict(item, url=target, region=v.get("region", ""), via_home=v.get("via_home", ""), session=True))
+        log("[ticks] %s: %s - %s" % (item["id"], state, why))
+        if state == "applied":
+            report(item["id"], "applied", "applying", why=why)
+        elif state == "captcha":                 # not ticked: the server puts it and the rest of the session back
+            state = "needs_human"
+            report(item["id"], "needs_human", "applying", why=why)
+        else:
+            state = {"skipped": "rejected", "paused": "qualified"}.get(state, "hold")
+            report(item["id"], state, "applying", why=why)
+        return state, why
     # 1 THE SAVED STATE FIRST (2026-12-14, his words: "the same state that it left the webpage ... not begin
     # from nothing"): the site session, the URL and the values of the page it stopped on.
     rs = (resume or resume_saved)(item)
@@ -2155,7 +2308,8 @@ def loop() -> None:
         _TICK["in_job"] = True
         try:
             if item.get("phase") == "handoff":
-                handoff(item)                     # his own finish: refill, hold the page, wait for HIM
+                if handoff(item)[0] != "needs_human" or not item.get("session"):   # his own finish, or his tick
+                    tick_done(item["id"])
                 continue
             one(item, profile)
             _JOBS_DONE[0] += 1

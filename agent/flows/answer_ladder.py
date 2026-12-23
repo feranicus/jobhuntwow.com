@@ -438,6 +438,16 @@ async def resolve(
     facts = load_profile_facts(data)
     _log(f"Q class={cls} required={required} opts={len(options)} | {question[:70]!r}", log)
 
+    # 0) What he wrote down, in any wording (known.py) - one home for every ATS
+    try:
+        import known as KN
+        ans, why = KN.answer(question, options)
+        if ans:
+            _log(f"source=known ({why})", log)
+            return {"answer": ans, "source": "profile", "class": cls}
+    except Exception as e:
+        _log(f"known answers unavailable ({type(e).__name__})", log)
+
     # 1) Profile
     ans = profile_answer(question, cls, options, facts)
     if ans:

@@ -250,6 +250,21 @@ def _ghcr_ref(tag: str) -> str:
         return "%s/jhw-web:%s" % (owner, tag)
 
 
+# Under 10 GB free: untagged layers and build cache go. One home, used before EVERY build of this deploy.
+ROOM = ("F=$(df --output=avail -BG /var/lib/docker | tail -1 | tr -dc 0-9); echo \"  disk: ${F:-?} GB free\"; "
+        "if [ \"${F:-99}\" -lt 10 ]; then docker image prune -f >/dev/null 2>&1; "
+        "docker builder prune -af >/dev/null 2>&1; "
+        "echo \"  disk: $(df --output=avail -BG /var/lib/docker | tail -1 | tr -dc 0-9) GB free after "
+        "removing untagged layers and build cache\"; fi")
+
+
+# Still under 3 GB after ROOM: build NOTHING. On 22 Dec 2026 a build filled this disk at 23:26 UTC and the
+# CRM's database on the same droplet was found dead at 23:49. A failed deploy is cheap, a full disk is not.
+FREE_GB = "$(df --output=avail -BG /var/lib/docker | tail -1 | tr -dc 0-9)"
+STOP_IF_FULL = ("F=%s; if [ \"${F:-99}\" -lt 3 ]; then echo \"[X] only $F GB free on the droplet - nothing is built\"; "
+                "exit 1; fi" % FREE_GB)
+
+
 def everjobs_lines() -> list:
     """The Ever Jobs sidecar: key, pinned source, build, start. BEST EFFORT BY DESIGN.
     It is an optional source of Job Scout results; a failed build or a GitHub outage must never take
@@ -282,7 +297,11 @@ def everjobs_lines() -> list:
         # it hourly. A patch that was not made for this commit goes; critfix measures the new build.
         "OV=/opt/critfix/overrides/%s-everjobs.yml; [ ! -f $OV ] || grep -q \"ever-jobs:${EJ_SHA:0:12}\" $OV "
         "|| { rm -f $OV; echo '  dropped the critfix patch made for an older ever-jobs commit'; }" % PROJ,
-        "if [ -f ever-jobs-src/Dockerfile ]; then "
+        # 22 Dec 2026, 23:26 UTC: this build ran BEFORE the room was made, with 1 GB free, and died on
+        # `npm ci`: ENOSPC. The old image (8 HIGH) kept running, and other containers met a full disk too.
+        ROOM,
+        "F=%s; if [ \"${F:-99}\" -lt 3 ]; then echo \"  [!] EVER_JOBS_DEPLOY_FAILED: only $F GB free, not built\"; "
+        "elif [ -f ever-jobs-src/Dockerfile ]; then " % FREE_GB +
         "EVER_JOBS_SHA=${EJ_SHA:0:12} timeout 1800 docker compose -p %s-everjobs -f docker-compose.everjobs.yml up -d --build "
         "&& echo '  ever-jobs: started' || echo '  [!] EVER_JOBS_DEPLOY_FAILED: build or start failed - Job Scout keeps its daily index'; "
         "fi" % PROJ,
@@ -375,11 +394,8 @@ def remote_script(with_caddy: bool, ghcr_tag: str = "") -> str:
             "echo '== BUILD the image on the droplet (no registry, no CI) =='",
             # 22 Dec 2026: the droplet was measured at 0.5 GB free. Only what nothing can use goes:
             # untagged layers and build cache. No tagged image, no container, no volume.
-            "F=$(df --output=avail -BG /var/lib/docker | tail -1 | tr -dc 0-9); echo \"  disk: ${F:-?} GB free\"; "
-            "if [ \"${F:-99}\" -lt 10 ]; then docker image prune -f >/dev/null 2>&1; "
-            "docker builder prune -af >/dev/null 2>&1; "
-            "echo \"  disk: $(df --output=avail -BG /var/lib/docker | tail -1 | tr -dc 0-9) GB free after "
-            "removing untagged layers and build cache\"; fi",
+            ROOM,
+            STOP_IF_FULL,
             # --pull: a newer ubuntu:24.04 carries the OS fixes. An unreachable registry falls back to the
             # cached base; a build that is broken for another reason still fails on the second line.
             f"docker compose -p {PROJ} -f docker-compose.web.yml build --pull "

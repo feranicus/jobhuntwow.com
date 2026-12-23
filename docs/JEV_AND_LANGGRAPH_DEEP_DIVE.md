@@ -206,6 +206,11 @@ Rules that make it safe:
 
 Net effect: most steps are a ~0.1-0.5 s Jev call; the expensive text model runs only when Jev abstains.
 
+**Since 23 Dec 2026 two layers sit around Jev.** Before it, `agent/flows/known.py` answers what the candidate wrote
+down in any wording, with no call at all. Between PlayJev and jev-step, `agent/flows/formagent.py` lets NVIDIA
+Nemotron 3.5 Super VL plan a whole page from one screenshot when two or more required fields are still open. Jev
+still picks single steps; it no longer sees questions the file answers.
+
 ### A8. How we measure it
 
 `agent/flows/improve.py` counts, from `engine.log`, which layer filled each field: tier-1 cache hits,

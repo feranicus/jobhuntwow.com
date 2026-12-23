@@ -30,7 +30,7 @@ PROXY   = os.getenv("JHW_PROXY_BASE", "http://host.docker.internal:8000/v1").rst
 PTOK    = os.getenv("AGENT_PROXY_TOKEN", "none")
 OUT     = os.getenv("JHW_OUT_DIR", "/agent/out")
 PROFILE = os.getenv("JHW_PROFILE", "/data/candidate.md")
-MODELS  = [m.strip() for m in os.getenv("JHW_BOT_MODELS", "deepseek-v4-pro,deepseek-3.2,llama-4-maverick").split(",") if m.strip()]
+MODELS  = [m.strip() for m in os.getenv("JHW_BOT_MODELS", "deepseek-v4.1-flash-1214,mistral-3-14B,kimi-k2.6").split(",") if m.strip()]
 API     = f"https://api.telegram.org/bot{TOKEN}"
 MAXTOK  = int(os.getenv("JHW_BOT_MAX_TOKENS", "3000"))
 
@@ -328,7 +328,7 @@ def _pump_asks() -> None:
     for path, d in _asks():
         if not d.get("sent"):
             # ONE OPEN QUESTION AT A TIME (2026-12-13): b4dynamics asked "Geburtsdatum" and "Verfügbar ab" a
-            # second apart; his "02/08/1980" was the birth date and was routed to the NEWER question, so his
+            # second apart; his "01/02/1970" was the birth date and was routed to the NEWER question, so his
             # birth date was learned as his start date. A second question waits until the first is answered
             # or the engine stops waiting for it - then it goes out. One question on screen = no misroute.
             if _open_unanswered(exclude=path):
@@ -973,6 +973,26 @@ def _reject(t: str, post=None) -> bool:
     return True
 
 
+TICKS_RX = re.compile(r"^\s*/?(ticks?|captchas?|tick (them|session)|start ticking)\s*[!.]*\s*$", re.I)
+
+
+def start_ticks(post=None) -> str:
+    """'ticks': every application that waits only for a captcha is queued for the live browser, one after another."""
+    try:
+        if post is None:
+            def post():
+                r = httpx.post(os.getenv("JHW_AUTOPILOT_API", "https://jobhw.org").rstrip("/") + "/api/autopilot/worker/ticks",
+                               headers={"Authorization": "Bearer " + PTOK}, timeout=30)
+                r.raise_for_status()
+                return r.json()
+        n = int((post() or {}).get("queued") or 0)
+    except Exception as e:
+        return "I could not start it (%s). Try again in a minute." % type(e).__name__
+    return ("Nothing is waiting for a tick right now." if not n else
+            "%d application%s. Open https://jobhw.org/novnc/live - each form is filled in first (about a minute), then its captcha shows. "
+            "Only tick it: I submit and open the next. If you leave, the rest stay saved." % (n, "" if n == 1 else "s"))
+
+
 def _control_word(t: str) -> str:
     """PURE. 'skip' / 'pause' for a bare command word (case, punctuation and an emoji ignored), else ''."""
     w = re.sub(r"[^\w/ ]", "", str(t or "").lower()).strip()
@@ -1038,6 +1058,11 @@ def main() -> None:
             m = u.get("message") or u.get("edited_message") or {}
             if str(m.get("chat", {}).get("id")) != CHAT:
                 continue
+            try:                                   # he is at his phone: the worker holds a captcha page for him now
+                with open(os.path.join(OUT, ".he_is_here"), "w", encoding="utf-8") as fh:
+                    fh.write(str(int(time.time())))
+            except OSError as e:
+                print("[bot] presence not written: %s" % type(e).__name__, flush=True)
             if m.get("document") or m.get("photo"):
                 try:
                     got = _tg_file(m)
@@ -1056,6 +1081,9 @@ def main() -> None:
                 pass
             try:
                 t = txt.strip()
+                if TICKS_RX.match(t):
+                    _send(start_ticks())
+                    continue
                 if t == "/cancel":
                     for p_, d_ in _asks():
                         d_["answered"], d_["answer"] = True, ""

@@ -242,7 +242,7 @@
 - willing_to_relocate: "Open within Germany"
 - remote_preference: "Remote or hybrid; Frankfurt Rhine-Main on-site"
 - willing_to_travel_pct: "20"
-- currently_employed: "No"                # HIS WORDS 2026-12-14: currently unemployed
+- currently_employed: "Yes"               # HIS WORDS 2026-12-23: "I'm still at S4Biz group"
 
 ## eeo_voluntary
 - gender: Male
@@ -256,7 +256,7 @@
 # ONE HOME for his languages (flows/standing.py reads it). Level None = he does NOT speak it:
 # postings that require it are rejected at qualify, and 'Do you speak X?' is answered No without asking.
 - English: Fluent
-- German: Fluent
+- German: B2       # HIS WORDS 2026-12-23: "German level B2"
 - Russian: Fluent
 - Hebrew: Fluent
 - French: None   # HIS WORDS 2026-12-13/14: "I do not speak French", never apply to French positions
@@ -331,6 +331,36 @@
 - relatives_working_at_employer: "No"
 - motivation_to_apply: "use the tailored cover letter written for THIS job (its text, not a summary)"
 
+## quick_answers
+# ADDED 2026-12-23 from his CV v4, his LinkedIn export, his portfolio and his own Telegram answers since August.
+# flows/known.py answers these in any wording, with no model and no message.
+- title_salutation: Mr                        # he answered "1" (Mr), 13 Dec
+- preferred_first_name: Evgeny
+- preferred_last_name: Vainshtein
+# his date of birth is in candidate_private.md: this file is in the PUBLIC repository, that one never is
+- highest_degree: "Bachelor's Degree"         # B.Sc. Computer Science, Champlain College
+- school: Champlain College
+- field_of_study: Computer Science
+- education_start_year: "2000"
+- graduation_year: "2003"
+- id_number_policy: "Will be provided at offer stage"   # he does not give his passport / ID number to websites
+- referred_by_answer: LinkedIn                # nobody refers him; he always finds jobs on LinkedIn
+- lives_in: Germany                           # Friedberg, Hesse (Frankfurt Rhine-Main)
+- other_languages: "None"                     # only the languages listed in ## languages
+- core_stack: "Python, Go, C-Sharp, React; Claude, Kimi, Gemma, DeepSeek, Mistral, GPT-OSS, Jev"   # his answer, 13 Dec
+- pm_methodology: "Agile, Scrum and classic waterfall"
+- pm_certification: "Yes, Google Project Management Certification"
+- customer_projects_led: "Three large ERP and cloud transformations end to end: Telefonica Germany (400+ applications and several ERP systems, about EUR 200M, 2.5 years), a post-merger consolidation of three ERP systems into MS Dynamics, and an airline migration from its old ERP to MS Dynamics."
+- energy_industry_knowledge: "Yes. I hold a practical engineering degree in electricity."
+- past_employers: "S4Biz Group, Stars4Business, Colt Technology Services, ZEDEDA, Intellexa, Amazon Web Services, Tosca, Enea Openwave, NetApp, Red Hat, Canonical, Enecuum, Enterfreelance, Huawei Technologies, Evolving Systems, Cogent Communications, Mobotix, WaveIP, Telmap, Starhome, ComServe LR, Extricom, Verint, D-Link, Bezeq International"   # his LinkedIn: "have you ever worked at X" is Yes for these, No for every other company
+
+- telegram_nickname: feranicus                # his answer, 23 Dec
+- current_employer: S4Biz Group
+- reason_for_leaving: "I have not left. I am still working at S4Biz Group."   # his answer, 23 Dec
+- current_salary_eur: "120000"               # his answer, 23 Dec: the salary in this file is his salary, EUR gross per year
+- current_salary_usd: "130000"
+- references_answer: "References are available upon request."   # names are in candidate_private.md, given only when a form requires them
+
 ## ats_accounts
 - workday:        {email: evgeny@s4biz.io, password_env: HERMES_ATS_WORKDAY_PASSWORD}
 - successfactors: {email: evgeny@s4biz.io, password_env: HERMES_ATS_SF_PASSWORD}
@@ -348,7 +378,6 @@
 # FILLED BY THE AUTOPILOT, NOT BY HAND: every answer you gave on Telegram and every answer a site
 # accepted, merged in by `python ship.py` (learned_sync.py). Format: - question :: answer
 # Edit or delete a line here and the next ship carries your correction to the autopilot.
-- Location :: My consultancy group operates across Estonia, Germany, Portugal and the USA, and I run engagements across DACH, EMEA and globally. I am set up to work on-site with clients and remotely across those regions, and I travel as the engagement requires.
 - Headline :: Principal Technical Architect and Presales Director with 20+ years delivering multi-million cloud, security and AI transformations across AWS, Azure, GCP, telecom, defence and enterprise. Founder of an independent consultancy group engaged at director level by NetApp, AWS, Enea, Tosca, Intellexa, ZEDEDA, Luxair, Infineon and Colt, and designer and builder of the production multi-LLM cyber-risk platform cybergod.ai. Expert in Zero Trust / SASE / SD-WAN, DevSecOps, Kubernetes and offensive-cyber p
 - Do you have experience in financial services, investment ban :: I have not worked directly inside financial services or investment banking. My sector depth is in telecom, defence and large enterprise, delivered through clients such as NetApp, AWS, Enea, Colt, Luxair and Infineon. What I do bring is regulatory fluency that matters in that sector — DORA, NIS2, CRA, the EU AI Act and GDPR — plus Zero Trust, SASE and DevSecOps architecture work that maps closely onto financial services security and resilience requirements.
 - Do you currently hold any Project Management or Agile Certifications? * :: Yes Google Project Management Certification
@@ -359,10 +388,7 @@
 - Summary :: Principal Technical Architect and Presales Director with 20+ years delivering multi-million cloud, security and AI transformations across AWS, Azure, GCP, telecom, defence and enterprise. I founded and run an independent consultancy group engaged at director level by NetApp, AWS, Enea, Tosca, Intellexa, ZEDEDA, Luxair, Infineon and Colt, covering strategy and C-level advisory through architecture, code, CI/CD and run. I designed, coded and shipped cybergod.ai, a production multi-LLM cyber-risk p
 - Do you have experience in a Consultancy, Agency, or Software :: Yes. I founded and run my own consultancy group — Stars4Business OÜ, S4Biz and Cybergod LLC — where I am engaged at director and principal level by clients including NetApp, AWS, Enea, Tosca, Intellexa, ZEDEDA, Luxair, Infineon and Colt, delivering cloud and security transformation, presales leadership and applied AI product engineering. On the software side, I designed, coded and shipped cybergod.ai, a production multi-LLM cyber-risk platform, and I spent several years at Canonical selling the 
 - Berufserfahrung in Jahren* (erforderlich) :: mehr als 15 Jahre
-- Wie gut sind Deine Deutschkenntnisse?* (erforderlich) :: Meine Deutschkenntnisse sind fließend – Deutsch gehört neben Englisch, Russisch und Hebräisch zu den Sprachen, in denen ich beruflich arbeite. Von meinem Standort Friedberg (Hessen) aus betreue ich seit Jahren Kunden und Projekte im DACH-Raum, von der C-Level-Beratung bis zur technischen Umsetzung. Präsentationen, Presales-Gespräche und Architektur-Workshops führe ich routiniert auf Deutsch und auf Englisch durch.
 - Berufserfahrung im (Digital-)Projektmanagement* (erforderlic :: über 5 Jahre
-- Date :: 13.01.2027
-- Deutschkenntnisse* (erforderlich) :: Fluent B2
 - Erfahrung mit PM-Methoden* (erforderlich) :: Klassische PM-Methoden (Wasserfall etc.)
 - Have you worked in an environment where clients were paying :: Yes. My entire career has been built on paying clients and customers — as Founder of Stars4Business OÜ, S4Biz and Cybergod LLC I have been engaged at director and principal level by organisations including NetApp, AWS, Enea, Tosca, Intellexa, ZEDEDA, Luxair, Infineon and Colt, delivering cloud and security transformation, presales leadership and applied AI product engineering on commercial terms. Before that, as Director of Sales & Business Development for Public Cloud EMEA & APAC at Canonical a
 - What was your hands-on job before you started managing proje :: My hands-on background is technical architecture and engineering: as Principal Technical Architect I have designed, coded and shipped production systems myself, including cybergod.ai, a multi-LLM cyber-risk platform, working right through architecture, code, CI/CD and run. Before that I was in solutions and presales roles — Senior Solutions Sales Manager for IT/NFV/BigData on Huawei's EMEA Elite Team, selling and implementing datacentre, OpenStack, NFV, PaaS and BigData solutions for key carrier

@@ -46,6 +46,16 @@ check(re.fullmatch(r"[0-9a-f]{40}", dd.EVER_JOBS_SHA or "") is not None,
       "the source is PINNED to a full commit sha", dd.EVER_JOBS_SHA)
 check("docker-compose.everjobs.yml" in dd.SHIP_FILES, "the compose file ships to the droplet")
 blk = "\n".join(dd.everjobs_lines())
+# 22 Dec 2026: `npm ci` met a full disk because the room was made only before the NEXT build.
+check(blk.count(dd.ROOM) == 1 and blk.index(dd.ROOM) < blk.index("up -d --build")
+      and dd.remote_script(False).count(dd.ROOM) == 2,
+      "disk room is made before the Ever Jobs build, and before jhw-web's (one home)")
+_full = dd.remote_script(False)
+check(_full.index(dd.STOP_IF_FULL) < _full.index("docker-compose.web.yml build --pull")
+      and "exit 1" in dd.STOP_IF_FULL and "only $F GB free, not built" in blk,
+      "a disk still under 3 GB after cleaning builds nothing (22 Dec 2026: it took the CRM database down)")
+check(not any(w in dd.ROOM for w in ("image prune -a", "system prune", "volume", "docker rm")),
+      "making room never removes a tagged image, a container or a volume")
 check(dd.EVER_JOBS_SHA in blk and "codeload.github.com/ever-co/jobs/tar.gz/$EJ_SHA" in blk,
       "the droplet downloads exactly the pinned commit")
 check(blk.count("EVER_JOBS_DEPLOY_FAILED") >= 2 and "exit 1" not in blk,

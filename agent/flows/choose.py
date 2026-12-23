@@ -223,6 +223,16 @@ async def decide(question: str, options: list, *, ats: str = "", employer: str =
     out = {"value": "", "via": "none", "asked": False}
     sensitive = bool(SENSITIVE.search(question or ""))
 
+    # 0. what he wrote down, in ANY wording (known.py): the same employer question has twenty phrasings
+    if defaults:
+        try:
+            import known as KN
+            v, why = KN.answer(question, options, employer=employer, facts=defaults, employers=KN.load()[1])
+            if v:
+                log(f"    [choose] {question[:40]!r} <- KNOWN ({why})")
+                return {"value": v, "via": "profile", "asked": False}
+        except Exception as e:
+            log(f"    [choose] known answers unavailable ({type(e).__name__})")
     # 1. what a human actually chose on this ATS
     try:
         import recordings as KB

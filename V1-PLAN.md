@@ -103,7 +103,7 @@ application. All ids are exact DO Serverless slugs.
 | Role | Model (DO slug) | Why |
 |---|---|---|
 | `driver` — browser navigation (LinkedIn + every ATS) | `anthropic-claude-4.6-sonnet` | Best tool-calling + vision + 200K ctx; reliability is the whole point |
-| `vision` — screenshot fallback on hard pages | `nemotron-nano-12b-v2-vl` | Cheap 12B vision-language for routine "what's on screen" |
+| `vision` — screenshot fallback on hard pages | `nemotron-3.5-super-vl` | Serverless vision-language model; also the form agent (`form` role) |
 | `content` — resume + cover-letter writing | `deepseek-3.2` | Strong writer, far cheaper than Claude for long-form |
 | `extract` — JD→requirements, profile→fields (JSON) | `llama3.3-70b-instruct` | Fast, cheap, solid JSON-mode structured output |
 | `chat` — Hermes assistant | `deepseek-3.2` | Good general chat at low cost |

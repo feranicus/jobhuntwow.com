@@ -68,8 +68,7 @@ def main() -> int:
         L._RESOLVED.clear()
 
     print("\n[1] the measured failure: the configured slug is not in the catalog")
-    stub({"deepseek-3.2", "mistral-3-14B", "llama-4-maverick", "glm-5.2", "kimi-k2.5",
-          "nemotron-nano-12b-v2-vl"})
+    stub({"deepseek-3.2", "mistral-3-14B", "llama-4-maverick", "glm-5.2", "kimi-k2.5"})
     got = run(L.verified_model_for("speak"))
     ck(got in L.FALLBACK_LADDER["speak"], f"speak -> {got}, a real id off its own ladder")
     ck(got != "kimi-k2.6", "the phantom id is NOT returned")

@@ -226,9 +226,12 @@ ATS-specific modules in `agent/flows` (56 files): ashby, greenhouse, icims, work
 ### 4.4 Inside `llm_driver.run()` - per page, in this order (`flows/llm_driver.py` ~2360-2400)
 
 1. **schema prefill** (`_schema_prefill` -> `formschema.py`): read the ATS's own published form, answer deterministic fields from his facts, everything else in ONE batched model call; self-declarations are never in the prompt.
+0. **known answers** (`flows/known.py`, 23 Dec 2026): candidate.md in any wording, by code, no model, about 1 ms. Inside the router, every option ladder, the radio groups (`fill_radios`) and `ask.ask_human` - the one door to his phone.
 2. **intents** (`_intent_prefill` -> `intents.py`): Jev routes each required question to one of HIS stored answers; code types it.
 3. **PlayJev** (`_playjev_fill` -> the stagehand sidecar `@filed/playjev 0.1.0`): Jev places values, Playwright fills and reads back; a self-declaration value is never sent.
 4. **the answer ladder** (`_ladder_fill`), per field (`_text_answer`, pure): US-presence -> place -> salary (candidate.md, base + bonus where the form has room) -> languages (`standing.language_answer`) -> 1 recorded knowledge (`recordings.py`) -> 2 learned (`learned.recall`) -> computed start date (`standing.start_date`) -> 4 written facts (`essay.deterministic`) -> profile; closed lists: rule -> 3-LLM panel (`choose.py`) -> the human; free text: written from his documents (`essay.py`). `_model_may_answer` returns False for anything in `choose.SENSITIVE` (salary, gender, race, veteran, disability, visa, clearance ...).
+4b. **form agent** (`flows/formagent.py`, role `form` = nemotron-3.5-super-vl): with two or more required fields still open, one screenshot with numbered marks -> one short plan, vetted and executed by the driver. Never submits, never writes a salary or a self-declaration.
+4c. **answer book** (`flows/answerbook.py`): what still has no answer is written from his documents (candidate.md, portfolio, LinkedIn, cover letter) before his phone rings; page trouble is parked, never asked. All page readers cross shadow roots (`flows/deepdom.py`).
 5. **jev-step** (`jevstep.py`, jev-ultrafast's policy): Jev picks the next action; the text model runs only when Jev abstains.
 6. the text model (`DRIVER_LADDER`: `jhw-driver` then fallbacks `jhw-driver2,jhw-driver3` via the proxy).
 - Submit only on a recognised submit button (`confirm.py`: "Bewerbung senden", "Submit application", ...); the SITE's words decide (`confirm.py`); a captcha after Submit is held and re-read.
@@ -289,7 +292,7 @@ web onboarding / chat answer -> profiles.learn (source 'onboarding' / 'web')
 | provider | DigitalOcean Serverless Inference (OpenAI-compatible) | `llm.py`, `proxy.py` |
 | tailor chain (4 vendors) | `deepseek-v4.1-flash-1214`, `mistral-3-14B`, `openai-gpt-oss-120b`, `kimi-k2.6` | `resume_consensus.CHAIN` |
 | retired, data | `deepseek-3.2` (23 Nov), `gemma-4-31B-it`, `llama-4-maverick` (9 Nov) | `resume_consensus.RETIRED_MODELS`, `tests/test_model_chain.py` |
-| roles | answer / driver / extract / content / chat = deepseek-v4.1-flash-1214; extract_fb / content_fb / fast = mistral-3-14B; vision = nemotron-3.5-super-vl; speak = kimi-k2.6 | `llm.py` role table |
+| roles | answer / driver / extract / content / chat = deepseek-v4.1-flash-1214; extract_fb / content_fb / fast = mistral-3-14B; vision, form (the form agent), fast2 = nemotron-3.5-super-vl; speak = kimi-k2.6 | `llm.py` role table |
 | qualifier | title veto + keyword gate (free), then votes: deepseek first, mistral, kimi on a split; 2 yes win, 2 no reject, one model never decides alone; bar `AUTOPILOT_MIN_SCORE` 6, `AUTOPILOT_TECH_MIN_SCORE` 5 for a technical title | `qualify.py::decide` |
 | release gate panel | 2 soldiers (deepseek, mistral) + 2 auditors (gpt-oss-120b, kimi); advisory; HALTS a green gate only when >= 2 dissent incl. >= 1 NO-GO; `OVERRIDE_PANEL=1` | `deploy/stagegate/quorum.py::decide_from_verdict` |
 

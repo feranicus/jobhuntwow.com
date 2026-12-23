@@ -1474,6 +1474,21 @@ class SkipTextReq(BaseModel):
     text: str
 
 
+@app.post("/api/autopilot/worker/ticks")
+def autopilot_worker_ticks(ident: str = Depends(require_worker)):
+    """'ticks' typed on Telegram: his applications that wait only for a captcha, one after another in the live browser."""
+    from . import autopilot as _ap, pool as _pool
+    owners = sorted(_ap.USERS) if ident == "main" else [o for o in [_pool.owner_for(ident)] if o]
+    return {"queued": sum(_ap.start_ticks(o) for o in owners)}
+
+
+@app.post("/api/autopilot/ticks")
+def autopilot_ticks(user: str = Depends(require_user)):
+    """The same from the site, for every account."""
+    from . import autopilot as _ap
+    return {"queued": _ap.start_ticks(user)}
+
+
 @app.post("/api/autopilot/worker/skip-by-text")
 def autopilot_worker_skip_text(req: SkipTextReq, ident: str = Depends(require_worker)):
     """'skip the 87seconds job' typed on TELEGRAM: the bot (worker token) resolves it against the token's

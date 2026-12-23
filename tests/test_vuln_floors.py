@@ -35,7 +35,7 @@ def code(*p):
 
 
 # --- backend ------------------------------------------------------------------------------------------------
-PY_FLOORS = {"starlette": "1.3.1", "fastapi": "0.141.0", "pypdf": "6.21.4", "pillow": "13.0.0",
+PY_FLOORS = {"starlette": "1.3.1", "fastapi": "0.141.0", "pypdf": "7.2.0", "pillow": "13.0.0",
              "python-multipart": "0.0.18"}
 pins, ranges = {}, []
 for raw in read("backend", "requirements.txt").splitlines():

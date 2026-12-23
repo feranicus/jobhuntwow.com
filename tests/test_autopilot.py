@@ -640,6 +640,8 @@ L.save_learned = lambda *a, **k: None
 # 3-minute window - and his answer wins". After one evening he said: "I don't want to be bothered
 # ... use the 4 LLMs, not stupidly send it to me". Now the models answer at once; he is never asked.
 asked.clear()
+import known as _KN0  # noqa: E402
+_kn_load, _KN0.load = _KN0.load, lambda path="": ({}, [])       # "when candidate.md does not hold it": his real file holds a salary
 r = run(L.resolve("Which of our three offices would you prefer to visit first?", ["Berlin", "Haifa", "Lisbon"], {}, ask_human=asker_h("Haifa")))
 ck(r["source"] == "panel_autopilot" and r["answer"] == "Yes" and asked == [],
    "an ordinary new question is answered by the MODELS at once - he is not messaged", (r, asked))
@@ -650,6 +652,7 @@ r = run(L.resolve("What is your expected annual salary?", [], {}, ask_human=aske
 ck(r["answer"] == "" and "salary" in r.get("why", ""), "SALARY is never answered by a model, even after silence", r)
 r = run(L.resolve("Do you identify as a protected veteran?", ["Yes", "No", "Decline"], {}, ask_human=asker_h("")))
 ck(r["answer"] == "", "a self-declaration is never answered by a model either", r)
+_KN0.load = _kn_load
 
 # --- 6. 2026-12-11 night: he pressed Pause and the agent browsed Jobicy for 17 minutes --------------
 # 6a. the website answers "keep going?" on every report
@@ -701,7 +704,12 @@ ck(st_ == "applied", "an engine that keeps filling fields is NOT stopped, howeve
 w.AGENT = _engine("print(\"[llm_driver] step  7/45 ask    i=35 'Human check...'  why='Submit button is disabled pending a CAPTCHA'\", flush=True)\ntime.sleep(30)\n")
 _told = []
 w.tell = lambda text: _told.append(text)
-w.CHECK_WAIT_S = 2
+w.CHECK_WAIT_S = w.CHECK_AWAY_S = 2
+_here_real = w.he_is_here
+w.he_is_here = lambda now=0: False   # nobody at the phone: no ring, the job is parked and joins the tick list (2026-12-23)
+st_, why_ = w._apply_real(_IT)
+ck(st_ == "captcha" and not _told, "a human check while he is away: no message for this job, parked after CHECK_AWAY_S", (st_, why_, _told))
+w.he_is_here = lambda now=0: True
 st_, why_ = w._apply_real(_IT)
 ck(st_ == "captcha" and "Waiting for your tick" in why_ and len(_told) == 1 and w.LIVE_URL in _told[0],
    "a human check: ONE Telegram line with the live-browser link, the page is held, then the job is PARKED (not skipped)", (st_, why_, _told))
@@ -709,7 +717,7 @@ w.AGENT = _engine("print(\"[llm_driver] step  7/45 ask    i=35 'Human check...' 
                   "time.sleep(1.5)\nprint('[llm_driver]      -> ok', flush=True)\nprint('[OK] APPLICATION SUBMITTED', flush=True)\n")
 st_, why_ = w._apply_real(_IT)
 ck(st_ == "applied", "...and when he ticks it, the same run carries on and applies", (st_, why_))
-w.CHECK_WAIT_S = 300
+w.CHECK_WAIT_S, w.CHECK_AWAY_S, w.he_is_here = 300, 25, _here_real
 w.AGENT = _engine("print('-> ok', flush=True)\ntime.sleep(30)\n")
 import threading as _th  # noqa: E402
 _th.Timer(1.0, lambda: open(w.CONTROL, "w").write(json.dumps({"action": "skip", "ts": time.time()}))).start()
@@ -755,7 +763,7 @@ ck(w.confirms("Canonical is hiring a Public Cloud Project Manager in the America
 # 6d. Telegram: 'Next job' is a COMMAND, not an answer the engine goes browsing with
 sys.path.insert(0, os.path.join(ROOT, "agent"))
 import jhw_bot as _bot  # noqa: E402
-ck([_bot._control_word(x) for x in ("Next job", "next", "Skip!", "Cancel", "stop", "/pause", "Ang0la")] ==
+ck([_bot._control_word(x) for x in ("Next job", "next", "Skip!", "Cancel", "stop", "/pause", "Dummy0pass9!")] ==
    ["skip", "skip", "skip", "skip", "pause", "pause", ""], "next / skip / cancel / stop / pause are commands; anything else is still an answer")
 
 # 6e. a password is never a model's choice
@@ -1146,7 +1154,7 @@ _ag = open(os.path.join(ROOT, "agent", "agent.py"), encoding="utf-8").read()
 _wsrc2 = open(os.path.join(ROOT, "agent", "autopilot_worker.py"), encoding="utf-8").read()
 # 2026-12-13: the condition moved into route_home() (his auto/home/server switch); in 'auto' a site read
 # through the bridge is STILL applied through it - section 37 measures route_home(True) in auto = True.
-ck('JHW_BROWSER_PROXY=HOME_PROXY if route_home(bool(item.get("via_home"))) else ""' in _wsrc2
+ck('JHW_BROWSER_PROXY=HOME_PROXY if route_home(bool(item.get("via_home"))) and not chrome_is_home() else ""' in _wsrc2
    and 'ctx = await browser.new_context(proxy={"server": _bridge})' in _ldsrc
    and 'if os.getenv("JHW_BROWSER_PROXY"):' in _ag,
    "a site read through the bridge is APPLIED through it: the engine opens a proxied browser context, no Stagehand")
@@ -1576,8 +1584,8 @@ ck(_il == {"Phone number": "+972522982913", "Street address": "Sivan 8", "City":
 ck(_sal3 == {"EU": ["120000", "120000 EUR per year"], "IL": ["30000", "360000 ILS per year"], "US": ["130000", "130000 USD per year"]},
    "his salary by region (2026-12-14): EU 120000 EUR base/yr, Israel 30000 NIS/month (360000/yr), US 130000 USD - currency only when asked", _sal3)
 ck("Latvian (EU) and Israeli" in _cmd and '- authorized_in_switzerland: "Yes"' in _cmd and '- salary_expectation: "120000"' in _cmd
-   and '- currently_employed: "No"' in _cmd and "150.000" not in _cmd,
-   "candidate.md: Latvian + Israeli citizenship, work permit EU + Switzerland + Israel, EU salary 120000, not employed, no stale 150.000")
+   and '- currently_employed: "Yes"' in _cmd and "150.000" not in _cmd,
+   "candidate.md: Latvian + Israeli citizenship, work permit EU + Switzerland + Israel, EU salary 120000, employed at S4Biz (2026-12-23: he has not left), no stale 150.000")
 import llm_driver as _LDb  # noqa: E402
 _db = dict(_LDb._defaults()); os.environ.pop("JHW_JOB_REGION", None)
 ck(_LDb._salary_answer("Expected total compensation incl. bonus", _db) == "120000 EUR base salary per year, plus bonus"
@@ -1849,15 +1857,19 @@ _save31 = (w.report, w.write_followup)
 w.report = lambda item, state="working", stage="", why="", **k: _rep31.append((state, why, k.get("line", ""))) or {}
 w.write_followup = lambda job, labels, q: _fu31.append(labels) or ""
 _it31 = {"id": "it-pv31", "url": "https://peoplevisor.bamboohr.com/careers/31", "title": "Sr. PM", "company": "peoplevisor", "improve": 1}
+_kn_l31, _KN0.load = _KN0.load, lambda path="": ({}, [])          # a profile that holds no salary
 _go = w.prepare_improve(dict(_it31), "facts", router=lambda fs: {"Email *": ("feranicus@s4biz.io", "x"), "City *": ("Lewes", "x")},
                         ask=lambda m, p: "{}")
+_KN0.load = _kn_l31
 ck(_go is False and _fu31 == [["Desired Pay *"]] and _rep31[-1][0] == "hold",
    "round 1: the salary is open and only HE can answer it -> ONE Telegram question, the job waits (no blind run)", (_go, _fu31, _rep31))
 json.dump({"url": "https://peoplevisor.bamboohr.com/careers/31",
            "missing": [{"label": l, "type": "text"} for l in ("Email *", "City *", "LinkedIn Profile URL")]}, open(os.path.join(_d31, "form.json"), "w"))
 _it = dict(_it31)
+_kn_l31, _KN0.load = _KN0.load, lambda path="": ({}, [])          # a profile that does not hold the LinkedIn URL
 _go = w.prepare_improve(_it, "facts", router=lambda fs: {"Email *": ("feranicus@s4biz.io", "x"), "City *": ("Lewes", "x")},
                         ask=lambda m, p: "{}")
+_KN0.load = _kn_l31
 _pl31 = _FP.load(_it.get("fill_plan", ""))
 ck(_go is True and len(_pl31.get("fields", [])) == 2 and _pl31["unresolved"] == ["LinkedIn Profile URL"],
    "round 1: the values Jev KNEW are the plan, saved for the engine - the rest waits for the panel round", _pl31)
@@ -2038,7 +2050,7 @@ sys.path.insert(0, os.path.join(ROOT, "agent", "flows"))
 import learned as _LN  # noqa: E402
 for _q, _a, _bad in [("textbox", "what is the question?", True), ("Select", "130000", True),
                      ("Type your response", "what about filling my salary", True),
-                     ("Verfügbar ab* (erforderlich)", "02/08/1980", True), ("ID no. / Passport no. *", "X123", True),
+                     ("Verfügbar ab* (erforderlich)", "01/02/1970", True), ("ID no. / Passport no. *", "X123", True),
                      ("Sprechen Sie sehr gutes Deutsch?* (erforderlich)", "ja", False),
                      # DOCTRINE REWRITTEN 2026-12-14: a salary used to be KEPT as a learned answer - and the learned
                      # "EUR 150.000" outranked his candidate.md 130000. A figure that changes has ONE home now.
@@ -2046,11 +2058,11 @@ for _q, _a, _bad in [("textbox", "what is the question?", True), ("Select", "130
     ck(bool(_LN.is_junk(_q, _a)) == _bad, "%s: %r -> %s" % ("never learned" if _bad else "kept", _q, _LN.is_junk(_q, _a) or "keep"))
 import learned_sync as _LS  # noqa: E402
 _md = "# x\n## learned_answers\n- Old :: yes\n"
-_n, _added = _LS.merge(_md, [{"question": "Verfügbar ab* (erforderlich)", "answer": "02/08/1980"}],
+_n, _added = _LS.merge(_md, [{"question": "Verfügbar ab* (erforderlich)", "answer": "01/02/1970"}],
                        about=lambda q: bool(_LN.is_junk(q, "")))
 ck(not _added, "the candidate.md sync never writes a start date (or any junk) back into his file", _added)
 _cand = open(os.path.join(ROOT, "agent", "userdata", "candidate.md"), encoding="utf-8").read()
-ck("02/08/1980" not in _cand.split("## learned_answers")[1] and "- textbox ::" not in _cand and "- Select ::" not in _cand,
+ck("01/02/1970" not in _cand.split("## learned_answers")[1] and "- textbox ::" not in _cand and "- Select ::" not in _cand,
    "the junk already in candidate.md was removed (his birth date is no longer his start date)")
 _msrc = open(os.path.join(ROOT, "agent", "flows", "memory.py"), encoding="utf-8").read()
 _isrc = open(os.path.join(ROOT, "agent", "flows", "intents.py"), encoding="utf-8").read()
@@ -2134,7 +2146,7 @@ try:
     ck(_JB._open_unanswered(exclude=os.path.join(_ab, "a2.json")),
        "while one question is open and unanswered, the next one WAITS (his birth date went to the wrong question)")
     d1 = json.load(open(os.path.join(_ab, "a1.json")))
-    d1.update(answered=True, answer="02.08.1980")
+    d1.update(answered=True, answer="01.02.1970")
     json.dump(d1, open(os.path.join(_ab, "a1.json"), "w"))
     ck(not _JB._open_unanswered(exclude=os.path.join(_ab, "a2.json")), "...and goes out as soon as the first is answered")
 finally:
@@ -2180,7 +2192,7 @@ ck("n_live = live_confirm()" in _w36.split("def loop()")[1] and "remember_job(it
 # the route switch, a baseline resume + cover letter PER SEARCH, junior jobs never, the human check in the
 # middle of his phone screen, a chat log that keeps the words but not the secrets.
 ck(_JB._mask_secrets("Use password Xy9-test-Pass! - In Personio") == "Use password *** - In Personio"
-   and "308754977" not in _JB._mask_secrets("please use 308754977") and _JB._mask_secrets("Skip") == "Skip",
+   and "111222333" not in _JB._mask_secrets("please use 111222333") and _JB._mask_secrets("Skip") == "Skip",
    "the chat log keeps his words and hides passwords and long numbers (the all-stars redactor made it useless)")
 from app import qualify as _Q37  # noqa: E402
 ck(_Q37.title_veto("Junior Project Manager (ERP Automation)").startswith("level:")
@@ -2505,7 +2517,7 @@ finally:
     w.report, w.tell, w.place_documents, w.graph, w.call_quiet = _saved41
 ck(_res2[0] == "applied" and "live page" in _res2[1], "the site's own thank-you on THAT tab ends the wait by itself", _res2)
 _w41 = open(os.path.join(ROOT, "agent", "autopilot_worker.py"), encoding="utf-8").read()
-ck('if item.get("autosubmit") == "0":\n        env["JHW_AUTOSUBMIT"] = "0"' in _w41 and 'handoff(item)                     # his own finish' in _w41,
+ck('if item.get("autosubmit") == "0":\n        env["JHW_AUTOSUBMIT"] = "0"' in _w41 and 'if handoff(item)[0] != "needs_human"' in _w41,
    "WIRED: the loop runs a hand-off instead of the graph, and the engine gets JHW_AUTOSUBMIT=0")
 _jsx41 = open(os.path.join(ROOT, "frontend", "src", "pages", "Scout.jsx"), encoding="utf-8").read()
 ck("Finish it myself in the live browser" in _jsx41 and "I submitted it" in _jsx41 and 'res.tone) === "warn"' in _jsx41,
@@ -2588,8 +2600,8 @@ finally:
 _iso43 = _ST43.start_date().isoformat()
 ck(_ld43["Verfügbar ab* (erforderlich)"] == (_iso43, "fact") and _ld43["What is your availability to start a new position?"] == (_iso43, "fact"),
    "'Verfügbar ab' and 'availability to start' are answered with today+30 by the ladder - he is not asked", _ld43)
-ck(_ld43["Do you speak French?"] == ("No", "profile") and _ld43["Deutschkenntnisse* (erforderlich)"] == ("Fluent", "profile"),
-   "language questions come from candidate.md ## languages (French: None -> No; German: Fluent)", _ld43)
+ck(_ld43["Do you speak French?"] == ("No", "profile") and _ld43["Deutschkenntnisse* (erforderlich)"] == ("B2", "profile"),
+   "language questions come from candidate.md ## languages (French: None -> No; German: B2, his correction of 2026-12-23)", _ld43)
 ck(_ST43.format_date(_iso43, "Verfügbar ab* (erforderlich)") == "%s.%s.%s" % (_iso43[8:], _iso43[5:7], _iso43[:4]),
    "...written dd.mm.yyyy on a German form (Personio left '11-01-2027' EMPTY and he was asked again)")
 _lf43 = _ldsrc.split("async def _ladder_fill", 1)[1].split("\nasync def ", 1)[0]

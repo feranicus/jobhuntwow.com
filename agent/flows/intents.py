@@ -215,6 +215,14 @@ def learned_answers(db: str | None = None, limit: int = 150) -> list:
 def value_for(key: str, defaults: dict, learned: list, region: str = "") -> str:
     if key.startswith("mem:"):
         return next((a for q, a in (learned or []) if mem_key(q) == key), "")
+    if key in ("available_start_date", "earliest_start_date"):
+        # COMPUTED, never the date in the file: on 23 Dec 2026 three forms were given "2026-08-20", four
+        # months in the past, because the router returned the stored line.
+        try:
+            import standing as ST
+            return ST.start_date().isoformat()
+        except Exception:
+            return ""
     if region == "US":
         us = {"salary_expectation": "us_salary_expectation_usd", "salary_currency": None,
               "phone": "us_phone", "city": "us_city", "country": "us_country", "address_line": "us_address_line",
@@ -265,7 +273,18 @@ def route(fields: list, defaults: dict, ask, learned: list | None = None, region
     learned = learned if learned is not None else learned_answers()
     cat = catalog(defaults, learned)
     out, rest = {}, []
+    try:
+        import known as KN                      # TIER 0: what he wrote, matched by code in any wording
+    except Exception as e:
+        KN = None
+        print("[intents] known answers unavailable: %s" % type(e).__name__, flush=True)
     for f in fields:
+        if KN is not None:
+            v, why = KN.answer(f["label"], f.get("options") or [], facts=defaults, employers=KN.load()[1], region=region)
+            if v:
+                out[f["label"]] = (v, "known:%s" % why)
+                log("[intents] %r -> %s   (TIER 0, his file, no model)" % (f["label"][:50], why))
+                continue
         k = cached(domain, f) if domain else ""
         v = _accept(f, k, 1.0, cat, defaults, learned, region, pick) if k else ""
         if v:
@@ -321,6 +340,9 @@ def selftest() -> int:
               {"label": "Which race?", "type": "select", "options": ["White", "Asian"]},
               {"label": "Favourite colour", "type": "text", "options": []}]
     mk = mem_key(learned[0][0])
+    # The checks below measure JEV's guards, so tier 0 (known.py) is off for them: it answers Gender and race from
+    # his file first, and a guard behind another guard is not being tested (class 13).
+    os.environ["JHW_KNOWN"] = "0"
     fake = {"q0": {"choice": "salary_expectation", "confidence": 0.97}, "q1": {"choice": mk, "confidence": 0.91},
             "q2": {"choice": "gender", "confidence": 0.95}, "q3": {"choice": "salary_expectation", "confidence": 0.99},
             "q4": {"choice": "none", "confidence": 0.99}}
@@ -343,6 +365,10 @@ def selftest() -> int:
         fails.append("below the confidence bar nothing is filled")
     if route(fields, d, lambda s, q: (_ for _ in ()).throw(OSError("down")), learned=[], log=lambda *a: None) != {}:
         fails.append("Jev down = {} (the ladder carries on), never an exception")
+    os.environ.pop("JHW_KNOWN")
+    t0 = route(fields[2:4], d, lambda s, q: (_ for _ in ()).throw(OSError("called")), learned=[], log=lambda *a: None)
+    if {k: v[0] for k, v in t0.items()} != {"Gender": "Male", "Which race?": "White"}:
+        fails.append("tier 0 answers from his written words with no Jev call: %r" % t0)
     # TIER 1: a confident Jev answer is promoted; the next form on that domain needs NO Jev call
     import tempfile
     os.environ["JHW_INTENTS_DB"] = os.path.join(tempfile.mkdtemp(), "intents.sqlite")

@@ -248,6 +248,42 @@ async def ask_human(question: str, timeout: int | None = None, files_ok: bool = 
 
 async def _ask_human(question: str, timeout: int | None = None) -> str:
     timeout = timeout or ASK_TIMEOUT
+    # THE ONE DOOR (2026-12-23): whatever code path wrote this question, his own file is read before his phone
+    # rings. Seven places can ask; most never looked. A stuck run, a code, a password or a captcha passes through.
+    if os.getenv("JHW_KNOWN", "1") == "1":
+        try:
+            import sys
+            _fl = os.path.join(os.path.dirname(os.path.abspath(__file__)), "flows")
+            if _fl not in sys.path:
+                sys.path.insert(0, _fl)
+            import known as _KN
+            _LAST["door"] = "known"
+            v = _KN.for_ask(question)
+            if v:
+                _LAST.update(asked=time.time(), answered=True, waited=0.0)
+                return v
+            if os.getenv("JHW_AUTOPILOT", "") == "1":
+                # UNATTENDED (2026-12-23): his phone is for what only he knows. 273 of 526 messages since August only
+                # said that a page could not be operated; the rest had their answer in his documents.
+                import answerbook as _AB
+                k = _LAST["door"] = _AB.kind(question)
+                if k in ("nav", "secret"):
+                    print(f"[ask-door] not sent to him ({'page trouble' if k == 'nav' else 'sign-in'}): {question[:160]!r}", flush=True)
+                    _LAST.update(asked=time.time(), answered=False, waited=0.0)
+                    return ""
+                if k == "captcha":
+                    # the worker reads this line, sends ONE 'TICK NEEDED' and holds the page; no second question
+                    print("[ask_human/held] the site shows a captcha / human check - waiting for the tick in the live browser", flush=True)
+                    await asyncio.sleep(min(timeout, 60))
+                    return "The human check may be ticked by now. Read the page again and go on; do not ask."
+                if k == "question":
+                    q_, opts_ = _KN.parse_ask(question)
+                    v = await _AB.write(q_ or question, opts_)
+                    if v:
+                        _LAST.update(asked=time.time(), answered=True, waited=0.0)
+                        return v
+        except Exception as e:
+            print(f"[ask_human] his stored answers could not be read ({type(e).__name__}: {str(e)[:80]}) - asking him", flush=True)
     ch = channel()
     print(f"[ask_human/{ch}] {question}", flush=True)
     # "bridge" = write a question file; jhw_bot (the ONLY Telegram poller) relays it and writes

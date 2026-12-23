@@ -59,16 +59,19 @@ DEFAULT_MODELS = {
     # NOT openai-gpt-oss-120b — it returns HTTP 429 on this account (see CLAUDE.md bake-off).
     # MEASURED 2026-07 by `python jhw.py probe` against the real driver contract (66 models,
     # fastest-of-2, must return schema-valid JSON *and* pick the right element):
-    #   mistral-3-14B 614ms · nemotron-nano-12b-v2-vl 722ms · deepseek-v4-pro 871ms ·
-    #   nemotron-3-nano-omni 881ms · deepseek-3.2 905ms
+    #   mistral-3-14B 614ms · deepseek-v4-pro 871ms · deepseek-3.2 905ms (two nemotron nano models in that
+    #   table are dedicated-inference only today and were removed)
     # Every anthropic-* and commercial openai-gpt-* returned 403 on this account (entitlement,
     # not availability). Backup is a DIFFERENT VENDOR on purpose: a 429/outage is provider-wide.
-    "fast":     "mistral-3-14B",
-    # 22 Dec 2026: nemotron-nano-12b-v2-vl is DEDICATED-inference only on DigitalOcean (models page)
-    # and is not offered when a serverless model access key is scoped, so the key cannot reach it.
-    # nemotron-3.5-super-vl is the serverless NVIDIA vision model (same vendor, $0.30/$0.65 per 1M).
+    # 23 Dec 2026, his LLM log: deepseek 747 ms median through the proxy, mistral 1,135 ms. Mistral stays the backup vendor.
+    "fast":     "deepseek-v4.1-flash-1214",
+    # nemotron-3.5-super-vl is NVIDIA's serverless vision model on DigitalOcean ($0.30/$0.65 per 1M). The older
+    # nemotron nano vision model is dedicated-inference only: a serverless key cannot call it.
     "fast2":    "nemotron-3.5-super-vl",
     "vision":   "nemotron-3.5-super-vl",
+    # THE FORM AGENT (agent/flows/formagent.py, 23 Dec 2026): one screenshot with numbered marks -> one short plan
+    # for every field still open on the page. Measured on this account: ~240 output tokens = 1.7-2.4 s.
+    "form":     "nemotron-3.5-super-vl",
     # THE SPOKESPERSON. A FOURTH model whose only job is language: turn the machine state into one
     # human message, and turn the candidate's free-text reply back into a structured intent for the
     # three deciders. Requested explicitly ("add kimi 2.6 like we have in cybergod.ai") and it is the
@@ -93,8 +96,11 @@ DEFAULT_MODELS = {
 # withdrawal is provider-wide.
 FALLBACK_LADDER = {
     "speak":   ["kimi-k2.5", "glm-5.2", "mistral-3-14B", "deepseek-v4.1-flash-1214"],
-    "vision":  ["nemotron-3-nano-omni", "qwen3-vl-30b", "deepseek-v4.1-flash-1214"],
-    "fast2":   ["nemotron-3-nano-omni", "mistral-3-14B"],
+    # ONLY MODELS THE KEY CAN CALL (23 Dec 2026). nemotron-3-nano-omni is dedicated-inference only and qwen3-vl-30b
+    # is not on DigitalOcean's list, so both rungs were dead. deepseek-v4.1-flash-1214 has native vision.
+    "vision":  ["deepseek-v4.1-flash-1214"],
+    "form":    ["deepseek-v4.1-flash-1214"],
+    "fast2":   ["mistral-3-14B"],
 }
 # llama-4-maverick removed 11 Nov 2026: RETIRED, so the last rung of the universal
 # ladder could never answer. verified_model_for() would have caught it at run time,

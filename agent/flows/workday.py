@@ -630,7 +630,7 @@ async def _repair_validation(page, data: dict, err: str, r: dict) -> bool:
             except Exception:
                 pass
             # Deterministic repair before Telegram
-            if re.search(r"how did you hear", nm, re.I):
+            if re.search(r"how (did|have) you (first )?(hear|find|found|learn)", nm, re.I):
                 if await _fill_how_heard(page, data):
                     r["filled"].append("how_heard")
                     fixed = True
@@ -698,6 +698,10 @@ async def _repair_validation(page, data: dict, err: str, r: dict) -> bool:
 
 
 
+# SailPoint (23 Dec 2026) asks "How did you FIND OUT about this job": the word "hear" alone missed it
+HOW_HEARD_RX = r"How (?:Did|Have) You (?:First )?(?:Hear|Find|Found|Learn)"
+
+
 async def _fill_how_heard(page, data: dict) -> bool:
     """WD5 multi-select: open list, pick an option INSIDE listbox, verify chip/value stuck.
 
@@ -723,7 +727,7 @@ async def _fill_how_heard(page, data: dict) -> bool:
             if re.search(r"Indeed|LinkedIn|Job Board", body0, re.I):
                 _log("    how_heard already set (chip visible)")
                 return True
-        el = page.get_by_role("button", name=re.compile(r"How Did You Hear", re.I)).first
+        el = page.get_by_role("button", name=re.compile(HOW_HEARD_RX, re.I)).first
         if await el.count():
             nm = ((await el.get_attribute("aria-label")) or (await el.inner_text()) or "")
             if re.search(r"LinkedIn|Job Board|Indeed|Referral|Company", nm, re.I) and "required" not in nm.lower():
@@ -749,8 +753,7 @@ async def _fill_how_heard(page, data: dict) -> bool:
 
     # Open control
     opened = False
-    for role, rx in (("button", r"How Did You Hear"), ("combobox", r"How Did You Hear"),
-                     ("textbox", r"How Did You Hear")):
+    for role, rx in (("button", HOW_HEARD_RX), ("combobox", HOW_HEARD_RX), ("textbox", HOW_HEARD_RX)):
         try:
             el = page.get_by_role(role, name=re.compile(rx, re.I)).first
             if await el.count() and await el.is_visible():
@@ -829,7 +832,7 @@ async def _fill_how_heard(page, data: dict) -> bool:
               });
               if (err) return false;
               const btn = [...document.querySelectorAll('button,[role=button]')].find(b =>
-                /How Did You Hear/i.test((b.getAttribute('aria-label')||'') + (b.innerText||'')));
+                /How (Did|Have) You (First )?(Hear|Find|Found|Learn)/i.test((b.getAttribute('aria-label')||'') + (b.innerText||'')));
               if (btn) {
                 const n = ((btn.getAttribute('aria-label')||'') + ' ' + (btn.innerText||'')).trim();
                 if (/LinkedIn|Job Board|Indeed|Referral|Company Website/i.test(n) &&
@@ -3755,7 +3758,17 @@ async def _answer_choices(page, profile, answer_fn) -> int:
                     opts.append(t)
             # Deterministic answers — do not bother the human or even the LLM when obvious
             choice = ""
-            if re.search(r"previously worked for this (organization|company|employer)", qtext, re.I):
+            try:
+                import known as _KN
+                _qonly = qtext
+                for _o in opts:
+                    _qonly = _qonly.replace(_o, " ")
+                choice = _KN.answer(_qonly, opts)[0]
+            except Exception as _e:
+                _log(f"    known answers unavailable ({type(_e).__name__})")
+            if choice:
+                pass
+            elif re.search(r"previously worked for this (organization|company|employer)", qtext, re.I):
                 choice = "No"
             elif re.search(r"require sponsorship|visa sponsorship|need.*sponsor", qtext, re.I):
                 choice = "No"

@@ -966,6 +966,13 @@ def revise_user(draft: dict, critique: dict, profile_txt: str, jd: dict, kind: s
            json.dumps(critique, ensure_ascii=False, indent=1)[:6000], kind))
 
 
+# THE FAST REVIEWER (2026-12-23). MEASURED over 48 h: mistral reviewed 512 times, median 50 s, p95 110 s, while the
+# author needed 3.5 s - most of the time a resume took was that one wait. Nemotron writes ~2,000 tokens in ~10 s and is a
+# fourth vendor, so the review stays independent. It is a FIRST TRY: no usable review in FAST_S -> the old reviewer.
+FAST_AUDITOR = os.environ.get("JHW_TAILOR_FAST_AUDITOR", "nemotron-3.5-super-vl").strip()
+FAST_S = float(os.environ.get("JHW_TAILOR_FAST_AUDIT_S", "35"))
+
+
 # --------------------------------------------------------------------------- auditor selection
 def pick_auditor(authors, chn=None, forced: str = "") -> Optional[str]:
     """A model that is NEVER an author and, where possible, never an author's VENDOR.
@@ -1429,9 +1436,23 @@ async def tailor(profile_txt: str, jd: dict, *, poster=None, chn=None, rounds=No
         _say(on_event, evt="audit", status="start", auditor=auditor, vendor=vendor(auditor),
              authors={k: v for k, v in authors.items() if v})
 
+    # only on the committed chain: a caller that names its own models gets exactly those
+    _av = {vendor(a) for a in authors.values() if a}
+    fast = FAST_AUDITOR if (chn is None and FAST_AUDITOR and not os.environ.get("JHW_TAILOR_MODELS") and
+                            not os.environ.get("JHW_TAILOR_AUDITOR") and vendor(FAST_AUDITOR) not in _av) else ""
     for rnd in range(1, rounds + 1):
-        raw = await audit_once(resume or {}, cover or {}, profile_txt, jd, auditor,
-                               poster=poster, timeout=timeout)
+        raw = {"_error": "not tried"}
+        if fast:
+            raw = await audit_once(resume or {}, cover or {}, profile_txt, jd, fast, poster=poster, timeout=min(FAST_S, timeout))
+            if raw.get("_error"):
+                print("[tailor] the fast reviewer gave no review (%s) - %s reviews instead" % (raw["_error"][:120], auditor), file=sys.stderr)
+                fast = ""
+            else:
+                audit_rec["auditor"], audit_rec["auditor_vendor"] = fast, vendor(fast)
+        if raw.get("_error"):
+            raw = await audit_once(resume or {}, cover or {}, profile_txt, jd, auditor,
+                                   poster=poster, timeout=timeout)
+            audit_rec["auditor"], audit_rec["auditor_vendor"] = auditor, vendor(auditor)
         if raw.get("_error"):
             audit_rec["rounds"].append({"round": rnd, "error": raw["_error"]})
             print("[tailor] audit round %d failed: %s" % (rnd, raw["_error"]), file=sys.stderr)

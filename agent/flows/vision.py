@@ -20,7 +20,8 @@ and a label that does not resolve to a real visible element is DISCARDED. So:
 Clicking by coordinates was deliberately rejected: a mis-aimed pixel click on a real employer's form
 is destructive and unattributable, and this project's rule is that code executes, models advise.
 
-COST: one call, ~722ms measured on this account (`nemotron-nano-12b-v2-vl`, from jhw.py probe). It
+COST: one call, 1.6-2.4 s for a short answer, 10-13 s when it writes 2,000+ tokens (nemotron-3.5-super-vl,
+measured 23 Dec 2026). It
 runs on the STALL path only -- FOUR_MODEL_CONSENSUS.md §7.6 rule 2 forbids a model in a request path.
 """
 from __future__ import annotations
@@ -56,7 +57,7 @@ def _is_step_name(t: str) -> bool:
 # interactive ancestor, and the label is then read OFF THAT ELEMENT. So a box the model imagines
 # lands on nothing interactive and is discarded, and a box it gets slightly wrong still resolves to
 # the control a human would have hit. Coordinates are asked for NORMALISED 0-1000 (the convention
-# Qwen-VL-family models are trained on, which nemotron-nano-12b-v2-vl follows) so the answer does not
+# Qwen-VL-family models are trained on; to_viewport() also accepts fractions and pixels) so the answer does not
 # depend on the screenshot's pixel size.
 _SYS_BOX = (
     "You are looking at a screenshot of a web form in a job application. Return EVERY control a "
@@ -163,7 +164,26 @@ def available() -> bool:
     return ENABLED
 
 
+_SEEN: dict = {}          # (prompt, picture) -> the answer we already paid for
+_SEEN_MAX = 200
+
+
 async def _ask(png: bytes, log, system: str | None = None) -> dict:
+    """ONE PICTURE, ONE CALL. MEASURED 23 Dec 2026: 28 calls of 10-13 s in 8 minutes, all on ONE unchanged page (a
+    SmartRecruiters page with a single Indeed button). The same pixels get the same answer without a call."""
+    import hashlib
+    key = (hashlib.sha1((system or _SYS).encode()).hexdigest(), hashlib.sha1(png).hexdigest())
+    if key in _SEEN:
+        log("    [vision] this exact page was already read - reusing the answer (no call)")
+        return json.loads(_SEEN[key])
+    got = await _ask_model(png, log, system)
+    if len(_SEEN) >= _SEEN_MAX:
+        _SEEN.clear()
+    _SEEN[key] = json.dumps(got)
+    return got
+
+
+async def _ask_model(png: bytes, log, system: str | None = None) -> dict:
     b64 = base64.b64encode(png).decode()
     msgs = [{"role": "system", "content": system or _SYS},
             {"role": "user", "content": [
@@ -174,7 +194,7 @@ async def _ask(png: bytes, log, system: str | None = None) -> dict:
                          headers={"Authorization": f"Bearer {TOKEN}",
                                   "Content-Type": "application/json"},
                          json={"model": MODEL, "messages": msgs, "temperature": 0,
-                               "max_tokens": int(os.getenv("JHW_VISION_MAXTOK", "2400"))})
+                               "max_tokens": int(os.getenv("JHW_VISION_MAXTOK", "1200"))})
         if r.status_code >= 400:
             # NEVER discard the error body. A 4xx is the server telling you what it wants -- this
             # repo has paid for that lesson three times (kimi's temperature, response_format, ...).

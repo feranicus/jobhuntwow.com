@@ -200,7 +200,7 @@ WD_Q = [
 #   textbox "How Did You Hear About Us?" -> text "Job Boards" -> text "LinkedIn".
 # Free text never satisfies these; the value must come from the tree.
 WD_CASCADES = [
-    (r"how did you hear", ["Job Boards", "LinkedIn"]),
+    (r"how (did|have) you (first )?(hear|find|found|learn)", ["Job Boards", "LinkedIn"]),
 ]
 
 _MD_VAL = re.compile(r"^-\s*([A-Za-z0-9_]+)\s*:\s*(.+?)\s*(?:#.*)?$")
@@ -233,6 +233,13 @@ def answer_for(question: str, facts: dict | None = None) -> str:
     if not q:
         return ""
     facts = facts if facts is not None else candidate_answers()
+    try:
+        import known as KN                       # every wording, one home; the table below stays the fallback
+        v = KN.answer(question, facts=facts, employers=KN.load()[1])[0]
+        if v:
+            return v
+    except Exception as e:
+        print(f"[wd] known answers unavailable ({type(e).__name__})", flush=True)
     for rx, key, fallback in WD_Q:
         if re.search(rx, q, re.I):
             v = (facts.get(key) or "").strip() if key else ""

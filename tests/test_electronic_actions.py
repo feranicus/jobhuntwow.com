@@ -116,6 +116,7 @@ print("\n[1] nothing new is public")
 for m, p, b in (("GET", "/api/electronic-chat/history", None), ("POST", "/api/electronic-chat/say", {"text": "pause"}),
                 ("POST", "/api/autopilot/restart", {"what": "worker"}), ("GET", "/api/autopilot/restart", None),
                 ("POST", "/api/autopilot/worker/skip-by-text", {"text": "skip acme"}),
+                ("POST", "/api/autopilot/worker/ticks", {}),
                 ("POST", "/api/autopilot/pool/restarted", {"id": "x", "ok": True})):
     ck(call(m, p, b)["status"] == 401, "anonymous %s %s -> 401" % (m, p))
 

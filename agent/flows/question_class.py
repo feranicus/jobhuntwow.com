@@ -33,7 +33,7 @@ _RULES: list[tuple[str, re.Pattern]] = [
         re.I,
     )),
     (HOW_HEARD, re.compile(
-        r"how did you hear|where did you hear|source of this|how did you find|"
+        r"how did you hear|where did you hear|source of this|how did you find|how did you learn|how have you heard|"
         r"how were you referred",
         re.I,
     )),
@@ -52,7 +52,7 @@ _RULES: list[tuple[str, re.Pattern]] = [
         r"previously (been )?worked for (this|the) (organization|company|employer)|"
         r"former employee|current employee of|"
         r"previously been considered for a role|"
-        r"worked for .{0,40} before|"
+        r"worked (for|at|with) .{0,40} before|(previously|ever) worked (for|at) |"
         r"family member who is a (health care|healthcare) professional|"
         r"government official|"
         r"connected in any way to a health.?care professional|"
