@@ -95,6 +95,10 @@ UK = r"(\bu\.?k\.?\b|united kingdom|great britain)"
 VISA = re.compile(r"sponsor|\bh-?1b\b|\bl-1\b|work visa|visa (status|to work)|require.{0,40}(visa|work permit|immigration)|need.{0,40}(visa|work permit)|visum")
 AUTH = re.compile(r"(legally )?(authori[sz]ed|eligible|entitled|permitted|allowed|right) to work|work (authori[sz]ation|permit)|arbeitserlaubnis|arbeitsberechtig")
 EU = re.compile(r"\b(eu|european union|germany|deutschland|spain|portugal|netherlands|belgium|austria|ireland|poland|latvia|estonia|lithuania|france|italy|sweden|denmark|finland|czech\w*|romania|bulgaria|hungary|greece|luxembourg|switzerland|schweiz|schengen)\b")
+# "authorised to work in Germany WITHOUT sponsorship?" asks for the authorisation. Read as a sponsorship question it was
+# answered "No" - which tells a German employer that a Latvian citizen may not work there (BLP, live form, 24 Dec 2026).
+WITHOUT = re.compile(r"(authori[sz]ed|eligible|entitled|permitted|allowed|right|able|legally) (to )?work\b.{0,90}\bwithout\b.{0,50}(sponsor|visa|permit)")
+ARRANGE = re.compile(r"(work(ing|place)?|job) (arrangement|model|setup|mode|style|location)( type)?( preference)?|preferred work (arrangement|model|setup|mode)|remote,? (or |/ ?)?hybrid|arbeitsmodell")
 TRAVEL = re.compile(r"(willing|able|open|ready|comfortable|flexib\w+).{0,40}travel|travel.{0,30}(willing|flexib|percent|%|requirement|expectation)|how (much|often).{0,30}travel|reisebereit")
 RELOC = re.compile(r"relocat|umzug|umziehen")
 NATION = re.compile(r"^(nationality|citizenship|nationalit(y|ies)|staatsangeh\w+|staatsbürger\w+|nationalität)( ies|\(s\)|s)?$|(which|what).{0,30}(nationalit|citizenship)|country of citizenship|citizen of which")
@@ -345,9 +349,18 @@ def answer(question: str, options: list | None = None, employer: str = "", facts
         return out(fact("previously_applied"), "applied before")
     if GOV.search(q):
         return out(fact("former_government_employee"), "government")
-    if VISA.search(q):
-        return out(fact("requires_visa_sponsorship"), "sponsorship")
-    if AUTH.search(q):
+    without = bool(WITHOUT.search(q))
+    if VISA.search(q) and not without:
+        v = fact("requires_visa_sponsorship")
+        got = out(v, "sponsorship")
+        if not got[0] and options and norm(v).startswith(("no", "nein")):
+            # "I do not require now nor will I require in the future / I require now / I will require in the future"
+            no = [o for o in options if re.search(r"\b(do(es)? not|don'?t|will not|won'?t|no|not|never|without)\b", norm(o))]
+            got = (no[0], "sponsorship") if len(no) == 1 else got
+        return got
+    if ARRANGE.search(q) and (options or "prefer" in q):
+        return out(fact("work_arrangement"), "remote")
+    if AUTH.search(q) or without:
         if re.search(US, q):
             return out(fact("authorized_in_us"), "US authorisation")
         if re.search(UK, q):

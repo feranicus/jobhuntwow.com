@@ -618,9 +618,14 @@ else
   # run, so "N lines tagged jhw-web" passed even for an app that had stopped writing. One request with
   # a fresh nonce in its path must come back as a line in the log - written now, by this container.
   NONCE="gate-$(date +%s)-$$"
-  $IN curl -s -o /dev/null --max-time 10 "http://127.0.0.1:8000/api/$NONCE" >/dev/null 2>&1
-  sleep 1
-  EN=$($IN sh -c "grep -c '$NONCE' \"$EL\" 2>/dev/null" | tr -d ' ')
+  # UP TO FIVE TRIES (2026-12-24): on 23 Dec one unanswered request, seconds after the reboot, refused a release with
+  # 60 of 61 checks green - and the fixes in it never reached him. An app that does not write fails all five.
+  for TRY in 1 2 3 4 5; do
+    $IN curl -s -o /dev/null --max-time 10 "http://127.0.0.1:8000/api/$NONCE" >/dev/null 2>&1
+    sleep 2
+    EN=$($IN sh -c "grep -c '$NONCE' \"$EL\" 2>/dev/null" | tr -d ' ')
+    [ "${EN:-0}" -ge 1 ] && break
+  done
   # ...AND IT IS ONE WHOLE JSON OBJECT (2026-12-17, kimi: "a truncated line would pass and break promtail's
   # json stage"). The line carrying the nonce is parsed by the container's own python.
   EJ=$($IN sh -c "grep '$NONCE' \"$EL\" 2>/dev/null | tail -1 | python -c 'import sys,json; d=json.loads(sys.stdin.read()); print(\"json\" if isinstance(d, dict) and d.get(\"evt\") else \"notobj\")' 2>/dev/null || echo notjson")

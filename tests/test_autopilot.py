@@ -2152,7 +2152,7 @@ try:
 finally:
     _JB.ASK_DIR = _real_dir
 _bsrc = open(os.path.join(ROOT, "agent", "jhw_bot.py"), encoding="utf-8").read()
-ck("if _open_unanswered(exclude=path):" in _bsrc.split("def _pump_asks")[1][:1200]
+ck("if _open_unanswered(exclude=path):" in _bsrc.split("def _pump_asks")[1][:2200]
    and "[chat] bot -> you" in _bsrc and "[chat] you -> bot" in _bsrc,
    "WIRED: the relay holds the second question, and the Telegram log carries both sides of the chat (redacted)")
 # (e) ship's verify reads /api/health as JSON

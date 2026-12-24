@@ -225,7 +225,7 @@ ENUM_JS = r"""
   // "Select", "Select..."); custom questions have no label at all and their text sits in an ancestor
   // 8 levels up. The old order (label[for] -> <label> -> aria-label -> placeholder) read "textbox"
   // for Location and "" for "What are your salary expectations?", and he was asked "Q: textbox".
-  const GENERIC=/^(text ?box|text|input|search|select(\.\.\.|…)?|combobox|choose|please select|--+|type your (response|answer)|your (answer|response)|enter (your )?(answer|response|text)|type here|start typing\.*|write here|)$/i;
+  const GENERIC=/^(text ?box|text|input|search|select(\.\.\.|…)?|combobox|choose|please select|--+|type your (response|answer)|your (answer|response)|enter (your )?(answer|response|text)|type here|start typing\.*|write here|(pick|select|choose|enter)( a)? date\.*|[dmyjt]{1,4}([\/. -][dmyjt]{1,4}){2}|)$/i;
   const clean=(x)=>(x||'').replace(/\s+/g,' ').trim();
   const lab=(el)=>{let t='';
     const lb=el.getAttribute('aria-labelledby');
@@ -640,6 +640,73 @@ async def _llm(messages) -> str:
     raise last
 
 
+# ------------------------------------------------------------------ WHAT MUST NEVER BE CLICKED, AND WHAT IS IN THE WAY
+# SOMEBODY ELSE'S SIGN-IN (2026-12-24). DataKrew's form has 18 usable controls; "Apply With Indeed" was the only one the
+# driver saw, so it was clicked for two days and he was asked about it 33 times. The button leads to an Indeed account
+# this engine never signs in to: it is taken out of the list before any model sees it. What is not offered is not clicked.
+THIRD_RX = re.compile(r"^\W*(easy |quick |1-click )?(apply|application|continue|sign ?-?(in|up)|log ?in|register|autofill|bewerben|anmelden|weiter|fortfahren)\b.{0,24}"
+                      r"\b(with|via|using|through|mit|über)\b.{0,14}\b(indeed|seek|linked ?in|xing|stepstone|glassdoor|monster|google|facebook|apple|microsoft)\b", re.I)
+EXT_PAGE_RX = re.compile(r"^https?://([\w.-]*\.)?(accounts\.google\.|secure\.indeed\.|indeed\.com|login\.microsoftonline\.|appleid\.apple\.|(www\.)?linkedin\.com/(login|checkpoint|uas)|(www\.)?facebook\.com/login)", re.I)
+STUCK_N = 4 if os.getenv("JHW_AUTOPILOT", "") == "1" else 6      # refusals of one action before the run ends
+STILL_N = int(os.getenv("JHW_STILL_STEPS", "8"))                 # steps in a row that changed nothing on the page
+
+
+def own_controls(els: list) -> list:
+    """PURE. The controls without other companies' sign-in buttons (the indexes stay the page's own)."""
+    return [e for e in els or [] if not THIRD_RX.search(str(e.get("text") or "") or str(e.get("label") or ""))
+            and not THIRD_RX.search(str(e.get("label") or ""))]
+
+
+def page_print(snap: dict) -> str:
+    """PURE. What a person would call "the page": address, every control with its value, every complaint."""
+    return json.dumps([(snap or {}).get("url", ""), [(e.get("label"), e.get("text"), e.get("val"), e.get("checked")) for e in (snap or {}).get("els") or []],
+                       [(x.get("msg") if isinstance(x, dict) else x) for x in (snap or {}).get("errors") or []],
+                       [m.get("label") for m in (snap or {}).get("missing") or [] if isinstance(m, dict)]], ensure_ascii=False)
+
+
+# A pop-up over the page. Cookie banners are DECLINED where they offer it. A dialog that holds the form itself (an
+# input in it) is never closed, and Escape is pressed only when no such dialog is open: it throws a form away.
+OVERLAY_JS = r"""
+() => {
+  const vis = e => { const r = e.getBoundingClientRect(), s = getComputedStyle(e); return r.width > 2 && r.height > 2 && s.visibility !== 'hidden' && s.display !== 'none'; };
+  const txt = e => (e.innerText || e.value || e.getAttribute('aria-label') || e.title || '').replace(/\s+/g, ' ').trim();
+  const box = [...document.querySelectorAll('[role=dialog],[role=alertdialog],[aria-modal=true],dialog[open],[id*=cookie i],[class*=cookie i],[id*=consent i],[class*=consent i],[class*=modal i],[class*=overlay i],[class*=popup i],[class*=banner i]')].filter(vis);
+  const form = b => [...b.querySelectorAll('input:not([type=hidden]):not([type=checkbox]),select,textarea')].some(vis);
+  const order = [/^(reject|decline|deny|refuse)( all)?\b|only (necessary|essential)|necessary only|nur (notwendige|erforderliche|essenzielle)|alle ablehnen|^ablehnen|tout refuser|continue without accepting/i,
+                 /^(close|dismiss|schlie(ß|ss)en|fermer|not now|no,? thanks|maybe later|skip|später|nein,? danke|got it|ok|okay|verstanden|×|✕|x)$/i, /^close\b/i,
+                 /^(accept|allow|agree)( all)?( cookies)?$|^i agree$|^alle(s)? akzeptieren$|^akzeptieren$|^zustimmen$|^tout accepter$/i];
+  for (const rx of order) for (const b of box) {
+    if (form(b)) continue;
+    const c = [...b.querySelectorAll('button,[role=button],a,input[type=button],input[type=submit]')].filter(vis).find(e => rx.test(txt(e)));
+    if (c) { const t = txt(c).slice(0, 40); c.click(); return {closed: t, form: false}; }
+  }
+  return {closed: '', form: box.some(b => b.matches('[role=dialog],[role=alertdialog],[aria-modal=true],dialog[open]') && form(b)), boxes: box.length};
+}
+"""
+
+
+async def _clear_overlay(page) -> str:
+    """Something covers the page: close it like a person would. -> what was done, '' when nothing was. Never raises."""
+    done, held = "", False
+    try:
+        for fr in [page] + [f for f in (getattr(page, "frames", None) or []) if f != getattr(page, "main_frame", None)
+                            and re.search(r"cookie|consent|privacy|onetrust|usercentrics|didomi|sp_message", str(getattr(f, "url", "")), re.I)][:4]:
+            r = await fr.evaluate(OVERLAY_JS) or {}
+            held = held or bool(r.get("form"))
+            if r.get("closed"):
+                done = "closed %r" % r["closed"]
+                break
+        if not done and not held:
+            await page.keyboard.press("Escape")
+            done = "pressed Escape"
+        await page.wait_for_timeout(500)
+    except Exception as e:
+        print(f"[llm_driver] pop-up check failed: {type(e).__name__}", flush=True)
+    if done:
+        print(f"[llm_driver] something covered the page - {done}", flush=True)
+    return done
+
+
 async def _connect(pw):
     browser = await pw.chromium.connect_over_cdp(CDP_URL)
     ACTION_TIMEOUT = int(os.getenv("JHW_ACTION_TIMEOUT", "8000"))
@@ -677,7 +744,7 @@ async def _connect(pw):
 
 # + the PLACEHOLDERS a form puts in the box (2026-12-12, Lever: every custom question's input says "Type
 # your response" - read as the label, so his salary question reached him as "Q: Type your response")
-_GENERIC_LBL = re.compile(r"^(text ?box|text|input|search|select(\.\.\.|…)?|combobox|choose|please select|-*|"
+_GENERIC_LBL = re.compile(r"^((pick|select|choose|enter)( a)? date\.*|[dmyjt]{1,4}([/. -][dmyjt]{1,4}){2}|text ?box|text|input|search|select(\.\.\.|…)?|combobox|choose|please select|-*|"
                           r"type your (response|answer)|your (answer|response)|enter (your )?(answer|response|text)|"
                           r"type here|start typing\.*|write here)$", re.I)
 _RESIDENCE_RX = re.compile(r"state do you (currently )?(reside|live)|(reside|live|located) in (the )?(us|u\.s\.|united states)\b|"
@@ -768,6 +835,14 @@ _SELF_DECL = re.compile(r"gender|sex\b|pronoun|race|ethnic|hispanic|latin[oa]|ve
                         r"sexual|orientation|transgender|religio|salary|compensation|pay expectation", re.I)
 
 
+async def _refused(page, css: str) -> bool:
+    """aria-invalid on the field after a pick. An unreadable field is not called refused."""
+    try:
+        return bool(await page.evaluate("(s) => { const e = document.querySelector(s); return !!e && e.getAttribute('aria-invalid') === 'true' && !String(e.value || '').trim(); }", css))
+    except Exception:
+        return False
+
+
 async def _typeahead(page, css: str, want: str, label: str = "") -> dict:
     """Fill a TYPEAHEAD (array-typed) field the only way it can be satisfied: type a prefix,
     wait for the suggestion list, CLICK a row. Typing alone leaves the component holding a
@@ -808,6 +883,10 @@ async def _typeahead(page, css: str, want: str, label: str = "") -> dict:
         last = res
         if res.get("picked"):
             await page.wait_for_timeout(500)
+            if await _refused(page, css):          # picked, and the field itself says it did not take it
+                print(f"[llm_driver]      -> typeahead {label or css}: picked {res['picked']!r}, the field still says invalid", flush=True)
+                last = dict(res, picked=None, why="aria-invalid after the pick")
+                continue
             print(f"[llm_driver]      -> typeahead {label or css}: typed {pref!r} -> picked "
                   f"{res['picked']!r} of {res.get('count', 0)}"
                   + ("  [FIRST OPTION - site has no exact match]" if res.get("fallback") else ""),
@@ -2296,7 +2375,24 @@ async def run(facts: str, resume_path: str = "",
                     r["note"] = "could not read the page after navigation"
                 print(f"[llm_driver] EXIT step {step + 1}: {r[chr(39)+chr(110)+chr(111)+chr(116)+chr(101)+chr(39)] or chr(39)+chr(39)}", flush=True)
                 break
-            els  = snap.get("els", [])
+            if EXT_PAGE_RX.search(str(snap.get("url") or "")):
+                r["note"] = "external_auth_required: the site sent the application to %s" % urllib.parse.urlparse(snap["url"]).netloc
+                print(f"[llm_driver] GAVE UP: {r['note']}", flush=True)
+                break
+            _all = snap.get("els", []) or []
+            els = own_controls(_all)
+            if len(els) < len(_all):
+                snap = dict(snap, els=els)
+                if not r.get("_third"):
+                    r["_third"] = True
+                    print(f"[llm_driver] left out {len(_all) - len(els)} other-company sign-in button(s) (Indeed / SEEK / LinkedIn / Google)", flush=True)
+            _pp = page_print(snap)
+            r["_still"] = r.get("_still", 0) + 1 if _pp == r.get("_pprint") else 0
+            r["_pprint"] = _pp
+            if r["_still"] >= STILL_N:
+                r["note"] = f"dead end: {STILL_N} steps in a row changed nothing on the page"
+                print(f"[llm_driver] GAVE UP: {r['note']} on {str(snap.get('url') or url)[:90]}", flush=True)
+                break
             # A click on Next destroys and rebuilds the page. Reading it 1.2s later can return an
             # almost EMPTY dom - and an empty page looks exactly like a finished one: no errors,
             # no missing fields, nothing to do. That is how the run reported ok=True with page 2
@@ -2629,12 +2725,12 @@ async def run(facts: str, resume_path: str = "",
                             await page.wait_for_timeout(800)
                             continue
                     # NEVER stop on a stall. The human is one Telegram message away.
-                    if r["_seen"][key] >= 6 and os.getenv("JHW_AUTOPILOT", "") == "1" and (FA is None or r.get("_fa_stuck")):
+                    if r["_seen"][key] >= STUCK_N and os.getenv("JHW_AUTOPILOT", "") == "1" and (FA is None or r.get("_fa_stuck")):
                         # UNATTENDED: a page that will not move is parked with its reason, never a message to him
                         r["note"] = f"stuck on {_lbl!r}: refused {r['_seen'][key] - 1} times"
                         print(f"[llm_driver] GAVE UP: {r['note']} on {(snap.get('url') or url)[:90]}", flush=True)
                         break
-                    if r["_seen"][key] >= 6:
+                    if r["_seen"][key] >= STUCK_N:
                         # LOOK BEFORE ASKING (2026-12-23): the form agent sees the page once more, with the site's
                         # complaint in front of it, before his phone rings about a stuck form.
                         if FA is not None and not r.get("_fa_stuck"):
@@ -2904,7 +3000,12 @@ async def run(facts: str, resume_path: str = "",
                                       f"{res.get('checked')})", flush=True)
                             await page.wait_for_timeout(600)
                             continue
-                    await page.click(sel)
+                    try:
+                        await page.click(sel)
+                    except Exception:
+                        if not await _clear_overlay(page):      # a cookie banner or a pop-up took the click
+                            raise
+                        await page.click(sel)
                 else:
                     continue
                 print(f"[llm_driver]      -> ok", flush=True)

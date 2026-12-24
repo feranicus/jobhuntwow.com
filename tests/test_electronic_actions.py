@@ -117,6 +117,8 @@ for m, p, b in (("GET", "/api/electronic-chat/history", None), ("POST", "/api/el
                 ("POST", "/api/autopilot/restart", {"what": "worker"}), ("GET", "/api/autopilot/restart", None),
                 ("POST", "/api/autopilot/worker/skip-by-text", {"text": "skip acme"}),
                 ("POST", "/api/autopilot/worker/ticks", {}),
+                ("POST", "/api/autopilot/worker/send-repaired", {}),
+                ("POST", "/api/autopilot/worker/email", {"item": "x", "to": ["jobs@acme.test"]}),
                 ("POST", "/api/autopilot/pool/restarted", {"id": "x", "ok": True})):
     ck(call(m, p, b)["status"] == 401, "anonymous %s %s -> 401" % (m, p))
 

@@ -421,55 +421,8 @@ SCRAPE_TASK = ("Go to {url} . You are logged in. Read the full LinkedIn job, exp
  "Finish by outputting ONLY a JSON object: title, company, location, workplace_type, "
  "apply_type ('easy_apply'|'external'), description (full role text). Empty strings if not shown; no invention.")
 
-# Stage-2 tasks: browser is ALREADY on the right page (Playwright got us here). No LinkedIn nav.
-APPLY_ATS = """You are on the company ATS application page (e.g. Workday) — LinkedIn is already handled, do NOT go back to LinkedIn.
-1) If THIS ATS asks to sign in / create an account, use email {email} and password {password} (this is the ATS account, NOT LinkedIn). If the account exists, sign in.
-2) If "Autofill with Resume" is offered, upload the resume, then correct fields.
-3) Fill My Information, Work Experience, Education and screening questions using ONLY this data (never invent employers/dates/authorization/salary):
-------------------------------------------------------------
-{candidate}
-------------------------------------------------------------
-Upload the resume PDF at any resume/CV upload.
-4) For any value NOT in the data (address, work authorization, sponsorship, salary, notice period, custom questions) CALL ask_human and use the reply; only leave blank if it returns NO_ANSWER. Click consent checkboxes when required.
-HUMAN GATE: fill to the final Review page then STOP. NEVER click the final Submit. Report the ATS, what you filled/uploaded, and fields still needing the human."""
-
-EASY_APPLY = """You are in LinkedIn's "Easy Apply" dialog — complete it, do NOT navigate away.
-Fill each step (contact info, resume, screening questions) using ONLY this data:
-------------------------------------------------------------
-{candidate}
-------------------------------------------------------------
-Upload the resume PDF if asked. For any value not in the data, CALL ask_human. Click Next/Review through the steps.
-HUMAN GATE: stop at the final "Submit application" — NEVER submit; a human does. Report what you filled and what still needs the human."""
-
-APPLY_RESUME = """You are PART-WAY through the application in the CURRENT tab (deterministic Playwright already did the account + My-Information + resume upload). Do NOT restart, do NOT re-enter the account, do NOT leave the page. Assess the current page and continue toward Review.
-- Fill only the REMAINING fields: screening questions, work authorization, voluntary disclosures, EEO, consent checkboxes.
-- Use ONLY this data; for any value not in it, CALL ask_human:
-------------------------------------------------------------
-{candidate}
-------------------------------------------------------------
-- ATS account (only if it asks again): email {email}, password {password}.
-- Click Next / Save and Continue to advance pages.
-HUMAN GATE: reach Review and STOP. NEVER click final Submit. Report what you filled and what still needs the human."""
-
-FULL_APPLY = """Go to {url} . You are logged in on LinkedIn. Apply to this job for the candidate.
-1) Click the job's Apply button (it may say "Apply" or "Apply on company website"). If it opens a company ATS (e.g. Workday) in a NEW TAB, switch to that tab and continue there.
-2) If the ATS asks to sign in / create an account, use email {email} and password {password} (ATS account, NOT LinkedIn).
-3) If "Autofill with Resume" is offered, upload the resume, then correct fields.
-4) Fill My Information, Experience, Education and screening questions using ONLY this data (no invention):
-------------------------------------------------------------
-{candidate}
-------------------------------------------------------------
-Upload the resume PDF at any resume/CV upload. For any value not in the data, CALL ask_human.
-HUMAN GATE: fill to the final Review page then STOP. NEVER click the final Submit. Report status."""
-
-# Handed to Alibaba page-agent (in-page LLM) when the deterministic Workday driver stalls mid-form.
-PAGEAGENT_FINISH = """You are on a Workday job application, already SIGNED IN, part way through. Finish it for the candidate. Do NOT sign out and do NOT go back to the job posting.
-Fill My Information (legal name, address, phone), Work Experience, Education, and any screening / EEO / disclosure questions using ONLY this data:
-------------------------------------------------------------
-{candidate}
-------------------------------------------------------------
-The resume file was already uploaded by the system — do NOT try to upload files. Tick any required consent/terms checkbox. Click "Save and Continue" (or Next) to advance through each page. For a value not in the data, pick the most truthful option or leave it.
-STOP at the final Review page. NEVER click Submit."""
+# FIVE PROMPTS WERE DELETED HERE (2026-12-24): nothing called them, and each said "NEVER click the final Submit" - the
+# opposite of his order of 2026-07-21. A rule nobody runs is still read by the next person who changes this file.
 
 
 async def run_scrape(jid):

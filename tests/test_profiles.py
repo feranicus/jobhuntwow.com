@@ -366,13 +366,14 @@ def _c10(path, body=None, **k):
 
 _saved = {k: getattr(w, k) for k in ("call", "report_home", "process_followups", "live_confirm", "postmortem",
                                       "apply_chrome_route", "PROFILE", "TOKEN", "log", "_uploader", "_loop_watchdog",
-                                      "scrub_logs", "SLOT", "sync_kit")}
+                                      "scrub_logs", "SLOT", "sync_kit", "preflight")}
 learnsync._LAST["t"] = 0
 try:
     w.call, w.report_home, w.process_followups = _c10, (lambda: None), (lambda: 0)
     w.live_confirm, w.postmortem, w.apply_chrome_route = (lambda: 0), (lambda: 0), (lambda: "unchanged")
     w.PROFILE, w.TOKEN, w.log = path, "t" * 40, (lambda *a: None)
     w._uploader, w._loop_watchdog, w.scrub_logs = (lambda: None), (lambda *a, **k: None), (lambda: 0)
+    w.preflight = lambda *a, **k: ""              # its own suite: tests/test_plan_b.py
     w.SLOT, w.sync_kit = "slot1", (lambda *a, **k: "same")
     try:
         w.loop()

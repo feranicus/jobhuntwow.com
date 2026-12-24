@@ -203,17 +203,13 @@ asked the human on Telegram for answers sitting on disk, and invented `01-03-202
 `available_start_date` as today+30d every run (the literal date goes stale). If a value is in
 candidate.md, asking for it is a defect.
 
-## STANDING ORDER — never stop a run on a stall; sweep, then ASK on Telegram
-"do not stop the process if the system is stuck with something even stupid things let it ask me in
-telegram". When the repeat-breaker trips:
-1. `SWEEP_JS` first answers EVERY visible `<select>` still on its placeholder — `SELECT_DEFAULTS`
-   mirrors `## screening_defaults`; anything unlisted takes the FIRST real option, because "yes or
-   no, it doesn't really matter" beats a blocked application.
-2. Only then `ask.ask_human()` on Telegram with the exact refused action + the page's own errors.
-   The reply resets that action's counter and the run CONTINUES. It exits only if the human replies
-   `stop`, or there is no Telegram channel at all.
-A date fill presses Escape afterwards: the calendar overlay stayed open and the model clicked a day
-at random, which is how `20-08-2026` became `28/07/2026` on screen.
+## STANDING ORDER — his phone does not ring for a form (2026-12-24, replaces "ASK on Telegram")
+Facts -> documents -> ONE list for all parked jobs (`ask_batch`). Only a code he alone receives rings.
+1. `SWEEP_JS` answers every leftover `<select>` from `SELECT_DEFAULTS`; unlisted = the first real option.
+2. Two clicks that change nothing end the run (`STUCK_N`); then the employer's own site, then a mail
+   (`own_site`, `by_email`, `mailapply.py`). A guessed address is "Emailed", never "Applied".
+3. Our own fault (dead bridge, dead browser) stops the QUEUE, not a job (`preflight`, `INFRA`).
+Never press Escape on a date field: it reverts the value. Blur commits.
 
 ## STANDING RULE — BUILD IT. Do not tell the operator what you are not doing. (2026-08-16, memorized)
 His words: *"stop deflecting, memorize do parallelism jobs and multi agents if need to be, stop

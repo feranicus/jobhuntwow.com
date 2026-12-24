@@ -408,7 +408,7 @@ def do_tests() -> bool:
                 "backend/app/spend_watch.py", "tests/test_security_console.py", "tests/test_admin_users.py", "tests/test_scout_run.py", "tests/test_boards_sweep.py", "tests/test_data_status.py", "tests/test_startup_db.py", "tests/test_careers_pages.py", "tests/test_techmap.py", "tests/test_credits.py", "tests/test_stapply.py", "tests/test_titles_and_resume.py", "tests/test_fixtures_tracked.py", "tests/test_twin_lock.py", "tests/test_autopilot.py", "tests/test_pool.py", "tests/test_electronic_chat.py", "tests/test_electronic_actions.py", "tests/test_fleet.py", "tests/test_electronic_allowance.py", "tests/test_duplicates.py", "tests/test_vault.py", "tests/test_session_stable.py", "backend/app/engagement.py", "tests/test_engagement.py", "backend/app/doclang.py", "tests/test_tailor_format.py", "tests/test_repair.py", "tests/test_north_america.py", "backend/app/lowpay.py", "tests/test_lowpay.py", "tests/test_lessons.py", "tests/test_rebuild.py", "tests/test_baseline.py", "tests/test_cover_layout.py", "tests/test_hooks_order.py", "tests/test_vuln_floors.py", "tests/test_profiles.py", "tests/test_no_recorded_passwords.py", "release_log.py",
                 # the ATS's OWN published form schema (Greenhouse API / Ashby GraphQL / Rippling page
                 # data, fixtures captured live) and the one ad/tracker list the apply browser aborts
-                "agent/flows/formschema.py", "agent/flows/adblock.py", "agent/flows/intents.py", "agent/flows/jevstep.py", "agent/flows/snapshot.py", "agent/flows/docstore.py", "agent/flows/improve.py", "agent/flows/confirm.py", "agent/flows/fixplan.py", "agent/flows/standing.py", "agent/flows/deepdom.py", "agent/flows/known.py", "agent/flows/formagent.py", "agent/flows/answerbook.py", "tests/test_known_and_formagent.py", "tests/test_tick_queue.py", "tests/test_captcha_session.py",
+                "agent/flows/formschema.py", "agent/flows/adblock.py", "agent/flows/intents.py", "agent/flows/jevstep.py", "agent/flows/snapshot.py", "agent/flows/docstore.py", "agent/flows/improve.py", "agent/flows/confirm.py", "agent/flows/fixplan.py", "agent/flows/standing.py", "agent/flows/deepdom.py", "agent/flows/known.py", "agent/flows/formagent.py", "agent/flows/answerbook.py", "tests/test_known_and_formagent.py", "tests/test_tick_queue.py", "tests/test_captcha_session.py", "tests/test_plan_b.py", "agent/flows/employer_mail.py", "backend/app/mailapply.py",
                 # The project portfolio (his projects, picked per posting by arithmetic) and the
                 # TOP-5 cover letter he asked for by name: the five must BE five, must survive the
                 # audit round, and must reach the rendered file.
@@ -585,6 +585,48 @@ def do_git(message: str) -> bool:
 
 
 # ================================================================= the mid-flight identity guard
+AGENT_LIVE = os.path.join(HERE, "out", "agent-live.json")      # gitignored: which agent/ the twin runs
+
+
+def agent_fingerprint() -> str:
+    """sha256 over exactly what autopilot_deploy packs."""
+    import hashlib
+    import autopilot_deploy as _apd
+    h = hashlib.sha256()
+    for rel in _apd.SHIP:
+        p = os.path.join(_apd.AGENT, rel)
+        for f in ([p] if os.path.isfile(p) else sorted(os.path.join(d, x) for d, _, xs in os.walk(p) for x in xs)):
+            name = os.path.relpath(f, _apd.AGENT).replace(os.sep, "/")
+            if _apd._keep(name):
+                with open(f, "rb") as fh:
+                    h.update(name.encode() + b"\0" + fh.read())
+    return h.hexdigest()[:16]
+
+
+def agent_needs_deploy(a) -> bool:
+    """ELECTRONIC SHIPS WITH EVERY RELEASE THAT CHANGED IT (2026-12-24). On 24 Dec he ran `python ship.py` without the flag;
+    the fixes for his questions stayed on this PC and the old agent asked him the same things all day. Unknown = deploy."""
+    if getattr(a, "autopilot", False) or a.no_stage or os.environ.get("SHIP_GATES_OFFLINE") == "1":
+        return False
+    try:
+        import json as _j
+        with open(AGENT_LIVE, encoding="utf-8") as fh:
+            live = str((_j.load(fh) or {}).get("fp") or "")
+    except (OSError, ValueError):
+        live = ""
+    return live != agent_fingerprint()
+
+
+def agent_is_live() -> None:
+    try:
+        import json as _j
+        os.makedirs(os.path.dirname(AGENT_LIVE), exist_ok=True)
+        with open(AGENT_LIVE, "w", encoding="utf-8") as fh:
+            _j.dump({"fp": agent_fingerprint(), "ts": int(time.time())}, fh)
+    except Exception as e:
+        say("  [!] could not note which agent is live (%s) - the next ship deploys it again" % type(e).__name__)
+
+
 def pack_fingerprint() -> str:
     """sha256 over the EXACT file set deploy_direct ships, using ITS OWN filter.
 
@@ -899,6 +941,10 @@ def main() -> int:
         say("\n[OK] tests only (--test). Nothing was deployed.")
         return 0
 
+    if agent_needs_deploy(a):
+        a.autopilot = True
+        say("\n  Electronic (agent/) changed since it was last deployed - it ships with this release, no flag needed.")
+
     # KEYS HE GIVES ONCE (2026-12-12): his Jev key, and with --autopilot the Tailscale auth key - asked
     # here, on his console only, proved before they are written to the gitignored .env (keyprompt.py).
     # Before the deploy, so THIS ship already carries them. Never fatal: a skipped key is a feature off.
@@ -1071,6 +1117,7 @@ def _ship_rest(a):
             say("    named above with the twin's own evidence.")
             return 2
         say("\nAUTOPILOT GATE: GO")
+        agent_is_live()
 
     fp_after = pack_fingerprint()
     if fp_after != fp_before:

@@ -122,10 +122,40 @@ def call_quiet(path: str, body: dict) -> dict:
         return {}
 
 
+TOLD_FILE = os.path.join(OUT, ".told.json")
+TOLD_S = 24 * 3600
+
+
+def said_before(text: str, now=None) -> bool:
+    """The same words within a day are not a message. Numbers and dates are ignored: "retry 3" is not news either."""
+    now = now or time.time()
+    key = hashlib.sha1(re.sub(r"\d+", "#", str(text or "").lower()).encode()).hexdigest()[:20]
+    if re.match(r"(?i)back to work|i am waiting", str(text or "")):
+        return False                             # a state that changed is news every time
+    try:
+        with open(TOLD_FILE, encoding="utf-8") as fh:
+            d = json.load(fh)
+    except (OSError, ValueError):
+        d = {}
+    d = {k: v for k, v in d.items() if now - float(v) < TOLD_S}
+    hit = key in d
+    d.setdefault(key, now)
+    try:
+        with open(TOLD_FILE + ".part", "w", encoding="utf-8") as fh:
+            json.dump(d, fh)
+        os.replace(TOLD_FILE + ".part", TOLD_FILE)
+    except OSError:
+        pass
+    return hit
+
+
 def tell(text: str) -> None:
     """One Telegram line per finished job (applied / needs you). Best-effort: never stops the run."""
     if SLOT:
         return                                   # HIS Telegram: never a pool user's job, never his business
+    if said_before(text):
+        log("[i] not sent twice: %s" % str(text)[:100].replace("\n", " / "))
+        return
     try:
         import asyncio
         import ask
@@ -723,7 +753,7 @@ def publish_current(item: dict, lines: list) -> None:
     try:
         tmp = CURRENT + ".part"
         with open(tmp, "w", encoding="utf-8") as fh:
-            json.dump({"ts": time.time(), "title": item.get("title", ""), "company": item.get("company", ""),
+            json.dump({"ts": time.time(), "item": item.get("id", ""), "title": item.get("title", ""), "company": item.get("company", ""),
                        "url": item.get("url", ""), "lines": [redact(x)[:300] for x in lines[-40:]]}, fh)
         os.replace(tmp, CURRENT)
     except Exception as e:
@@ -772,7 +802,9 @@ def apply(item: dict) -> tuple:
       * the site wants a human check (CAPTCHA)                                      -> captcha
       * NO_PROGRESS_S without a field filled or a page advanced                     -> stuck
       * STALL_S of total silence, or the APPLY_TIMEOUT_S wall                       -> failed_attempt"""
-    env = dict(os.environ, JHW_AUTOPILOT="1", JHW_ASK_TIMEOUT=os.getenv("JHW_ASK_TIMEOUT", "90"),
+    _RUN_T0[str(item.get("id") or "")] = time.time()
+    env = dict(os.environ, JHW_AUTOPILOT="1", JHW_ENGINE_RUN="1", JHW_ATTEMPT_ID="%s-%d" % (item.get("id") or "", int(time.time())),
+               JHW_JOB_NAME=("%s at %s" % (item.get("title", ""), item.get("company", "")))[:160], JHW_ASK_TIMEOUT=os.getenv("JHW_ASK_TIMEOUT", "90"),
                JHW_SUBMIT_WAIT_S=str(hold_s(item)),                # a captcha after Submit is held as long as he is here
                JHW_ITEM_ID=str(item.get("id") or ""),              # the engine saves its own page under this job (snapshot.take_live)
                JHW_JOB_REGION=str(item.get("region") or ""),       # "US" -> his US company's contact details
@@ -790,7 +822,6 @@ def apply(item: dict) -> tuple:
                JHW_ELECTRONIC_EMAIL="", PYTHONUNBUFFERED="1")   # the website records the application
     if item.get("autosubmit") == "0":
         env["JHW_AUTOSUBMIT"] = "0"           # FINISH-IT-YOURSELF: fill everything, NEVER press Submit
-    _RUN_T0[str(item.get("id") or "")] = time.time()
     lines, last, prog = [], [time.time()], [time.time()]
     host = urllib.parse.urlparse(item["url"]).netloc or item["url"][:60]
     p = subprocess.Popen([sys.executable, AGENT, "apply", item["url"]], stdout=subprocess.PIPE,
@@ -863,6 +894,7 @@ def apply(item: dict) -> tuple:
     except Exception:
         pass
     clear_current()
+    close_asks(item.get("id") or "")
     out = "\n".join(lines)
     try:
         with open(os.path.join(OUT, "autopilot-%s.log" % item["id"]), "a", encoding="utf-8") as fh:
@@ -873,6 +905,8 @@ def apply(item: dict) -> tuple:
         time.strftime("%Y-%m-%d %H:%M:%S"), item.get("title", ""), item.get("company", ""), item["url"],
         out, p.returncode, ("  STOPPED: " + why_killed) if why_killed else ""))
     res = (out_state, why_killed) if why_killed else verdict_of(out)
+    if res[0] not in ("applied", "skipped", "paused", "lost") and INFRA.search(out):
+        res = ("infra", "our side, not the job: %s" % INFRA.search(out).group(0)[:80])
     _improve(item, "run", state=res[0], why=res[1], tools=_tally(out), **{"continue": bool(item.get("resume_tab"))})
     return res
 
@@ -904,6 +938,70 @@ def browser_alive(opener=None) -> bool:
         return False
 
 
+# OUR SIDE, NOT THE JOB'S (2026-12-24): 48 of 222 messages in one day were "ERR_TUNNEL_CONNECTION_FAILED". His PC was off, so
+# the home bridge was dead, and four jobs were burnt against it all night, two messages each time.
+INFRA = re.compile(r"net::ERR_(?:TUNNEL_CONNECTION_FAILED|PROXY_CONNECTION_FAILED|INTERNET_DISCONNECTED|NAME_NOT_RESOLVED|NETWORK_CHANGED)|chrome-error://\w+"
+                   r"|connect_over_cdp[^\n]{0,80}(?:Timeout|ECONNREFUSED)|BROWSER_DOWN|Executable doesn't exist")
+_INFRA_N = {}                   # item id -> how often it met our own fault in a row
+INFRA_MAX = 3
+_PF = {"why": "", "since": 0.0, "told": False, "n": 0}
+PF_TELL_S = int(os.getenv("AUTOPILOT_PREFLIGHT_TELL_S", "600"))
+
+
+def preflight(now=None, browser=None, home=None, reset=None) -> str:
+    """Before every claim: '' when a job can be opened, else the reason. Chrome is restarted when it does not answer; the
+    home bridge is measured (two addresses, not a setting) whenever every site has to leave through his PC."""
+    now = now or time.time()
+    why = ""
+    if not (browser or browser_alive)():
+        (reset or reset_browser)()
+        if not (browser or browser_alive)():
+            why = "the browser does not answer"
+    if not why and _ROUTE.get("mode") == "home" and HOME_PROXY:
+        st = home() if home else home_state(force=bool(_PF["why"]))
+        if st.get("state") != "on":
+            why = "your PC (home connection) is not reachable"
+    if why:
+        if _PF["why"] != why:
+            log("[preflight] waiting: %s" % why)
+            _PF.update(why=why, since=now, told=False, n=0)
+        _PF["n"] += 1
+        if not _PF["told"] and now - _PF["since"] >= PF_TELL_S:
+            _PF["told"] = True
+            tell("I am waiting: %s. No job is lost; I go on by myself when it is back.%s" % (
+                why, " Switch the PC on, or set the route on Job Scout to 'server'." if "PC" in why else ""))
+    elif _PF["why"]:
+        log("[preflight] back after %d min: %s" % ((now - _PF["since"]) // 60, _PF["why"]))
+        if _PF["told"]:
+            tell("Back to work after %d min." % ((now - _PF["since"]) // 60))
+        _PF.update(why="", since=0.0, told=False, n=0)
+    return why
+
+
+def preflight_wait() -> int:
+    """30 s, 60 s, 2 min, 4 min, then every 5 min."""
+    return min(300, 30 * 2 ** max(0, min(_PF["n"], 6) - 1))
+
+
+def close_asks(item_id: str) -> int:
+    """The engine of this job has ended: its open questions end with it, so none is shown over the next job."""
+    n = 0
+    try:
+        for f in os.listdir(ASK_DIR):
+            if not f.endswith(".json") or f.startswith(("_", "followup_")):
+                continue
+            p = os.path.join(ASK_DIR, f)
+            with open(p, encoding="utf-8") as fh:
+                d = json.load(fh)
+            if isinstance(d, dict) and not d.get("answered") and str(d.get("item") or "") == str(item_id):
+                os.remove(p)
+                n += 1
+    except (OSError, ValueError) as e:
+        if not isinstance(e, FileNotFoundError):
+            log("[warn] open questions not closed: %s" % type(e).__name__)
+    return n
+
+
 def tidy_tabs() -> None:
     """Before a job: keep ONE tab. Twenty forgotten ATS tabs are how Chrome reaches 1.5 GB."""
     try:
@@ -913,6 +1011,8 @@ def tidy_tabs() -> None:
             pages = [p for c in b.contexts for p in c.pages]
             for p in pages[1:]:
                 p.close()
+            if pages and pages[0].url not in ("", "about:blank"):
+                pages[0].goto("about:blank", timeout=10000)       # the last job's form is never the next job's page
     except Exception as e:
         log("[i] tab tidy:", type(e).__name__)
 
@@ -1100,6 +1200,9 @@ def n_tailor(s):
 def n_browser_ok(s):
     for _ in range(4):
         if browser_alive():
+            it = s.get("item") or {}
+            if route_home(bool(s.get("via_home"))) and home_state().get("state") != "on" and home_state(force=True).get("state") != "on":
+                return {"outcome": "infra", "outcome_why": "our side, not the job: the home connection is down"}
             tidy_tabs()
             return {}
         log("[i] browser not answering on CDP - waiting for supervisord to bring it back")
@@ -1127,20 +1230,95 @@ def n_apply(s):
         u, how = employer_posting(it)
         if not u:
             host = urllib.parse.urlparse(target).netloc
-            return {"outcome": "board_only", "apply_tries": s.get("apply_tries", 0) + 1,
-                    "outcome_why": "Skipped: only listed on %s - the employer's own posting was not found (%s)" % (host, how)}
+            st_, why_ = by_email(it, "board_only", "Skipped: only listed on %s - the employer's own posting was not found (%s)" % (host, how),
+                                 s.get("jd", ""), target)
+            return {"outcome": st_, "apply_tries": s.get("apply_tries", 0) + 1, "outcome_why": why_}
         report(it["id"], "working", "applying", line="employer's own posting (%s): %s" % (how, u[:160]))
         target = u
     job = dict(it, url=target, region=s.get("region", ""), via_home=s.get("via_home", ""),
                resume_tab=bool(it.get("resume_tab")))
     state, why = apply(job)
+    if state in PLAN_B_STATES:
+        job, state, why = own_site(it, job, state, why)
     if state in FOLLOWUP_STATES:
         state, why = save_learn_continue(job, state, why)
     elif state in SAVE_ONLY_STATES:
         save_state(job, state, why)
     if state == "applied" and job.get("fill_plan"):
         learn_from_plan(job)
+    if state in PLAN_B_STATES:
+        state, why = by_email(it, state, why, s.get("jd", ""), target)
     return {"outcome": state, "outcome_why": why, "apply_tries": s.get("apply_tries", 0) + 1}
+
+
+# --------------------------------------------------------------- WHEN THE FORM DOES NOT TAKE IT (2026-12-24, his order)
+# 1 the same job on the employer's own site, 2 a mail to the employer. A form that was SUBMITTED but not confirmed gets
+# neither: it may have arrived, and two applications are worse than one.
+PLAN_B_STATES = ("captcha", "stuck", "board_only")
+
+
+def _pressed_submit(item_id: str) -> bool:
+    """Did the engine press Submit in the last run of this job and get neither a captcha nor a refusal? From its own log."""
+    try:
+        with open(os.path.join(OUT, "autopilot-%s.log" % item_id), encoding="utf-8", errors="replace") as fh:
+            t = fh.read()[-60000:]
+    except OSError:
+        return False
+    i = t.rfind("[llm_driver] clicking '")
+    return i >= 0 and "BLOCKED: the site shows a captcha" not in t[i:] and "the site REFUSED" not in t[i:]
+
+
+def own_site(it: dict, job: dict, state: str, why: str, find=None, run=None) -> tuple:
+    """(job, state, why). Only another HOST than the one that failed; tried once per run."""
+    try:
+        if _pressed_submit(it["id"]):
+            return job, state, why
+        u, how = (find or employer_posting)(it)
+
+        def host(x):
+            return urllib.parse.urlparse(x or "").netloc.lower()
+        if not u or host(u) == host(job["url"]) or is_board(u):
+            return job, state, why
+        report(it["id"], "working", "applying", line="%s - trying the employer's own posting (%s): %s" % (state, how, u[:160]))
+        j2 = dict(job, url=u, resume_tab=False)
+        s2, w2 = (run or apply)(j2)
+        return (job, state, why) if s2 in ("infra", "failed_attempt") else (j2, s2, w2)
+    except Exception as e:
+        log("[warn] own site: %s: %s" % (type(e).__name__, str(e)[:100]))
+        return job, state, why
+
+
+def by_email(it: dict, state: str, why: str, jd: str, target: str = "", find=None, post=None) -> tuple:
+    """-> (state, why): 'applied' for an address the posting gives, 'emailed' for a guessed one, else unchanged."""
+    if SLOT or os.getenv("AUTOPILOT_EMAIL_APPLY", "1") != "1" or (state == "captcha" and he_is_here()) or _pressed_submit(it["id"]):
+        return state, why
+    try:
+        _flows()
+        import employer_mail as EM
+        import known as KN
+        page, url = "", target or it.get("url", "")
+        if find is None:
+            try:
+                page = EM.fetch(url)
+            except Exception as e:
+                log("[i] posting not read again for an address: %s" % type(e).__name__)
+        got = (find or EM.find)(it.get("company", ""), jd or "", page, url)
+        if not got.get("to"):
+            report(it["id"], "working", "applying", line="no email address: %s" % got.get("why", ""))
+            return state, why
+        facts = KN.load()[0]
+        r = (post or call)("/api/autopilot/worker/email", {"worker": NAME, "item": it["id"], "to": got["to"], "guessed": bool(got.get("guessed")),
+                                                         "name": str(facts.get("full_name") or ""), "phone": str(facts.get("phone") or "")}) or {}
+        if not r.get("ok"):
+            report(it["id"], "working", "applying", line="not emailed: %s" % r.get("why", "no answer"))
+            return state, why
+        to = ", ".join(r.get("to") or got["to"])
+        if got.get("guessed"):
+            return "emailed", "Emailed to %s (guessed from the company's website, delivery not confirmed). The form: %s" % (to, why[:160])
+        return "applied", "Sent by email to %s, the address in the posting (Gmail took it, id %s)" % (to, r.get("id", ""))
+    except Exception as e:
+        log("[warn] by email: %s: %s" % (type(e).__name__, str(e)[:120]))
+        return state, why
 
 
 # ------------------------------------------------------------------- SAVE -> LEARN -> CONTINUE
@@ -1458,11 +1636,78 @@ def learn_from_plan(job: dict) -> int:
         return 0
 
 
+def ask_batch(now=None) -> int:
+    """ONE LIST, NOT ONE MESSAGE PER FORM (2026-12-24). The open questions of all parked jobs, each asked once, however many
+    jobs need it. Sent when he is at his phone, or every DIGEST_S. -> questions sent."""
+    now = now or time.time()
+    if SLOT:
+        return 0                                 # a pool user is asked on the site, by web_ask
+    try:
+        names = sorted(f for f in os.listdir(ASK_DIR) if f.startswith("followup_") and f.endswith(".json"))
+    except OSError:
+        return 0
+    wait, open_ = [], []
+    for f in names:
+        p = os.path.join(ASK_DIR, f)
+        try:
+            with open(p, encoding="utf-8") as fh:
+                d = json.load(fh)
+        except (OSError, ValueError):
+            continue
+        if d.get("answered"):
+            continue
+        (wait if d.get("later") else open_).append((p, d))
+    if not wait:
+        return 0
+    last = max([float(d.get("ts") or 0) for _, d in open_ if d.get("items")] or [0])
+    if now - last < DIGEST_S and not (he_is_here() and now - last > 900):
+        return 0
+    asked = {}
+    for p, d in open_:                                      # a question he already has open is not asked again
+        for l in d.get("labels") or []:
+            asked[_qkey(l)] = (p, d)
+    labels, items = [], []
+    for p, d in wait:
+        mine = []
+        for l in d.get("labels") or []:
+            hit = next((x for x in labels if _qkey(x) == _qkey(l)), None)
+            if _qkey(l) in asked and not hit:
+                op, od = asked[_qkey(l)]
+                od.setdefault("items", [{"item": od.get("item"), "labels": od.get("labels") or [], "job": od.get("job", "")}])
+                od["items"].append({"item": d.get("item"), "labels": [next(x for x in od["labels"] if _qkey(x) == _qkey(l))], "job": d.get("job", "")})
+                with open(op, "w", encoding="utf-8") as fh:
+                    json.dump(od, fh)
+                continue
+            if not hit:
+                labels.append(l)
+            mine.append(hit or l)
+        if mine:
+            items.append({"item": d.get("item"), "labels": mine, "job": d.get("job", "")})
+        os.remove(p)
+    if not labels:
+        return 0
+    jobs = [i["job"] for i in items]
+    q = "%d question%s for %d application%s. Nothing I have from you answers %s:\n\n%s\n\nReply like this:  1: your answer, 2: your answer\nI ask each one once and remember it.\n\nFor: %s" % (
+        len(labels), "" if len(labels) == 1 else "s", len(items), "" if len(items) == 1 else "s", "it" if len(labels) == 1 else "them",
+        "\n".join("%d. %s" % (n + 1, l[:200]) for n, l in enumerate(labels)), "; ".join(jobs[:6]) + (" and %d more" % (len(jobs) - 6) if len(jobs) > 6 else ""))
+    path = os.path.join(ASK_DIR, "followup_list_%d.json" % int(now))
+    with open(path + ".part", "w", encoding="utf-8") as fh:
+        json.dump({"q": q, "ts": int(now), "sent": False, "answered": False, "plain": True, "labels": labels, "items": items,
+                   "item": items[0]["item"], "job": "%d applications" % len(items)}, fh)
+    os.replace(path + ".part", path)
+    log("[i] question list: %d question(s) for %d job(s)" % (len(labels), len(items)))
+    return len(labels)
+
+
+def _qkey(label: str) -> str:
+    return re.sub(r"[^a-z0-9\u00c0-\u024f]+", " ", str(label or "").lower()).strip()
+
+
 def write_followup(job: dict, labels: list, question: str) -> str:
     os.makedirs(ASK_DIR, exist_ok=True)
     path = os.path.join(ASK_DIR, "followup_%s.json" % re.sub(r"[^\w-]", "_", job["id"]))
     with open(path + ".part", "w", encoding="utf-8") as fh:
-        json.dump({"q": question, "ts": int(time.time()), "sent": False, "answered": False,
+        json.dump({"q": question, "ts": int(time.time()), "sent": False, "answered": False, "later": not SLOT,
                    "item": job["id"], "labels": labels, "job": "%s at %s" % (job.get("title", ""), job.get("company", ""))}, fh)
     os.replace(path + ".part", path)
     return path
@@ -1496,9 +1741,12 @@ def process_followups(remember=None, requeue=None) -> int:
         with open(path, "w", encoding="utf-8") as fh:
             json.dump(d, fh)
         _improve({"id": d.get("item"), "title": d.get("job", "")}, "answered", stored=stored, left=left)
-        ok = (requeue or (lambda item, why: call_quiet("/api/autopilot/worker/requeue",
-                                                       {"worker": NAME, "item": item, "why": why}).get("ok")))(
-            d.get("item"), "learned %d answer(s) from you" % stored)
+        again = requeue or (lambda item, why: call_quiet("/api/autopilot/worker/requeue",
+                                                         {"worker": NAME, "item": item, "why": why}).get("ok"))
+        # a list belongs to several jobs: each one goes on as soon as ITS questions are answered
+        ready = [i["item"] for i in d.get("items") or [{"item": d.get("item"), "labels": list(got)}] if any(l in got for l in i["labels"]) or not i["labels"]]
+        ok = [again(i, "learned %d answer(s) from you" % stored) for i in ready or [d.get("item")]]
+        ok = any(ok)
         _improve({"id": d.get("item"), "title": d.get("job", "")}, "requeued", ok=bool(ok))
         tell("Learned %d answer(s) for %s - I will use them on every future form.%s %s" % (
             stored, d.get("job", "the application"),
@@ -1579,6 +1827,22 @@ def n_finish(s):
         report(it["id"], "hold", "applying", why, score=s.get("score"), job_id=s.get("job_id", ""))
         if out == "captcha" and not SLOT:
             tick_digest(it)
+        return {}
+    if out == "infra":
+        # NOT ITS FAULT: back in the queue, no attempt used; the pre-flight check waits for the bridge / the browser.
+        n = _INFRA_N[it["id"]] = _INFRA_N.get(it["id"], 0) + 1
+        _HOME["ts"] = 0.0                                 # measure the bridge again before the next claim
+        if n < INFRA_MAX:
+            report(it["id"], "qualified" if s.get("job_id") else "queued", "", why, line="put back, no attempt used - %s" % why)
+            return {}
+        _INFRA_N.pop(it["id"], None)
+        report(it["id"], "hold", "applying", "Could not be opened %d times (%s)" % (n, why[:120]), score=s.get("score"), job_id=s.get("job_id", ""))
+        return {}
+    _INFRA_N.pop(it["id"], None)
+    if out == "emailed":
+        report(it["id"], "hold", "applying", why, score=s.get("score"), job_id=s.get("job_id", ""), line="EMAILED: %s" % why)
+        tick_done(it["id"])
+        tell("EMAILED: %s - %s\n%s" % (it["title"], it["company"], why))
         return {}
     if out == "failed_attempt":
         # NOT final: the website hands it out again after the lease, up to MAX_ATTEMPTS.
@@ -2265,6 +2529,15 @@ def loop() -> None:
                 report_home()                 # Job Scout shows whether the bridge carries traffic home
             except Exception as e:
                 log("[warn] home bridge report failed: %s" % type(e).__name__)
+        if preflight():
+            _TICK["t"] = time.time()
+            call_quiet("/api/autopilot/worker/heartbeat", {"worker": NAME, "note": "waiting: " + _PF["why"]})
+            time.sleep(preflight_wait())
+            continue
+        try:
+            ask_batch()
+        except Exception as e:
+            log("[warn] the question list: %s: %s" % (type(e).__name__, str(e)[:100]))
         try:
             got = call("/api/autopilot/worker/claim", {"worker": NAME})
             backoff = IDLE_S
@@ -2293,6 +2566,9 @@ def loop() -> None:
             log("[warn] live browser route: %s: %s" % (type(e).__name__, str(e)[:100]))
         if not item:
             idle = str(got.get("idle") or "the server gave no reason (an older jobhw.org)")
+            m = re.search(r"WAITING FOR YOUR SEND: (\d+)", idle)
+            if m:                                 # once a day: tell() drops the same words
+                tell("%s repaired applications are ready and wait for your word. Reply 'send' and they go out, best score first." % m.group(1))
             if idle != last_idle:                 # logged on CHANGE: a measured idle, never 6 lines a minute
                 log("[i] nothing to claim: %s" % idle)
                 last_idle = idle

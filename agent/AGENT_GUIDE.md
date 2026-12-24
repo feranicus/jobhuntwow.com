@@ -49,7 +49,7 @@ apply:
 ## Files
 - `jhw.py`      one ops CLI: backend | up | down | status | logs | scrape | tailor | apply | telegram | models
 - `flows/linkedin.py`  deterministic LinkedIn (login check, open job, click Apply, detect ATS)
-- `agent.py`    Stage-2 LLM form fill (browser-use), ask_human tool, model chain, human gate
+- `agent.py`    Stage-2 LLM form fill (browser-use), ask_human tool, model chain
 - `tailor.py`   JD + resume_data.json -> tailored resume/cover-letter PDFs (extract+content LLMs)
 - `ask.py`      human-in-the-loop channel (Telegram now; `web` seam for the V2 React cabinet)
 - `templates/`  resume_data.json (master facts) + resume.html + cover_letter.html
@@ -60,7 +60,7 @@ apply:
    ATS's steps (account, My-Info, Experience, Education, questions, resume upload, Review).
 2. Fill known fields deterministically from `resume_data.json`. For a field with no known selector or an
    ambiguous screening question, call `ask.ask_human(...)` or hand that single step to the LLM.
-3. Keep the human gate: never click final Submit.
+3. Submit is authorised (2026-07-21): the driver presses it and claims "sent" only on the site's own words (`flows/confirm.py`). `JHW_AUTOSUBMIT=0` stops at Review.
 Deterministic coverage should grow over time; the LLM is the fallback that shrinks as adapters mature.
 
 ## Guardrails (standing rules)

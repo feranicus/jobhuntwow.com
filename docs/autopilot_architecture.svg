@@ -1,9 +1,9 @@
-<svg xmlns='http://www.w3.org/2000/svg' width='2640' height='2235' viewBox='0 0 2640 2235'>
+<svg xmlns='http://www.w3.org/2000/svg' width='2640' height='2278' viewBox='0 0 2640 2278'>
 <defs><marker id='ah' markerWidth='10' markerHeight='8' refX='9' refY='4' orient='auto'><path d='M0,0 L10,4 L0,8 z' fill='#c0392b'/></marker><marker id='ah_s' markerWidth='10' markerHeight='8' refX='1' refY='4' orient='auto'><path d='M10,0 L0,4 L10,8 z' fill='#c0392b'/></marker><pattern id='grid' width='20' height='20' patternUnits='userSpaceOnUse'><path d='M 20 0 L 0 0 0 20' fill='none' stroke='#eef2f6' stroke-width='1'/></pattern></defs>
-<rect width='2640' height='2235' fill='#ffffff'/><rect width='2640' height='2235' fill='url(#grid)'/>
+<rect width='2640' height='2278' fill='#ffffff'/><rect width='2640' height='2278' fill='url(#grid)'/>
 <text x='1320.0' y='42.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='28' font-weight='bold' fill='#1d2a3a' text-anchor='middle'>jobhw.org - ELECTRONIC: THE 24/7 JOB-APPLICATION AGENT (code name: autopilot)</text>
-<text x='1320.0' y='68.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='13' font-weight='normal' fill='#4a5d70' text-anchor='middle'>As built, 2026-12-23 (docs/onboarding/FACTS.md + the code) - website and control plane on the production droplet, Electronic's browsers on the staging twin, five LLM vendors + Jev on DigitalOcean Serverless Inference</text>
-<text x='1320.0' y='2197.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='12' font-weight='normal' fill='#4a5d70' text-anchor='middle'>Rules that hold everywhere: models advise, code decides every side effect | APPLIED only on the site's confirmation; Confirmed needs the employer's email | salary and self-declarations only from the user's own answer | never apply on a job board | a reply never claims an action that did not run | secrets never in git, a log or argv - the repo is PUBLIC | one home per value</text>
+<text x='1320.0' y='68.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='13' font-weight='normal' fill='#4a5d70' text-anchor='middle'>As built, 2026-12-24 (docs/onboarding/FACTS.md + the code) - website and control plane on the production droplet, Electronic's browsers on the staging twin, five LLM vendors + Jev on DigitalOcean Serverless Inference</text>
+<text x='1320.0' y='2240.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='12' font-weight='normal' fill='#4a5d70' text-anchor='middle'>Rules that hold everywhere: models advise, code decides every side effect | APPLIED only on the site's confirmation; Confirmed needs the employer's email | salary and self-declarations only from the user's own answer | never apply on a job board | a reply never claims an action that did not run | secrets never in git, a log or argv - the repo is PUBLIC | one home per value</text>
 <rect x='20.0' y='92.0' width='350.0' height='514.0' rx='6' fill='#ffffff' stroke='#2b4a6f' stroke-width='2.0'/>
 <rect x='20.0' y='92.0' width='350.0' height='62.0' rx='6' fill='#2b4a6f'/>
 <rect x='20.0' y='146.0' width='350.0' height='8.0' rx='0' fill='#2b4a6f'/>
@@ -78,12 +78,12 @@
 <text x='41.0' y='1297.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='13' font-weight='bold' fill='#1d2a3a' text-anchor='start'>Tailscale exit node (home bridge)</text>
 <text x='41.0' y='1316.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>sites that block the server see his home IP (route</text>
 <text x='41.0' y='1331.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  auto / home)</text>
-<rect x='430.0' y='92.0' width='1560.0' height='1036.0' rx='6' fill='#ffffff' stroke='#2b4a6f' stroke-width='2.0'/>
+<rect x='430.0' y='92.0' width='1560.0' height='1079.0' rx='6' fill='#ffffff' stroke='#2b4a6f' stroke-width='2.0'/>
 <rect x='430.0' y='92.0' width='1560.0' height='47.0' rx='6' fill='#2b4a6f'/>
 <rect x='430.0' y='131.0' width='1560.0' height='8.0' rx='0' fill='#2b4a6f'/>
 <text x='440.0' y='111.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='14' font-weight='bold' fill='#ffffff' text-anchor='start'>PRODUCTION DROPLET 64.225.108.200 - jobhw.org (website + Electronic's control plane)</text>
-<text x='440.0' y='127.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#dbe7f5' text-anchor='start'>shared Caddy :443 -&gt; jhw-web (FastAPI + React 18/Vite; 1g, cap_drop ALL, uid 10001, no published port) + ever-jobs sidecar (1g, read-only, pinned) - 102 routes, 7 public, every other one 401 to a stranger - all state in SQLite under /data</text>
-<rect x='442.0' y='151.0' width='299.2' height='253.0' rx='6' fill='#eef7ee' stroke='#3f8f4f' stroke-width='1.5'/>
+<text x='440.0' y='127.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#dbe7f5' text-anchor='start'>shared Caddy :443 -&gt; jhw-web (FastAPI + React 18/Vite; 1g, cap_drop ALL, uid 10001, no published port) + ever-jobs sidecar (1g, read-only, pinned) - 104 routes, 7 public, every other one 401 to a stranger - all state in SQLite under /data</text>
+<rect x='442.0' y='151.0' width='299.2' height='296.0' rx='6' fill='#eef7ee' stroke='#3f8f4f' stroke-width='1.5'/>
 <text x='451.0' y='177.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='13' font-weight='bold' fill='#1d2a3a' text-anchor='start'>Control plane (autopilot.py)</text>
 <text x='451.0' y='196.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>Electronic's brain; autopilot.sqlite; lease 30</text>
 <text x='451.0' y='211.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  min = the checkpoint; 3 attempts</text>
@@ -96,10 +96,13 @@
 <text x='451.0' y='316.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  resume + cover); rejected get nothing</text>
 <text x='451.0' y='331.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>5 APPLY, best score first; a site that ended at a</text>
 <text x='451.0' y='346.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  captcha 3 times goes last</text>
-<text x='451.0' y='361.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>6 IMPROVE up to 3 rounds (fixplan)</text>
-<text x='451.0' y='376.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>states: queued, working, qualified, applied,</text>
-<text x='451.0' y='391.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  rejected, hold, needs_human, failed</text>
-<rect x='751.2' y='151.0' width='299.2' height='253.0' rx='6' fill='#f4f8fc' stroke='#5b7ea6' stroke-width='1.5'/>
+<text x='451.0' y='361.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>no form? the employer's own site, then a mail:</text>
+<text x='451.0' y='376.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  posting address = applied, jobs@/info@ =</text>
+<text x='451.0' y='391.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  emailed</text>
+<text x='451.0' y='406.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>6 IMPROVE up to 3 rounds (fixplan)</text>
+<text x='451.0' y='421.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>states: queued, working, qualified, applied,</text>
+<text x='451.0' y='436.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  rejected, hold, needs_human, failed</text>
+<rect x='751.2' y='151.0' width='299.2' height='296.0' rx='6' fill='#f4f8fc' stroke='#5b7ea6' stroke-width='1.5'/>
 <text x='760.2' y='177.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='13' font-weight='bold' fill='#1d2a3a' text-anchor='start'>Qualifier (qualify.py)</text>
 <text x='760.2' y='196.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>title veto + keyword gate (free, no model)</text>
 <text x='760.2' y='211.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>French veto (standing.py) before any model</text>
@@ -110,7 +113,7 @@
 <text x='760.2' y='286.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>bar 6 (5 for a technical title)</text>
 <text x='760.2' y='301.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>why = two words on Job Scout; every vote on</text>
 <text x='760.2' y='316.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  the job's screen</text>
-<rect x='1060.4' y='151.0' width='299.2' height='253.0' rx='6' fill='#f4f8fc' stroke='#5b7ea6' stroke-width='1.5'/>
+<rect x='1060.4' y='151.0' width='299.2' height='296.0' rx='6' fill='#f4f8fc' stroke='#5b7ea6' stroke-width='1.5'/>
 <text x='1069.4' y='177.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='13' font-weight='bold' fill='#1d2a3a' text-anchor='start'>Tailor (electronic.py +</text>
 <text x='1069.4' y='194.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='13' font-weight='bold' fill='#1d2a3a' text-anchor='start'>resume_consensus.py)</text>
 <text x='1069.4' y='213.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>an AUTHOR drafts; an auditor of a DIFFERENT</text>
@@ -126,7 +129,7 @@
 <text x='1069.4' y='363.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>DOCX + PDF + run log:</text>
 <text x='1069.4' y='378.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  resume_&lt;employer&gt;_&lt;role&gt;[_N]</text>
 <text x='1069.4' y='393.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>US job: + his US paragraph (usjob.py)</text>
-<rect x='1369.6' y='151.0' width='299.2' height='253.0' rx='6' fill='#eef7ee' stroke='#3f8f4f' stroke-width='1.5'/>
+<rect x='1369.6' y='151.0' width='299.2' height='296.0' rx='6' fill='#eef7ee' stroke='#3f8f4f' stroke-width='1.5'/>
 <text x='1378.6' y='177.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='13' font-weight='bold' fill='#1d2a3a' text-anchor='start'>Worker API (Bearer token)</text>
 <text x='1378.6' y='196.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>claim, heartbeat, report, qualify, tailor, attach,</text>
 <text x='1378.6' y='211.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  artifact, resolve, pause, requeue, confirm, kit,</text>
@@ -137,7 +140,7 @@
 <text x='1378.6' y='286.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  only its leaseholder's</text>
 <text x='1378.6' y='301.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>report -&gt; stop: stopped / handoff:gave_up /</text>
 <text x='1378.6' y='316.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  handoff:superseded / not_holder</text>
-<rect x='1678.8' y='151.0' width='299.2' height='253.0' rx='6' fill='#fdf0ee' stroke='#c0392b' stroke-width='1.5'/>
+<rect x='1678.8' y='151.0' width='299.2' height='296.0' rx='6' fill='#fdf0ee' stroke='#c0392b' stroke-width='1.5'/>
 <text x='1687.8' y='177.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='13' font-weight='bold' fill='#1d2a3a' text-anchor='start'>LLM proxy /v1 + the wallet</text>
 <text x='1687.8' y='196.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>/v1/chat/completions, /v1/models,</text>
 <text x='1687.8' y='211.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  /v1/systemone (Jev)</text>
@@ -150,147 +153,147 @@
 <text x='1687.8' y='316.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>unknown tokens charged $0.01 (estimated)</text>
 <text x='1687.8' y='331.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>refusal = 429 + Retry-After; spend_watch vs</text>
 <text x='1687.8' y='346.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  DO balance</text>
-<rect x='442.0' y='414.0' width='299.2' height='236.0' rx='6' fill='#eaf3fb' stroke='#2e7bbf' stroke-width='1.5'/>
-<text x='451.0' y='440.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='13' font-weight='bold' fill='#1d2a3a' text-anchor='start'>Electronic chat (electronic_chat.py)</text>
-<text x='451.0' y='459.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>history per user (CHAT_CAP 500) - PC and</text>
-<text x='451.0' y='474.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  phone see one conversation</text>
-<text x='451.0' y='489.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>deterministic actions BEFORE any model:</text>
-<text x='451.0' y='504.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  skip/reject &lt;job&gt;, pause, resume, stop</text>
-<text x='451.0' y='519.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>CLAIM_RX rewrites a reply that claims an</text>
-<text x='451.0' y='534.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  action that never ran</text>
-<text x='451.0' y='549.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>worker/ask + worker/answers: the engine's</text>
-<text x='451.0' y='564.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  questions (web_ask); first answer, web or</text>
-<text x='451.0' y='579.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  Telegram, wins</text>
-<rect x='751.2' y='414.0' width='299.2' height='236.0' rx='6' fill='#eaf3fb' stroke='#2e7bbf' stroke-width='1.5'/>
-<text x='760.2' y='440.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='13' font-weight='bold' fill='#1d2a3a' text-anchor='start'>Learning store on DO (profiles.py)</text>
-<text x='760.2' y='459.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>profiles.sqlite: every user's answers + rules,</text>
-<text x='760.2' y='474.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  owner-scoped</text>
-<text x='760.2' y='489.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>sources: onboarding, web, telegram, form,</text>
-<text x='760.2' y='504.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  learned</text>
-<text x='760.2' y='519.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>worker/learned: push + pull (token-scoped)</text>
-<text x='760.2' y='534.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>render_candidate_md -&gt; slot kit; his</text>
-<text x='760.2' y='549.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  candidate.md at ship (learned_sync,</text>
-<text x='760.2' y='564.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  add-only)</text>
-<text x='760.2' y='579.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>secrets refused; a model's value is never</text>
-<text x='760.2' y='594.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  stored as the user's</text>
-<rect x='1060.4' y='414.0' width='299.2' height='236.0' rx='6' fill='#f4f8fc' stroke='#5b7ea6' stroke-width='1.5'/>
-<text x='1069.4' y='440.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='13' font-weight='bold' fill='#1d2a3a' text-anchor='start'>Standby pool (pool.py)</text>
-<text x='1069.4' y='459.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>2 slots, asleep until leased; then a waitlist</text>
-<text x='1069.4' y='474.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>derived tokens HMAC(master,</text>
-<text x='1069.4' y='489.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  'worker:slotN')[:48]</text>
-<text x='1069.4' y='504.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>release: 600 s idle, 2 h when someone waits,</text>
-<text x='1069.4' y='519.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  logout / pause / stop</text>
-<text x='1069.4' y='534.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>a slot is charged to its leaseholder; never his</text>
-<text x='1069.4' y='549.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  tokens, Telegram, home IP, candidate.md,</text>
-<text x='1069.4' y='564.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  logs</text>
-<text x='1069.4' y='579.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>wipe is MEASURED before reuse</text>
-<rect x='1369.6' y='414.0' width='299.2' height='236.0' rx='6' fill='#fff6ea' stroke='#d08a2c' stroke-width='1.5'/>
-<text x='1378.6' y='440.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='13' font-weight='bold' fill='#1d2a3a' text-anchor='start'>Hand-off: 'Finish it myself'</text>
-<text x='1378.6' y='459.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>request_handoff: one at a time; a second press</text>
-<text x='1378.6' y='474.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  is refused</text>
-<text x='1378.6' y='489.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>restores the saved state (snapshot.restore):</text>
-<text x='1378.6' y='504.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  URL, values, site cookies - else refills with</text>
-<text x='1378.6' y='519.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  Submit off</text>
-<text x='1378.6' y='534.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>waits max 15 min; ends on I submitted it, Give</text>
-<text x='1378.6' y='549.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  up, Stop waiting, skip, stopped search,</text>
-<text x='1378.6' y='564.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  another hand-off</text>
-<text x='1378.6' y='579.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>French veto runs again at hand-off</text>
-<text x='1378.6' y='594.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>TICK SESSION ('ticks' on Telegram, or Job</text>
-<text x='1378.6' y='609.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  Scout): every form parked at a captcha is</text>
-<text x='1378.6' y='624.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  filled again, submitted and held 4 min; he</text>
-<text x='1378.6' y='639.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  only ticks; he leaves -&gt; the rest wait</text>
-<rect x='1678.8' y='414.0' width='299.2' height='236.0' rx='6' fill='#f4f8fc' stroke='#5b7ea6' stroke-width='1.5'/>
-<text x='1687.8' y='440.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='13' font-weight='bold' fill='#1d2a3a' text-anchor='start'>Logs + restart (his account)</text>
-<text x='1687.8' y='459.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>17 log kinds: 14 uploaded every 60 s, llm /</text>
-<text x='1687.8' y='474.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  models / cost computed here</text>
-<text x='1687.8' y='489.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>candidate = the candidate.md the twin uses</text>
-<text x='1687.8' y='504.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  now</text>
-<text x='1687.8' y='519.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>POST /api/autopilot/restart</text>
-<text x='1687.8' y='534.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  {worker|browser|all} -&gt; ONE pending -&gt;</text>
-<text x='1687.8' y='549.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  pool/desired -&gt; host agent -&gt; pool/restarted</text>
-<text x='1687.8' y='564.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  {id, ok, out}</text>
-<rect x='442.0' y='660.0' width='299.2' height='176.0' rx='6' fill='#f4f8fc' stroke='#5b7ea6' stroke-width='1.5'/>
-<text x='451.0' y='686.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='13' font-weight='bold' fill='#1d2a3a' text-anchor='start'>Frontend (React 18 + Vite)</text>
-<text x='451.0' y='705.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>11 pages + ElectronicChat, ProfileBanner</text>
-<text x='451.0' y='720.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>phone: top bar, drawer, bottom tabs, 44px</text>
-<text x='451.0' y='735.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  targets</text>
-<text x='451.0' y='750.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>Pipeline board: own scroll area, 244px columns</text>
-<text x='451.0' y='765.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>same-origin fetch only (CSP connect-src 'self')</text>
-<rect x='751.2' y='660.0' width='299.2' height='176.0' rx='6' fill='#f4f8fc' stroke='#5b7ea6' stroke-width='1.5'/>
-<text x='760.2' y='686.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='13' font-weight='bold' fill='#1d2a3a' text-anchor='start'>Pipeline + mail proof</text>
-<text x='760.2' y='705.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>tracker.py: one row per application; notes,</text>
-<text x='760.2' y='720.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  attachments, mail</text>
-<text x='760.2' y='735.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>gmail_read: gmail.readonly, 2 boxes;</text>
-<text x='760.2' y='750.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  mailmatch floor 5, a tie stays unfiled</text>
-<text x='760.2' y='765.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>Confirmed = the employer's mail filed;</text>
-<text x='760.2' y='780.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  thank-you page only = Site only (amber)</text>
-<text x='760.2' y='795.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>digest: daily with sends, weekly after a quiet</text>
-<text x='760.2' y='810.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  week</text>
-<rect x='1060.4' y='660.0' width='299.2' height='176.0' rx='6' fill='#f4f8fc' stroke='#5b7ea6' stroke-width='1.5'/>
-<text x='1069.4' y='686.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='13' font-weight='bold' fill='#1d2a3a' text-anchor='start'>Observability + security</text>
-<text x='1069.4' y='705.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>events.log -&gt; promtail -&gt; Loki -&gt; Grafana</text>
-<text x='1069.4' y='720.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>alerts -&gt; Telegram + email</text>
-<text x='1069.4' y='735.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  (ALERT_DELIVERY=0 on the twin)</text>
-<text x='1069.4' y='750.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>Perseus shield, HTTP layer only</text>
-<text x='1069.4' y='765.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>CSP script-src 'self', HSTS, spa_guard 404s</text>
-<text x='1069.4' y='780.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  probes</text>
-<text x='1069.4' y='795.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>admin console: unreadable = None, never 0</text>
-<rect x='1369.6' y='660.0' width='299.2' height='176.0' rx='6' fill='#f4f8fc' stroke='#5b7ea6' stroke-width='1.5'/>
-<text x='1378.6' y='686.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='13' font-weight='bold' fill='#1d2a3a' text-anchor='start'>noVNC proxy (novnc.py)</text>
-<text x='1378.6' y='705.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>/novnc/live -&gt; his 9090, slot N 9090+N</text>
-<text x='1378.6' y='720.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>on the twin's VPC address 10.114.0.3</text>
-<text x='1378.6' y='735.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>never on the public internet</text>
-<rect x='1678.8' y='660.0' width='299.2' height='176.0' rx='6' fill='#f4f8fc' stroke='#5b7ea6' stroke-width='1.5'/>
-<text x='1687.8' y='686.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='13' font-weight='bold' fill='#1d2a3a' text-anchor='start'>Job Scout (scout.py, scout_run.py)</text>
-<text x='1687.8' y='705.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>a search is a RUN: 122 boards, 161 with a</text>
-<text x='1687.8' y='720.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  company; Stop / Continue</text>
-<text x='1687.8' y='735.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>boards sweep: 31,647 boards on 12 ATS, every</text>
-<text x='1687.8' y='750.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  24 h</text>
-<text x='1687.8' y='765.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>ats_feed 6 h, Stapply 2 d, Israeli Tech Map 2 d,</text>
-<text x='1687.8' y='780.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  startup-db 7 d, careers JSON-LD</text>
-<text x='1687.8' y='795.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>ever-jobs live: 107 boards, 39 ATS, 15 other,</text>
-<text x='1687.8' y='810.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  100 per board</text>
-<text x='1687.8' y='825.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>last 30 days only; a title in 32 forms</text>
-<rect x='442.0' y='848.0' width='1536.0' height='268.0' rx='6' fill='#fafcff' stroke='#b8c6d6' stroke-width='1.5' stroke-dasharray='6,4'/>
-<text x='454.0' y='870.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='13' font-weight='bold' fill='#2b4a6f' text-anchor='start'>ELECTRONIC, PER JOB - LangGraph on the twin (SqliteSaver checkpoint), every decision made here on jobhw.org</text>
-<rect x='495.0' y='890.0' width='200.0' height='62.0' rx='6' fill='#eef7ee' stroke='#3f8f4f' stroke-width='1.5'/>
-<text x='595.0' y='912.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='14' font-weight='bold' fill='#1d2a3a' text-anchor='middle'>fetch</text>
-<text x='595.0' y='930.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='10' font-weight='normal' fill='#33475b' text-anchor='middle'>posting text; WAF page -&gt; home</text>
-<text x='595.0' y='943.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='10' font-weight='normal' fill='#33475b' text-anchor='middle'>bridge</text>
-<rect x='741.0' y='890.0' width='200.0' height='62.0' rx='6' fill='#eef7ee' stroke='#3f8f4f' stroke-width='1.5'/>
-<text x='841.0' y='912.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='14' font-weight='bold' fill='#1d2a3a' text-anchor='middle'>qualify</text>
-<text x='841.0' y='930.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='10' font-weight='normal' fill='#33475b' text-anchor='middle'>jobhw.org decides; models advise</text>
-<path d='M697.0,921.0 L739.0,921.0' fill='none' stroke='#c0392b' stroke-width='2' marker-end='url(#ah)'/>
-<rect x='987.0' y='890.0' width='200.0' height='62.0' rx='6' fill='#eef7ee' stroke='#3f8f4f' stroke-width='1.5'/>
-<text x='1087.0' y='912.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='14' font-weight='bold' fill='#1d2a3a' text-anchor='middle'>tailor</text>
-<text x='1087.0' y='930.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='10' font-weight='normal' fill='#33475b' text-anchor='middle'>his documents + Pipeline card</text>
-<path d='M943.0,921.0 L985.0,921.0' fill='none' stroke='#c0392b' stroke-width='2' marker-end='url(#ah)'/>
-<rect x='1233.0' y='890.0' width='200.0' height='62.0' rx='6' fill='#eef7ee' stroke='#3f8f4f' stroke-width='1.5'/>
-<text x='1333.0' y='912.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='14' font-weight='bold' fill='#1d2a3a' text-anchor='middle'>browser_ok</text>
-<text x='1333.0' y='930.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='10' font-weight='normal' fill='#33475b' text-anchor='middle'>Chrome answers CDP?</text>
-<path d='M1189.0,921.0 L1231.0,921.0' fill='none' stroke='#c0392b' stroke-width='2' marker-end='url(#ah)'/>
-<rect x='1479.0' y='890.0' width='200.0' height='62.0' rx='6' fill='#fff6ea' stroke='#d08a2c' stroke-width='1.5'/>
-<text x='1579.0' y='912.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='14' font-weight='bold' fill='#1d2a3a' text-anchor='middle'>apply</text>
-<text x='1579.0' y='930.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='10' font-weight='normal' fill='#33475b' text-anchor='middle'>engine under watchdogs</text>
-<path d='M1435.0,921.0 L1477.0,921.0' fill='none' stroke='#c0392b' stroke-width='2' marker-end='url(#ah)'/>
-<rect x='1725.0' y='890.0' width='200.0' height='62.0' rx='6' fill='#eef7ee' stroke='#3f8f4f' stroke-width='1.5'/>
-<text x='1825.0' y='912.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='14' font-weight='bold' fill='#1d2a3a' text-anchor='middle'>finish</text>
-<text x='1825.0' y='930.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='10' font-weight='normal' fill='#33475b' text-anchor='middle'>report, proof, Telegram if APPLIED</text>
-<path d='M1681.0,921.0 L1723.0,921.0' fill='none' stroke='#c0392b' stroke-width='2' marker-end='url(#ah)'/>
-<path d='M1579.0,952.0 C1579.0,990.0 1333.0,990.0 1333.0,956.0' fill='none' stroke='#d08a2c' stroke-width='2' stroke-dasharray='5,4' marker-end='url(#ah)'/>
-<text x='1456.0' y='1002.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#b0651a' text-anchor='middle'>reset_browser (stalled -&gt; retry once)</text>
-<rect x='495.0' y='1018.0' width='446.0' height='38.0' rx='4' fill='#e8f0f9' stroke='#9fb4cc' stroke-width='1.0'/>
-<text x='503.0' y='1033.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='bold' fill='#2b4a6f' text-anchor='start'>SCREEN (every job first)</text>
-<text x='503.0' y='1048.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='10' font-weight='normal' fill='#2b4a6f' text-anchor='start'>fetch + qualify, then parked as 'qualified'</text>
-<rect x='987.0' y='1018.0' width='200.0' height='38.0' rx='4' fill='#e8f0f9' stroke='#9fb4cc' stroke-width='1.0'/>
-<text x='995.0' y='1033.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='bold' fill='#2b4a6f' text-anchor='start'>TAILOR-ALL</text>
-<text x='995.0' y='1048.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='10' font-weight='normal' fill='#2b4a6f' text-anchor='start'>documents + Pipeline card, parked</text>
-<rect x='1233.0' y='1018.0' width='692.0' height='38.0' rx='4' fill='#e8f0f9' stroke='#9fb4cc' stroke-width='1.0'/>
-<text x='1241.0' y='1033.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='bold' fill='#2b4a6f' text-anchor='start'>APPLY (best score first)</text>
-<text x='1241.0' y='1048.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='10' font-weight='normal' fill='#2b4a6f' text-anchor='start'>browser_ok -&gt; apply -&gt; finish</text>
-<text x='454.0' y='1076.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='10' font-weight='normal' fill='#33475b' text-anchor='start'>then IMPROVE (fixplan, up to 3 rounds; his answers first, then the 3-vendor panel)  |  outcomes: APPLIED only on the site's confirmation | needs_human (filled to Review) | stuck 240 s without progress | human check held 300 s -&gt; TICK NEEDED | board only | site blocked -&gt; home bridge |</text>
-<text x='454.0' y='1090.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='10' font-weight='normal' fill='#33475b' text-anchor='start'>skipped / paused by him | failed attempt -&gt; retried (max 3)</text>
-<text x='454.0' y='1108.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='10' font-weight='bold' fill='#1d2a3a' text-anchor='start'>LangGraph RetryPolicy on the network nodes: a crashed job resumes at its node; a dead worker's job resumes at the lease (30 min).</text>
+<rect x='442.0' y='457.0' width='299.2' height='236.0' rx='6' fill='#eaf3fb' stroke='#2e7bbf' stroke-width='1.5'/>
+<text x='451.0' y='483.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='13' font-weight='bold' fill='#1d2a3a' text-anchor='start'>Electronic chat (electronic_chat.py)</text>
+<text x='451.0' y='502.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>history per user (CHAT_CAP 500) - PC and</text>
+<text x='451.0' y='517.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  phone see one conversation</text>
+<text x='451.0' y='532.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>deterministic actions BEFORE any model:</text>
+<text x='451.0' y='547.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  skip/reject &lt;job&gt;, pause, resume, stop</text>
+<text x='451.0' y='562.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>CLAIM_RX rewrites a reply that claims an</text>
+<text x='451.0' y='577.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  action that never ran</text>
+<text x='451.0' y='592.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>worker/ask + worker/answers: the engine's</text>
+<text x='451.0' y='607.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  questions (web_ask); first answer, web or</text>
+<text x='451.0' y='622.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  Telegram, wins</text>
+<rect x='751.2' y='457.0' width='299.2' height='236.0' rx='6' fill='#eaf3fb' stroke='#2e7bbf' stroke-width='1.5'/>
+<text x='760.2' y='483.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='13' font-weight='bold' fill='#1d2a3a' text-anchor='start'>Learning store on DO (profiles.py)</text>
+<text x='760.2' y='502.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>profiles.sqlite: every user's answers + rules,</text>
+<text x='760.2' y='517.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  owner-scoped</text>
+<text x='760.2' y='532.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>sources: onboarding, web, telegram, form,</text>
+<text x='760.2' y='547.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  learned</text>
+<text x='760.2' y='562.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>worker/learned: push + pull (token-scoped)</text>
+<text x='760.2' y='577.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>render_candidate_md -&gt; slot kit; his</text>
+<text x='760.2' y='592.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  candidate.md at ship (learned_sync,</text>
+<text x='760.2' y='607.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  add-only)</text>
+<text x='760.2' y='622.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>secrets refused; a model's value is never</text>
+<text x='760.2' y='637.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  stored as the user's</text>
+<rect x='1060.4' y='457.0' width='299.2' height='236.0' rx='6' fill='#f4f8fc' stroke='#5b7ea6' stroke-width='1.5'/>
+<text x='1069.4' y='483.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='13' font-weight='bold' fill='#1d2a3a' text-anchor='start'>Standby pool (pool.py)</text>
+<text x='1069.4' y='502.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>2 slots, asleep until leased; then a waitlist</text>
+<text x='1069.4' y='517.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>derived tokens HMAC(master,</text>
+<text x='1069.4' y='532.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  'worker:slotN')[:48]</text>
+<text x='1069.4' y='547.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>release: 600 s idle, 2 h when someone waits,</text>
+<text x='1069.4' y='562.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  logout / pause / stop</text>
+<text x='1069.4' y='577.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>a slot is charged to its leaseholder; never his</text>
+<text x='1069.4' y='592.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  tokens, Telegram, home IP, candidate.md,</text>
+<text x='1069.4' y='607.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  logs</text>
+<text x='1069.4' y='622.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>wipe is MEASURED before reuse</text>
+<rect x='1369.6' y='457.0' width='299.2' height='236.0' rx='6' fill='#fff6ea' stroke='#d08a2c' stroke-width='1.5'/>
+<text x='1378.6' y='483.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='13' font-weight='bold' fill='#1d2a3a' text-anchor='start'>Hand-off: 'Finish it myself'</text>
+<text x='1378.6' y='502.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>request_handoff: one at a time; a second press</text>
+<text x='1378.6' y='517.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  is refused</text>
+<text x='1378.6' y='532.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>restores the saved state (snapshot.restore):</text>
+<text x='1378.6' y='547.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  URL, values, site cookies - else refills with</text>
+<text x='1378.6' y='562.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  Submit off</text>
+<text x='1378.6' y='577.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>waits max 15 min; ends on I submitted it, Give</text>
+<text x='1378.6' y='592.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  up, Stop waiting, skip, stopped search,</text>
+<text x='1378.6' y='607.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  another hand-off</text>
+<text x='1378.6' y='622.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>French veto runs again at hand-off</text>
+<text x='1378.6' y='637.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>TICK SESSION ('ticks' on Telegram, or Job</text>
+<text x='1378.6' y='652.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  Scout): every form parked at a captcha is</text>
+<text x='1378.6' y='667.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  filled again, submitted and held 4 min; he</text>
+<text x='1378.6' y='682.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  only ticks; he leaves -&gt; the rest wait</text>
+<rect x='1678.8' y='457.0' width='299.2' height='236.0' rx='6' fill='#f4f8fc' stroke='#5b7ea6' stroke-width='1.5'/>
+<text x='1687.8' y='483.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='13' font-weight='bold' fill='#1d2a3a' text-anchor='start'>Logs + restart (his account)</text>
+<text x='1687.8' y='502.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>17 log kinds: 14 uploaded every 60 s, llm /</text>
+<text x='1687.8' y='517.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  models / cost computed here</text>
+<text x='1687.8' y='532.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>candidate = the candidate.md the twin uses</text>
+<text x='1687.8' y='547.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  now</text>
+<text x='1687.8' y='562.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>POST /api/autopilot/restart</text>
+<text x='1687.8' y='577.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  {worker|browser|all} -&gt; ONE pending -&gt;</text>
+<text x='1687.8' y='592.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  pool/desired -&gt; host agent -&gt; pool/restarted</text>
+<text x='1687.8' y='607.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  {id, ok, out}</text>
+<rect x='442.0' y='703.0' width='299.2' height='176.0' rx='6' fill='#f4f8fc' stroke='#5b7ea6' stroke-width='1.5'/>
+<text x='451.0' y='729.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='13' font-weight='bold' fill='#1d2a3a' text-anchor='start'>Frontend (React 18 + Vite)</text>
+<text x='451.0' y='748.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>11 pages + ElectronicChat, ProfileBanner</text>
+<text x='451.0' y='763.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>phone: top bar, drawer, bottom tabs, 44px</text>
+<text x='451.0' y='778.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  targets</text>
+<text x='451.0' y='793.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>Pipeline board: own scroll area, 244px columns</text>
+<text x='451.0' y='808.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>same-origin fetch only (CSP connect-src 'self')</text>
+<rect x='751.2' y='703.0' width='299.2' height='176.0' rx='6' fill='#f4f8fc' stroke='#5b7ea6' stroke-width='1.5'/>
+<text x='760.2' y='729.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='13' font-weight='bold' fill='#1d2a3a' text-anchor='start'>Pipeline + mail proof</text>
+<text x='760.2' y='748.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>tracker.py: one row per application; notes,</text>
+<text x='760.2' y='763.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  attachments, mail</text>
+<text x='760.2' y='778.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>gmail_read: gmail.readonly, 2 boxes;</text>
+<text x='760.2' y='793.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  mailmatch floor 5, a tie stays unfiled</text>
+<text x='760.2' y='808.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>Confirmed = the employer's mail filed;</text>
+<text x='760.2' y='823.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  thank-you page only = Site only (amber)</text>
+<text x='760.2' y='838.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>digest: daily with sends, weekly after a quiet</text>
+<text x='760.2' y='853.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  week</text>
+<rect x='1060.4' y='703.0' width='299.2' height='176.0' rx='6' fill='#f4f8fc' stroke='#5b7ea6' stroke-width='1.5'/>
+<text x='1069.4' y='729.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='13' font-weight='bold' fill='#1d2a3a' text-anchor='start'>Observability + security</text>
+<text x='1069.4' y='748.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>events.log -&gt; promtail -&gt; Loki -&gt; Grafana</text>
+<text x='1069.4' y='763.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>alerts -&gt; Telegram + email</text>
+<text x='1069.4' y='778.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  (ALERT_DELIVERY=0 on the twin)</text>
+<text x='1069.4' y='793.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>Perseus shield, HTTP layer only</text>
+<text x='1069.4' y='808.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>CSP script-src 'self', HSTS, spa_guard 404s</text>
+<text x='1069.4' y='823.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  probes</text>
+<text x='1069.4' y='838.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>admin console: unreadable = None, never 0</text>
+<rect x='1369.6' y='703.0' width='299.2' height='176.0' rx='6' fill='#f4f8fc' stroke='#5b7ea6' stroke-width='1.5'/>
+<text x='1378.6' y='729.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='13' font-weight='bold' fill='#1d2a3a' text-anchor='start'>noVNC proxy (novnc.py)</text>
+<text x='1378.6' y='748.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>/novnc/live -&gt; his 9090, slot N 9090+N</text>
+<text x='1378.6' y='763.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>on the twin's VPC address 10.114.0.3</text>
+<text x='1378.6' y='778.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>never on the public internet</text>
+<rect x='1678.8' y='703.0' width='299.2' height='176.0' rx='6' fill='#f4f8fc' stroke='#5b7ea6' stroke-width='1.5'/>
+<text x='1687.8' y='729.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='13' font-weight='bold' fill='#1d2a3a' text-anchor='start'>Job Scout (scout.py, scout_run.py)</text>
+<text x='1687.8' y='748.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>a search is a RUN: 122 boards, 161 with a</text>
+<text x='1687.8' y='763.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  company; Stop / Continue</text>
+<text x='1687.8' y='778.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>boards sweep: 31,647 boards on 12 ATS, every</text>
+<text x='1687.8' y='793.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  24 h</text>
+<text x='1687.8' y='808.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>ats_feed 6 h, Stapply 2 d, Israeli Tech Map 2 d,</text>
+<text x='1687.8' y='823.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  startup-db 7 d, careers JSON-LD</text>
+<text x='1687.8' y='838.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>ever-jobs live: 107 boards, 39 ATS, 15 other,</text>
+<text x='1687.8' y='853.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  100 per board</text>
+<text x='1687.8' y='868.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>last 30 days only; a title in 32 forms</text>
+<rect x='442.0' y='891.0' width='1536.0' height='268.0' rx='6' fill='#fafcff' stroke='#b8c6d6' stroke-width='1.5' stroke-dasharray='6,4'/>
+<text x='454.0' y='913.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='13' font-weight='bold' fill='#2b4a6f' text-anchor='start'>ELECTRONIC, PER JOB - LangGraph on the twin (SqliteSaver checkpoint), every decision made here on jobhw.org</text>
+<rect x='495.0' y='933.0' width='200.0' height='62.0' rx='6' fill='#eef7ee' stroke='#3f8f4f' stroke-width='1.5'/>
+<text x='595.0' y='955.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='14' font-weight='bold' fill='#1d2a3a' text-anchor='middle'>fetch</text>
+<text x='595.0' y='973.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='10' font-weight='normal' fill='#33475b' text-anchor='middle'>posting text; WAF page -&gt; home</text>
+<text x='595.0' y='986.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='10' font-weight='normal' fill='#33475b' text-anchor='middle'>bridge</text>
+<rect x='741.0' y='933.0' width='200.0' height='62.0' rx='6' fill='#eef7ee' stroke='#3f8f4f' stroke-width='1.5'/>
+<text x='841.0' y='955.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='14' font-weight='bold' fill='#1d2a3a' text-anchor='middle'>qualify</text>
+<text x='841.0' y='973.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='10' font-weight='normal' fill='#33475b' text-anchor='middle'>jobhw.org decides; models advise</text>
+<path d='M697.0,964.0 L739.0,964.0' fill='none' stroke='#c0392b' stroke-width='2' marker-end='url(#ah)'/>
+<rect x='987.0' y='933.0' width='200.0' height='62.0' rx='6' fill='#eef7ee' stroke='#3f8f4f' stroke-width='1.5'/>
+<text x='1087.0' y='955.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='14' font-weight='bold' fill='#1d2a3a' text-anchor='middle'>tailor</text>
+<text x='1087.0' y='973.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='10' font-weight='normal' fill='#33475b' text-anchor='middle'>his documents + Pipeline card</text>
+<path d='M943.0,964.0 L985.0,964.0' fill='none' stroke='#c0392b' stroke-width='2' marker-end='url(#ah)'/>
+<rect x='1233.0' y='933.0' width='200.0' height='62.0' rx='6' fill='#eef7ee' stroke='#3f8f4f' stroke-width='1.5'/>
+<text x='1333.0' y='955.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='14' font-weight='bold' fill='#1d2a3a' text-anchor='middle'>browser_ok</text>
+<text x='1333.0' y='973.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='10' font-weight='normal' fill='#33475b' text-anchor='middle'>Chrome answers CDP?</text>
+<path d='M1189.0,964.0 L1231.0,964.0' fill='none' stroke='#c0392b' stroke-width='2' marker-end='url(#ah)'/>
+<rect x='1479.0' y='933.0' width='200.0' height='62.0' rx='6' fill='#fff6ea' stroke='#d08a2c' stroke-width='1.5'/>
+<text x='1579.0' y='955.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='14' font-weight='bold' fill='#1d2a3a' text-anchor='middle'>apply</text>
+<text x='1579.0' y='973.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='10' font-weight='normal' fill='#33475b' text-anchor='middle'>engine under watchdogs</text>
+<path d='M1435.0,964.0 L1477.0,964.0' fill='none' stroke='#c0392b' stroke-width='2' marker-end='url(#ah)'/>
+<rect x='1725.0' y='933.0' width='200.0' height='62.0' rx='6' fill='#eef7ee' stroke='#3f8f4f' stroke-width='1.5'/>
+<text x='1825.0' y='955.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='14' font-weight='bold' fill='#1d2a3a' text-anchor='middle'>finish</text>
+<text x='1825.0' y='973.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='10' font-weight='normal' fill='#33475b' text-anchor='middle'>report, proof, Telegram if APPLIED</text>
+<path d='M1681.0,964.0 L1723.0,964.0' fill='none' stroke='#c0392b' stroke-width='2' marker-end='url(#ah)'/>
+<path d='M1579.0,995.0 C1579.0,1033.0 1333.0,1033.0 1333.0,999.0' fill='none' stroke='#d08a2c' stroke-width='2' stroke-dasharray='5,4' marker-end='url(#ah)'/>
+<text x='1456.0' y='1045.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#b0651a' text-anchor='middle'>reset_browser (stalled -&gt; retry once)</text>
+<rect x='495.0' y='1061.0' width='446.0' height='38.0' rx='4' fill='#e8f0f9' stroke='#9fb4cc' stroke-width='1.0'/>
+<text x='503.0' y='1076.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='bold' fill='#2b4a6f' text-anchor='start'>SCREEN (every job first)</text>
+<text x='503.0' y='1091.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='10' font-weight='normal' fill='#2b4a6f' text-anchor='start'>fetch + qualify, then parked as 'qualified'</text>
+<rect x='987.0' y='1061.0' width='200.0' height='38.0' rx='4' fill='#e8f0f9' stroke='#9fb4cc' stroke-width='1.0'/>
+<text x='995.0' y='1076.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='bold' fill='#2b4a6f' text-anchor='start'>TAILOR-ALL</text>
+<text x='995.0' y='1091.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='10' font-weight='normal' fill='#2b4a6f' text-anchor='start'>documents + Pipeline card, parked</text>
+<rect x='1233.0' y='1061.0' width='692.0' height='38.0' rx='4' fill='#e8f0f9' stroke='#9fb4cc' stroke-width='1.0'/>
+<text x='1241.0' y='1076.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='bold' fill='#2b4a6f' text-anchor='start'>APPLY (best score first)</text>
+<text x='1241.0' y='1091.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='10' font-weight='normal' fill='#2b4a6f' text-anchor='start'>browser_ok -&gt; apply -&gt; finish</text>
+<text x='454.0' y='1119.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='10' font-weight='normal' fill='#33475b' text-anchor='start'>then IMPROVE (fixplan, up to 3 rounds; his answers first, then the 3-vendor panel)  |  outcomes: APPLIED only on the site's confirmation | needs_human (filled to Review) | stuck 240 s without progress | human check held 300 s -&gt; TICK NEEDED | board only | site blocked -&gt; home bridge |</text>
+<text x='454.0' y='1133.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='10' font-weight='normal' fill='#33475b' text-anchor='start'>skipped / paused by him | failed attempt -&gt; retried (max 3)</text>
+<text x='454.0' y='1151.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='10' font-weight='bold' fill='#1d2a3a' text-anchor='start'>LangGraph RetryPolicy on the network nodes: a crashed job resumes at its node; a dead worker's job resumes at the lease (30 min).</text>
 <rect x='2050.0' y='92.0' width='570.0' height='587.0' rx='6' fill='#ffffff' stroke='#7b3a98' stroke-width='2.0'/>
 <rect x='2050.0' y='92.0' width='570.0' height='47.0' rx='6' fill='#7b3a98'/>
 <rect x='2050.0' y='131.0' width='570.0' height='8.0' rx='0' fill='#7b3a98'/>
@@ -361,130 +364,130 @@
 <text x='2071.0' y='1220.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  teamlock)</text>
 <text x='2071.0' y='1235.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>web-deploy.yml: manual only</text>
 <text x='2071.0' y='1250.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>gitleaks allowlist 9 of 9; CLAUDE.md 39,951 of 40,000 bytes</text>
-<rect x='430.0' y='1198.0' width='1560.0' height='782.0' rx='6' fill='#ffffff' stroke='#2b4a6f' stroke-width='2.0'/>
-<rect x='430.0' y='1198.0' width='1560.0' height='47.0' rx='6' fill='#2b4a6f'/>
-<rect x='430.0' y='1237.0' width='1560.0' height='8.0' rx='0' fill='#2b4a6f'/>
-<text x='440.0' y='1217.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='14' font-weight='bold' fill='#ffffff' text-anchor='start'>STAGING TWIN 165.245.244.174 - Electronic's 24/7 runtime</text>
-<text x='440.0' y='1233.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#dbe7f5' text-anchor='start'>compose project jhw-autopilot, /opt/jhw-autopilot - 9 services: browser, stagehand, worker, bot always; tailscale (profile home); 2 slots x (browser + worker) (profile pool) - 4 GB swap</text>
-<rect x='442.0' y='1257.0' width='330.0' height='208.0' rx='6' fill='#eef7ee' stroke='#3f8f4f' stroke-width='1.5'/>
-<text x='451.0' y='1283.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='13' font-weight='bold' fill='#1d2a3a' text-anchor='start'>jhw-ap-worker (autopilot_worker.py,</text>
-<text x='451.0' y='1300.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='13' font-weight='bold' fill='#1d2a3a' text-anchor='start'>768m)</text>
-<text x='451.0' y='1319.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>first every pass: learn_sync (push + pull), then claim</text>
-<text x='451.0' y='1334.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>LangGraph per job; idle poll 10 s; outage back-off</text>
-<text x='451.0' y='1349.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  max 60 s</text>
-<text x='451.0' y='1364.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>watchdogs: no progress 240 s, silence 420 s, human</text>
-<text x='451.0' y='1379.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  check held 300 s, loop 600 s</text>
-<text x='451.0' y='1394.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>web_ask: relays open questions to the site every 5 s</text>
-<text x='451.0' y='1409.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>board_redirect: never signs in to a board</text>
-<text x='451.0' y='1424.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>uploads 14 log kinds every 60 s</text>
-<text x='451.0' y='1439.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>init: true; force-recreated every deploy (code is</text>
-<text x='451.0' y='1454.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  bind-mounted)</text>
-<rect x='442.0' y='1473.0' width='330.0' height='71.0' rx='6' fill='#fff6ea' stroke='#d08a2c' stroke-width='1.5'/>
-<text x='451.0' y='1499.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='13' font-weight='bold' fill='#1d2a3a' text-anchor='start'>jhw-ap-bot (jhw_bot.py, 256m)</text>
-<text x='451.0' y='1518.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>the ONE Telegram poller; routes his messages to</text>
-<text x='451.0' y='1533.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  Electronic</text>
-<rect x='442.0' y='1552.0' width='330.0' height='101.0' rx='6' fill='#f4f8fc' stroke='#5b7ea6' stroke-width='1.5'/>
-<text x='451.0' y='1578.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='13' font-weight='bold' fill='#1d2a3a' text-anchor='start'>jhw-ap-tailscale (profile home)</text>
-<text x='451.0' y='1597.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>tailscale v1.104.7: exit node = his PC, proxy :1055</text>
-<text x='451.0' y='1612.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>on only when autopilot.env has TS_AUTHKEY</text>
-<text x='451.0' y='1627.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>route home -&gt; Chrome relaunched with</text>
-<text x='451.0' y='1642.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  --proxy-server</text>
-<rect x='782.0' y='1257.0' width='430.0' height='146.0' rx='6' fill='#fff6ea' stroke='#d08a2c' stroke-width='1.5'/>
-<text x='791.0' y='1283.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='13' font-weight='bold' fill='#1d2a3a' text-anchor='start'>Apply engine (agent.py -&gt; drivers), routing order</text>
-<text x='791.0' y='1302.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>1 resume tab (a continuation on the open form) -&gt; llm_driver</text>
-<text x='791.0' y='1317.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>2 LinkedIn Easy Apply  3 GE Vernova Workday  4 Greenhouse (from 2</text>
-<text x='791.0' y='1332.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  recordings)  5 Ashby  6 iCIMS  7 Workday</text>
-<text x='791.0' y='1347.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>8 schema-first ATS (Greenhouse API, Ashby GraphQL, Rippling, Lever)</text>
-<text x='791.0' y='1362.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  -&gt; llm_driver + formschema</text>
-<text x='791.0' y='1377.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>9 anything else -&gt; llm_driver (Stagehand only if JHW_STAGEHAND=1,</text>
-<text x='791.0' y='1392.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  default off)</text>
-<rect x='782.0' y='1411.0' width='430.0' height='446.0' rx='6' fill='#fff6ea' stroke='#d08a2c' stroke-width='1.5'/>
-<text x='791.0' y='1437.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='13' font-weight='bold' fill='#1d2a3a' text-anchor='start'>Answer ladder, per page (llm_driver.run), IN ORDER</text>
-<text x='791.0' y='1456.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>0 KNOWN ANSWERS (known.py): candidate.md in any wording, no</text>
-<text x='791.0' y='1471.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  model, ~1 ms - every ladder, radio groups, and the one door to his</text>
-<text x='791.0' y='1486.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  phone (ask.py)</text>
-<text x='791.0' y='1501.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>web components: every reader crosses shadow roots (deepdom.py) -</text>
-<text x='791.0' y='1516.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  SmartRecruiters' whole form</text>
-<text x='791.0' y='1531.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>1 schema prefill (formschema): the ATS's own form; deterministic</text>
-<text x='791.0' y='1546.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  fields from his facts, the rest in ONE batched call; self-declarations</text>
-<text x='791.0' y='1561.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  never in the prompt</text>
-<text x='791.0' y='1576.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>2 intents: Jev routes each required question to one of HIS stored</text>
-<text x='791.0' y='1591.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  answers; code types it</text>
-<text x='791.0' y='1606.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>3 PlayJev: Jev places values, Playwright fills and reads back</text>
-<text x='791.0' y='1621.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>4 ladder per field: US presence -&gt; place -&gt; salary -&gt; languages -&gt;</text>
-<text x='791.0' y='1636.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  recorded -&gt; learned -&gt; start date -&gt; written facts -&gt; profile; closed</text>
-<text x='791.0' y='1651.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  lists: rule -&gt; 3-LLM panel -&gt; the human</text>
-<text x='791.0' y='1666.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>5 FORM AGENT (formagent.py): two or more fields still open -&gt;</text>
-<text x='791.0' y='1681.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  Nemotron 3.5 Super VL plans the page in one look</text>
-<text x='791.0' y='1696.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>6 jev-step: Jev picks the next action</text>
-<text x='791.0' y='1711.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>7 text model jhw-driver -&gt; driver2 -&gt; driver3 (via /v1) only when Jev</text>
-<text x='791.0' y='1726.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  abstains</text>
-<text x='791.0' y='1741.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>8 ANSWER BOOK (answerbook.py): an open question is answered</text>
-<text x='791.0' y='1756.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  from candidate.md + portfolio + LinkedIn + cover letter</text>
-<text x='791.0' y='1771.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>his phone: only a fact nobody wrote down, or a code. Page trouble is</text>
-<text x='791.0' y='1786.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  parked, never asked</text>
-<text x='791.0' y='1801.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>Submit only on a recognised button; the SITE's words decide</text>
-<text x='791.0' y='1816.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  (confirm.py)</text>
-<text x='791.0' y='1831.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>salary, gender, race, veteran, disability, visa: never a model</text>
-<text x='791.0' y='1846.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  (choose.SENSITIVE)</text>
-<rect x='1222.0' y='1257.0' width='380.0' height='161.0' rx='6' fill='#fdf0ee' stroke='#c0392b' stroke-width='1.5'/>
-<text x='1231.0' y='1283.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='13' font-weight='bold' fill='#1d2a3a' text-anchor='start'>Standing rules (standing.py - ONE home)</text>
-<text x='1231.0' y='1302.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>French veto: requires French, written in French, or a French</text>
-<text x='1231.0' y='1317.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  title (F/H, H/F, Chef de projet, Confirme) - at qualify AND at</text>
-<text x='1231.0' y='1332.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  hand-off</text>
-<text x='1231.0' y='1347.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>rules typed on Telegram -&gt; out/rules.json -&gt; the veto</text>
-<text x='1231.0' y='1362.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>start date = today + notice period: 2 weeks 14, 1 month 30,</text>
-<text x='1231.0' y='1377.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  3 months 90, immediately 7, none 30 - in the field's format</text>
-<text x='1231.0' y='1392.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>salary: one home = candidate.md, never learned; 'base</text>
-<text x='1231.0' y='1407.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  salary ..., plus bonus' only where the form has room</text>
-<rect x='1222.0' y='1426.0' width='380.0' height='131.0' rx='6' fill='#eaf3fb' stroke='#2e7bbf' stroke-width='1.5'/>
-<text x='1231.0' y='1452.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='13' font-weight='bold' fill='#1d2a3a' text-anchor='start'>Learning loop (memory.sqlite + learnsync)</text>
-<text x='1231.0' y='1471.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>stored only when source = human or site-confirmed; a</text>
-<text x='1231.0' y='1486.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  model's value = model:&lt;via&gt;</text>
-<text x='1231.0' y='1501.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>push every 60 s -&gt; profiles.sqlite on DO; pull -&gt; memory</text>
-<text x='1231.0' y='1516.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  (source server) + rules.json</text>
-<text x='1231.0' y='1531.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>one junk rule, four doors: widget words, start dates, salaries,</text>
-<text x='1231.0' y='1546.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  ID numbers, questions back</text>
-<rect x='1222.0' y='1565.0' width='380.0' height='131.0' rx='6' fill='#eef7ee' stroke='#3f8f4f' stroke-width='1.5'/>
-<text x='1231.0' y='1591.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='13' font-weight='bold' fill='#1d2a3a' text-anchor='start'>Proof of a submission (confirm.py)</text>
-<text x='1231.0' y='1610.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>APPLIED only on the site's own words or an id it minted</text>
-<text x='1231.0' y='1625.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>postmortem: a saved thank-you page moves the card (pass</text>
-<text x='1231.0' y='1640.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  time-boxed to 20 s)</text>
-<text x='1231.0' y='1655.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>live tabs re-read every 20 s: he finished it -&gt; APPLIED</text>
-<text x='1231.0' y='1670.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>green Confirmed only when the employer's mail is filed on</text>
-<text x='1231.0' y='1685.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  jobhw.org</text>
-<rect x='1612.0' y='1257.0' width='366.0' height='101.0' rx='6' fill='#f4f8fc' stroke='#5b7ea6' stroke-width='1.5'/>
-<text x='1621.0' y='1283.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='13' font-weight='bold' fill='#1d2a3a' text-anchor='start'>jhw-ap-browser (1536m)</text>
-<text x='1621.0' y='1302.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>Google Chrome in Xvfb, CDP 127.0.0.1:9222 (shared</text>
-<text x='1621.0' y='1317.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  netns)</text>
-<text x='1621.0' y='1332.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>noVNC :9090 on 127.0.0.1 + VPC only</text>
-<text x='1621.0' y='1347.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>snapshot on stop: URL, values, site cookies (chmod 600)</text>
-<rect x='1612.0' y='1366.0' width='366.0' height='71.0' rx='6' fill='#f4f8fc' stroke='#5b7ea6' stroke-width='1.5'/>
-<text x='1621.0' y='1392.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='13' font-weight='bold' fill='#1d2a3a' text-anchor='start'>jhw-ap-stagehand (:8081, 768m)</text>
-<text x='1621.0' y='1411.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>PlayJev sidecar: @filed/playjev 0.1.0</text>
-<text x='1621.0' y='1426.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>Stagehand's agent off by default</text>
-<rect x='1612.0' y='1445.0' width='366.0' height='101.0' rx='6' fill='#f4f8fc' stroke='#5b7ea6' stroke-width='1.5'/>
-<text x='1621.0' y='1471.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='13' font-weight='bold' fill='#1d2a3a' text-anchor='start'>Standby slots 1 + 2 (profile pool)</text>
-<text x='1621.0' y='1490.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>browser 1024m + worker 512m each; noVNC 9091 / 9092</text>
-<text x='1621.0' y='1505.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>JHW_SLOT: no Telegram, no home IP, no log upload</text>
-<text x='1621.0' y='1520.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>kit = the leaseholder's candidate.md; another owner -&gt;</text>
-<text x='1621.0' y='1535.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  the worker exits</text>
-<rect x='1612.0' y='1554.0' width='366.0' height='101.0' rx='6' fill='#fff6ea' stroke='#d08a2c' stroke-width='1.5'/>
-<text x='1621.0' y='1580.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='13' font-weight='bold' fill='#1d2a3a' text-anchor='start'>Stop signals the worker obeys</text>
-<text x='1621.0' y='1599.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>report -&gt; stop: stopped, handoff:gave_up,</text>
-<text x='1621.0' y='1614.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  handoff:superseded, not_holder</text>
-<text x='1621.0' y='1629.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>Telegram next / skip / pause -&gt; out/autopilot.control</text>
-<text x='1621.0' y='1644.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>Pause on the page reaches the engine at its next report</text>
-<rect x='442.0' y='1867.0' width='763.0' height='101.0' rx='6' fill='#f4f8fc' stroke='#5b7ea6' stroke-width='1.5'/>
-<text x='451.0' y='1893.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='13' font-weight='bold' fill='#1d2a3a' text-anchor='start'>Shared volume ./out (the hand-offs, all files)</text>
-<text x='451.0' y='1912.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>asks/*.json (one open question at a time) - rules.json - memory.sqlite - autopilot_graph.sqlite - snapshots (600) -</text>
-<text x='451.0' y='1927.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  route/chrome_proxy - logs/*.log - ats_accounts.json (600)</text>
-<rect x='1215.0' y='1867.0' width='763.0' height='101.0' rx='6' fill='#f4f8fc' stroke='#5b7ea6' stroke-width='1.5'/>
-<text x='1224.0' y='1893.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='13' font-weight='bold' fill='#1d2a3a' text-anchor='start'>Host systemd</text>
-<text x='1224.0' y='1912.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>jhw-ap-watchdog every 60 s: hung Chrome -&gt; browser, then worker + stagehand; repairs an interrupted recreate</text>
-<text x='1224.0' y='1927.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>jhw-ap-pool every 30 s (pool_agent.py): start leased slots, wipe released ones (measured), restart executor - each id once,</text>
-<text x='1224.0' y='1942.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  never the slots, never --remove-orphans</text>
-<text x='1224.0' y='1957.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>jhw-ap-build: the image build, detached per deploy</text>
+<rect x='430.0' y='1241.0' width='1560.0' height='782.0' rx='6' fill='#ffffff' stroke='#2b4a6f' stroke-width='2.0'/>
+<rect x='430.0' y='1241.0' width='1560.0' height='47.0' rx='6' fill='#2b4a6f'/>
+<rect x='430.0' y='1280.0' width='1560.0' height='8.0' rx='0' fill='#2b4a6f'/>
+<text x='440.0' y='1260.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='14' font-weight='bold' fill='#ffffff' text-anchor='start'>STAGING TWIN 165.245.244.174 - Electronic's 24/7 runtime</text>
+<text x='440.0' y='1276.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#dbe7f5' text-anchor='start'>compose project jhw-autopilot, /opt/jhw-autopilot - 9 services: browser, stagehand, worker, bot always; tailscale (profile home); 2 slots x (browser + worker) (profile pool) - 4 GB swap</text>
+<rect x='442.0' y='1300.0' width='330.0' height='208.0' rx='6' fill='#eef7ee' stroke='#3f8f4f' stroke-width='1.5'/>
+<text x='451.0' y='1326.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='13' font-weight='bold' fill='#1d2a3a' text-anchor='start'>jhw-ap-worker (autopilot_worker.py,</text>
+<text x='451.0' y='1343.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='13' font-weight='bold' fill='#1d2a3a' text-anchor='start'>768m)</text>
+<text x='451.0' y='1362.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>first every pass: learn_sync (push + pull), then claim</text>
+<text x='451.0' y='1377.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>LangGraph per job; idle poll 10 s; outage back-off</text>
+<text x='451.0' y='1392.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  max 60 s</text>
+<text x='451.0' y='1407.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>watchdogs: no progress 240 s, silence 420 s, human</text>
+<text x='451.0' y='1422.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  check held 300 s, loop 600 s</text>
+<text x='451.0' y='1437.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>web_ask: relays open questions to the site every 5 s</text>
+<text x='451.0' y='1452.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>board_redirect: never signs in to a board</text>
+<text x='451.0' y='1467.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>uploads 14 log kinds every 60 s</text>
+<text x='451.0' y='1482.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>init: true; force-recreated every deploy (code is</text>
+<text x='451.0' y='1497.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  bind-mounted)</text>
+<rect x='442.0' y='1516.0' width='330.0' height='71.0' rx='6' fill='#fff6ea' stroke='#d08a2c' stroke-width='1.5'/>
+<text x='451.0' y='1542.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='13' font-weight='bold' fill='#1d2a3a' text-anchor='start'>jhw-ap-bot (jhw_bot.py, 256m)</text>
+<text x='451.0' y='1561.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>the ONE Telegram poller; routes his messages to</text>
+<text x='451.0' y='1576.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  Electronic</text>
+<rect x='442.0' y='1595.0' width='330.0' height='101.0' rx='6' fill='#f4f8fc' stroke='#5b7ea6' stroke-width='1.5'/>
+<text x='451.0' y='1621.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='13' font-weight='bold' fill='#1d2a3a' text-anchor='start'>jhw-ap-tailscale (profile home)</text>
+<text x='451.0' y='1640.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>tailscale v1.104.7: exit node = his PC, proxy :1055</text>
+<text x='451.0' y='1655.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>on only when autopilot.env has TS_AUTHKEY</text>
+<text x='451.0' y='1670.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>route home -&gt; Chrome relaunched with</text>
+<text x='451.0' y='1685.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  --proxy-server</text>
+<rect x='782.0' y='1300.0' width='430.0' height='146.0' rx='6' fill='#fff6ea' stroke='#d08a2c' stroke-width='1.5'/>
+<text x='791.0' y='1326.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='13' font-weight='bold' fill='#1d2a3a' text-anchor='start'>Apply engine (agent.py -&gt; drivers), routing order</text>
+<text x='791.0' y='1345.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>1 resume tab (a continuation on the open form) -&gt; llm_driver</text>
+<text x='791.0' y='1360.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>2 LinkedIn Easy Apply  3 GE Vernova Workday  4 Greenhouse (from 2</text>
+<text x='791.0' y='1375.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  recordings)  5 Ashby  6 iCIMS  7 Workday</text>
+<text x='791.0' y='1390.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>8 schema-first ATS (Greenhouse API, Ashby GraphQL, Rippling, Lever)</text>
+<text x='791.0' y='1405.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  -&gt; llm_driver + formschema</text>
+<text x='791.0' y='1420.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>9 anything else -&gt; llm_driver (Stagehand only if JHW_STAGEHAND=1,</text>
+<text x='791.0' y='1435.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  default off)</text>
+<rect x='782.0' y='1454.0' width='430.0' height='446.0' rx='6' fill='#fff6ea' stroke='#d08a2c' stroke-width='1.5'/>
+<text x='791.0' y='1480.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='13' font-weight='bold' fill='#1d2a3a' text-anchor='start'>Answer ladder, per page (llm_driver.run), IN ORDER</text>
+<text x='791.0' y='1499.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>0 KNOWN ANSWERS (known.py): candidate.md in any wording, no</text>
+<text x='791.0' y='1514.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  model, ~1 ms - every ladder, radio groups, and the one door to his</text>
+<text x='791.0' y='1529.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  phone (ask.py)</text>
+<text x='791.0' y='1544.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>web components: every reader crosses shadow roots (deepdom.py) -</text>
+<text x='791.0' y='1559.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  SmartRecruiters' whole form</text>
+<text x='791.0' y='1574.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>1 schema prefill (formschema): the ATS's own form; deterministic</text>
+<text x='791.0' y='1589.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  fields from his facts, the rest in ONE batched call; self-declarations</text>
+<text x='791.0' y='1604.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  never in the prompt</text>
+<text x='791.0' y='1619.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>2 intents: Jev routes each required question to one of HIS stored</text>
+<text x='791.0' y='1634.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  answers; code types it</text>
+<text x='791.0' y='1649.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>3 PlayJev: Jev places values, Playwright fills and reads back</text>
+<text x='791.0' y='1664.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>4 ladder per field: US presence -&gt; place -&gt; salary -&gt; languages -&gt;</text>
+<text x='791.0' y='1679.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  recorded -&gt; learned -&gt; start date -&gt; written facts -&gt; profile; closed</text>
+<text x='791.0' y='1694.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  lists: rule -&gt; 3-LLM panel -&gt; the human</text>
+<text x='791.0' y='1709.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>5 FORM AGENT (formagent.py): two or more fields still open -&gt;</text>
+<text x='791.0' y='1724.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  Nemotron 3.5 Super VL plans the page in one look</text>
+<text x='791.0' y='1739.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>6 jev-step: Jev picks the next action</text>
+<text x='791.0' y='1754.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>7 text model jhw-driver -&gt; driver2 -&gt; driver3 (via /v1) only when Jev</text>
+<text x='791.0' y='1769.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  abstains</text>
+<text x='791.0' y='1784.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>8 ANSWER BOOK (answerbook.py): an open question is answered</text>
+<text x='791.0' y='1799.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  from candidate.md + portfolio + LinkedIn + cover letter</text>
+<text x='791.0' y='1814.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>his phone: only a fact nobody wrote down, or a code. Page trouble is</text>
+<text x='791.0' y='1829.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  parked, never asked</text>
+<text x='791.0' y='1844.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>Submit only on a recognised button; the SITE's words decide</text>
+<text x='791.0' y='1859.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  (confirm.py)</text>
+<text x='791.0' y='1874.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>salary, gender, race, veteran, disability, visa: never a model</text>
+<text x='791.0' y='1889.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  (choose.SENSITIVE)</text>
+<rect x='1222.0' y='1300.0' width='380.0' height='161.0' rx='6' fill='#fdf0ee' stroke='#c0392b' stroke-width='1.5'/>
+<text x='1231.0' y='1326.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='13' font-weight='bold' fill='#1d2a3a' text-anchor='start'>Standing rules (standing.py - ONE home)</text>
+<text x='1231.0' y='1345.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>French veto: requires French, written in French, or a French</text>
+<text x='1231.0' y='1360.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  title (F/H, H/F, Chef de projet, Confirme) - at qualify AND at</text>
+<text x='1231.0' y='1375.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  hand-off</text>
+<text x='1231.0' y='1390.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>rules typed on Telegram -&gt; out/rules.json -&gt; the veto</text>
+<text x='1231.0' y='1405.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>start date = today + notice period: 2 weeks 14, 1 month 30,</text>
+<text x='1231.0' y='1420.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  3 months 90, immediately 7, none 30 - in the field's format</text>
+<text x='1231.0' y='1435.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>salary: one home = candidate.md, never learned; 'base</text>
+<text x='1231.0' y='1450.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  salary ..., plus bonus' only where the form has room</text>
+<rect x='1222.0' y='1469.0' width='380.0' height='131.0' rx='6' fill='#eaf3fb' stroke='#2e7bbf' stroke-width='1.5'/>
+<text x='1231.0' y='1495.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='13' font-weight='bold' fill='#1d2a3a' text-anchor='start'>Learning loop (memory.sqlite + learnsync)</text>
+<text x='1231.0' y='1514.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>stored only when source = human or site-confirmed; a</text>
+<text x='1231.0' y='1529.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  model's value = model:&lt;via&gt;</text>
+<text x='1231.0' y='1544.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>push every 60 s -&gt; profiles.sqlite on DO; pull -&gt; memory</text>
+<text x='1231.0' y='1559.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  (source server) + rules.json</text>
+<text x='1231.0' y='1574.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>one junk rule, four doors: widget words, start dates, salaries,</text>
+<text x='1231.0' y='1589.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  ID numbers, questions back</text>
+<rect x='1222.0' y='1608.0' width='380.0' height='131.0' rx='6' fill='#eef7ee' stroke='#3f8f4f' stroke-width='1.5'/>
+<text x='1231.0' y='1634.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='13' font-weight='bold' fill='#1d2a3a' text-anchor='start'>Proof of a submission (confirm.py)</text>
+<text x='1231.0' y='1653.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>APPLIED only on the site's own words or an id it minted</text>
+<text x='1231.0' y='1668.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>postmortem: a saved thank-you page moves the card (pass</text>
+<text x='1231.0' y='1683.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  time-boxed to 20 s)</text>
+<text x='1231.0' y='1698.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>live tabs re-read every 20 s: he finished it -&gt; APPLIED</text>
+<text x='1231.0' y='1713.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>green Confirmed only when the employer's mail is filed on</text>
+<text x='1231.0' y='1728.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  jobhw.org</text>
+<rect x='1612.0' y='1300.0' width='366.0' height='101.0' rx='6' fill='#f4f8fc' stroke='#5b7ea6' stroke-width='1.5'/>
+<text x='1621.0' y='1326.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='13' font-weight='bold' fill='#1d2a3a' text-anchor='start'>jhw-ap-browser (1536m)</text>
+<text x='1621.0' y='1345.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>Google Chrome in Xvfb, CDP 127.0.0.1:9222 (shared</text>
+<text x='1621.0' y='1360.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  netns)</text>
+<text x='1621.0' y='1375.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>noVNC :9090 on 127.0.0.1 + VPC only</text>
+<text x='1621.0' y='1390.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>snapshot on stop: URL, values, site cookies (chmod 600)</text>
+<rect x='1612.0' y='1409.0' width='366.0' height='71.0' rx='6' fill='#f4f8fc' stroke='#5b7ea6' stroke-width='1.5'/>
+<text x='1621.0' y='1435.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='13' font-weight='bold' fill='#1d2a3a' text-anchor='start'>jhw-ap-stagehand (:8081, 768m)</text>
+<text x='1621.0' y='1454.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>PlayJev sidecar: @filed/playjev 0.1.0</text>
+<text x='1621.0' y='1469.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>Stagehand's agent off by default</text>
+<rect x='1612.0' y='1488.0' width='366.0' height='101.0' rx='6' fill='#f4f8fc' stroke='#5b7ea6' stroke-width='1.5'/>
+<text x='1621.0' y='1514.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='13' font-weight='bold' fill='#1d2a3a' text-anchor='start'>Standby slots 1 + 2 (profile pool)</text>
+<text x='1621.0' y='1533.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>browser 1024m + worker 512m each; noVNC 9091 / 9092</text>
+<text x='1621.0' y='1548.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>JHW_SLOT: no Telegram, no home IP, no log upload</text>
+<text x='1621.0' y='1563.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>kit = the leaseholder's candidate.md; another owner -&gt;</text>
+<text x='1621.0' y='1578.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  the worker exits</text>
+<rect x='1612.0' y='1597.0' width='366.0' height='101.0' rx='6' fill='#fff6ea' stroke='#d08a2c' stroke-width='1.5'/>
+<text x='1621.0' y='1623.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='13' font-weight='bold' fill='#1d2a3a' text-anchor='start'>Stop signals the worker obeys</text>
+<text x='1621.0' y='1642.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>report -&gt; stop: stopped, handoff:gave_up,</text>
+<text x='1621.0' y='1657.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  handoff:superseded, not_holder</text>
+<text x='1621.0' y='1672.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>Telegram next / skip / pause -&gt; out/autopilot.control</text>
+<text x='1621.0' y='1687.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>Pause on the page reaches the engine at its next report</text>
+<rect x='442.0' y='1910.0' width='763.0' height='101.0' rx='6' fill='#f4f8fc' stroke='#5b7ea6' stroke-width='1.5'/>
+<text x='451.0' y='1936.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='13' font-weight='bold' fill='#1d2a3a' text-anchor='start'>Shared volume ./out (the hand-offs, all files)</text>
+<text x='451.0' y='1955.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>asks/*.json (one open question at a time) - rules.json - memory.sqlite - autopilot_graph.sqlite - snapshots (600) -</text>
+<text x='451.0' y='1970.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  route/chrome_proxy - logs/*.log - ats_accounts.json (600)</text>
+<rect x='1215.0' y='1910.0' width='763.0' height='101.0' rx='6' fill='#f4f8fc' stroke='#5b7ea6' stroke-width='1.5'/>
+<text x='1224.0' y='1936.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='13' font-weight='bold' fill='#1d2a3a' text-anchor='start'>Host systemd</text>
+<text x='1224.0' y='1955.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>jhw-ap-watchdog every 60 s: hung Chrome -&gt; browser, then worker + stagehand; repairs an interrupted recreate</text>
+<text x='1224.0' y='1970.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>jhw-ap-pool every 30 s (pool_agent.py): start leased slots, wipe released ones (measured), restart executor - each id once,</text>
+<text x='1224.0' y='1985.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  never the slots, never --remove-orphans</text>
+<text x='1224.0' y='2000.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>jhw-ap-build: the image build, detached per deploy</text>
 <rect x='20.0' y='1370.0' width='350.0' height='284.0' rx='6' fill='#ffffff' stroke='#5d6d7e' stroke-width='1.5'/>
 <text x='32.0' y='1394.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='14' font-weight='bold' fill='#2b4a6f' text-anchor='start'>FLOW</text>
 <text x='32.0' y='1416.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#1d2a3a' text-anchor='start'>1 He searches and presses Start (or tells the chat /</text>
@@ -503,91 +506,91 @@
 <text x='32.0' y='1611.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>    Tailscale.</text>
 <text x='32.0' y='1626.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#1d2a3a' text-anchor='start'>8 Job feeds and the employers' replies (Gmail,</text>
 <text x='32.0' y='1641.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>    readonly) flow in.</text>
-<rect x='430.0' y='2006.0' width='2190.0' height='159.0' rx='6' fill='#ffffff' stroke='#2b4a6f' stroke-width='2.0'/>
-<rect x='430.0' y='2006.0' width='2190.0' height='47.0' rx='6' fill='#2b4a6f'/>
-<rect x='430.0' y='2045.0' width='2190.0' height='8.0' rx='0' fill='#2b4a6f'/>
-<text x='440.0' y='2025.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='14' font-weight='bold' fill='#ffffff' text-anchor='start'>RELEASE - python ship.py --autopilot (one command)</text>
-<text x='440.0' y='2041.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#dbe7f5' text-anchor='start'>nothing reaches production unless the twin passed both gates; a red gate touches nothing</text>
-<rect x='442.0' y='2065.0' width='193.2' height='86.0' rx='6' fill='#f4f8fc' stroke='#5b7ea6' stroke-width='1.5'/>
-<text x='451.0' y='2091.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='13' font-weight='bold' fill='#1d2a3a' text-anchor='start'>1 TESTS</text>
-<text x='451.0' y='2110.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>77 files, 988 ck(), ruff,</text>
-<text x='451.0' y='2125.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  authz: every non-public</text>
-<text x='451.0' y='2140.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  route 401</text>
-<rect x='661.2' y='2065.0' width='193.2' height='86.0' rx='6' fill='#f4f8fc' stroke='#5b7ea6' stroke-width='1.5'/>
-<text x='670.2' y='2091.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='13' font-weight='bold' fill='#1d2a3a' text-anchor='start'>2 PREP</text>
-<text x='670.2' y='2110.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>learned answers -&gt;</text>
-<text x='670.2' y='2125.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  candidate.md; Jev /</text>
-<text x='670.2' y='2140.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  Tailscale keys</text>
-<path d='M638.2,2108.0 L658.2,2108.0' fill='none' stroke='#c0392b' stroke-width='2' marker-end='url(#ah)'/>
-<rect x='880.4' y='2065.0' width='193.2' height='86.0' rx='6' fill='#f4f8fc' stroke='#5b7ea6' stroke-width='1.5'/>
-<text x='889.4' y='2091.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='13' font-weight='bold' fill='#1d2a3a' text-anchor='start'>3 TWIN LOCK</text>
-<text x='889.4' y='2110.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>teamlock on the twin, 90</text>
-<text x='889.4' y='2125.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  min stale, waits 1 h</text>
-<path d='M857.4,2108.0 L877.4,2108.0' fill='none' stroke='#c0392b' stroke-width='2' marker-end='url(#ah)'/>
-<rect x='1099.6' y='2065.0' width='193.2' height='86.0' rx='6' fill='#f4f8fc' stroke='#5b7ea6' stroke-width='1.5'/>
-<text x='1108.6' y='2091.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='13' font-weight='bold' fill='#1d2a3a' text-anchor='start'>4 COMMIT + PUSH</text>
-<text x='1108.6' y='2110.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>GitHub = source of truth,</text>
-<text x='1108.6' y='2125.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  not the deploy path</text>
-<path d='M1076.6,2108.0 L1096.6,2108.0' fill='none' stroke='#c0392b' stroke-width='2' marker-end='url(#ah)'/>
-<rect x='1318.8' y='2065.0' width='193.2' height='86.0' rx='6' fill='#f4f8fc' stroke='#5b7ea6' stroke-width='1.5'/>
-<text x='1327.8' y='2091.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='13' font-weight='bold' fill='#1d2a3a' text-anchor='start'>5 SNAPSHOT</text>
-<text x='1327.8' y='2110.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>the twin as it was, before</text>
-<text x='1327.8' y='2125.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  anything touches it</text>
-<path d='M1295.8,2108.0 L1315.8,2108.0' fill='none' stroke='#c0392b' stroke-width='2' marker-end='url(#ah)'/>
-<rect x='1538.0' y='2065.0' width='193.2' height='86.0' rx='6' fill='#eef7ee' stroke='#3f8f4f' stroke-width='1.5'/>
-<text x='1547.0' y='2091.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='13' font-weight='bold' fill='#1d2a3a' text-anchor='start'>6 WEBSITE GATE</text>
-<text x='1547.0' y='2110.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>28 checks, REBOOT, 28</text>
-<text x='1547.0' y='2125.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  again = 59 + the 4-model</text>
-<text x='1547.0' y='2140.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  panel</text>
-<path d='M1515.0,2108.0 L1535.0,2108.0' fill='none' stroke='#c0392b' stroke-width='2' marker-end='url(#ah)'/>
-<rect x='1757.2' y='2065.0' width='193.2' height='86.0' rx='6' fill='#eef7ee' stroke='#3f8f4f' stroke-width='1.5'/>
-<text x='1766.2' y='2091.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='13' font-weight='bold' fill='#1d2a3a' text-anchor='start'>7 ELECTRONIC GATE</text>
-<text x='1766.2' y='2110.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>detached build, 15 checks,</text>
-<text x='1766.2' y='2125.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  reboot, again</text>
-<path d='M1734.2,2108.0 L1754.2,2108.0' fill='none' stroke='#c0392b' stroke-width='2' marker-end='url(#ah)'/>
-<rect x='1976.4' y='2065.0' width='193.2' height='86.0' rx='6' fill='#f4f8fc' stroke='#5b7ea6' stroke-width='1.5'/>
-<text x='1985.4' y='2091.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='13' font-weight='bold' fill='#1d2a3a' text-anchor='start'>8 DEPLOY WEB</text>
-<text x='1985.4' y='2110.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>ONE ssh: tarball, built ON</text>
-<text x='1985.4' y='2125.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  the droplet, Caddy block</text>
-<path d='M1953.4,2108.0 L1973.4,2108.0' fill='none' stroke='#c0392b' stroke-width='2' marker-end='url(#ah)'/>
-<rect x='2195.6' y='2065.0' width='193.2' height='86.0' rx='6' fill='#f4f8fc' stroke='#5b7ea6' stroke-width='1.5'/>
-<text x='2204.6' y='2091.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='13' font-weight='bold' fill='#1d2a3a' text-anchor='start'>9 VERIFY</text>
-<text x='2204.6' y='2110.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>public site + code in the</text>
-<text x='2204.6' y='2125.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  container; the worker</text>
-<text x='2204.6' y='2140.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  reaches jobhw.org</text>
-<path d='M2172.6,2108.0 L2192.6,2108.0' fill='none' stroke='#c0392b' stroke-width='2' marker-end='url(#ah)'/>
-<rect x='2414.8' y='2065.0' width='193.2' height='86.0' rx='6' fill='#f4f8fc' stroke='#5b7ea6' stroke-width='1.5'/>
-<text x='2423.8' y='2091.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='13' font-weight='bold' fill='#1d2a3a' text-anchor='start'>10 SAFE POINT</text>
-<text x='2423.8' y='2110.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>git tag - only after</text>
-<text x='2423.8' y='2125.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  verification</text>
-<path d='M2391.8,2108.0 L2411.8,2108.0' fill='none' stroke='#c0392b' stroke-width='2' marker-end='url(#ah)'/>
+<rect x='430.0' y='2049.0' width='2190.0' height='159.0' rx='6' fill='#ffffff' stroke='#2b4a6f' stroke-width='2.0'/>
+<rect x='430.0' y='2049.0' width='2190.0' height='47.0' rx='6' fill='#2b4a6f'/>
+<rect x='430.0' y='2088.0' width='2190.0' height='8.0' rx='0' fill='#2b4a6f'/>
+<text x='440.0' y='2068.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='14' font-weight='bold' fill='#ffffff' text-anchor='start'>RELEASE - python ship.py --autopilot (one command)</text>
+<text x='440.0' y='2084.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#dbe7f5' text-anchor='start'>nothing reaches production unless the twin passed both gates; a red gate touches nothing</text>
+<rect x='442.0' y='2108.0' width='193.2' height='86.0' rx='6' fill='#f4f8fc' stroke='#5b7ea6' stroke-width='1.5'/>
+<text x='451.0' y='2134.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='13' font-weight='bold' fill='#1d2a3a' text-anchor='start'>1 TESTS</text>
+<text x='451.0' y='2153.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>77 files, 988 ck(), ruff,</text>
+<text x='451.0' y='2168.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  authz: every non-public</text>
+<text x='451.0' y='2183.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  route 401</text>
+<rect x='661.2' y='2108.0' width='193.2' height='86.0' rx='6' fill='#f4f8fc' stroke='#5b7ea6' stroke-width='1.5'/>
+<text x='670.2' y='2134.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='13' font-weight='bold' fill='#1d2a3a' text-anchor='start'>2 PREP</text>
+<text x='670.2' y='2153.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>learned answers -&gt;</text>
+<text x='670.2' y='2168.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  candidate.md; Jev /</text>
+<text x='670.2' y='2183.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  Tailscale keys</text>
+<path d='M638.2,2151.0 L658.2,2151.0' fill='none' stroke='#c0392b' stroke-width='2' marker-end='url(#ah)'/>
+<rect x='880.4' y='2108.0' width='193.2' height='86.0' rx='6' fill='#f4f8fc' stroke='#5b7ea6' stroke-width='1.5'/>
+<text x='889.4' y='2134.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='13' font-weight='bold' fill='#1d2a3a' text-anchor='start'>3 TWIN LOCK</text>
+<text x='889.4' y='2153.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>teamlock on the twin, 90</text>
+<text x='889.4' y='2168.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  min stale, waits 1 h</text>
+<path d='M857.4,2151.0 L877.4,2151.0' fill='none' stroke='#c0392b' stroke-width='2' marker-end='url(#ah)'/>
+<rect x='1099.6' y='2108.0' width='193.2' height='86.0' rx='6' fill='#f4f8fc' stroke='#5b7ea6' stroke-width='1.5'/>
+<text x='1108.6' y='2134.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='13' font-weight='bold' fill='#1d2a3a' text-anchor='start'>4 COMMIT + PUSH</text>
+<text x='1108.6' y='2153.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>GitHub = source of truth,</text>
+<text x='1108.6' y='2168.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  not the deploy path</text>
+<path d='M1076.6,2151.0 L1096.6,2151.0' fill='none' stroke='#c0392b' stroke-width='2' marker-end='url(#ah)'/>
+<rect x='1318.8' y='2108.0' width='193.2' height='86.0' rx='6' fill='#f4f8fc' stroke='#5b7ea6' stroke-width='1.5'/>
+<text x='1327.8' y='2134.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='13' font-weight='bold' fill='#1d2a3a' text-anchor='start'>5 SNAPSHOT</text>
+<text x='1327.8' y='2153.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>the twin as it was, before</text>
+<text x='1327.8' y='2168.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  anything touches it</text>
+<path d='M1295.8,2151.0 L1315.8,2151.0' fill='none' stroke='#c0392b' stroke-width='2' marker-end='url(#ah)'/>
+<rect x='1538.0' y='2108.0' width='193.2' height='86.0' rx='6' fill='#eef7ee' stroke='#3f8f4f' stroke-width='1.5'/>
+<text x='1547.0' y='2134.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='13' font-weight='bold' fill='#1d2a3a' text-anchor='start'>6 WEBSITE GATE</text>
+<text x='1547.0' y='2153.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>28 checks, REBOOT, 28</text>
+<text x='1547.0' y='2168.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  again = 59 + the 4-model</text>
+<text x='1547.0' y='2183.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  panel</text>
+<path d='M1515.0,2151.0 L1535.0,2151.0' fill='none' stroke='#c0392b' stroke-width='2' marker-end='url(#ah)'/>
+<rect x='1757.2' y='2108.0' width='193.2' height='86.0' rx='6' fill='#eef7ee' stroke='#3f8f4f' stroke-width='1.5'/>
+<text x='1766.2' y='2134.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='13' font-weight='bold' fill='#1d2a3a' text-anchor='start'>7 ELECTRONIC GATE</text>
+<text x='1766.2' y='2153.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>detached build, 15 checks,</text>
+<text x='1766.2' y='2168.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  reboot, again</text>
+<path d='M1734.2,2151.0 L1754.2,2151.0' fill='none' stroke='#c0392b' stroke-width='2' marker-end='url(#ah)'/>
+<rect x='1976.4' y='2108.0' width='193.2' height='86.0' rx='6' fill='#f4f8fc' stroke='#5b7ea6' stroke-width='1.5'/>
+<text x='1985.4' y='2134.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='13' font-weight='bold' fill='#1d2a3a' text-anchor='start'>8 DEPLOY WEB</text>
+<text x='1985.4' y='2153.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>ONE ssh: tarball, built ON</text>
+<text x='1985.4' y='2168.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  the droplet, Caddy block</text>
+<path d='M1953.4,2151.0 L1973.4,2151.0' fill='none' stroke='#c0392b' stroke-width='2' marker-end='url(#ah)'/>
+<rect x='2195.6' y='2108.0' width='193.2' height='86.0' rx='6' fill='#f4f8fc' stroke='#5b7ea6' stroke-width='1.5'/>
+<text x='2204.6' y='2134.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='13' font-weight='bold' fill='#1d2a3a' text-anchor='start'>9 VERIFY</text>
+<text x='2204.6' y='2153.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>public site + code in the</text>
+<text x='2204.6' y='2168.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  container; the worker</text>
+<text x='2204.6' y='2183.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  reaches jobhw.org</text>
+<path d='M2172.6,2151.0 L2192.6,2151.0' fill='none' stroke='#c0392b' stroke-width='2' marker-end='url(#ah)'/>
+<rect x='2414.8' y='2108.0' width='193.2' height='86.0' rx='6' fill='#f4f8fc' stroke='#5b7ea6' stroke-width='1.5'/>
+<text x='2423.8' y='2134.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='13' font-weight='bold' fill='#1d2a3a' text-anchor='start'>10 SAFE POINT</text>
+<text x='2423.8' y='2153.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>git tag - only after</text>
+<text x='2423.8' y='2168.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  verification</text>
+<path d='M2391.8,2151.0 L2411.8,2151.0' fill='none' stroke='#c0392b' stroke-width='2' marker-end='url(#ah)'/>
 <path d='M370.0,196.0 L430.0,196.0' fill='none' stroke='#c0392b' stroke-width='2' marker-end='url(#ah)'/>
 <circle cx='400.0' cy='196.0' r='11' fill='#c0392b'/>
 <text x='400.0' y='200.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='12' font-weight='bold' fill='#ffffff' text-anchor='middle'>1</text>
 <path d='M370.0,314.0 L430.0,314.0' fill='none' stroke='#c0392b' stroke-width='2' stroke-dasharray='6,4' marker-end='url(#ah)'/>
 <circle cx='400.0' cy='314.0' r='11' fill='#c0392b'/>
 <text x='400.0' y='318.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='12' font-weight='bold' fill='#ffffff' text-anchor='middle'>6</text>
-<path d='M1850.0,1128.0 L1850.0,1198.0' fill='none' stroke='#c0392b' stroke-width='2' stroke-dasharray='6,4' marker-end='url(#ah)'/>
-<circle cx='1850.0' cy='1163.0' r='11' fill='#c0392b'/>
-<text x='1850.0' y='1167.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='12' font-weight='bold' fill='#ffffff' text-anchor='middle'>6</text>
-<text x='1834.0' y='1167.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='bold' fill='#7b241c' text-anchor='end'>noVNC proxy -&gt; twin VPC 10.114.0.3:9090</text>
-<path d='M502.0,1198.0 L502.0,1128.0' fill='none' stroke='#c0392b' stroke-width='2' marker-end='url(#ah)' marker-start='url(#ah_s)'/>
-<circle cx='502.0' cy='1163.0' r='11' fill='#c0392b'/>
-<text x='502.0' y='1167.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='12' font-weight='bold' fill='#ffffff' text-anchor='middle'>2</text>
-<text x='520.0' y='1167.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='bold' fill='#7b241c' text-anchor='start'>Worker API (Bearer token): claim / report / qualify / tailor / learned / ask / kit / skip-by-text</text>
-<path d='M1978.0,277.5 L2050.0,277.5' fill='none' stroke='#c0392b' stroke-width='2' marker-end='url(#ah)'/>
-<circle cx='2030.0' cy='277.5' r='11' fill='#c0392b'/>
-<text x='2030.0' y='281.5' font-family='DejaVu Sans, Arial, sans-serif' font-size='12' font-weight='bold' fill='#ffffff' text-anchor='middle'>3</text>
-<path d='M2062.0,797.0 L2008.0,797.0 L2008.0,748.0 L1978.0,748.0' fill='none' stroke='#c0392b' stroke-width='2' marker-end='url(#ah)'/>
-<circle cx='2008.0' cy='772.5' r='11' fill='#c0392b'/>
-<text x='2008.0' y='776.5' font-family='DejaVu Sans, Arial, sans-serif' font-size='12' font-weight='bold' fill='#ffffff' text-anchor='middle'>8</text>
-<path d='M1990.0,1287.0 L2030.0,1287.0 L2030.0,898.5 L2062.0,898.5' fill='none' stroke='#c0392b' stroke-width='2' marker-end='url(#ah)'/>
-<circle cx='2030.0' cy='1092.8' r='11' fill='#c0392b'/>
-<text x='2030.0' y='1096.8' font-family='DejaVu Sans, Arial, sans-serif' font-size='12' font-weight='bold' fill='#ffffff' text-anchor='middle'>4</text>
-<path d='M370.0,959.0 L416.0,959.0 L416.0,1508.5 L442.0,1508.5' fill='none' stroke='#c0392b' stroke-width='2' stroke-dasharray='6,4' marker-end='url(#ah)' marker-start='url(#ah_s)'/>
+<path d='M1850.0,1171.0 L1850.0,1241.0' fill='none' stroke='#c0392b' stroke-width='2' stroke-dasharray='6,4' marker-end='url(#ah)'/>
+<circle cx='1850.0' cy='1206.0' r='11' fill='#c0392b'/>
+<text x='1850.0' y='1210.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='12' font-weight='bold' fill='#ffffff' text-anchor='middle'>6</text>
+<text x='1834.0' y='1210.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='bold' fill='#7b241c' text-anchor='end'>noVNC proxy -&gt; twin VPC 10.114.0.3:9090</text>
+<path d='M502.0,1241.0 L502.0,1171.0' fill='none' stroke='#c0392b' stroke-width='2' marker-end='url(#ah)' marker-start='url(#ah_s)'/>
+<circle cx='502.0' cy='1206.0' r='11' fill='#c0392b'/>
+<text x='502.0' y='1210.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='12' font-weight='bold' fill='#ffffff' text-anchor='middle'>2</text>
+<text x='520.0' y='1210.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='bold' fill='#7b241c' text-anchor='start'>Worker API (Bearer token): claim / report / qualify / tailor / learned / ask / kit / skip-by-text</text>
+<path d='M1978.0,299.0 L2050.0,299.0' fill='none' stroke='#c0392b' stroke-width='2' marker-end='url(#ah)'/>
+<circle cx='2030.0' cy='299.0' r='11' fill='#c0392b'/>
+<text x='2030.0' y='303.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='12' font-weight='bold' fill='#ffffff' text-anchor='middle'>3</text>
+<path d='M2062.0,797.0 L2008.0,797.0 L2008.0,791.0 L1978.0,791.0' fill='none' stroke='#c0392b' stroke-width='2' marker-end='url(#ah)'/>
+<circle cx='2008.0' cy='773.0' r='11' fill='#c0392b'/>
+<text x='2008.0' y='777.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='12' font-weight='bold' fill='#ffffff' text-anchor='middle'>8</text>
+<path d='M1990.0,1330.0 L2030.0,1330.0 L2030.0,898.5 L2062.0,898.5' fill='none' stroke='#c0392b' stroke-width='2' marker-end='url(#ah)'/>
+<circle cx='2030.0' cy='1114.2' r='11' fill='#c0392b'/>
+<text x='2030.0' y='1118.2' font-family='DejaVu Sans, Arial, sans-serif' font-size='12' font-weight='bold' fill='#ffffff' text-anchor='middle'>4</text>
+<path d='M370.0,959.0 L416.0,959.0 L416.0,1551.5 L442.0,1551.5' fill='none' stroke='#c0392b' stroke-width='2' stroke-dasharray='6,4' marker-end='url(#ah)' marker-start='url(#ah_s)'/>
 <circle cx='416.0' cy='999.0' r='11' fill='#c0392b'/>
 <text x='416.0' y='1003.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='12' font-weight='bold' fill='#ffffff' text-anchor='middle'>5</text>
-<path d='M442.0,1602.5 L384.0,1602.5 L384.0,1306.5 L370.0,1306.5' fill='none' stroke='#c0392b' stroke-width='2' stroke-dasharray='6,4' marker-end='url(#ah)'/>
-<circle cx='384.0' cy='1576.5' r='11' fill='#c0392b'/>
-<text x='384.0' y='1580.5' font-family='DejaVu Sans, Arial, sans-serif' font-size='12' font-weight='bold' fill='#ffffff' text-anchor='middle'>7</text>
+<path d='M442.0,1645.5 L384.0,1645.5 L384.0,1306.5 L370.0,1306.5' fill='none' stroke='#c0392b' stroke-width='2' stroke-dasharray='6,4' marker-end='url(#ah)'/>
+<circle cx='384.0' cy='1619.5' r='11' fill='#c0392b'/>
+<text x='384.0' y='1623.5' font-family='DejaVu Sans, Arial, sans-serif' font-size='12' font-weight='bold' fill='#ffffff' text-anchor='middle'>7</text>
 </svg>

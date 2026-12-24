@@ -970,8 +970,12 @@ async def drive(data: dict, resume_path: str = "", ats_url: str = "", answer_fn=
         url = (page.url or "").lower()
         # AN UNCONFIRMED SUBMIT IS A FAILURE TO REPORT, NOT A DETAIL TO SWALLOW. A click that throws
         # no error is not evidence -- the SITE has to say so.
-        if re.search(r"thank you|application (submitted|received)|we('| ha)ve received", body) \
-           or re.search(r"confirm|thank", url):
+        import confirm as CF                      # the ONE home: a "thank you" beside an open form is not a submission
+        try:
+            still = bool(await sb.count()) and await sb.first.is_visible()
+        except Exception:
+            still = True
+        if CF.confirmed(body, url, still)[0]:
             r["ok"] = True
             r["stage"] = "submitted"
             r["note"] = "SUBMITTED — the site confirmed it."

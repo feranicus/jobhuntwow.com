@@ -38,6 +38,9 @@ SUBMIT_WORDS = (r"submit|submit application|submit my application|send applicati
 SUBMIT_RX = re.compile(r"^\s*(?:%s)\s*[!.›>]*\s*$" % SUBMIT_WORDS, re.I)
 
 
+WEAK_MAX_CHARS = 1200
+
+
 def confirmed(text: str, url: str = "", form_open: bool = True) -> tuple:
     """PURE. (True, evidence) only on the SITE's own words. form_open = the page still shows a submit
     button or required inputs - then only a STRONG phrase or a confirmation URL counts."""
@@ -47,7 +50,10 @@ def confirmed(text: str, url: str = "", form_open: bool = True) -> tuple:
         return True, m.group(0)
     if url and URL_OK.search(url):
         return True, "url " + url[:120]
-    if not form_open:
+    # A WEAK PHRASE IS A CONFIRMATION ONLY ON A PAGE THAT SAYS LITTLE ELSE (2026-12-24): ATOSS was
+    # marked APPLIED with nothing filled in. Its form sits in a frame, so the career page around it looked like "the
+    # form is gone", and somewhere in its long text stood "Danke" or "success".
+    if not form_open and len(t) <= WEAK_MAX_CHARS:
         w = WEAK.search(t)
         if w:
             return True, w.group(0) + " (and the form is gone)"
@@ -64,6 +70,8 @@ def html_text(html: str) -> str:
 def html_form_open(html: str) -> bool:
     """A saved page still holds a form if it has a text/email input or a submit-worded button."""
     h = str(html or "")
+    if re.search(r"(?i)<iframe\b[^>]*(?:greenhouse|grnhse|lever\.co|ashbyhq|workable|smartrecruiters|personio|apply|application|career|job)", h):
+        return True                       # the form is INSIDE the frame: this page cannot say that it is gone
     if re.search(r"(?i)<input\b[^>]*type=[\"']?(?:text|email|tel)\b", h) or re.search(r"(?i)<textarea\b", h):
         return True
     for b in re.findall(r"(?is)<button\b[^>]*>(.*?)</button>", h):
@@ -105,6 +113,8 @@ def _selftest() -> int:
     ck("postmortem: a saved FORM page is not confirmed", not page_confirmed(form)[0])
     ck("postmortem: a saved thank-you page is confirmed (form gone, weak phrase)", page_confirmed(thanks)[0], page_confirmed(thanks))
     ck("postmortem: text inside a <script> is never evidence", "thank you for applying" not in html_text(thanks))
+    ck("a long career page with 'success' in it is NOT a confirmation", not confirmed("Our success story. " * 90, form_open=False)[0])
+    ck("a page whose form sits in a frame is an OPEN form", not page_confirmed('<h1>Career</h1><iframe src="https://boards.greenhouse.io/embed/job_app?token=1"></iframe><p>Danke</p>')[0])
     print("confirm selftest: %d check(s) failed" % len(fails))
     return 1 if fails else 0
 

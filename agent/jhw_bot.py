@@ -275,10 +275,10 @@ def _asks():
 _ASK_TAIL = "\n\nJust reply here in normal words. Say \"skip\" to drop this job, or tell me what to do instead."
 
 
-def humanize_ask(raw: str, llm=None, cur: dict | None = None) -> str:
+def humanize_ask(raw: str, llm=None, cur: dict | None = None, job: str = "") -> str:
     raw = str(raw or "").strip()
     cur = _current() if cur is None else cur
-    job = ("%s at %s" % (cur.get("title", ""), cur.get("company", ""))).strip(" at") if cur else ""
+    job = job or (("%s at %s" % (cur.get("title", ""), cur.get("company", ""))).strip(" at") if cur else "")
     plain = "🤖 %s%s%s" % (("Applying to %s.\n" % job) if job else "", raw[:3000], _ASK_TAIL)
     import concurrent.futures as _cf
     try:
@@ -325,7 +325,16 @@ def _pump_asks() -> None:
     pollers stole each other's messages, which is why replies went missing. The agent now only
     writes a question file and waits; this relays it and writes the answer back.
     """
+    now_item = str((_current() or {}).get("item") or "")
     for path, d in _asks():
+        if d.get("later"):
+            continue                              # waits for the one list (autopilot_worker.ask_batch)
+        if not d.get("sent") and (d.get("expired") or (d.get("item") and now_item and d["item"] != now_item and not d.get("labels"))):
+            try:                                  # a question of a job that is over is never shown over the next one
+                os.remove(path)
+            except OSError:
+                pass
+            continue
         if not d.get("sent"):
             # ONE OPEN QUESTION AT A TIME (2026-12-13): b4dynamics asked "Geburtsdatum" and "Verfügbar ab" a
             # second apart; his "01/02/1970" was the birth date and was routed to the NEWER question, so his
@@ -341,7 +350,10 @@ def _pump_asks() -> None:
                 json.dump(d, open(path, "w", encoding="utf-8"))
             except Exception:
                 pass
-            _send(humanize_ask(str(d.get("q", ""))))
+            if d.get("plain"):
+                _send("🤖 " + str(d.get("q", "")))
+            else:
+                _send(humanize_ask(str(d.get("q", "")), job=str(d.get("job") or "")))
             print(f"[bot] relayed apply question {os.path.basename(path)} to Telegram", flush=True)
             late = _late_take(str(d.get("q") or ""))
             if late:
@@ -976,6 +988,24 @@ def _reject(t: str, post=None) -> bool:
 TICKS_RX = re.compile(r"^\s*/?(ticks?|captchas?|tick (them|session)|start ticking)\s*[!.]*\s*$", re.I)
 
 
+SEND_RX = re.compile(r"^\s*/?(send|send (them|all|the repaired( ones)?|repaired))\s*[!.]*\s*$", re.I)
+
+
+def send_repaired(post=None) -> str:
+    """'send': the repaired applications that wait for his word go out."""
+    try:
+        if post is None:
+            def post():
+                r = httpx.post(os.getenv("JHW_AUTOPILOT_API", "https://jobhw.org").rstrip("/") + "/api/autopilot/worker/send-repaired",
+                               headers={"Authorization": "Bearer " + PTOK}, timeout=30)
+                r.raise_for_status()
+                return r.json()
+        n = int((post() or {}).get("queued") or 0)
+    except Exception as e:
+        return "I could not start it (%s). Try again in a minute." % type(e).__name__
+    return "%d repaired application%s go out now, best score first." % (n, "" if n == 1 else "s") if n else "No repaired application is waiting."
+
+
 def start_ticks(post=None) -> str:
     """'ticks': every application that waits only for a captcha is queued for the live browser, one after another."""
     try:
@@ -1081,6 +1111,9 @@ def main() -> None:
                 pass
             try:
                 t = txt.strip()
+                if SEND_RX.match(t):
+                    _send(send_repaired())
+                    continue
                 if TICKS_RX.match(t):
                     _send(start_ticks())
                     continue

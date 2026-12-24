@@ -276,7 +276,7 @@ sys.path.insert(0, os.path.join(ROOT, "agent", "flows"))
 import autopilot_worker as W  # noqa: E402
 _bd = tempfile.mkdtemp()
 _saved = {k: getattr(W, k) for k in ("SLOT", "HOME_PROXY", "PROFILE", "OUT", "TOKEN", "call", "time", "threading",
-                                     "learn_sync", "process_followups", "live_confirm", "postmortem", "report_home", "LOGS")}
+                                     "learn_sync", "process_followups", "live_confirm", "postmortem", "report_home", "LOGS", "preflight")}
 _calls, _sleeps = [], []
 
 
@@ -309,6 +309,7 @@ try:
     W.call = _fake_call
     W.time = _ty.SimpleNamespace(time=time.time, sleep=_sleep, strftime=time.strftime, gmtime=time.gmtime)
     W.threading = _ty.SimpleNamespace(Thread=lambda *a, **k: _ty.SimpleNamespace(start=lambda: None))
+    W.preflight = lambda *a, **k: ""              # its own suite: tests/test_plan_b.py
     W.learn_sync = W.process_followups = W.live_confirm = W.postmortem = W.report_home = (lambda *a, **k: 0)
     try:
         W.loop()

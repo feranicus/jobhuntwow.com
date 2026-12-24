@@ -354,6 +354,7 @@
 - energy_industry_knowledge: "Yes. I hold a practical engineering degree in electricity."
 - past_employers: "S4Biz Group, Stars4Business, Colt Technology Services, ZEDEDA, Intellexa, Amazon Web Services, Tosca, Enea Openwave, NetApp, Red Hat, Canonical, Enecuum, Enterfreelance, Huawei Technologies, Evolving Systems, Cogent Communications, Mobotix, WaveIP, Telmap, Starhome, ComServe LR, Extricom, Verint, D-Link, Bezeq International"   # his LinkedIn: "have you ever worked at X" is Yes for these, No for every other company
 
+- work_arrangement: Remote                    # he rejects hybrid jobs (his rule); asked on Ashby forms
 - telegram_nickname: feranicus                # his answer, 23 Dec
 - current_employer: S4Biz Group
 - reason_for_leaving: "I have not left. I am still working at S4Biz Group."   # his answer, 23 Dec

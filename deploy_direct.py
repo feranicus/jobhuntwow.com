@@ -73,7 +73,7 @@ STAMP_REL = "backend/app/BUILD_STAMP"
 # Bump it deliberately, after reading what changed.
 # 22 Dec 2026: 6782fc66 -> 9ef12fdb, upstream's dependency security updates (cross-spawn, handlebars,
 # proxy-addr CRITICAL; axios, multer, undici, nx ... HIGH). The search API did not change between the
-# two. deploy/everjobs_pins.py raises the three packages upstream still holds back.
+# two. deploy/everjobs_pins.py raises the packages upstream still holds back.
 EVER_JOBS_SHA = "9ef12fdb32726f4ea1ab31801e9975bd3470a41d"      # 2026-12-19, PR #185
 
 SHIP_FILES = ["docker-compose.web.yml", "docker-compose.everjobs.yml", "deploy/everjobs_pins.py",
@@ -302,7 +302,9 @@ def everjobs_lines() -> list:
         ROOM,
         "F=%s; if [ \"${F:-99}\" -lt 3 ]; then echo \"  [!] EVER_JOBS_DEPLOY_FAILED: only $F GB free, not built\"; "
         "elif [ -f ever-jobs-src/Dockerfile ]; then " % FREE_GB +
-        "EVER_JOBS_SHA=${EJ_SHA:0:12} timeout 1800 docker compose -p %s-everjobs -f docker-compose.everjobs.yml up -d --build "
+        # 900 s, not 1800: deploy() gives the WHOLE session 1800, so on 24 Dec 2026 a build that stood still took
+        # the site's release down with it, which is exactly what this block promises never to do.
+        "EVER_JOBS_SHA=${EJ_SHA:0:12} timeout -k 20 900 docker compose -p %s-everjobs -f docker-compose.everjobs.yml up -d --build "
         "&& echo '  ever-jobs: started' || echo '  [!] EVER_JOBS_DEPLOY_FAILED: build or start failed - Job Scout keeps its daily index'; "
         "fi" % PROJ,
     ]

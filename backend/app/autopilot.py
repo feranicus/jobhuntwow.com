@@ -541,6 +541,18 @@ def send_repaired(owner: str, cid: str) -> bool:
     return True
 
 
+def send_all_repaired(owner: str) -> int:
+    """Every parked repair run of this account is released. -> qualified jobs that can go out now."""
+    owner, n = str(owner or "").strip().lower(), 0
+    with _con() as c:
+        mine = [cid for cid in _no_send_campaigns(c) if c.execute("SELECT 1 FROM campaigns WHERE id=? AND owner=?", (cid, owner)).fetchone()]
+        for cid in mine:
+            n += c.execute("SELECT COUNT(*) FROM items WHERE campaign=? AND state='qualified'", (cid,)).fetchone()[0]
+    for cid in mine:
+        send_repaired(owner, cid)
+    return n
+
+
 def retryable(state: str, why: str, score=None) -> bool:
     """PURE. Outcomes about OUR blindness - and a model rejection made by an OLDER qualifier version
     (2026-12-11: v1 called his banking-IT experience 'not cyber/cloud'). His own Skip never is."""
@@ -1105,9 +1117,11 @@ def _idle_reason(c, now) -> str:
             return c.execute("SELECT COUNT(*) FROM items i JOIN campaigns cp ON cp.id=i.campaign "
                              "WHERE cp.state='active' AND " + cond, a).fetchone()[0]
         paused = c.execute("SELECT COUNT(*) FROM campaigns WHERE state='paused'").fetchone()[0]
-        return ("active campaigns %d (paused %d); in them: queued %d, qualified %d, working with a live lease %d"
+        # 215 TAILORED JOBS WAITED FOR HIS WORD AND NOTHING SAID SO (2026-12-24): the idle line counted them as "qualified"
+        held = sum(n("i.state='qualified' AND i.campaign=?", cid) for cid in _no_send_campaigns(c))
+        return ("active campaigns %d (paused %d); in them: queued %d, qualified %d, working with a live lease %d%s"
                 % (act, paused, n("i.state='queued'"), n("i.state='qualified'"),
-                   n("i.state='working' AND i.lease_until>=?", now)))
+                   n("i.state='working' AND i.lease_until>=?", now), "; WAITING FOR YOUR SEND: %d repaired" % held if held else ""))
     except Exception as e:
         return "idle reason unreadable: %s" % type(e).__name__
 

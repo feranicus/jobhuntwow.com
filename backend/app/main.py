@@ -1474,6 +1474,34 @@ class SkipTextReq(BaseModel):
     text: str
 
 
+class WorkerMailReq(BaseModel):
+    worker: str = "twin"
+    item: str
+    to: list[str] = []
+    guessed: bool = True
+    name: str = ""
+    phone: str = ""
+
+
+@app.post("/api/autopilot/worker/email")
+def autopilot_worker_email(req: WorkerMailReq, _w: str = Depends(require_worker)):
+    """APPLY BY EMAIL (his order, 2026-12-24): this job's resume and cover letter from his mailbox. His worker only."""
+    _main_worker_only(_w)
+    from . import mailapply as _ma
+    it = _ap_scoped(_w, req.item)
+    if it.get("state") != "working" or it.get("worker") != req.worker[:60]:
+        raise HTTPException(status_code=409, detail="this worker does not hold that item")
+    return _ma.send(it, [str(x)[:200] for x in req.to[:4]], bool(req.guessed), name=req.name[:80], phone=req.phone[:40])
+
+
+@app.post("/api/autopilot/worker/send-repaired")
+def autopilot_worker_send_repaired(_w: str = Depends(require_worker)):
+    """'send' typed on Telegram: the repaired applications that wait for his word go out. -> how many jobs that is."""
+    _main_worker_only(_w)
+    from . import autopilot as _ap
+    return {"queued": sum(_ap.send_all_repaired(o) for o in sorted(_ap.USERS))}
+
+
 @app.post("/api/autopilot/worker/ticks")
 def autopilot_worker_ticks(ident: str = Depends(require_worker)):
     """'ticks' typed on Telegram: his applications that wait only for a captcha, one after another in the live browser."""

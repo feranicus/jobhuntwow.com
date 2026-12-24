@@ -1178,22 +1178,10 @@ async def _page_text(page) -> str:
 
 
 def _looks_submitted(body: str, url: str, submit_still: bool) -> bool:
-    if re.search(
-        r"thank you|thanks for applying|thanks for your (interest|application)|"
-        r"application (has been )?(submitted|received|sent)|successfully submitted|"
-        r"we (have )?received (your )?application|application received|"
-        r"congratulat|you(r)? application is (in|complete)|form sent|"
-        r"we will (be )?in touch|next steps",
-        body or "", re.I,
-    ):
-        return True
-    if re.search(r"success|confirm|thank|submitted|received", url or "", re.I):
-        return True
-    if (not submit_still) and re.search(
-        r"received|submitted|thank|in touch|application", body or "", re.I
-    ):
-        return True
-    return False
+    """confirm.py is the ONE home (2026-12-24). This used to accept "next steps", "congratulations" or a URL with
+    "success" in it, with the form still open: a Customer Success job was "submitted" by its own address."""
+    import confirm as CF
+    return CF.confirmed(body, url, submit_still)[0]
 
 
 async def _submit_still_visible(page) -> bool:
@@ -1282,13 +1270,7 @@ async def _submit(page, r: dict) -> bool:
             still = await _submit_still_visible(page)
             ok = _looks_submitted(body, url, still)
 
-        if not ok and not still:
-            if len(r.get("filled") or []) >= 15 and not re.search(
-                r"error|invalid|required", body[:800], re.I
-            ):
-                ok = True
-                _log("SUBMITTED — inferred (Submit gone, no validation, form was complete)")
-
+        # NOTHING IS INFERRED (2026-12-24): "the button is gone and the form was long" was counted as a submission here
         if ok:
             r["submitted"] = True
             r["stage"] = "submitted"
@@ -1437,10 +1419,12 @@ async def drive(data: dict, resume_path: str = "", answer_fn=None, asker=None,
             ctx = browser.contexts[0] if browser.contexts else await browser.new_context()
             page = ctx.pages[0] if ctx.pages else await ctx.new_page()
             _log(f"attached via CDP {cdp}")
-        except Exception:
-            browser = await pw.chromium.launch(headless=True)
-            page = await browser.new_page()
-            _log("launched local chromium")
+        except Exception as e:
+            # ONE BROWSER (2026-12-24): the fallback started Playwright's own Chromium, which this image has never had
+            # ("Executable doesn't exist at /root/.cache/ms-playwright"), and hid that the live Chrome did not answer
+            r["note"] = f"the live browser did not answer on {cdp} ({type(e).__name__})"
+            _log("BROWSER_DOWN: " + r["note"])
+            return r
 
         _log(f"goto {url[:100]}")
         await page.goto(url, wait_until="domcontentloaded", timeout=60000)

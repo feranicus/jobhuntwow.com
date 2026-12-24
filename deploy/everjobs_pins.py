@@ -11,6 +11,9 @@ disagree, so BOTH are edited: an `overrides` entry and the exact lockfile entrie
 above the version here is left alone, so a later upstream commit that fixes it makes this a no-op.
 
 22 Dec 2026, ever-co/jobs@9ef12fdb: npm audit of the whole tree went from 8 HIGH to 0 with these three.
+24 Dec 2026: domutils has no fixed 3.x release, and version 4 dropped seven names cheerio still calls:
+443 of 463 operations threw. BRIDGE gives the names back; then all 463 gave the same bytes as version 3 and 4,561
+of upstream's own tests passed on Node 26. The build itself is made lighter too, see build_files().
 """
 import json
 import os
@@ -22,6 +25,7 @@ PINS = {
     "parse5": ("8.1.1", "CVE-2026-133245", "cheerio, the HTML parser of the job sources"),
     "deepmerge-ts": ("8.0.3", "CVE-2026-40345", "@prisma/config, the Prisma command line"),
     "effect": ("3.22.6", "CVE-2026-121707", "@prisma/config, the Prisma command line"),
+    "domutils": ("4.1.2", "CVE-2026-145164", "cheerio, css-select and htmlparser2"),
 }
 LOCK = {
     "node_modules/deepmerge-ts": {
@@ -45,7 +49,60 @@ LOCK = {
         "resolved": "https://registry.npmjs.org/entities/-/entities-9.0.0.tgz",
         "integrity": "sha512-oJFNDJg3kTPwAD1cNn2+WmUq4wFoo09npc3Ydf1D7ED4smRiWrsKnaLxykrTWgyGEcusc87P5dxlAleol9kpkg==",
         "license": "BSD-2-Clause", "engines": {"node": ">=20.19.0"}},
+    "node_modules/domutils": {
+        "version": "4.1.2",
+        "resolved": "https://registry.npmjs.org/domutils/-/domutils-4.1.2.tgz",
+        "integrity": "sha512-oSgrKh9KaGyxAsJSThQksmgAExC1H+pns6jiR63KYshmOIO96L5mt77RwcjsVT9SyRH/AyjLOVqORK49HQ+XAg==",
+        "license": "BSD-2-Clause", "dependencies": {"dom-serializer": "^3.2.0", "domelementtype": "^3.0.0", "domhandler": "^6.0.0"},
+        "engines": {"node": ">=20.19.0"}},
+    "node_modules/domutils/node_modules/dom-serializer": {
+        "version": "3.2.0",
+        "resolved": "https://registry.npmjs.org/dom-serializer/-/dom-serializer-3.2.0.tgz",
+        "integrity": "sha512-qSwy2wBIDAEcElArdIvo2TIarfWJuyKrtmNFPQ43l3ADeEdvXxTcmjFKb+Xw+1ryolATMQLCsecVnypTnFeHKg==",
+        "license": "MIT", "dependencies": {"domelementtype": "^3.0.0", "domhandler": "^6.0.0", "entities": "^9.0.0"},
+        "engines": {"node": ">=20.19.0"}},
+    "node_modules/domutils/node_modules/domelementtype": {
+        "version": "3.0.0",
+        "resolved": "https://registry.npmjs.org/domelementtype/-/domelementtype-3.0.0.tgz",
+        "integrity": "sha512-umCQid3jKbDmVjx8jGaW7uUykm4DEUeyV21hPxNMo2nV955DhUThwqyOIDtreepP31hl84X7G5U9ZfsWvIB3Pg==",
+        "license": "BSD-2-Clause",
+        "engines": {"node": ">=20.19.0"}},
+    "node_modules/domutils/node_modules/domhandler": {
+        "version": "6.0.1",
+        "resolved": "https://registry.npmjs.org/domhandler/-/domhandler-6.0.1.tgz",
+        "integrity": "sha512-gYzvtM72ZtxQO0T048kd6HWSbbGCNOUwcnfQ01cqIJ4X2IYKFFHZ5mKvrQETcFXxsRObZulDaKmy//R7TPtsBg==",
+        "license": "BSD-2-Clause", "dependencies": {"domelementtype": "^3.0.0"},
+        "engines": {"node": ">=20.19.0"}},
+    "node_modules/domutils/node_modules/entities": {
+        "version": "9.0.0",
+        "resolved": "https://registry.npmjs.org/entities/-/entities-9.0.0.tgz",
+        "integrity": "sha512-oJFNDJg3kTPwAD1cNn2+WmUq4wFoo09npc3Ydf1D7ED4smRiWrsKnaLxykrTWgyGEcusc87P5dxlAleol9kpkg==",
+        "license": "BSD-2-Clause",
+        "engines": {"node": ">=20.19.0"}},
 }
+
+# The first line is empty on purpose: the file ends in a comment without a line end.
+BRIDGE = ('', 'export { isTag, isCDATA, isText, isComment, isDocument, hasChildren } from "domhandler";',
+          'export function findOneChild(test, nodes) { return nodes.find(test); }')
+NPM_CI = "RUN npm ci\n"
+BRIDGE_RUN = "RUN printf '%s\\n' " + " ".join("'%s'" % ln for ln in BRIDGE) + " >> node_modules/domutils/dist/index.js\n"
+# nest starts a second process that only checks types: 2.7 GB at the peak, on a server with 4 GB. 24 Dec 2026, 07:57
+# UTC: the build stood still on production and the whole deploy ran into its 30 minutes. Without that process the
+# peak is 1.2 GB and the compiled files are byte for byte the same. Upstream checks the types of every commit itself.
+OPTIONS = "    ...options,\n"
+NO_TYPE_CHECK = "    plugins: (options.plugins || []).filter((p) => p.constructor.name !== 'ForkTsCheckerWebpackPlugin'),\n"
+
+
+def build_files(docker, webpack, bridge):
+    """The two build files with our lines in them, once however often this runs. Upstream text that no longer looks
+    as expected is an error: a package without its bridge would break every source, silently."""
+    if bridge and BRIDGE_RUN not in docker:
+        if docker.count(NPM_CI) != 1:
+            raise ValueError("the Dockerfile has no single 'RUN npm ci'")
+        docker = docker.replace(NPM_CI, NPM_CI + BRIDGE_RUN)
+    if NO_TYPE_CHECK not in webpack and webpack.count(OPTIONS) == 1:
+        webpack = webpack.replace(OPTIONS, OPTIONS + NO_TYPE_CHECK)
+    return docker, webpack
 
 
 def ver(v):
@@ -76,9 +133,18 @@ def main(src):
         with open(p, encoding="utf-8") as fh:
             docs.append(json.load(fh))
     raised = apply(*docs)
-    for p, doc in zip(paths, docs):
-        with open(p + ".tmp", "w", encoding="utf-8") as fh:
-            fh.write(json.dumps(doc, indent=2, ensure_ascii=False) + "\n")
+    texts = [json.dumps(doc, indent=2, ensure_ascii=False) + "\n" for doc in docs]
+    ours = docs[0].get("overrides", {}).get("domutils") == PINS["domutils"][0]
+    build = [os.path.join(src, f) for f in ("Dockerfile", "webpack.config.js")]
+    old = []
+    for p in build:
+        with open(p, encoding="utf-8") as fh:
+            old.append(fh.read())
+    # Everything is decided before anything is written: a half-applied set would not build, or worse, would.
+    texts += build_files(old[0], old[1], ours)
+    for p, text in zip(paths + build, texts):
+        with open(p + ".tmp", "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(text)
         os.replace(p + ".tmp", p)
     print("  ever-jobs pins: " + (", ".join("%s %s (%s)" % (n, PINS[n][0], PINS[n][1]) for n in raised)
                                   or "nothing to raise, the source already has them"))

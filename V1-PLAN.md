@@ -67,7 +67,7 @@ only a per-candidate agent token, not your billing key.
 5. **Workday adapter** takes over (see §4): creates/uses the candidate's Red Hat Workday account,
    uploads the tailored resume, autofills My Information / Experience / Education / screening
    questions from the profile. Missing-but-required fields → agent pauses and asks the candidate.
-6. **Human gate** — agent fills everything, then **stops at Review**. The candidate clicks Submit
+6. **Human gate** (the plan of July; replaced on 2026-07-21, the agent submits itself) — agent fills everything, then **stops at Review**. The candidate clicks Submit
    (existing rule: *never auto-submit without an explicit user action*). Agent captures the
    confirmation number.
 7. **CRM** — the application lands as a card in the Kanban ("Applied" column) with company, role,

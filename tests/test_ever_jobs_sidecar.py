@@ -86,17 +86,72 @@ for _n, (_v, _cve, _why) in pins.PINS.items():
     check(_e.get("version") == _v and _e.get("integrity", "").startswith("sha512-")
           and _e.get("resolved", "").endswith("/%s-%s.tgz" % (_n, _v)), "%s: pin and lockfile entry agree" % _n, _e)
 _old = {"packages": {"": {}, "node_modules/parse5": {"version": "7.3.0"}, "node_modules/effect": {"version": "3.21.0"},
-                     "node_modules/deepmerge-ts": {"version": "7.1.5"}, "node_modules/zod": {"version": "4.6.7"}}}
+                     "node_modules/deepmerge-ts": {"version": "7.1.5"}, "node_modules/domutils": {"version": "3.2.2"},
+                     "node_modules/zod": {"version": "4.6.7"}}}
 _pkg = {"overrides": {"qs": "6.17.2"}}
 _got = pins.apply(_pkg, _old)
-check(sorted(_got) == ["deepmerge-ts", "effect", "parse5"] and _old["packages"]["node_modules/zod"]["version"] == "4.6.7",
+check(sorted(_got) == ["deepmerge-ts", "domutils", "effect", "parse5"] and _old["packages"]["node_modules/zod"]["version"] == "4.6.7",
       "the held-back packages are raised and nothing else is", _got)
-check(_pkg["overrides"] == {"qs": "6.17.2", "parse5": "8.1.1", "deepmerge-ts": "8.0.3", "effect": "3.22.6"},
+check(_pkg["overrides"] == {"qs": "6.17.2", "parse5": "8.1.1", "deepmerge-ts": "8.0.3", "effect": "3.22.6",
+                              "domutils": "4.1.2"},
       "package.json gets the matching overrides (npm ci refuses a mismatch)", _pkg)
 check("node_modules/parse5/node_modules/entities" in _old["packages"], "a pin brings the nested package it needs")
 _new = {"packages": {"node_modules/parse5": {"version": "8.2.0"}}}
 check(pins.apply({}, _new) == [] and _new["packages"]["node_modules/parse5"]["version"] == "8.2.0",
       "a newer upstream version is never lowered")
+
+# --- the build files (24 Dec 2026) -----------------------------------------------------------------------
+import json                                                                    # noqa: E402
+import tempfile                                                                # noqa: E402
+_D = "FROM node AS builder\nCOPY package*.json ./\nRUN npm ci\nCOPY . .\nRUN npx nest build\n"
+_W = "module.exports = (options) => {\n  return {\n    ...options,\n    externals: [],\n  };\n};\n"
+with tempfile.TemporaryDirectory() as _t:
+    def _put(name, text):
+        with open(os.path.join(_t, name), "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(text)
+
+    def _get(name):
+        with open(os.path.join(_t, name), encoding="utf-8") as fh:
+            return fh.read()
+    _put("package.json", "{}")
+    _put("package-lock.json", json.dumps({"packages": {"": {}, "node_modules/domutils": {"version": "3.2.2"}}}))
+    _put("Dockerfile", _D)
+    _put("webpack.config.js", _W)
+    pins.main(_t)
+    _d1, _w1 = _get("Dockerfile"), _get("webpack.config.js")
+    pins.main(_t)
+    check(_d1 == _get("Dockerfile") and _w1 == _get("webpack.config.js") and _d1.count("domutils") == 1,
+          "a second run over the same source changes nothing (the droplet keeps the source between deploys)")
+    check(_d1.index("RUN npm ci") < _d1.index("node_modules/domutils/dist/index.js") < _d1.index("nest build"),
+          "domutils 4 gets back the names cheerio calls, after npm ci and before the build")
+    check("ForkTsCheckerWebpackPlugin" in _w1 and _w1.index("...options") < _w1.index("plugins:"),
+          "the build runs without the second process that needed 2.7 GB")
+    # a changed upstream Dockerfile: nothing at all is written, so package.json and the lockfile still agree
+    _put("package.json", "{}")
+    _put("package-lock.json", json.dumps({"packages": {"node_modules/domutils": {"version": "3.2.2"}}}))
+    _put("Dockerfile", _D.replace("npm ci", "pnpm install"))
+    try:
+        pins.main(_t)
+        _err = ""
+    except ValueError as e:
+        _err = str(e)
+    check(_err and _get("package.json") == "{}", "no place for the bridge: the pins stop and leave the source as it was", _err)
+if shutil.which("sh") and os.name != "nt":
+    with tempfile.TemporaryDirectory() as _t:
+        os.makedirs(os.path.join(_t, "node_modules/domutils/dist"))
+        _f = os.path.join(_t, "node_modules/domutils/dist/index.js")
+        with open(_f, "wb") as fh:
+            fh.write(b"//# sourceMappingURL=index.js.map")
+        subprocess.run(["sh", "-c", pins.BRIDGE_RUN[len("RUN "):]], cwd=_t, check=True, timeout=30)
+        with open(_f, encoding="utf-8") as fh:
+            _l = fh.read().splitlines()
+        check(_l[1].startswith("export { isTag") and _l[2].startswith("export function findOneChild"),
+              "the added lines are code, not the end of the comment above them", _l)
+_inner = int(re.search(r"timeout -k 20 (\d+) docker compose", blk).group(1))
+with open(os.path.join(ROOT, "deploy_direct.py"), encoding="utf-8") as fh:
+    _src = fh.read()
+_outer = int(re.search(r"full_script\(b64, env_body, with_caddy, ghcr_tag\)\.encode\(\),\s+timeout=(\d+)", _src).group(1))
+check(_inner * 2 <= _outer, "a build that stands still leaves the site's own release at least half the session", (_inner, _outer))
 
 print("-" * 78)
 print("%d check(s) failed" % len(FAILS))

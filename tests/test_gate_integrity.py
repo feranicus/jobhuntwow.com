@@ -499,6 +499,8 @@ _saved_snap = _apd_snap.snapshot
 _apd_snap.snapshot = lambda say, runner=None: ""      # nor photograph the real twin over ssh
 try:
     ship.do_tests = lambda: True
+    # a test must never decide to deploy the real agent, nor note one as live (2026-12-24)
+    ship.agent_needs_deploy, ship.agent_is_live = (lambda a: False), (lambda: None)
     ship.do_git = lambda m: True
     ship.pack_fingerprint = lambda: "fp"
     ship.do_deploy = lambda: calls.append("deploy") or True

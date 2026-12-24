@@ -240,7 +240,7 @@ def left_column():
 # ---------------------------------------------------------------- production
 def production():
     sub = ("shared Caddy :443 -> jhw-web (FastAPI + React 18/Vite; 1g, cap_drop ALL, uid 10001, no published port) "
-           "+ ever-jobs sidecar (1g, read-only, pinned) - 102 routes, 7 public, every other one 401 to a stranger - "
+           "+ ever-jobs sidecar (1g, read-only, pinned) - 104 routes, 7 public, every other one 401 to a stranger - "
            "all state in SQLite under /data")
     hh = head_h(PW, sub)
     y0 = TOP
@@ -256,6 +256,7 @@ def production():
             "3 SCREEN every queued job - nothing tailored or sent while any is unscored",
             "4 TAILOR every qualified job (Pipeline card + resume + cover); rejected get nothing",
             "5 APPLY, best score first; a site that ended at a captcha 3 times goes last",
+            "no form? the employer's own site, then a mail: posting address = applied, jobs@/info@ = emailed",
             "6 IMPROVE up to 3 rounds (fixplan)",
             "states: queued, working, qualified, applied, rejected, hold, needs_human, failed"], "green"),
           ("Qualifier (qualify.py)", [

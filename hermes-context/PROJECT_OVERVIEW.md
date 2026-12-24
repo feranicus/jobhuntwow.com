@@ -67,7 +67,7 @@ remember, copy-paste everywhere" goal better than the hand-built adapters.
 ## Standing rules (from CLAUDE.md)
 - KISS + full automation; every operation is a re-runnable script, documented in the same change.
 - **Verify everything** — never claim a fix without proof (compile/parse/grep the evidence).
-- **Never auto-submit**; stop at Review. **Never invent data.** Absence of evidence is not a finding.
+- **Submit is authorised** (2026-07-21); "sent" is said only on the site's confirmation. **Never invent data.** Absence of evidence is not a finding.
 - **Secrets never in git or logs** — DO key, `AGENT_PROXY_TOKEN`, ATS passwords live only in env/memory.
 
 ## Repo map (essentials)

@@ -81,6 +81,13 @@ def run_once(fetch=None, rows=None, messages=None, tell=None, now=None) -> dict:
             already = tr.mail_seen(mid)
         except Exception:
             already = False
+        if not already:
+            try:                                  # an application mail that came back (mailapply.py)
+                from . import mailapply as _ma
+                if _ma.bounce(msg):
+                    out["bounced"] = out.get("bounced", 0) + 1
+            except Exception as e:
+                _log(evt="mail_bounce_error", err=repr(e)[:160])
         verdict = mm.match(msg, rows, now=now)
         kind = mm.classify(msg)
         try:

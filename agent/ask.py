@@ -98,6 +98,9 @@ async def _web(question: str, timeout: int) -> str:
     return ""
 
 
+UNATTENDED = os.getenv("JHW_ENGINE_RUN", "") == "1"      # set by the worker for the engine it starts, never for the worker itself
+
+
 async def _bridge(question: str, timeout: int) -> str:
     """Hand the question to jhw_bot.py via the shared out/asks/ dir and wait for the answer.
     The BOT is the only process that polls Telegram getUpdates (two pollers would 409-conflict),
@@ -116,7 +119,10 @@ async def _bridge(question: str, timeout: int) -> str:
                 pass
         qid = f"{int(time.time())}_{random.randint(1000, 9999)}"
         path = os.path.join(ASK_DIR, qid + ".json")
-        json.dump({"q": question, "ts": int(time.time()), "sent": False, "answered": False}, open(path, "w"))
+        # WHOSE QUESTION THIS IS (2026-12-24): the bot named the job that was on screen when it SENT the question, not the
+        # job that had ASKED it - Pinterest's name stood over Natera's question. The file carries its own job now.
+        json.dump({"q": question, "ts": int(time.time()), "sent": False, "answered": False, "item": os.getenv("JHW_ITEM_ID", ""),
+                   "attempt": os.getenv("JHW_ATTEMPT_ID", ""), "job": os.getenv("JHW_JOB_NAME", "")}, open(path, "w"))
     except Exception as e:
         print(f"[ask_human] bridge write failed: {e}", flush=True)
         return ""
@@ -137,7 +143,7 @@ async def _bridge(question: str, timeout: int) -> str:
             if not d0.get("answered"):
                 print(f"[ask_human] still waiting ({left}s left) — the engine is holding this page "
                       f"and will act on its own if you do not reply", flush=True)
-                if TG_TOKEN and TG_CHAT and left > 0:
+                if TG_TOKEN and TG_CHAT and left > 0 and not UNATTENDED:   # 77 of 222 messages in one day were this countdown
                     try:
                         async with httpx.AsyncClient(timeout=15) as c:
                             await c.get(f"https://api.telegram.org/bot{TG_TOKEN}/sendMessage",
@@ -157,6 +163,11 @@ async def _bridge(question: str, timeout: int) -> str:
         # run waits 10 minutes. Say so, and deliver the question directly so it is not lost.
         if not warned and not d.get("sent") and time.time() - d.get("ts", 0) > 10:
             warned = True
+            d["sent"] = True                # sent from here: the bot must not send the same question a second time
+            try:
+                json.dump(d, open(path, "w"))
+            except OSError:
+                pass
             print("[ask_human] jhw-bot has NOT relayed this question (it is not running or it is "
                   "stuck). Sending it to Telegram directly; your reply is still routed by the "
                   "bot, so check it with: python jhw.py local-logs jhw-bot", flush=True)
@@ -193,6 +204,8 @@ async def notify(message: str) -> None:
        stops, pauses, or gets stuck — so the human ALWAYS hears about it."""
     ch = channel()
     print(f"[notify/{ch}] {message}", flush=True)
+    if UNATTENDED and "Following your instruction" not in message:
+        return          # the worker tells him what came out, once; every driver used to report every stage of every try
     # BUG: this used to `return` unless ch == "telegram" - but channel() returns "bridge"
     # whenever a token+chat are configured, so EVERY notification (paused, stuck, finished) was
     # printed to the console and never sent. Sending is safe on any channel: only getUpdates may
@@ -282,6 +295,12 @@ async def _ask_human(question: str, timeout: int | None = None) -> str:
                     if v:
                         _LAST.update(asked=time.time(), answered=True, waited=0.0)
                         return v
+                    if UNATTENDED:
+                        # HIS PHONE DOES NOT RING FOR A FORM (2026-12-24, "once and for all"): what is in none of his
+                        # documents goes on the one list the worker sends him; the form goes on without it.
+                        _LAST.update(door="later", asked=time.time(), answered=False, waited=0.0)
+                        print(f"[ask-door] kept for the list: {(q_ or question)[:160]!r}", flush=True)
+                        return ""
         except Exception as e:
             print(f"[ask_human] his stored answers could not be read ({type(e).__name__}: {str(e)[:80]}) - asking him", flush=True)
     ch = channel()

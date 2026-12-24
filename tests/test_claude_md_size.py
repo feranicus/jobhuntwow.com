@@ -54,7 +54,7 @@ def main() -> int:
                  "HARD RULE — VERIFY EVERYTHING",
                  "HARD RULE — write files with bash heredoc",
                  "HARD RULE — the engine must never ASK for a fact it already owns",
-                 "STANDING ORDER — never stop a run on a stall",
+                 "STANDING ORDER — his phone does not ring for a form",
                  "STANDING RULE — BUILD IT",
                  "STANDING RULE — containers",
                  "SETTLED — deploy is DIRECT from the PC",
