@@ -241,7 +241,7 @@ async def fill_direct(page, fields: list, table: dict, log=print, on_refused=Non
                 await page.fill(sel, str(val), timeout=4000)
                 ok = (await page.input_value(sel)) == str(val)
         except Exception as e:
-            log("[schema] direct fill %r failed: %s" % (f["label"][:40], type(e).__name__))
+            log("[schema] direct fill %r failed: %s: %s" % (f["label"][:40], type(e).__name__, " ".join(str(e).split())[:200]))
             continue
         if not ok:
             log("[schema] %r did NOT keep the value (read back differs)" % f["label"][:50])

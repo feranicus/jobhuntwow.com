@@ -266,6 +266,14 @@ ENUM_JS = r"""
     (el.getAttribute('role')==='combobox' || !!el.getAttribute('aria-autocomplete') ||
      !!el.getAttribute('aria-owns') || el.getAttribute('aria-expanded')!==null ||
      el.getAttribute('autocomplete')==='off' && !!el.getAttribute('aria-controls'));
+  // WHAT A LIST FIELD SHOWS IS ITS VALUE (2026-12-25): "Country: United States" was on the page, the input beside it is empty by design, so
+  // the field counted as empty and was fought for minutes.
+  const shownOf=(el)=>{if(el.tagName!=='INPUT'||!isArr(el))return '';let u=el;for(let k=0;k<6;k++){u=u.parentElement;if(!u||u.querySelectorAll('input:not([type=hidden]),select,textarea').length>1)break;
+    const s=u.querySelector('[class*=single-value],[class*=singleValue],[class*=SingleValue]');if(s&&clean(s.innerText))return clean(s.innerText);}return '';};
+  const EMPTY=/^(-+|select( an?| your)?( \w+)?(\.\.\.|\u2026)?|choose.{0,20}|please (select|choose).{0,20}|)$/i;
+  const boxOf=(el)=>el.getAttribute('role')==='combobox'&&/^(DIV|SPAN)$/.test(el.tagName);     // a list without any input
+  const labOf=(el)=>{let t=lab(el);const s=shownOf(el);if(s&&t!==s&&t.endsWith(s))t=t.slice(0,-s.length).trim();
+    if(boxOf(el))t=t.replace(/\s*-{2,}\s*$/,'');const m=t.match(/^(.{3,}?)\s+(select|choose) (an?|your) \w+$/i);return m?m[1]:t;};
   const sel='input,textarea,select,button,[role=button],[role=combobox],[role=option],a[href]';
   // Indices are re-assigned on every read. Without clearing the previous ones, a re-rendered
   // page keeps OLD data-jhw-idx attributes on detached/hidden nodes and `[data-jhw-idx='11']`
@@ -278,9 +286,10 @@ ENUM_JS = r"""
     if(el.tagName==='INPUT'&&el.type==='file')return;   // file inputs handled by Playwright, not the LLM
     const idx=out.length; el.setAttribute('data-jhw-idx',idx);
     out.push({i:idx,tag:el.tagName.toLowerCase(),type:el.getAttribute('type')||'',
-      role:el.getAttribute('role')||'',label:lab(el),
+      role:el.getAttribute('role')||'',label:labOf(el),
       text:(el.innerText||(hostOf(el)&&el.tagName==='BUTTON'?hostOf(el).innerText:'')||'').replace(/\s+/g,' ').trim().slice(0,50),
-      val:(el.value||'').slice(0,40),
+      val:(el.value||shownOf(el)||'').slice(0,40),
+      shown:shownOf(el)||undefined,
       checked:(el.type==='checkbox'||el.type==='radio')?!!el.checked:undefined,
       question:el.type==='radio'?askOf(el):undefined,
       chosen:el.type==='radio'?(groupOf(el).filter(x=>x.checked).map(lab)[0]||undefined):undefined,
@@ -293,6 +302,9 @@ ENUM_JS = r"""
   });
   // Required-but-empty fields: the ONLY reliable definition of "not ready to advance".
   const missing=[];
+  [...document.querySelectorAll('[role=combobox]')].filter(el=>boxOf(el)&&vis(el)&&EMPTY.test(clean(el.innerText))).forEach((el)=>{
+    if(!/[*\u2731]|\(required\)|\brequired\b/i.test(lab(el))&&el.getAttribute('aria-required')!=='true')return;
+    const idx=el.getAttribute('data-jhw-idx');missing.push({i:idx===null?null:Number(idx),label:labOf(el).slice(0,70),type:'combobox'});});
   [...document.querySelectorAll('input,select,textarea')].forEach((el)=>{
     if(!vis(el))return;
     if(el.type==='hidden'||el.type==='file'||el.disabled)return;
@@ -302,10 +314,10 @@ ENUM_JS = r"""
                 (el.type==='radio'&&/[*\u2731]|\brequired\b/i.test(askOf(el)));
     if(!req)return;
     if(el.type==='radio'){const g=groupOf(el);if(g.some(x=>x.checked)||g.find(vis)!==el)return;}
-    const empty = (el.type==='checkbox'||el.type==='radio') ? !el.checked : !String(el.value||'').trim();
+    const empty = (el.type==='checkbox'||el.type==='radio') ? !el.checked : !String(el.value||'').trim()&&!shownOf(el);
     if(empty){
       const idx = el.getAttribute('data-jhw-idx');
-      missing.push({i: idx===null?null:Number(idx), label: (el.type==='radio'?askOf(el)||lab(el):lab(el)).slice(0,60), type: el.type||el.tagName});
+      missing.push({i: idx===null?null:Number(idx), label: (el.type==='radio'?askOf(el)||lab(el):labOf(el)).slice(0,60), type: el.type||el.tagName});
     }
   });
   // Validation messages, EACH TIED TO THE FIELD IT BELONGS TO. A bare list of strings
@@ -450,7 +462,13 @@ PICK_JS = r"""
   // GEOMETRY, not DOM ancestry: the suggestion list renders directly UNDER its input (often in
   // a body-level portal). Without this the search matched the page nav and "picked" Sign up /
   // My Information / Review - which is exactly what the NTT run did, 3 times.
+  // THE LIST THE FIELD ITSELF NAMES (aria-controls / aria-owns), wherever it opens. 2026-12-25, Paylocity: near the bottom of the screen the
+  // list opens UPWARDS, and only rows below the field were looked at - "saw []" eleven times.
+  let own = null;
+  for (let u = a, k = 0; u && k < 7 && !own; u = u.parentElement, k++) for (const id of ((u.getAttribute('aria-controls') || '') + ' ' + (u.getAttribute('aria-owns') || '')).split(/\s+/))
+    { const l = id && document.getElementById(id); if (l && l !== a && !l.contains(a) && vis(l)) { own = l; break; } }
   const near = (el) => {
+    if (own) return own.contains(el);
     if (!ar) return true;
     if (a && (el === a || el.contains(a))) return false;
     const r = el.getBoundingClientRect();
@@ -462,7 +480,7 @@ PICK_JS = r"""
   const seen = new Set();
   // A row is a SUGGESTION, never a label or another form control. Without this the "first
   // option" fallback picked 'Zip/Postal Code:*' - the next field down the form.
-  const rowOk = (el) => !el.closest('label') && el.tagName !== 'LABEL' &&
+  const rowOk = (el) => (own || !el.closest('label')) && el.tagName !== 'LABEL' &&
                         !el.querySelector('input,select,textarea,label');
   const collect = (root) => (root === document ? $$(sel) : [...root.querySelectorAll(sel)])
     .filter(el => vis(el) && el.children.length <= 2 && rowOk(el) && near(el))
@@ -479,7 +497,8 @@ PICK_JS = r"""
   const boxes = [...document.querySelectorAll(
       'ul,[role=listbox],[role=menu],[class*=suggest],[class*=autocomplete],[class*=dropdown]')]
     .filter(b => vis(b) && near(b));
-  for (const b of boxes) { cands = collect(b); if (cands.length) break; }
+  if (own) cands = collect(own);
+  if (!cands.length) for (const b of boxes) { cands = collect(b); if (cands.length) break; }
   if (!cands.length) { seen.clear(); cands = collect(document); }
   if (!cands.length) return {picked: null, options: [], count: 0,
     debug: {boxes: boxes.length, anchor: !!a,
@@ -507,7 +526,9 @@ PICK_JS = r"""
   if (!hit && first) hit = cands[0];
   if (!hit) return {picked: null, options: cands.slice(0, 15).map(o => o.t), count: cands.length};
   try { hit.el.scrollIntoView({block: 'center'}); } catch (e) {}
-  hit.el.click();
+  // A PERSON PRESSES THE MOUSE: some lists choose on the press and ignore a bare click (Paylocity, measured)
+  for (const t of ['mousedown', 'mouseup']) hit.el.dispatchEvent(new MouseEvent(t, {bubbles: true, cancelable: true, view: window}));
+  if (hit.el.isConnected) hit.el.click();
   return {picked: hit.t, options: cands.slice(0, 15).map(o => o.t), count: cands.length,
           fallback: !low || hit === cands[0] && !(hit.t.toLowerCase().startsWith(low.slice(0, 4)))};
 }
@@ -888,6 +909,31 @@ async def _typeahead(page, css: str, want: str, label: str = "") -> dict:
     is never to stall on a site whose list is simply missing the right answer.
     """
     want = (want or "").strip()
+    try:
+        box = await page.evaluate("(s) => { const e = document.querySelector(s); return !!e && !/^(INPUT|TEXTAREA)$/.test(e.tagName); }", css) is True
+    except Exception:
+        box = False
+    if box:                                          # a list without an input: open it, choose, read what it shows
+        try:
+            await page.click(css, timeout=4000)
+            await page.wait_for_timeout(700)
+            res = await page.evaluate(PICK_JS, {"want": want, "anchor": css, "first": False, "prefer": []}) or {}
+            await page.wait_for_timeout(400)
+        except Exception as e:
+            res = {"picked": None, "options": [], "why": str(e)[:80]}
+        print(f"[llm_driver]      -> list {label or css}: {('chose ' + repr(res['picked'])) if res.get('picked') else 'no option for ' + repr(want) + ', saw ' + str((res.get('options') or [])[:8])}", flush=True)
+        return res
+    if re.search(r"address line|street|stra(ss|\u00df)e", label or "", re.I) and want:
+        # A STREET IS TYPED: its suggestions are a help, not a list to choose from ("Address Line 1" stayed empty)
+        try:
+            await page.fill(css, want, timeout=5000)
+            await page.keyboard.press("Tab")
+            await page.wait_for_timeout(300)
+            if str(await page.evaluate(READ_JS, css) or "").strip():
+                print(f"[llm_driver]      -> {label}: typed", flush=True)
+                return {"picked": want, "count": 0, "typed": True}
+        except Exception as e:
+            print(f"[llm_driver]      -> {label}: could not be typed ({type(e).__name__})", flush=True)
     if re.search(r"address|location|where .*(based|live)", label or "", re.I) and re.search(r"\d", want):
         # A LIST OF TOWNS IS SEARCHED BY THE TOWN (2026-12-25): "Hermann-J.-Bach-Weg 16" was cut to "Herm" and gave "Hermanus, South Africa"
         want = str(_defaults().get("city") or "").strip() or want
@@ -901,7 +947,10 @@ async def _typeahead(page, css: str, want: str, label: str = "") -> dict:
     last = {}
     for n, pref in enumerate(ladder):
         try:
-            await page.click(css, timeout=4000)
+            try:
+                await page.click(css, timeout=4000)
+            except Exception:                        # the shown value lies over the input: press there
+                await page.click(css, timeout=4000, force=True)
             await page.fill(css, "", timeout=4000)
             if pref:
                 await page.type(css, pref, delay=90)
@@ -1322,6 +1371,12 @@ async def _submit(page, r: dict) -> bool:
     The Workday path has had this guard since `presubmit.py` was written; this driver never got it.
     The docstring already claimed "never called while anything is unresolved" — a comment is not a
     guard."""
+    if KN is not None:
+        await KN.fill_selects(page, employer=str(r.get("_employer") or ""), log=lambda t: print("[llm_driver] " + t, flush=True))
+        await KN.note_region_of(page)
+        await KN.fill_radios(page, employer=str(r.get("_employer") or ""), log=lambda t: print("[llm_driver] " + t, flush=True))
+        await KN.fill_checkgroups(page, employer=str(r.get("_employer") or ""), log=lambda t: print("[llm_driver] " + t, flush=True))
+        await KN.fill_us_note(page, log=lambda t: print("[llm_driver] " + t, flush=True))
     if AUTOSUBMIT:
         await tick_consents(page)
     try:
@@ -2114,6 +2169,20 @@ async def _ladder_fill(page, r: dict, els: list, miss: list, *, ats: str = "", e
         is_select = str(el.get("tag") or "").lower() == "select" or bool(opts)
         is_arr = bool(el.get("arr"))
         value, via = "", ""
+        if str(el.get("role") or "") == "combobox" and str(el.get("tag") or "") in ("div", "span"):
+            is_arr = True                             # chosen by _typeahead's list branch
+            try:
+                await page.click(sel, timeout=4000)
+                await page.wait_for_timeout(600)
+                opts = [str(o) for o in ((await page.evaluate(PICK_JS, {"want": "", "anchor": sel, "first": False, "prefer": []}) or {}).get("options") or [])]
+                await page.click(sel, timeout=4000)   # closed again: the choice opens it itself
+                opts = [o for o in opts if not re.match(r"\s*-+\s*$", o)]
+            except Exception as e:
+                print(f"[llm_driver] [ladder] {lab[:40]!r}: its list could not be read ({type(e).__name__})", flush=True)
+            if KN is not None and opts:
+                kv, kw = KN.answer(lab, opts, employer=employer)
+                if kv:
+                    r.setdefault("_schema_answers", {})[FSC.norm(lab) if FSC is not None else lab] = (kv, "known:" + kw)
         try:
             us_v = _us_answer(lab) if is_select else ""
             sc_v, sc_via = (FSC.lookup(r.get("_schema_answers") or {}, lab) if FSC is not None else ("", ""))
@@ -2386,6 +2455,16 @@ async def run(facts: str, resume_path: str = "",
                         print(f"[llm_driver] attached {_os.path.basename(path_)} to the {kind} box", flush=True)
                         done += 1
                         await page.wait_for_timeout(1500)
+                        # A SITE THAT FILLS THE FORM FROM THE CV REDRAWS IT: what is typed before that is lost (Paylocity)
+                        try:
+                            await page.wait_for_load_state("networkidle", timeout=12000)
+                        except Exception:
+                            pass
+                        # LEVER READS THE CV AND THEN WRITES INTO THE FORM ("Current location: Burlington, VT"): wait until it is done
+                        for _ in range(20):
+                            if not await page.evaluate("() => { const e = document.querySelector('.resume-upload-working'); return !!e && e.offsetParent !== null; }"):
+                                break
+                            await page.wait_for_timeout(1000)
                     except Exception as e:
                         print(f"[llm_driver] upload #{k} failed: {repr(e)[:90]}", flush=True)
             except Exception as e:
@@ -2529,6 +2608,15 @@ async def run(facts: str, resume_path: str = "",
             else:
                 r["_thin"] = 0
             miss = list(snap.get("missing") or [])
+            # THE COUNTRY OF A US FORM (2026-12-25): the site read the CV and set "Germany" beside a US address. Corrected, twice at most.
+            if KN is not None and os.getenv("JHW_JOB_REGION", "").upper() in ("US", "IL") and r.get("_country_fixed", 0) < 2:
+                for e_ in els:
+                    if e_.get("shown") and re.match(r"\s*country\b", str(e_.get("label") or ""), re.I) and not any(m_.get("i") == e_.get("i") for m_ in miss):
+                        c_ = KN.answer("Country", [], employer="")[0]
+                        if c_ and KN.norm(c_) != KN.norm(e_["shown"]):
+                            r["_country_fixed"] = r.get("_country_fixed", 0) + 1
+                            miss.append({"i": e_.get("i"), "label": e_.get("label"), "type": "text"})
+                            print(f"[llm_driver] the form says {e_['shown']!r} as country, this job needs {c_!r} - changing it", flush=True)
             # THE DRIVER ALREADY KNOWS. It printed `still required+empty: [5 fields]` and submitted
             # anyway. My first guard re-derived the list from ENUM_JS with an ASSUMED return shape,
             # found nothing, and never fired — the 21st assumed shape in this workstream. Use the

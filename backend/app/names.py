@@ -5,7 +5,7 @@ the forms have the same table in agent/flows/known.py (the agent ships without t
 The company name "CyberGod LLC" is not a web address and stays."""
 import re
 
-RETIRED_SITES = {"cybergod.ai": "herkos.net"}
+RETIRED_SITES = {"cybergod.ai": "herkos.net", "itzen.ai": "herkos.net"}      # both dead, his words of 25 Dec 2026
 _RX = re.compile(r"(?i)\b(www\.)?(%s)\b" % "|".join(re.escape(k) for k in RETIRED_SITES))
 
 

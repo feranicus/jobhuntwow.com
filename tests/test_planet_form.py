@@ -189,6 +189,56 @@ ck(w.index("names.current(resume)") < w.index("jobs = ["), "every new document p
 print("[6] from the job to its card")
 ck('"/pipeline?job="' in rd("frontend", "src", "pages", "Scout.jsx") and '.get("job")' in rd("frontend", "src", "pages", "Pipeline.jsx"), "the button names the card and the board opens it")
 
+print("[6b] a US form gets the other half of the truth")
+
+
+class Notes:
+    def __init__(self, heads=(), box="Cover Letter"):
+        self.heads, self.box, self.wrote = list(heads), box, ""
+
+    async def evaluate(self, js, a=None):
+        if js == K.NOTE_JS:
+            self.wrote = a if self.box else ""
+            return self.box
+        return self.heads
+
+
+real, NOTE = K.load, "I own a US company and work B2B from Germany."
+K.load = lambda *a_: ({"us_cover_letter_note": NOTE}, [])
+os.environ.pop("JHW_JOB_REGION", None)
+p = Notes(["Are you authorized to work in Germany?"])
+asyncio.run(K.note_region_of(p))
+ck(asyncio.run(K.fill_us_note(p)) == "" and p.wrote == "", "not on a European form")
+p = Notes(["Full Name", "Are you legally authorized to work in the United States?*"])
+asyncio.run(K.note_region_of(p))
+ck(os.environ.get("JHW_JOB_REGION") == "US" and asyncio.run(K.fill_us_note(p)) == "Cover Letter" and p.wrote == NOTE, "his own paragraph goes into the open box of a US form")
+ck(K.answer("Are you legally authorized to work in the United States?", ["Yes", "No"], facts=dict(K.FACTS), employers=[], region="US")[0] == "No", "the permit question itself is answered as his file says")
+os.environ.pop("JHW_JOB_REGION", None)
+K.load = real
+
+print("[6c] a question without a title")
+VET = ["I IDENTIFY AS ONE OR MORE OF THE CLASSIFICATIONS OF PROTECTED VETERAN LISTED ABOVE", "I AM NOT A PROTECTED VETERAN", "I CHOOSE NOT TO SELF-IDENTIFY MY PROTECTED VETERAN STATUS"]
+ck(K.asked_by_options(VET) == "Veteran status" and K.asked_by_options(["Male", "Female", "I don't wish to answer"]) == "Gender" and K.asked_by_options(["Yes", "No"]) == "", "its own answers say what is asked; Yes / No says nothing")
+
+
+class Radios:
+    def __init__(self):
+        self.set = []
+
+    async def evaluate(self, js, a=None):
+        if js == K.RADIO_JS:
+            return [{"g": 0, "question": "", "options": VET}, {"g": 1, "question": "", "options": ["Yes", "No"]}]
+        self.set.append(a)
+        return True
+
+
+K.load = lambda *a_: (K.FACTS, [])
+p = Radios()
+ck(asyncio.run(K.fill_radios(p, log=lambda t: None)) == 1 and p.set == ["0:1"], "'I am not a protected veteran' is chosen, the unknown group is left alone", p.set)
+K.load = real
+sub = ld[ld.index("async def _submit(page, r: dict)"):]
+ck(sub.index("KN.fill_radios(") < sub.index("if not AUTOSUBMIT"), "optional ones too: once more right before Submit")
+
 print("[7] letter and CV as one file")
 import io  # noqa: E402
 from pypdf import PdfReader, PdfWriter  # noqa: E402

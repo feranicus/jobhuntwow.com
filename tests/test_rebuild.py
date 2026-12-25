@@ -284,7 +284,7 @@ ck("j-bask" in [j for j, n, loc in got] and dict((j, loc) for j, n, loc in got)[
 ck((tracker.get("j-bask") or {}).get("location") == "Remote - New York, New York, United States", "...and the card keeps it")
 ck("location of j-bask read from the posting" in RB.read_log(HIM), "the log says where the location came from")
 main_src = open(os.path.join(ROOT, "backend", "app", "main.py"), encoding="utf-8").read()
-ck("_ji.posting_location(jd.get(\"location\") or \"\", it.get(\"url\", \"\"))" in main_src,
+ck("_ji.posting_location(jd.get(\"location\") or \"\", it.get(\"url\", \"\")" in main_src,
    "WIRED: the worker's tailor asks the posting's location too, so a NEW 'Remote' US job is right the first time")
 
 # --- 4. wired --------------------------------------------------------------------------------------------------

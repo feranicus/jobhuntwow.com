@@ -65,7 +65,7 @@ def load(path: str = "") -> tuple:
 
 
 # A SITE THAT IS GONE IS NEVER TYPED (2026-12-25). Same table as backend/app/names.py; tests/test_planet_form.py compares them.
-RETIRED_SITES = {"cybergod.ai": "herkos.net"}
+RETIRED_SITES = {"cybergod.ai": "herkos.net", "itzen.ai": "herkos.net"}      # both dead, his words of 25 Dec 2026
 _RETIRED = re.compile(r"(?i)\b(www\.)?(%s)\b" % "|".join(re.escape(k) for k in RETIRED_SITES))
 
 
@@ -92,6 +92,15 @@ def note_region(questions) -> str:
             os.environ["JHW_JOB_REGION"] = got
             print("[known] this form asks about working in the US: his US phone, address and figure are used", flush=True)
     return os.getenv("JHW_JOB_REGION", "")
+
+
+async def note_region_of(page) -> str:
+    """The same for a form nobody published a schema of (Breezy, Teamtailor ...): the questions are read off the page."""
+    try:
+        got = await page.evaluate("() => [...document.querySelectorAll('h1,h2,h3,h4,h5,label,legend')].map(e => (e.innerText || '').slice(0, 300))") or []
+    except Exception:
+        return os.getenv("JHW_JOB_REGION", "")
+    return note_region(got)
 
 
 def norm(s: str) -> str:
@@ -149,6 +158,8 @@ _EXACT = [
     (r"(education )?start (date )?year", ("education_start_year",)),
     (r"(github|git hub)( ?(profile|url|link|username))*|(the )?link to your github( profile)?", ("github",)),
     (r"(online |your |link to (your )?)?portfolio( ?(url|link|website|site))*", ("portfolio", "website")),
+    # one box for several ("Website/Portfolio/Github Link"): the portfolio page leads to all of them
+    (r"(?=.*portfolio)((personal|online|your|web ?site|portfolio|git ?hub|blog|link|url|profile|or|and)s?[ /,&|-]*)+", ("portfolio", "website")),
     (r"(personal |other )?(website|web ?site|homepage)( ?(url|link))?", ("website",)),
     (r"(id|identity|passport|national id)( ?(no|number|card|nr))*( ?/ ?(id|passport)( ?(no|number|nr))*)?\.?|id no\. ?/ ?passport no", ("id_number_policy",)),
     (r"(referred by|referrer|referral name|name of (the )?(referrer|employee who referred you)|who referred you( .{0,30})?)", ("referred_by_answer",)),
@@ -160,6 +171,8 @@ _EXACT = [
     (r"(primary |personal |contact |mobile |cell ?|tele)?(phone|mobile|cell|contact|telefon|handy|rufnummer|telefonnummer|mobilnummer)( ?(number|no|nr|nummer))?", ("phone",)),
     (r"linked ?in( ?(profile|url|link|profil))*( ?\(?url\)?)?", ("linkedin",)),
     (r"(city|town|current city|city of residence|wohnort|stadt|ort)", ("city",)),
+    (r"county", ("county",)),
+    (r"(state|province|state ?/ ?province|state or province|region|bundesland|administrative area)", ("state_region",)),
     (r"(country|country of residence|land|current country|country/region|which country do you (live|reside) in)", ("country",)),
     (r"(zip|postal)( ?/? ?(code|zip|postal))*|plz|postleitzahl", ("postal_code",)),
     (r"(street )?address( line)?( 1)?|street( and (house )?number)?|straße( und hausnummer)?|anschrift", ("address_line",)),
@@ -167,7 +180,7 @@ _EXACT = [
     (r"(current )?notice period|kündigungsfrist|what is your (current )?notice period", ("notice_period",)),
 ]
 _US_KEYS = {"phone": "us_phone", "city": "us_city", "country": "us_country", "address_line": "us_address_line",
-            "postal_code": "us_postal_code", "requires_visa_sponsorship": "us_requires_visa_sponsorship"}
+            "postal_code": "us_postal_code", "requires_visa_sponsorship": "us_requires_visa_sponsorship", "county": "us_county", "state_region": "us_state"}
 _IL_KEYS = {"phone": "il_phone", "city": "il_city", "country": "il_country", "address_line": "il_address_line",
             "postal_code": "il_postal_code"}
 
@@ -281,6 +294,18 @@ def _lives(q: str, options: list, region: str) -> str:
     return "Yes" if home else "No"
 
 
+def _where(options: list, region: str) -> str:
+    """Which of the offered places: remote in his country, plain remote, Frankfurt. Anything else is not decided here."""
+    land = "united states|\\bus\\b" if region == "US" else "israel" if region == "IL" else "germany|deutschland"
+    n = [(o, norm(o)) for o in options]
+    for ok in (lambda t: "remote" in t and re.search(land, t), lambda t: re.fullmatch(r"(fully |100% )?remote( work)?", t),
+               lambda t: "remote" in t and re.search(r"europe|emea|\\beu\\b|worldwide|anywhere", t), lambda t: "frankfurt" in t and region == ""):
+        hit = [o for o, t in n if ok(t)]
+        if hit:
+            return hit[0]
+    return ""
+
+
 def _his_employer(q: str, employer: str, employers: list) -> bool:
     hay = " %s " % norm(q + " " + (employer or "")).replace(",", " ")
     for e in employers or []:
@@ -368,6 +393,10 @@ def answer(question: str, options: list | None = None, employer: str = "", facts
     d = _declared(q, facts, options)
     if d:
         return d, "his declaration"
+    if options and re.search(r"(preferred|desired|which|choose).{0,40}(location|office|city)|where would you (like|prefer) to (work|be based)", q) and not VISA.search(q):
+        v = _where(options, region)
+        if v:
+            return v, "remote from where he lives"
     if RELATIVE.search(q):
         return out(fact("relatives_working_at_employer"), "relatives")
     if NONCOMP.search(q):
@@ -376,6 +405,8 @@ def answer(question: str, options: list | None = None, employer: str = "", facts
         if _his_employer(q, employer, employers or []):
             return out("No" if CURRENT.search(q) and not WORKED.search(q) else "Yes", "his work history")
         return out(fact("worked_for_company_before", "former_employee_of_company"), "not in his work history")
+    if re.search(r"\b(sms|text messages?|text you)\b", q) and options and re.search(r"permission|consent|agree|opt|receive|may we", q):
+        return out("No", "no text messages")          # refusing is always allowed; nobody gets his number for that unasked
     if APPLIED.search(q):
         return out(fact("previously_applied"), "applied before")
     if GOV.search(q):
@@ -577,7 +608,6 @@ RADIO_JS = r"""
       t = t.replace(/\s+/g, ' ').trim();
       if (t.length > 3 && t.length < 400) q = t;
     }
-    if (!q) continue;
     els.forEach((e, i) => e.setAttribute('data-jhw-rad', n + ':' + i));
     out.push({g: n, question: q.slice(0, 400), options});
     n++;
@@ -597,6 +627,147 @@ RADIO_SET_JS = r"""
 RADIO_JS, RADIO_SET_JS = deep(RADIO_JS), deep(RADIO_SET_JS)
 
 
+SELECTS_JS = r"""
+() => { const T = e => ((e && (e.innerText || e.textContent)) || '').replace(/\s+/g, ' ').trim(); const out = [];
+  [...document.querySelectorAll('select')].forEach((e, i) => { const r = e.getBoundingClientRect(), s = getComputedStyle(e);
+    if (e.disabled || e.multiple || r.width < 2 || r.height < 2 || s.visibility === 'hidden') return;
+    const now = e.options[e.selectedIndex]; if (now && now.value && !/^\s*(select|choose|please|--)/i.test(now.text)) return;
+    let q = T(e.labels && e.labels[0]) || e.getAttribute('aria-label') || ''; const own = T(e); let u = e;
+    for (let k = 0; k < 6 && !q && u.parentElement; k++) { u = u.parentElement; if (u.tagName === 'FORM' || u.querySelectorAll('select').length > 1) break;
+      const t = T(u).replace(own, ' ').trim(); if (t.length > 2 && t.length < 300) q = t; }
+    if (q.includes(own)) q = q.replace(own, ' ').trim();
+    if (q) out.push({i, question: q.slice(0, 300), options: [...e.options].filter(o => o.value && !/^\s*(select|choose|please|--)/i.test(o.text)).map(o => T(o))}); });
+  return out; }"""
+SELECT_PUT_JS = r"""
+(a) => { const e = document.querySelectorAll('select')[a.i]; const T = t => (t || '').replace(/\s+/g, ' ').trim();
+  const o = e && [...e.options].find(o => T(o.text) === T(a.text)); if (!o) return '';
+  Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(e, o.value);
+  for (const t of ['input', 'change']) e.dispatchEvent(new Event(t, {bubbles: true}));
+  return T((e.options[e.selectedIndex] || {}).text); }"""
+
+
+NOTE_JS = r"""
+(note) => { const T = e => ((e && (e.innerText || e.textContent)) || '').replace(/\s+/g, ' ').trim();
+  const want = /cover ?letter|additional (information|info|comments|details)|anything else|comments|message to|note to/i;
+  for (const e of document.querySelectorAll('textarea')) { const r = e.getBoundingClientRect();
+    if (r.width < 2 || r.height < 2 || e.disabled || e.readOnly || (e.value || '').trim()) continue;
+    let q = T(e.labels && e.labels[0]) || e.getAttribute('aria-label') || '', u = e;
+    for (let k = 0; k < 6 && !q && u; k++) { let p = u.previousElementSibling; while (p && !T(p)) p = p.previousElementSibling; q = T(p); u = u.parentElement; if (!u || u.tagName === 'FORM') break; }
+    if (!want.test(q) || q.length > 200 || (e.maxLength > 0 && e.maxLength < note.length)) continue;
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(e, note);
+    for (const t of ['input', 'change', 'blur']) e.dispatchEvent(new Event(t, {bubbles: true}));
+    return e.value === note ? q.slice(0, 60) : ''; }
+  return ''; }"""
+
+
+async def fill_us_note(page, log=print) -> str:
+    """"NO" TO THE US WORK PERMIT IS HALF OF THE TRUTH (2026-12-25, Rootstock). The other half - his US company, B2B from Germany, no visa needed - goes in
+    his own words into the first open cover-letter or comments box of a US form. -> the box it went into, or ''."""
+    if os.getenv("JHW_JOB_REGION", "").upper() != "US":
+        return ""
+    note = str(load()[0].get("us_cover_letter_note") or "").strip()
+    if not note:
+        return ""
+    try:
+        box = str(await page.evaluate(NOTE_JS, note) or "")
+    except Exception as e:
+        log("[known] his US paragraph was not written: %s" % " ".join(str(e).split())[:160])
+        return ""
+    if box:
+        log("[known] his US paragraph (own US company, B2B, no visa needed) is in the box %r" % box)
+    return box
+
+
+CHECKS_JS = r"""
+() => { const T = e => ((e && e.innerText) || '').replace(/\s+/g, ' ').trim(); const out = []; let n = 0;
+  for (const f of document.querySelectorAll('fieldset,[role=group]')) { const c = [...f.querySelectorAll('input[type=checkbox]')]; if (c.length < 2 || c.some(x => x.checked)) continue;
+    const h = f.querySelector('legend,label:not([for])') || document.getElementById(f.getAttribute('aria-labelledby') || '-'); const q = T(h) || f.getAttribute('aria-label') || '';
+    const b = f.getBoundingClientRect(); if (!q || b.width < 2 || b.height < 2) continue;
+    if (!(f.getAttribute('aria-required') === 'true' || c.some(x => x.required) || /[*\u2731]|\brequired\b/i.test(q))) continue;
+    c.forEach((x, i) => x.setAttribute('data-jhw-chk', n + ':' + i));
+    out.push({g: n, question: q.slice(0, 300), options: c.map(x => T((x.labels && x.labels[0]) || x.closest('label')) || x.value)}); n++; }
+  return out; }"""
+CHECK_SET_JS = r"""(id) => { const e = document.querySelector('[data-jhw-chk="' + id + '"]'); if (!e) return false;
+  if (!e.checked) e.click(); if (!e.checked && e.labels && e.labels[0]) e.labels[0].click(); return !!e.checked; }"""
+
+
+async def fill_checkgroups(page, employer: str = "", log=print, decide=None) -> list:
+    """A REQUIRED QUESTION WITH TICK BOXES (2026-12-25, JetBrains "Which is your preferred location?"): one box from his file, else from `decide`.
+    -> the questions still open. Their empty state was invisible: a tick box has a value even when it is not ticked."""
+    try:
+        groups = await page.evaluate(CHECKS_JS) or []
+    except Exception as e:
+        log("[known] tick boxes could not be read: %s" % " ".join(str(e).split())[:160])
+        return []
+    left = []
+    for g in groups[:15]:
+        v, why = answer(g["question"], g["options"], employer=employer)
+        if not v and decide is not None:
+            try:
+                v, why = str(await decide(g["question"], g["options"]) or ""), "decided"
+            except Exception as e:
+                log("[known] %r: %s" % (g["question"][:50], type(e).__name__))
+        ok = False
+        if v and g["options"].count(v) == 1:
+            try:
+                ok = bool(await page.evaluate(CHECK_SET_JS, "%d:%d" % (g["g"], g["options"].index(v))))
+            except Exception as e:
+                log("[known] tick failed: %s" % " ".join(str(e).split())[:160])
+            log("[known] %r -> %s   (%s)%s" % (g["question"][:60], v[:40], why, "" if ok else "  [DID NOT STICK]"))
+        if not ok:
+            left.append(g["question"][:70])
+    return left
+
+
+async def fill_selects(page, employer: str = "", log=print) -> int:
+    """HIS WRITTEN ANSWERS IN EVERY LIST THAT IS STILL OPEN, optional ones too (2026-12-25: gender, race, veteran and disability were left on
+    "Select ..." twice). Runs right before Submit. Each one is read back; a list his file does not answer is left alone."""
+    try:
+        rows = await page.evaluate(SELECTS_JS) or []
+    except Exception as e:
+        log("[known] lists could not be read: %s" % " ".join(str(e).split())[:160])
+        return 0
+    n = 0
+    for g in rows[:40]:
+        v, why = answer(g["question"], g["options"], employer=employer)
+        if not v or g["options"].count(v) != 1:
+            continue
+        said, err = "", ""
+        try:
+            said = await page.evaluate(SELECT_PUT_JS, {"i": g["i"], "text": v}) or ""
+        except Exception as e:
+            err = " ".join(str(e).split())[:160]
+        if said != v:
+            try:                                   # the way a person does it without a mouse
+                await page.locator("select").nth(g["i"]).focus()
+                await page.keyboard.type(v[:30], delay=20)
+                await page.keyboard.press("Tab")
+                left = {x["i"] for x in await page.evaluate(SELECTS_JS) or []}
+                said = v if g["i"] not in left else ""
+            except Exception as e:
+                err += " | keyboard: " + " ".join(str(e).split())[:160]
+        ok = said == v
+        log("[known] list %r -> %s   (%s, no model)%s" % (g["question"][:50], "***" if why == "his declaration" else v[:30], why,
+                                                         "" if ok else "  [NOT SET: %s]" % (err or "it did not keep the choice")))
+        n += 1 if ok else 0
+    return n
+
+
+def asked_by_options(options: list) -> str:
+    """PURE. The question of a group WITHOUT a title, from its own answers (2026-12-25, Breezy: 4,000 characters of law above "I am not a protected
+    veteran", so no question was found and his answer was left out). Only the four voluntary declarations; anything else is ''."""
+    t = " | ".join(norm(o) for o in options)
+    if "protected veteran" in t:
+        return "Veteran status"
+    if re.search(r"\b(have|had) (a )?disabilit|not have a disability", t):
+        return "Disability status"
+    if "hispanic or latino" in t and re.search(r"\bwhite\b", t) and "asian" in t:
+        return "Race"
+    if {"male", "female"} <= {norm(o) for o in options}:
+        return "Gender"
+    return ""
+
+
 async def fill_radios(page, employer: str = "", log=print) -> int:
     """Every unanswered radio group his file answers. -> groups that HOLD the answer (read back)."""
     try:
@@ -607,7 +778,10 @@ async def fill_radios(page, employer: str = "", log=print) -> int:
     n = 0
     for g in groups[:25]:
         opts = [str(o) for o in g.get("options") or []]
-        v, why = answer(g.get("question"), opts, employer=employer)
+        g["question"] = g.get("question") or asked_by_options(opts)
+        if not g["question"]:
+            continue
+        v, why = answer(g["question"], opts, employer=employer)
         if not v or opts.count(v) != 1:
             continue
         try:

@@ -708,6 +708,24 @@ def fetch_jd(url: str, opener=None) -> str:
     return text[:20000]
 
 
+def fresh_documents(item: dict, files: list) -> dict:
+    """NOTHING OLD IS UPLOADED (2026-12-25: a CV headed "AWS Certified Cloud Practitioner" went into Planet's form, from a card nobody had
+    redone). jobhw.org reads both PDFs and redoes them if needed. -> {'ok', 'files', 'region', 'why'}."""
+    try:
+        got = call("/api/autopilot/worker/fresh-docs", {"worker": NAME, "item": item["id"]}, timeout=900)
+    except urllib.error.HTTPError as e:
+        if e.code == 404:                          # an older website, for the minutes between the two halves of a release
+            return {"ok": True, "files": files, "region": "", "why": "the website cannot check documents yet"}
+        return {"ok": False, "files": [], "region": "", "why": "the documents could not be checked (HTTP %d)" % e.code}
+    except Exception as e:
+        return {"ok": False, "files": [], "region": "", "why": "the documents could not be checked (%s)" % type(e).__name__}
+    if not isinstance(got, dict) or "ok" not in got:
+        return {"ok": True, "files": files, "region": "", "why": ""}
+    if got["ok"] and got.get("why") and got.get("files"):
+        report(item["id"], "working", "tailoring", line="the documents were old and are redone: %s" % str(got["why"])[:200])
+    return dict(got, files=list(got.get("files") or []) or (files if got["ok"] else []))
+
+
 def place_documents(item: dict, files: list, opener=None) -> bool:
     """Download the tailored PDFs into OUT under the names the engine reads, and stamp them as
     tailored FOR THIS URL so agent.py reuses them instead of building its own (_ensure_fresh_docs)."""
@@ -1346,9 +1364,13 @@ def n_tailor(s):
     if it.get("phase") == "tailor" and c.get("job_id") and c.get("files"):
         return {"job_id": c["job_id"], "region": c.get("region", ""), "files": c["files"],
                 "outcome": "tailored", "outcome_why": c.get("why", "")}
-    if c.get("job_id") and c.get("files") and place_documents(it, c["files"]):
-        report(it["id"], "working", "tailoring", job_id=c["job_id"], line="reusing the documents tailored on the previous attempt")
-        return {"job_id": c["job_id"], "region": c.get("region", ""), "files": c["files"]}
+    if c.get("job_id") and c.get("files"):
+        now = fresh_documents(it, c["files"])
+        if now["ok"] and place_documents(it, now["files"]):
+            report(it["id"], "working", "tailoring", job_id=c["job_id"], line="reusing the documents of this job's card")
+            return {"job_id": c["job_id"], "region": c.get("region", "") or now.get("region", ""), "files": now["files"]}
+        if not now["ok"]:                          # never the old ones, and never a tailoring that fails the same way
+            return {"outcome": "hold", "outcome_why": "not sent: its documents are not right (%s)" % now["why"][:200], "job_id": c["job_id"]}
     t = call("/api/autopilot/worker/tailor", dict(worker=NAME, item=it["id"], jd_text=s["jd"], profile=s["profile"]), timeout=600)
     if not t.get("job_id"):
         return {"outcome": "hold", "outcome_why": "the Tailor returned no documents"}
@@ -2263,8 +2285,16 @@ def handoff(item: dict, wait_s: int = 0, sleep=None, pages=None, run=None, resum
         log("[warn] handoff: no earlier state for this job (%s)" % type(e).__name__)
     v = dict(getattr(st, "values", None) or {}) if st else {}
     report(item["id"], "working", "applying", line="FINISH-IT-YOURSELF: putting this job's documents back and refilling the form")
-    if v.get("files"):
-        place_documents(item, v["files"])
+    now = fresh_documents(item, v.get("files") or [])
+    if not now["ok"]:
+        why = "not opened: its documents are not right (%s)" % now["why"][:200]
+        report(item["id"], "hold", "tailoring", why=why)
+        tell("%s - %s: %s" % (item.get("title", ""), item.get("company", ""), why))
+        log("[handoff] %s: %s" % (item["id"], why))
+        return "hold", why
+    if now["files"]:
+        place_documents(item, now["files"])
+        v["region"] = v.get("region") or now.get("region") or ""
     target = v.get("apply_url") or item["url"]
     if is_board(target):
         u, _how = employer_posting(item)

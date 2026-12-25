@@ -204,6 +204,7 @@
 - us_state: Delaware
 - us_state_code: DE
 - us_postal_code: "19958"
+- us_county: Sussex                      # the county of Lewes, Delaware
 - us_country: United States
 - us_phone: "+13025157794"
 - us_phone_national: "3025157794"
