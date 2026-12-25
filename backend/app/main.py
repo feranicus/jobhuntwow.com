@@ -843,7 +843,11 @@ def autopilot_worker_logs(req: WorkerLogReq, _w: str = Depends(require_worker)):
         data = _b64.b64decode(req.b64 or "", validate=False)
     except Exception:
         raise HTTPException(status_code=400, detail="b64 does not decode")
-    return _ap.save_log(req.kind, data)
+    res = _ap.save_log(req.kind, data)
+    if req.kind == "telegram" and res.get("ok"):
+        from . import botcheck as _bc
+        _bc.maybe()                       # every 4 hours the conversation is read for errors (in the background)
+    return res
 
 
 @app.get("/api/autopilot/logs/{kind}")
@@ -1500,6 +1504,38 @@ def autopilot_worker_send_repaired(_w: str = Depends(require_worker)):
     _main_worker_only(_w)
     from . import autopilot as _ap
     return {"queued": sum(_ap.send_all_repaired(o) for o in sorted(_ap.USERS))}
+
+
+class ConsentReq(BaseModel):
+    action: str = "status"
+    confirm: str = ""
+
+
+def _consent_action(owner: str, req: ConsentReq, channel: str) -> dict:
+    from . import autopilot as _ap
+    if req.action not in ("on", "off", "status"):
+        raise HTTPException(status_code=400, detail="on, off or status")
+    if req.action == "on" and req.confirm.strip().lower() != "yes":
+        raise HTTPException(status_code=400, detail="automatic sending needs an explicit yes")
+    return _ap.consent(owner) if req.action == "status" else _ap.set_consent(owner, req.action == "on", channel)
+
+
+@app.post("/api/autopilot/consent")
+def autopilot_consent(req: ConsentReq, user: str = Depends(require_user)):
+    """The switch on Job Scout: automatic sending for the signed-in account, stored with its time, taken back at any moment."""
+    from . import autopilot as _ap
+    if not _ap.allowed(user):
+        raise HTTPException(status_code=403, detail="the autopilot is not enabled for this account")
+    return _consent_action(user, req, "website")
+
+
+@app.post("/api/autopilot/worker/consent")
+def autopilot_worker_consent(req: ConsentReq, _w: str = Depends(require_worker)):
+    """'auto on' / 'auto off' typed on HIS Telegram: his account only, never a pool user's."""
+    _main_worker_only(_w)
+    from . import autopilot as _ap
+    got = [_consent_action(o, req, "telegram") for o in sorted(_ap.USERS)]
+    return dict(got[0], waiting=sum(int(g.get("waiting") or 0) for g in got)) if got else {"on": False}
 
 
 @app.post("/api/autopilot/worker/ticks")

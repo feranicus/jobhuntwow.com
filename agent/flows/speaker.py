@@ -284,7 +284,7 @@ def _selftest() -> int:
 
     print("\n[5] the OUT direction keeps every option, or falls back")
     st = {"problem": "I cannot sign in to Accenture.", "employer": "Accenture",
-          "email": "evgeny@s4biz.io", "tried": ["vault password", "create account"]}
+          "email": "user2@example.org", "tried": ["vault password", "create account"]}
     fb = brief(st, OPTS, LBL)
     for n in ("1.", "2.", "3.", "4."):
         check(f"the plain message numbers {n}", n in fb)

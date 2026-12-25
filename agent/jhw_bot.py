@@ -994,30 +994,73 @@ SEND_RX = re.compile(r"^\s*/?(send|send (them|all|the repaired( ones)?|repaired)
 def send_repaired(post=None) -> str:
     """'send': the repaired applications that wait for his word go out."""
     try:
-        if post is None:
-            def post():
-                r = httpx.post(os.getenv("JHW_AUTOPILOT_API", "https://jobhw.org").rstrip("/") + "/api/autopilot/worker/send-repaired",
-                               headers={"Authorization": "Bearer " + PTOK}, timeout=30)
-                r.raise_for_status()
-                return r.json()
-        n = int((post() or {}).get("queued") or 0)
+        n = int((post() if post else _site("send-repaired")).get("queued") or 0)
     except Exception as e:
-        return "I could not start it (%s). Try again in a minute." % type(e).__name__
-    return "%d repaired application%s go out now, best score first." % (n, "" if n == 1 else "s") if n else "No repaired application is waiting."
+        return _site_error(e)
+    return "%d repaired application%s go out now, best score first.\nTo let this happen by itself from now on: auto on" % (n, "" if n == 1 else "s") if n else "No repaired application is waiting."
+
+
+def _site(path: str, body=None) -> dict:
+    """jobhw.org, with the WORKER token. 25 Dec 2026: 'send' and 'ticks' carried the token of the model proxy, jobhw.org said 401 every
+    time, and he read "HTTPStatusError, try again in a minute". One home for every call of the bot to the site."""
+    r = httpx.post(os.getenv("JHW_AUTOPILOT_API", "https://jobhw.org").rstrip("/") + "/api/autopilot/worker/" + path, json=body or {},
+                   headers={"Authorization": "Bearer " + os.getenv("AUTOPILOT_TOKEN", "")}, timeout=30)
+    r.raise_for_status()
+    return r.json() or {}
+
+
+def _site_error(e: Exception) -> str:
+    """What happened, in words he can act on. Trying again helps against an outage, never against a refusal."""
+    code = getattr(getattr(e, "response", None), "status_code", 0)
+    if code in (401, 403):
+        return "jobhw.org refused my key (%d). That is our fault, trying again will not help. Until it is fixed use the button on Job Scout." % code
+    if code:
+        return "jobhw.org answered with error %d. I note it for the next check. Try again in a few minutes." % code
+    return "I cannot reach jobhw.org right now (%s). Try again in a few minutes." % type(e).__name__
+
+
+AUTO_RX = re.compile(r"^\s*/?auto(?:matic(?:ally)?)?\s*[- ]?(on|off|status)?\s*[!.]*\s*$", re.I)
+AUTO_YES = re.compile(r"^\s*yes,? auto\s*[!.]*\s*$", re.I)
+_AUTO = {"asked": 0.0}
+AUTO_ASK_S = 600
+
+
+def auto_send(t: str, now=None, post=None) -> str:
+    """'auto on' -> what it means and one confirmation; 'yes auto' -> stored on jobhw.org with the time; 'auto off' -> at once. '' = not for me."""
+    now = now or time.time()
+    m, yes = AUTO_RX.match(t), AUTO_YES.match(t)
+    if not m and not yes:
+        return ""
+    call_ = post or (lambda b: _site("consent", b))
+    try:
+        if yes:
+            if now - _AUTO["asked"] > AUTO_ASK_S:
+                return "First write: auto on"
+            _AUTO["asked"] = 0.0
+            r = call_({"action": "on", "confirm": "yes"})
+            return "Automatic sending is ON since %s. Repaired applications go out by themselves. Stop it any time: auto off" % (r.get("since") or "now")
+        what = (m.group(1) or "status").lower()
+        if what == "off":
+            _AUTO["asked"] = 0.0
+            call_({"action": "off"})
+            return "Automatic sending is OFF. Repaired applications wait for your 'send' again. A form that is open right now is finished."
+        r = call_({"action": "status"})
+        if what == "status" or r.get("on"):
+            return "Automatic sending is %s.%s" % ("ON since %s" % r.get("since") if r.get("on") else "OFF", " Stop it: auto off" if r.get("on") else " Switch it on: auto on")
+        _AUTO["asked"] = now
+        return ("Automatic sending means: when Electronic has repaired and re-tailored applications, it sends them in your name, best score first, WITHOUT asking you.%s\n"
+                "Low-pay, language and 'never again' rules still apply. You can stop it any time with: auto off\n\nTo agree, write: yes auto" % (
+                    " %d are waiting right now." % r["waiting"] if r.get("waiting") else ""))
+    except Exception as e:
+        return _site_error(e)
 
 
 def start_ticks(post=None) -> str:
     """'ticks': every application that waits only for a captcha is queued for the live browser, one after another."""
     try:
-        if post is None:
-            def post():
-                r = httpx.post(os.getenv("JHW_AUTOPILOT_API", "https://jobhw.org").rstrip("/") + "/api/autopilot/worker/ticks",
-                               headers={"Authorization": "Bearer " + PTOK}, timeout=30)
-                r.raise_for_status()
-                return r.json()
-        n = int((post() or {}).get("queued") or 0)
+        n = int((post() if post else _site("ticks")).get("queued") or 0)
     except Exception as e:
-        return "I could not start it (%s). Try again in a minute." % type(e).__name__
+        return _site_error(e)
     return ("Nothing is waiting for a tick right now." if not n else
             "%d application%s. Open https://jobhw.org/novnc/live - each form is filled in first (about a minute), then its captcha shows. "
             "Only tick it: I submit and open the next. If you leave, the rest stay saved." % (n, "" if n == 1 else "s"))
@@ -1113,6 +1156,10 @@ def main() -> None:
                 t = txt.strip()
                 if SEND_RX.match(t):
                     _send(send_repaired())
+                    continue
+                _au = auto_send(t)
+                if _au:
+                    _send(_au)
                     continue
                 if TICKS_RX.match(t):
                     _send(start_ticks())

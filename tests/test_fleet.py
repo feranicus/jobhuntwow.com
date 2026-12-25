@@ -15,7 +15,8 @@ sys.path.insert(0, os.path.join(ROOT, "backend"))
 sys.path.insert(0, os.path.join(ROOT, "agent"))
 sys.path.insert(0, ROOT)
 _TMP = tempfile.mkdtemp()
-HIS = "feranicus@gmail.com"
+os.environ.update(EXTRA_ADMIN_EMAILS="owner@example.org,admin@example.org", JHW_AUTOPILOT_IDENTITIES="owner@example.org,proxy:165.245.244.174")   # invented accounts
+HIS = "owner@example.org"
 os.environ.update({"DATA_DIR": _TMP, "AUTOPILOT_DB": os.path.join(_TMP, "autopilot.sqlite"),
                    "JHW_TRACKER_DB": os.path.join(_TMP, "tracker.sqlite"), "ALERTS_ENABLED": "0",
                    "SESSION_SECRET": "test-secret-not-used-in-prod", "AUTOPILOT_TOKEN": "m" * 40,

@@ -3,6 +3,7 @@ answer ladder. No network: models, ATS pages and the engine are stubs; the ASGI 
 import asyncio
 import json
 import os
+import re
 import sqlite3
 import sys
 import tempfile
@@ -11,10 +12,11 @@ import time
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "backend"))
 _TMP = tempfile.mkdtemp()
+os.environ.update(EXTRA_ADMIN_EMAILS="owner@example.org,admin@example.org", JHW_AUTOPILOT_IDENTITIES="owner@example.org,proxy:165.245.244.174")   # invented accounts
 os.environ.update({"DATA_DIR": _TMP, "AUTOPILOT_DB": os.path.join(_TMP, "autopilot.sqlite"),
                    "JHW_TRACKER_DB": os.path.join(_TMP, "tracker.sqlite"), "ALERTS_ENABLED": "0",
                    "SESSION_SECRET": "test-secret-not-used-in-prod", "AUTOPILOT_TOKEN": "t" * 40,
-                   "AUTOPILOT_USERS": "feranicus@gmail.com",
+                   "AUTOPILOT_USERS": "owner@example.org",
                    "JHW_INTENTS": "0", "JHW_JEVSTEP": "0"})          # tests never reach jobhw.org's Jev door (section 20 stubs it)
 
 os.environ["JHW_EGRESS_LOOKUP"] = "0"        # the sending-IP lookup never leaves this machine in a test
@@ -117,11 +119,11 @@ jobs = [{"url": "https://jobs.lever.co/planettechnologies/91cc", "role": "Senior
 os.environ["AUTOPILOT_POOL"] = "0"
 ck(not ap.start("someone@else.com", jobs)["ok"], "with the pool OFF, only his account can start the autopilot")
 os.environ["AUTOPILOT_POOL"] = "1"
-ck(ap.allowed("someone@else.com") and not ap.is_main("someone@else.com") and ap.is_main("feranicus@gmail.com"),
+ck(ap.allowed("someone@else.com") and not ap.is_main("someone@else.com") and ap.is_main("owner@example.org"),
    "with the pool ON, any signed-in account may start - but only his is 'main' (his stack, Telegram, home IP, logs)")
-s = ap.start("feranicus@gmail.com", jobs, query="project manager")
+s = ap.start("owner@example.org", jobs, query="project manager")
 ck(s["ok"] and s["queued"] == 2 and s["no_link"] == 1, "a search becomes a campaign; a non-http link is not queued", s)
-s2 = ap.start("feranicus@gmail.com", jobs[:1], query="again")
+s2 = ap.start("owner@example.org", jobs[:1], query="again")
 # DOCTRINE REWRITTEN 2026-12-15: this asserted queued == 0 and duplicate == 1 for a job still QUEUED in an earlier
 # campaign. That counted a WAITING job as "already done" and left it in the old campaign while the page showed the
 # new one at 0% (azolotarev: "453 already done, 0 queued"). The property was never the counter - it is ONE row per
@@ -140,7 +142,7 @@ con.commit()
 con.close()
 it2 = ap.claim("w2")["item"]
 ck(it2["id"] == it["id"] and it2["attempts"] == 2, "a DEAD worker's job is resumed by the next claim (the lease is the checkpoint)")
-ev = ap.status("feranicus@gmail.com")["events"]
+ev = ap.status("owner@example.org")["events"]
 ck(any("RESUMED" in e["line"] and "from stage qualifying" in e["line"] for e in ev), "the log says it resumed, and from which stage")
 ck(ap.report("w2", it["id"], "applied", "applying", "the site confirmed the submission", job_id="job-1")["ok"], "applied is reported")
 ck(not ap.report("w2", it["id"], "working")["ok"], "an applied job can never be changed again")
@@ -149,16 +151,16 @@ row = tc.execute("SELECT stage, jd_url, email FROM applications WHERE job_id='jo
 tc.close()
 ck(row and row[0] == "applied" and row[1].startswith("https://jobs.lever.co"), "it is in his Pipeline as Applied", row)
 cid = s["campaign"]
-ap.set_campaign_state("feranicus@gmail.com", cid, "paused")
+ap.set_campaign_state("owner@example.org", cid, "paused")
 ck(ap.claim("w1")["item"] is None, "a PAUSED campaign hands out nothing")
-ap.set_campaign_state("feranicus@gmail.com", cid, "active")
+ap.set_campaign_state("owner@example.org", cid, "active")
 it3 = ap.claim("w1")["item"]
 con = sqlite3.connect(os.environ["AUTOPILOT_DB"])
 con.execute("UPDATE items SET lease_until=0, attempts=? WHERE id=?", (ap.MAX_ATTEMPTS, it3["id"]))
 con.commit()
 con.close()
 ap.claim("w1")
-st = {r_["id"]: r_["state"] for r_ in ap.status("feranicus@gmail.com")["recent"]}
+st = {r_["id"]: r_["state"] for r_ in ap.status("owner@example.org")["recent"]}
 ck(st.get(it3["id"]) == "failed", "after MAX_ATTEMPTS the job FAILS with its reason instead of looping forever")
 ck(not ap.token_ok("Bearer " + "t" * 39) and ap.token_ok("Bearer " + "t" * 40), "the worker token is compared exactly")
 os.environ["AUTOPILOT_TOKEN"] = ""
@@ -232,12 +234,12 @@ other = json.loads(call("GET", "/api/autopilot/status", cookie=session("other@ex
 # no home bridge, no route, no workers of his.
 ck(other.get("main") is False and not other.get("campaigns") and "home" not in other and "route" not in other
    and not other.get("workers"), "another account sees nothing of his autopilot - not his runs, bridge, route or worker")
-mine = json.loads(call("GET", "/api/autopilot/status", cookie=session("feranicus@gmail.com"))["body"])
+mine = json.loads(call("GET", "/api/autopilot/status", cookie=session("owner@example.org"))["body"])
 ck(mine.get("allowed") and mine.get("campaigns"), "his account sees its campaigns")
 # 2026-12-13 (pool): was 403 for any other account; now another account reaches the same checks he does
 ck(call("POST", "/api/autopilot/start", {"run_id": "x"}, cookie=session("other@example.com"))["status"] == 409,
    "another account may start a search of its own (here: refused only because that search is not in memory)")
-ck(call("POST", "/api/autopilot/start", {"run_id": "gone"}, cookie=session("feranicus@gmail.com"))["status"] == 409,
+ck(call("POST", "/api/autopilot/start", {"run_id": "gone"}, cookie=session("owner@example.org"))["status"] == 409,
    "a search the server no longer holds is a clear 409, not an empty campaign")
 ck(call("POST", "/api/autopilot/worker/qualify", {"worker": "nobody", "item": "it-x", "jd_text": "x"}, token="t" * 40)["status"] == 409,
    "a worker cannot qualify/tailor an item it does not hold")
@@ -247,11 +249,11 @@ from app import novnc  # noqa: E402
 novnc.UPSTREAM = "http://127.0.0.1:9"                 # nothing listens there
 ck(call("GET", "/novnc/live")["status"] == 401, "the live browser refuses an anonymous visitor")
 ck(call("GET", "/novnc/live", cookie=session("other@example.com"))["status"] == 403, "...and any account that is not on the autopilot")
-r = call("GET", "/novnc/live", cookie=session("feranicus@gmail.com"))
+r = call("GET", "/novnc/live", cookie=session("owner@example.org"))
 ck(r["status"] == 307, "his account is sent straight to the connecting noVNC page", r["status"])
-r = call("GET", "/novnc/vnc.html", cookie=session("feranicus@gmail.com"))
+r = call("GET", "/novnc/vnc.html", cookie=session("owner@example.org"))
 ck(r["status"] == 502 and b"not reachable" in r["body"], "a twin that is down is a page that SAYS so, not a blank tab", r["status"])
-ck(call("GET", "/novnc/../etc/passwd", cookie=session("feranicus@gmail.com"))["status"] in (400, 404), "no path escapes the noVNC root")
+ck(call("GET", "/novnc/../etc/passwd", cookie=session("owner@example.org"))["status"] in (400, 404), "no path escapes the noVNC root")
 
 # THE LOG BUTTONS (2026-12-11): the twin uploads, Job Scout downloads - his account only.
 import base64 as _b64  # noqa: E402
@@ -262,7 +264,7 @@ ck(call("POST", "/api/autopilot/worker/logs", {"worker": "tw", "kind": "engine",
    "...but only with the worker token")
 ck(not json.loads(call("POST", "/api/autopilot/worker/logs", {"worker": "tw", "kind": "../../etc/passwd", "b64": ""}, token="t" * 40)["body"]).get("ok"),
    "an unknown log name is refused (no path can be written)")
-dl = call("GET", "/api/autopilot/logs/engine", cookie=session("feranicus@gmail.com"))
+dl = call("GET", "/api/autopilot/logs/engine", cookie=session("owner@example.org"))
 ck(dl["status"] == 200 and b"stage=submitted" in dl["body"], "his Engine button downloads exactly what the twin uploaded", dl["status"])
 # DOCTRINE REWRITTEN 2026-12-15: this asserted 403 for any other account. His order gave every user the log
 # buttons for THEIR OWN Electronic; the property was always "nobody else reads HIS stack's logs", which stays:
@@ -272,13 +274,13 @@ ck(_oth["status"] == 200 and b"stage=submitted" not in _oth["body"],
 ck(call("GET", "/api/autopilot/logs/telegram", cookie=session("other@example.com"))["status"] == 404,
    "...and has no Telegram / Tailscale / Stagehand log at all (those are his stack's only)")
 ck(call("GET", "/api/autopilot/logs/engine")["status"] == 401, "...and nor can an anonymous visitor")
-ck(call("GET", "/api/autopilot/logs/nope", cookie=session("feranicus@gmail.com"))["status"] == 404, "an unknown log is 404")
-llm = call("GET", "/api/autopilot/logs/llm", cookie=session("feranicus@gmail.com"))
+ck(call("GET", "/api/autopilot/logs/nope", cookie=session("owner@example.org"))["status"] == 404, "an unknown log is 404")
+llm = call("GET", "/api/autopilot/logs/llm", cookie=session("owner@example.org"))
 ck(llm["status"] == 200 and b"LLM calls by the autopilot" in llm["body"], "the LLM usage log is built from the meter", llm["body"][:120])
 # ARE THE 4 MODELS WORKING? (2026-12-11) - built from the meter, failures included, attributed to him
 from app import llm_meter as _lm, llm as _llm  # noqa: E402
 import httpx as _httpx  # noqa: E402
-_lm.set_current_user("feranicus@gmail.com")
+_lm.set_current_user("owner@example.org")
 _lm.record("llm.complete", "mistral-3-14B", {"prompt_tokens": 100, "completion_tokens": 20}, ms=800)   # no user= passed
 _lm.record("llm.complete", "mistral-3-14B", {"prompt_tokens": 100, "completion_tokens": 20}, ms=900)
 _real_client = _httpx.AsyncClient
@@ -298,7 +300,7 @@ for _ in range(3):
         _raised.append(type(e).__name__)
 _httpx.AsyncClient = _real_client
 _lm.set_current_user("")
-mh = call("GET", "/api/autopilot/logs/models", cookie=session("feranicus@gmail.com"))
+mh = call("GET", "/api/autopilot/logs/models", cookie=session("owner@example.org"))
 body = mh["body"].decode()
 _dead_model = _llm.model_for("answer")
 ck(len(_raised) == 3, "a failing model call still raises to its caller", _raised)
@@ -307,28 +309,28 @@ ck(any(l.startswith("DOWN") and _dead_model in l and "http_404 x3" in l for l in
 ck(any(l.startswith("OK") and "mistral-3-14B" in l for l in body.splitlines()),
    "a model that answers is marked OK - and a call made without user= is still attributed to him", body[-400:])
 # THE RESULTS TABLE IS PAGED, 50 A PAGE (2026-12-11: "this list of rejected is eating itself")
-_pg = ap.start("feranicus@gmail.com", [{"url": "https://pages.example/j/%d" % i, "role": "PM %d" % i, "company": "P"} for i in range(75)], query="paging")
+_pg = ap.start("owner@example.org", [{"url": "https://pages.example/j/%d" % i, "role": "PM %d" % i, "company": "P"} for i in range(75)], query="paging")
 with ap._con() as _c:
     _c.execute("UPDATE items SET state='rejected', why='test', updated=? WHERE campaign=?", (int(time.time()), _pg["campaign"]))
-st0 = ap.status("feranicus@gmail.com", page=0)
-st1 = ap.status("feranicus@gmail.com", page=1)
+st0 = ap.status("owner@example.org", page=0)
+st1 = ap.status("owner@example.org", page=1)
 ck(len(st0["recent"]) == 50 and st0["recent_pages"] >= 2 and st0["recent_total"] >= 75, "page 1 holds exactly 50 results, and the total and page count come with it",
    (len(st0["recent"]), st0["recent_total"], st0["recent_pages"]))
 ck(st1["recent"] and not ({r_["id"] for r_ in st0["recent"]} & {r_["id"] for r_ in st1["recent"]}), "page 2 continues where page 1 stopped - no row twice")
-stx = ap.status("feranicus@gmail.com", page=999)
+stx = ap.status("owner@example.org", page=999)
 ck(stx["recent_page"] == stx["recent_pages"] - 1 and stx["recent"], "a page past the end shows the LAST page, never an empty table", stx["recent_page"])
-sta = ap.status("feranicus@gmail.com", state="applied")
+sta = ap.status("owner@example.org", state="applied")
 ck(all(r_["state"] == "applied" for r_ in sta["recent"]) and sta["recent_state"] == "applied"
    and st0["recent_counts"].get("rejected", 0) >= 75, "the state filter narrows the table, and the per-state counts label the buttons", (sta["recent_total"], st0["recent_counts"]))
-sr = call("GET", "/api/autopilot/status?page=1&state=rejected", cookie=session("feranicus@gmail.com"))
+sr = call("GET", "/api/autopilot/status?page=1&state=rejected", cookie=session("owner@example.org"))
 ck(sr["status"] == 200 and json.loads(sr["body"])["recent_page"] == 1, "the route passes page and state through", sr["status"])
 # THE LIVE WINDOW: ?tail= returns the newest bytes inline, cut at a line start
 call("POST", "/api/autopilot/worker/logs", {"worker": "tw", "kind": "worker",
      "b64": _b64.b64encode(("".join("line %05d\n" % i for i in range(5000))).encode()).decode()}, token="t" * 40)
-lt = call("GET", "/api/autopilot/logs/worker?tail=1000", cookie=session("feranicus@gmail.com"))
+lt = call("GET", "/api/autopilot/logs/worker?tail=1000", cookie=session("owner@example.org"))
 ck(lt["status"] == 200 and lt["body"].endswith(b"line 04999\n") and lt["body"].startswith(b"line ") and len(lt["body"]) <= 1000,
    "the live window gets the NEWEST part of a log, starting on a whole line", lt["body"][:24])
-none_yet = call("GET", "/api/autopilot/logs/stagehand", cookie=session("feranicus@gmail.com"))
+none_yet = call("GET", "/api/autopilot/logs/stagehand", cookie=session("owner@example.org"))
 ck(none_yet["status"] == 200 and b"no stagehand log has arrived" in none_yet["body"], "a log that has not arrived SAYS so - never an empty file", none_yet["body"][:80])
 
 # THE TAILOR GETS THE POSTING'S IDENTITY (2026-12-11: "Employer: (not named) Role: -" from a 511-char scrape)
@@ -341,7 +343,7 @@ async def _fake_generate(g, _user=None):
     return {"job_id": ""}
 _real_gen = _el.generate
 _el.generate = _fake_generate
-ap.start("feranicus@gmail.com", [{"url": "https://job-boards.greenhouse.io/acme/jobs/77", "role": "Technical Project Manager", "company": "Acme Cloud"}], query="t")
+ap.start("owner@example.org", [{"url": "https://job-boards.greenhouse.io/acme/jobs/77", "role": "Technical Project Manager", "company": "Acme Cloud"}], query="t")
 held = None
 for _ in range(30):
     got = ap.claim("tw").get("item")
@@ -354,7 +356,7 @@ for _ in range(30):
 tr = call("POST", "/api/autopilot/worker/tailor", {"worker": "tw", "item": (held or {}).get("id", ""), "jd_text": "Apply now.", "profile": "cv"}, token="t" * 40)
 # A US JOB (his rule, 2026-12-11): the cover letter gets his own US paragraph, and the worker is told "US"
 _CAND = open(os.path.join(ROOT, "agent", "userdata", "candidate.md"), encoding="utf-8").read()
-ap.start("feranicus@gmail.com", [{"url": "https://job-boards.greenhouse.io/acme/jobs/78", "role": "Cloud PM", "company": "Acme Cloud",
+ap.start("owner@example.org", [{"url": "https://job-boards.greenhouse.io/acme/jobs/78", "role": "Cloud PM", "company": "Acme Cloud",
                                   "location": "Austin, TX"}], query="us")
 held_us = None
 for _ in range(30):
@@ -398,7 +400,7 @@ ck('className="bar-fill"' in jsx.split("function AutopilotPanel", 1)[1].split("f
 from app import llm_meter as lm  # noqa: E402
 # 2026-12-15: $10 -> $20 so his run and both pool slots ($5 each) fit at once (his order: $5 per extra account)
 ck(lm.DAILY_USD == 20.0 and lm.DAILY_USD >= 10.0 + 2 * lm.ELECTRONIC_DAILY_USD, "the daily AI budget ($20) holds his $10 run plus two pool users at $5", lm.DAILY_USD)
-ck(lm.caps_for("feranicus@gmail.com") == (10.0, lm.AUTOPILOT_CALLS_PER_HOUR) and lm.caps_for("proxy:165.245.244.174")[0] == 10.0,
+ck(lm.caps_for("owner@example.org") == (10.0, lm.AUTOPILOT_CALLS_PER_HOUR) and lm.caps_for("proxy:165.245.244.174")[0] == 10.0,
    "his account AND the twin's proxy calls may use the whole $10 (not a stranger's $0.75)", lm.caps_for("proxy:165.245.244.174"))
 ck(lm.caps_for("someone@else.com") == (lm.USER_DAILY_USD, lm.USER_CALLS_PER_HOUR), "everyone else keeps the per-user cap")
 ck(call("POST", "/api/autopilot/worker/attach", {"worker": "x", "item": "nope", "name": "a.png", "b64": ""}, token="t" * 40)["status"] == 409,
@@ -658,19 +660,19 @@ _KN0.load = _kn_load
 # 6a. the website answers "keep going?" on every report
 _jobs = [{"url": "https://boards.greenhouse.io/acme/jobs/601", "role": "Cloud PM", "company": "Acme", "ats": "greenhouse"},
          {"url": "https://boards.greenhouse.io/acme/jobs/602", "role": "Network PM", "company": "Acme", "ats": "greenhouse"}]
-_c = ap.start("feranicus@gmail.com", _jobs, query="pause test")
+_c = ap.start("owner@example.org", _jobs, query="pause test")
 _held = ap.claim("w9")["item"]
 while _held and _held["campaign"] != _c["campaign"]:
     ap.report("w9", _held["id"], "rejected", "qualifying", "not this test")
     _held = ap.claim("w9")["item"]
 _r = ap.report("w9", _held["id"], "working", "applying")
 ck(_r.get("go") is True, "an active campaign says: keep going", _r)
-ap.set_campaign_state("feranicus@gmail.com", _c["campaign"], "paused")
+ap.set_campaign_state("owner@example.org", _c["campaign"], "paused")
 _r = ap.report("w9", _held["id"], "working", "applying")
 ck(_r.get("go") is False and _r.get("stop") == "paused", "PAUSE on the page reaches the worker at its next report", _r)
-ap.set_campaign_state("feranicus@gmail.com", _c["campaign"], "active")
+ap.set_campaign_state("owner@example.org", _c["campaign"], "active")
 ck(not ap.request_skip("other@example.com", _held["id"]), "nobody else can skip his job")
-ck(ap.request_skip("feranicus@gmail.com", _held["id"]) and ap.report("w9", _held["id"], "working", "applying").get("stop") == "skipped",
+ck(ap.request_skip("owner@example.org", _held["id"]) and ap.report("w9", _held["id"], "working", "applying").get("stop") == "skipped",
    "his SKIP button reaches the worker at its next report")
 ck(ap.worker_pause("w9", _held["id"], "Telegram"), "a stop typed in Telegram pauses the campaign")
 with ap._con() as _cc:
@@ -1013,7 +1015,7 @@ _lw = _jsx.split("Live window:", 1)[1].split("<pre ref={logRef}", 1)[0]
 ck('href={`/api/autopilot/logs/${k}`} download' in _lw and 'saveText(liveText(), "' in _lw
    and "URL.createObjectURL(new Blob(" in _jsx,
    "every button in the live window has a download beside it - the logs AND the live events")
-_dla = call("GET", "/api/autopilot/logs/all", cookie=session("feranicus@gmail.com"))
+_dla = call("GET", "/api/autopilot/logs/all", cookie=session("owner@example.org"))
 ck("attachment" in str(_dla.get("headers", {})).lower() or _dla["status"] == 200,
    "the full-log URL the arrow points at answers 200 as a download", _dla["status"])
 # --- 14. what a run COST, in the same buttons (2026-12-12) ----------------------------------------
@@ -1031,21 +1033,21 @@ ck("qualify" in _rep and "$0.0010" in _rep and "apply" in _rep and "$0.0040" in 
    and "twin droplet $0.1000" in _rep and "per application $0.1050" in _rep and "10.0 min" in _rep,
    "the run cost: every model call attributed to the step it ran in, outside-window calls excluded, the twin's hours priced", _rep)
 ck("cost" in ap.COMPUTED_LOGS and "cost" in ap.LOG_KINDS and '["cost", "Run cost"' in _jsx
-   and call("GET", "/api/autopilot/logs/cost", cookie=session("feranicus@gmail.com"))["status"] == 200,
+   and call("GET", "/api/autopilot/logs/cost", cookie=session("owner@example.org"))["status"] == 200,
    "'Run cost' is a button in the live window AND a download, like every other log")
 ck("NOT MEASURED" in ap.cost_report({}, {}, 0, [], "", _t0, _t0 + 60),
    "no graph log = time per phase says NOT MEASURED, never a zero")
 # --- 15. RE-SCORE every old rejection (his request, 2026-12-12) ------------------------------------
 with ap._con() as _c:
-    _c.execute("INSERT INTO campaigns VALUES ('ap-old','feranicus@gmail.com',1,'old','{}','stopped')")
+    _c.execute("INSERT INTO campaigns VALUES ('ap-old','owner@example.org',1,'old','{}','stopped')")
     for _i, (_w, _sc) in enumerate([("first model scored 0 (< 5) - one clear no ends it", "{}"),
                                     ("the posting mentions his field 1 time(s) (< 2): it", "{}"),
                                     ("Skipped by you", "{}"),
                                     ("Fits nothing", json.dumps({"qv": q.QUALIFIER_V}))]):
         _c.execute("INSERT INTO items (id, campaign, owner, url, url_key, title, company, state, why, score, created, updated) "
-                   "VALUES (?,?,?,?,?,?,?,?,?,?,1,1)", ("it-rs%d" % _i, "ap-old", "feranicus@gmail.com", "https://x/%d" % _i,
+                   "VALUES (?,?,?,?,?,?,?,?,?,?,1,1)", ("it-rs%d" % _i, "ap-old", "owner@example.org", "https://x/%d" % _i,
                                                         "x%d" % _i, "PM", "C", "rejected", _w, _sc))
-_rs = json.loads(call("POST", "/api/autopilot/rescore", {}, cookie=session("feranicus@gmail.com"))["body"])
+_rs = json.loads(call("POST", "/api/autopilot/rescore", {}, cookie=session("owner@example.org"))["body"])
 with ap._con() as _c:
     _st = {r["id"]: r["state"] for r in _c.execute("SELECT id, state FROM items WHERE id LIKE 'it-rs%'")}
 ck(int(_rs.get("queued") or 0) >= 2 and _st == {"it-rs0": "queued", "it-rs1": "queued", "it-rs2": "rejected", "it-rs3": "rejected"},
@@ -1061,7 +1063,7 @@ ck(all(w.is_board(u) for u in ("https://jobsbylevel.com/jobs/pm-at-open-cosmos",
 # --- 16. SCREEN FIRST: every job is scored before ANY is applied to (his order, 2026-12-12) -------
 with ap._con() as _c:                       # a clean queue: earlier sections left jobs in it
     _c.execute("UPDATE campaigns SET state='stopped'")
-_sf = ap.start("feranicus@gmail.com", [{"url": "https://sf.example/a", "role": "IT PM A", "company": "A"},
+_sf = ap.start("owner@example.org", [{"url": "https://sf.example/a", "role": "IT PM A", "company": "A"},
                                         {"url": "https://sf.example/b", "role": "IT PM B", "company": "B"},
                                         {"url": "https://sf.example/c", "role": "IT PM C", "company": "C"}], query="sf")
 _a = ap.claim("ws")["item"]
@@ -1167,7 +1169,7 @@ _dsrc = open(os.path.join(ROOT, "autopilot_deploy.py"), encoding="utf-8").read()
 ck('"TS_AUTHKEY", "JHW_EXIT_NODE",' in _dsrc and "COMPOSE_PROFILES=home" in _dsrc,
    "the auth key comes from agent/.env (never git) and switches the bridge on for every compose call")
 ap.home_bridge("twin", {"state": "on", "ip": "84.1.2.3", "direct": "165.245.244.174", "why": "x", "secret": "no"})
-_hs = ap.status("feranicus@gmail.com")["home"]
+_hs = ap.status("owner@example.org")["home"]
 ck(_hs["state"] == "on" and _hs["ip"] == "84.1.2.3" and "secret" not in _hs and "home bridge:" in _jsx,
    "Job Scout shows the bridge: active, and the exit IP it MEASURED", _hs)
 _save_op, _save_rp = w._opener, w.render_posting
@@ -1523,9 +1525,9 @@ ck(_nres == 1 and _nres2 == 0 and _mem == [("Can you pass a security background 
    "his numbered reply is LEARNED for every future form and the parked job CONTINUES - once", (_mem, _rq, _told))
 with ap._con() as _c:
     _c.execute("INSERT INTO items (id, campaign, owner, url, url_key, title, company, state, created, updated) "
-               "VALUES ('it-rq','ap-old','feranicus@gmail.com','https://rq','rq','PM','C','hold',1,1)")
+               "VALUES ('it-rq','ap-old','owner@example.org','https://rq','rq','PM','C','hold',1,1)")
     _c.execute("INSERT INTO items (id, campaign, owner, url, url_key, title, company, state, created, updated) "
-               "VALUES ('it-rq2','ap-old','feranicus@gmail.com','https://rq2','rq2','PM','C','applied',1,1)")
+               "VALUES ('it-rq2','ap-old','owner@example.org','https://rq2','rq2','PM','C','applied',1,1)")
 ck(ap.requeue("twin", "it-rq", "learned 2") and not ap.requeue("twin", "it-rq2", "x"),
    "a parked job goes back to the apply queue; an APPLIED one never does")
 _ag3 = open(os.path.join(ROOT, "agent", "agent.py"), encoding="utf-8").read()
@@ -1548,9 +1550,9 @@ ck("Can you pass a security background check? | Yes | human | yes | 2" in _at an
    "the learned answers are a log on Job Scout (window + download); an unreadable store says so, never 'none'", _at[-200:])
 # --- 27. HIS FACTS (2026-12-12): Israel block, his phone, no portfolio, candidate.md kept current ------
 _cmd = open(os.path.join(ROOT, "agent", "userdata", "candidate.md"), encoding="utf-8").read()
-ck('- phone: "+4915785541545"' in _cmd and "feranicus.com/me" not in _cmd and "8551545" not in _cmd
+ck(re.search(r'(?m)^- phone: "\+49\d{10,11}"', _cmd) and "feranicus.com/me" not in _cmd
    and '- disability_status: "No, I do not have a disability"' in _cmd and "## learned_answers" in _cmd,
-   "candidate.md: his phone +4915785541545, no portfolio link, no disability, and a learned_answers section")
+   "candidate.md: one full phone number, no portfolio link, no disability, and a learned_answers section")
 from app import usjob as _uj  # noqa: E402
 ck([_uj.region(l) for l in ("Tel Aviv, Israel", "Herzliya", "Austin, TX", "Berlin, Germany")] == ["IL", "IL", "US", ""]
    and _uj.presence(_cmd, "il_presence").get("il_address_line") == "Sivan 8",
@@ -1770,7 +1772,7 @@ ck(_sl[0] == "applied" and "Vielen Dank" in _sl[1],
    "the snapshot taken when a run ends is READ FIRST: the thank-you on it makes the job APPLIED", _sl)
 w.OUT = _w_out0
 # the server side: only from needs_human / hold / failed, and it writes the Pipeline row
-_s30 = ap.start("feranicus@gmail.com", [{"url": "https://gus.jobs.personio.com/job/2412590", "role": "IT-Projektleiter",
+_s30 = ap.start("owner@example.org", [{"url": "https://gus.jobs.personio.com/job/2412590", "role": "IT-Projektleiter",
                                           "company": "Gus", "ats": "personio"}], query="pm30")
 _i30 = None
 for _ in range(80):
@@ -1803,7 +1805,7 @@ ck("postmortem()" in _lp, "the postmortem runs in the worker loop, every pass")
 import fixplan as _FP  # noqa: E402
 with ap._con() as _c31:
     _c31.execute("UPDATE campaigns SET state='stopped'")          # isolate this run from earlier sections
-_s31 = ap.start("feranicus@gmail.com", [{"url": "https://peoplevisor.bamboohr.com/careers/31", "role": "Sr. PM", "company": "peoplevisor"},
+_s31 = ap.start("owner@example.org", [{"url": "https://peoplevisor.bamboohr.com/careers/31", "role": "Sr. PM", "company": "peoplevisor"},
                                          {"url": "https://acme.jobs.personio.com/job/9", "role": "IT PM", "company": "Acme"}], query="p31")
 _ph = []
 for _ in range(2):
@@ -1837,7 +1839,7 @@ ck(_r == [(True, "improve", 1), (True, "improve", 2), (True, "improve", 3), None
 ck(not ap._moved_by_him({"id": "x", "job_id": ""}) and ap._moved_by_him({"id": "x", "job_id": "job-he-moved"}) in (True, False),
    "a job with no Pipeline card can be improved")
 import app.tracker as _tr31  # noqa: E402
-_tr31.record_sent("job-he-moved-31", email="feranicus@gmail.com", url="https://x.example/31", employer="X", title="PM",
+_tr31.record_sent("job-he-moved-31", email="owner@example.org", url="https://x.example/31", employer="X", title="PM",
                   status="applied", note="he applied by hand")
 ck(ap._moved_by_him({"id": "x", "job_id": "job-he-moved-31"}) is True,
    "a job he moved on his Pipeline himself is NEVER re-submitted by phase 3")
@@ -1858,7 +1860,7 @@ w.report = lambda item, state="working", stage="", why="", **k: _rep31.append((s
 w.write_followup = lambda job, labels, q: _fu31.append(labels) or ""
 _it31 = {"id": "it-pv31", "url": "https://peoplevisor.bamboohr.com/careers/31", "title": "Sr. PM", "company": "peoplevisor", "improve": 1}
 _kn_l31, _KN0.load = _KN0.load, lambda path="": ({}, [])          # a profile that holds no salary
-_go = w.prepare_improve(dict(_it31), "facts", router=lambda fs: {"Email *": ("feranicus@s4biz.io", "x"), "City *": ("Lewes", "x")},
+_go = w.prepare_improve(dict(_it31), "facts", router=lambda fs: {"Email *": ("admin@example.org", "x"), "City *": ("Lewes", "x")},
                         ask=lambda m, p: "{}")
 _KN0.load = _kn_l31
 ck(_go is False and _fu31 == [["Desired Pay *"]] and _rep31[-1][0] == "hold",
@@ -1867,7 +1869,7 @@ json.dump({"url": "https://peoplevisor.bamboohr.com/careers/31",
            "missing": [{"label": l, "type": "text"} for l in ("Email *", "City *", "LinkedIn Profile URL")]}, open(os.path.join(_d31, "form.json"), "w"))
 _it = dict(_it31)
 _kn_l31, _KN0.load = _KN0.load, lambda path="": ({}, [])          # a profile that does not hold the LinkedIn URL
-_go = w.prepare_improve(_it, "facts", router=lambda fs: {"Email *": ("feranicus@s4biz.io", "x"), "City *": ("Lewes", "x")},
+_go = w.prepare_improve(_it, "facts", router=lambda fs: {"Email *": ("admin@example.org", "x"), "City *": ("Lewes", "x")},
                         ask=lambda m, p: "{}")
 _KN0.load = _kn_l31
 _pl31 = _FP.load(_it.get("fill_plan", ""))
@@ -1890,7 +1892,7 @@ _sl31 = _aps31.split("def save_learn_continue", 1)[1].split("def snapshot_confir
 ck("early and not any(FP.SENSITIVE.search(x)" in _sl31,
    "inside a phase-3 round he is not asked before the panel has had its round (except what only he can answer)")
 
-_apd = open(os.path.join(ROOT, "autopilot_deploy.py"), encoding="utf-8").read().split("def stage(say", 1)[1].split("\ndef ", 1)[0]
+_apd = open(os.path.join(ROOT, "autopilot_deploy.py"), encoding="utf-8").read().split("def _stage(say", 1)[1].split("\ndef ", 1)[0]
 ck("if not ok and not got:" in _apd and _apd.index("g.boot_id(host)", _apd.index("if not ok and not got:")) > 0
    and _apd.count('gate_checks(say, label="post_reboot_")') == 2,
    "the post-reboot gate retries ONCE only when the session died before ANY check reported - and says whether the twin rebooted again")
@@ -2002,7 +2004,7 @@ for _st, _w, _lab in [("needs_human", "filled to the Review page; the site did n
                       ("failed", "FAILED after 3 attempts: TimeoutError", "Gave up"),
                       ("applied", "the site confirmed the submission", "Confirmed"), ("rejected", "Electrical role, not tech", "Not applied")]:
     ck(ap.result_of(_st, _w)["short"] == _lab, "result %s -> %r" % (_st, _lab), ap.result_of(_st, _w)["short"])
-_owner = "feranicus@gmail.com"
+_owner = "owner@example.org"
 _now = int(time.time())
 with ap._con() as _c:
     _c.execute("INSERT INTO campaigns(id, owner, created, query, params, state) VALUES('cp-fit', ?, ?, 'x', '{}', 'paused')", (_owner, _now))
@@ -2030,7 +2032,7 @@ _h = json.loads(call("GET", "/api/health")["body"])
 ck(_h == {"ok": True}, "/api/health tells a stranger ONLY that it is alive - no build, no model table", _h)
 _h2 = json.loads(call("GET", "/api/health", cookie=session("other@example.com"))["body"])
 ck(_h2.get("ok") and _h2.get("build") and "models" not in _h2, "a signed-in cabinet gets the build stamp (the sidebar), not the models", sorted(_h2))
-_h3 = json.loads(call("GET", "/api/health", cookie=session("feranicus@s4biz.io"))["body"])
+_h3 = json.loads(call("GET", "/api/health", cookie=session("admin@example.org"))["body"])
 ck(_h3.get("models"), "an administrator still sees the model routing table", sorted(_h3))
 _jsx = open(os.path.join(ROOT, "frontend", "src", "pages", "Scout.jsx"), encoding="utf-8").read()
 ck("<th title=\"did the job qualify" in _jsx and ">Fit</th>" in _jsx and "Result</th>" in _jsx and "<th>Why</th>" not in _jsx,
@@ -2180,7 +2182,7 @@ ck(w._item_for("https://primus-solutions.jobs.personio.com/job/18994230") == "",
    "a DIFFERENT posting whose id merely starts the same is not this job (prefix on a path boundary)")
 with ap._con() as _c36:
     _c36.execute("INSERT INTO items(id, campaign, owner, url, url_key, title, company, state, stage, why, created, updated) "
-                 "VALUES('it-q36', 'cp-fit', 'feranicus@gmail.com', 'https://p.example/j', 'k-q36', 'PM', 'Primus', 'queued', "
+                 "VALUES('it-q36', 'cp-fit', 'owner@example.org', 'https://p.example/j', 'k-q36', 'PM', 'Primus', 'queued', "
                  "'applying', 'attempt failed: llm error', ?, ?)", (int(time.time()), int(time.time())))
 ck(ap.confirm_applied("w", "it-q36", "live page"), "the server accepts it from 'queued' - a failed ATTEMPT is queued again, the Primus case")
 ck(not ap.confirm_applied("w", "it-q36", "again"), "...and an applied card stays final")
@@ -2200,11 +2202,11 @@ ck(_Q37.title_veto("Junior Project Manager (ERP Automation)").startswith("level:
    and _Q37.title_veto("Werkstudent IT-Projektmanagement").startswith("level:")
    and _Q37.title_veto("Senior Project Manager") == "" and _Q37.title_veto("Principal Programme Manager") == "",
    "junior / intern / Werkstudent titles are rejected for free, with his reason - senior and principal never")
-ck(ap.route_mode("feranicus@gmail.com") == "auto" and ap.set_route("feranicus@gmail.com", "home")
-   and ap.route_mode("feranicus@gmail.com") == "home" and not ap.set_route("feranicus@gmail.com", "vpn"),
+ck(ap.route_mode("owner@example.org") == "auto" and ap.set_route("owner@example.org", "home")
+   and ap.route_mode("owner@example.org") == "home" and not ap.set_route("owner@example.org", "vpn"),
    "the route is auto by default, settable to home / server, and nothing else")
-_r37 = json.loads(call("POST", "/api/autopilot/route", {"mode": "server"}, cookie=session("feranicus@gmail.com"))["body"])
-_st37 = json.loads(call("GET", "/api/autopilot/status", cookie=session("feranicus@gmail.com"))["body"])
+_r37 = json.loads(call("POST", "/api/autopilot/route", {"mode": "server"}, cookie=session("owner@example.org"))["body"])
+_st37 = json.loads(call("GET", "/api/autopilot/status", cookie=session("owner@example.org"))["body"])
 ck(_r37.get("ok") and _st37.get("route") == "server", "Job Scout's switch reaches the server and the status page shows it", (_r37, _st37.get("route")))
 ck(call("POST", "/api/autopilot/route", {"mode": "home"}, cookie=session("other@example.com"))["status"] == 403
    and call("POST", "/api/autopilot/route", {"mode": "home"})["status"] == 401, "only his account can switch it")
@@ -2227,23 +2229,23 @@ ck('JHW_BROWSER_PROXY=HOME_PROXY if route_home(bool(item.get("via_home")))' in _
    # 2026-12-13: the route is now read from EVERY claim (idle ones too, section 40), not only a job's
    and '_rt = (item or got).get("route")' in _w37.split("def loop()")[1],
    "WIRED: every claimed job carries the route, and both the posting fetch and the engine's browser obey it")
-ap.set_route("feranicus@gmail.com", "auto")
+ap.set_route("owner@example.org", "auto")
 # the baseline per search
-_cid37 = ap.latest_campaign("feranicus@gmail.com").get("id", "")
+_cid37 = ap.latest_campaign("owner@example.org").get("id", "")
 ck(_cid37 != "", "there is a search to attach a baseline to", _cid37)
 _cv = "Evgeny Vainshtein - Principal Technical Programme Manager. " * 10
-ck(ap.set_baseline("feranicus@gmail.com", _cid37, "resume", "my_pm_resume.pdf", _cv)[0]
+ck(ap.set_baseline("owner@example.org", _cid37, "resume", "my_pm_resume.pdf", _cv)[0]
    and not ap.set_baseline("other@example.com", _cid37, "resume", "x.pdf", _cv)[0]
-   and not ap.set_baseline("feranicus@gmail.com", _cid37, "resume", "scan.pdf", "  ")[0]
-   and not ap.set_baseline("feranicus@gmail.com", _cid37, "photo", "x.pdf", _cv)[0],
+   and not ap.set_baseline("owner@example.org", _cid37, "resume", "scan.pdf", "  ")[0]
+   and not ap.set_baseline("owner@example.org", _cid37, "photo", "x.pdf", _cv)[0],
    "his resume is stored on HIS search; another account, an empty scan and an unknown kind are refused")
 _prof, _extra, _ev = ap.baseline_tailor_inputs(_cid37, "FACTS: phone +49...")
 ck(_prof.startswith("BASELINE RESUME FOR THIS SEARCH") and "Principal Technical Programme Manager" in _prof and "FACTS: phone" in _prof
    and not _extra, "the Tailor's profile LEADS with his baseline resume; his facts follow", _prof[:60])
-ap.set_baseline("feranicus@gmail.com", _cid37, "cover", "cover_letter_pm.docx", "Dear hiring team, " * 20)
+ap.set_baseline("owner@example.org", _cid37, "cover", "cover_letter_pm.docx", "Dear hiring team, " * 20)
 _prof, _extra, _ev = ap.baseline_tailor_inputs(_cid37, "f")
 ck(_extra and _ev and "voice" in list(_extra)[0], "...and his baseline cover letter is handed over as the voice to keep", list(_extra)[:1])
-_st37b = json.loads(call("GET", "/api/autopilot/status", cookie=session("feranicus@gmail.com"))["body"])
+_st37b = json.loads(call("GET", "/api/autopilot/status", cookie=session("owner@example.org"))["body"])
 _bl37 = [c for c in _st37b.get("campaigns", []) if c["id"] == _cid37]
 ck(_bl37 and set(_bl37[0].get("baseline", {})) == {"resume", "cover"} and "text" not in json.dumps(_bl37[0]["baseline"]),
    "Job Scout shows which files this search uses (names, never the text)", _bl37 and _bl37[0].get("baseline"))
@@ -2291,7 +2293,7 @@ ck('relatives_working_at_employer: "No"' in _cand37 and "motivation_to_apply" in
 
 # ====================================================== 38. WHICH IP SENT IT, AND HIS WRITTEN SELF-DECLARATIONS
 w._EGRESS.clear()
-ck(w.sent_from(True, fetch=lambda px: "91.221.191.28") == "sent from IP 91.221.191.28 (your home IP via Tailscale)"
+ck(w.sent_from(True, fetch=lambda px: "203.0.113.28") == "sent from IP 203.0.113.28 (your home IP via Tailscale)"
    and w.sent_from(False, fetch=lambda px: "165.245.244.174") == "sent from IP 165.245.244.174 (the server's IP, Germany)",
    "every application names the address the site saw - his home IP via Tailscale, or the server's")
 w._EGRESS.clear()
@@ -2424,7 +2426,7 @@ ck(_r40.get("item") is None and _r40.get("route") in ("auto", "home", "server"),
 
 # ====================================================== 41. GREEN ONLY WITH THE EMPLOYER'S EMAIL; FINISH IT YOURSELF (2026-12-13)
 # His words: "some are classified as result confirmed which is bullshit. Every time a job is indeed sent it needs
-# to send an email to feranicus@s4biz.io or evgeny@s4biz.io ... I don't see those emails then nothing is sent".
+# to send an email to admin@example.org or user2@example.org ... I don't see those emails then nothing is sent".
 # And: "click every link of each job and it needs to open inside the docker chrome with the state of what was
 # filled ... then explicitly wait for me till I confirm that I applied".
 from app import tracker as _tr41, gmail_read as _gm41  # noqa: E402
@@ -2453,7 +2455,7 @@ sys.modules.update(_g)
 _sa0 = _gm41.SA_B64
 _gm41.SA_B64 = __import__("base64").b64encode(b"{}").decode()
 try:
-    _gm41._token("evgeny@s4biz.io")
+    _gm41._token("user2@example.org")
 finally:
     _gm41.SA_B64 = _sa0
     for n, m in _saved_g.items():
@@ -2461,31 +2463,35 @@ finally:
             sys.modules.pop(n, None)
         else:
             sys.modules[n] = m
-ck(_subj == ["evgeny@s4biz.io"], "the read token impersonates THE mailbox being read, not always the sender", _subj)
+ck(_subj == ["user2@example.org"], "the read token impersonates THE mailbox being read, not always the sender", _subj)
 _cmpw = yaml.safe_load(open(os.path.join(ROOT, "docker-compose.web.yml"), encoding="utf-8"))
 _envw = _cmpw["services"]["jhw-web"]["environment"]
-ck("JHW_MAIL_BOXES=feranicus@s4biz.io,evgeny@s4biz.io" in _envw and "evgeny@s4biz.io" in _gm41.BOXES,
+_boxes = next((x.split("=", 1)[1].split(",") for x in _envw if x.startswith("JHW_MAIL_BOXES=")), [])
+ck(len(set(_boxes)) == 2 and set(_gm41.BOXES) <= set(_boxes),
    "both mailboxes the forms use are read: his resume address and the ATS-account address", _gm41.BOXES)
 ck("JHW_MAIL_READ=1" in _envw, "mail reading is ON in production (read-only scope)")
 _fetched = []
+_own = _gm41.BOXES
+_gm41.BOXES = ["admin@example.org", "user2@example.org"]
 _msgs, _note = _gm41.fetch_all(days=1, fetch=lambda url, headers=None, params=None, timeout=20: _fetched.append(url) or (200, {"messages": []}))
-ck(any("feranicus@" in u for u in _fetched) is ("feranicus@s4biz.io" in _gm41.BOXES) and any("evgeny@s4biz.io" in u for u in _fetched),
+_gm41.BOXES = _own
+ck(all(any(b in u for u in _fetched) for b in ("admin@example.org", "user2@example.org")),
    "fetch_all reads EACH mailbox with its own impersonation (one failing never loses another's mail)", _fetched)
-_s41 = ap.start("feranicus@gmail.com", [{"url": "https://jobs.lever.co/acme41/1", "role": "PM", "company": "Acme41"}])
+_s41 = ap.start("owner@example.org", [{"url": "https://jobs.lever.co/acme41/1", "role": "PM", "company": "Acme41"}])
 _i41 = ap.claim("w41")["item"]
 with ap._con() as _c:
     _c.execute("UPDATE items SET state='needs_human', worker='', lease_until=0 WHERE id=?", (_i41["id"],))
 ck(call("POST", "/api/autopilot/item/%s/handoff" % _i41["id"], {}, cookie=session("other@example.com"))["status"] == 200
    and not json.loads(call("POST", "/api/autopilot/item/%s/handoff" % _i41["id"], {}, cookie=session("other@example.com"))["body"]).get("ok"),
    "another account cannot hand off HIS job (owner-checked)")
-ck(json.loads(call("POST", "/api/autopilot/item/%s/handoff" % _i41["id"], {}, cookie=session("feranicus@gmail.com"))["body"]).get("ok"),
+ck(json.loads(call("POST", "/api/autopilot/item/%s/handoff" % _i41["id"], {}, cookie=session("owner@example.org"))["body"]).get("ok"),
    "'Finish it myself in the live browser' queues his job")
-ap.set_campaign_state("feranicus@gmail.com", _s41["campaign"], "paused")
-_h = ap.claim("w41", owners=["feranicus@gmail.com"])["item"]
+ap.set_campaign_state("owner@example.org", _s41["campaign"], "paused")
+_h = ap.claim("w41", owners=["owner@example.org"])["item"]
 ck(_h and _h["id"] == _i41["id"] and _h["phase"] == "handoff", "it is handed out FIRST, even with its search paused", _h and _h.get("phase"))
 _r1 = ap.report("w41", _i41["id"], "working", "applying")
 ck(_r1.get("go") and not _r1.get("stop"), "a running hand-off is not stopped by the paused search")
-ck(json.loads(call("POST", "/api/autopilot/item/%s/handoff/submitted" % _i41["id"], {}, cookie=session("feranicus@gmail.com"))["body"]).get("ok")
+ck(json.loads(call("POST", "/api/autopilot/item/%s/handoff/submitted" % _i41["id"], {}, cookie=session("owner@example.org"))["body"]).get("ok")
    and ap.report("w41", _i41["id"], "working", "applying").get("stop") == "handoff:submitted",
    "his 'I submitted it' reaches the waiting worker at its next report")
 # THE WORKER SIDE: documents back, engine never submits, the page is held, his button ends it
@@ -2705,7 +2711,7 @@ _d44 = tempfile.mkdtemp()
 json.dump({"cookies": [{"name": "sid", "domain": ".personio.com"}], "origins": []}, open(os.path.join(_d44, "session.json"), "w"))
 import snapshot as _SN44  # noqa: E402
 _r44 = _SN44.restore("cdp", {"dir": _d44, "url": "https://acme.jobs.personio.com/job/9/apply",
-                              "filled": [{"label": "E-Mail*", "type": "email", "value": "feranicus@s4biz.io"},
+                              "filled": [{"label": "E-Mail*", "type": "email", "value": "admin@example.org"},
                                          {"label": "Passwort", "type": "password", "value": "***"},
                                          {"label": "Land", "type": "select", "value": "Deutschland"},
                                          {"label": "Datum", "type": "text", "value": "13.01.2027"}]},

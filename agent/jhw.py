@@ -590,7 +590,7 @@ def cmd_memory(a):
 def cmd_atspw(a):
     """Store STABLE ATS account credentials for a host. The login email can differ from the résumé
        contact email (e.g. a Workday account under your gmail):
-         python jhw.py atspw redhat.wd5.myworkdayjobs.com 'cLR|6eKZ-9c\\E4yU,afX' feranicus@gmail.com"""
+         python jhw.py atspw redhat.wd5.myworkdayjobs.com '<password>' <e-mail>"""
     import json as _j
     email = getattr(a, "email", "") or ""
     if not email:

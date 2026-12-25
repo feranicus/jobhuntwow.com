@@ -2703,7 +2703,7 @@ def loop() -> None:
         if not item:
             idle = str(got.get("idle") or "the server gave no reason (an older jobhw.org)")
             m = re.search(r"WAITING FOR YOUR SEND: (\d+)", idle)
-            if m:                                 # once a day: tell() drops the same words
+            if m and idle != last_idle:           # said when it changes; tell() keeps it to once a day. It was logged every 10 seconds
                 tell("%s repaired applications are ready and wait for your word. Reply 'send' and they go out, best score first." % m.group(1))
             if idle != last_idle:                 # logged on CHANGE: a measured idle, never 6 lines a minute
                 log("[i] nothing to claim: %s" % idle)

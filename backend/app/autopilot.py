@@ -92,6 +92,7 @@ CREATE TABLE IF NOT EXISTS baselines(campaign TEXT, kind TEXT, name TEXT, text T
         c.execute("ALTER TABLE items ADD COLUMN improve INTEGER DEFAULT 0")   # phase-3 rounds used
     if "handoff" not in cols:
         c.execute("ALTER TABLE items ADD COLUMN handoff INTEGER DEFAULT 0")   # he finishes it in the live browser
+    c.execute("CREATE TABLE IF NOT EXISTS consents(owner TEXT, granted REAL, channel TEXT, words TEXT, revoked REAL DEFAULT 0, revoked_by TEXT DEFAULT '')")
     c.execute("CREATE TABLE IF NOT EXISTS handoffs(item TEXT PRIMARY KEY, outcome TEXT, ts REAL)")
     return c
 
@@ -636,6 +637,8 @@ def status(owner: str, events: int = 60, page: int = 0, state: str = "", track: 
             # NEVER RENDER "I COULD NOT LOOK" AS "OFF": no row = the twin never reported; old row = stale, said so
             out["home"] = dict(json.loads(b["state"]), age_s=int(now - b["ts"])) if b else {"state": "unknown", "why": "the twin has not reported the home bridge yet"}
             out["route"] = _route(c, owner)
+        _cn = _consent(c, owner)
+        out["auto_send"] = {"on": bool(_cn), "ts": _cn["granted"] if _cn else 0, "words": CONSENT_WORDS}
         ids = [cp["id"] for cp in out["campaigns"]]
         if ids:
             out["events"] = [{"ts": r["ts"], "item": r["item"], "line": r["line"]} for r in c.execute(
@@ -1004,10 +1007,50 @@ RETRY_HOLD_S = int(os.getenv("AUTOPILOT_RETRY_HOLD_S", "900"))
 RETAILOR = "retailor"
 
 
+# HIS ONE-TIME YES TO AUTOMATIC SENDING (2026-12-25, his order). Given once, kept with its time, its way in and the words he agreed
+# to; taken back at any moment. A row is never changed except to close it, so the history stays readable.
+CONSENT_WORDS = "Repaired and re-tailored applications are sent in my name, best score first, without asking me again."
+
+
+def _consent(c, owner: str):
+    return c.execute("SELECT granted, channel, words FROM consents WHERE owner=? AND revoked=0 ORDER BY granted DESC LIMIT 1", (owner,)).fetchone()
+
+
+def consent(owner: str) -> dict:
+    owner = str(owner or "").strip().lower()
+    with _con() as c:
+        r = _consent(c, owner)
+        waiting = sum(c.execute("SELECT COUNT(*) FROM items WHERE campaign=? AND owner=? AND state='qualified'", (cid, owner)).fetchone()[0] for cid in _no_send_campaigns(c))
+        last = c.execute("SELECT MAX(revoked) FROM consents WHERE owner=?", (owner,)).fetchone()[0] or 0
+    return {"on": bool(r), "ts": r["granted"] if r else 0, "since": time.strftime("%d %b %Y %H:%M UTC", time.gmtime(r["granted"])) if r else "",
+            "channel": r["channel"] if r else "", "words": CONSENT_WORDS, "revoked_ts": last, "waiting": waiting}
+
+
+def set_consent(owner: str, on: bool, channel: str, now=None) -> dict:
+    owner, now = str(owner or "").strip().lower(), now or time.time()
+    if not owner:
+        return {"on": False}
+    with _lock, _con() as c:
+        have = _consent(c, owner)
+        if on and not have:
+            c.execute("INSERT INTO consents(owner, granted, channel, words) VALUES(?,?,?,?)", (owner, now, channel[:20], CONSENT_WORDS))
+        elif not on and have:
+            c.execute("UPDATE consents SET revoked=?, revoked_by=? WHERE owner=? AND revoked=0", (now, channel[:20], owner))
+        if bool(have) != bool(on):
+            for r in c.execute("SELECT id FROM campaigns WHERE owner=? AND state='active'", (owner,)).fetchall():
+                _event(c, "", r["id"], "AUTOMATIC SENDING %s by you (%s)" % ("switched ON" if on else "switched OFF", channel))
+    _log(evt="autopilot_consent", owner=owner, on=bool(on), channel=channel)
+    return consent(owner)
+
+
 def _no_send_campaigns(c) -> set:
-    """Campaigns whose documents are tailored and PARKED: the repair run sends nothing until he says so."""
+    """Campaigns whose documents are tailored and PARKED: the repair run sends nothing until he says so - once with 'send', or
+    for good with his consent. Read at every claim, so taking the consent back holds the very next application."""
     out = set()
-    for r in c.execute("SELECT id, params FROM campaigns WHERE state='active'"):
+    yes = {r[0] for r in c.execute("SELECT owner FROM consents WHERE revoked=0")}
+    for r in c.execute("SELECT id, params, owner FROM campaigns WHERE state='active'"):
+        if str(r["owner"] or "").lower() in yes:
+            continue
         try:
             if (json.loads(r["params"] or "{}") or {}).get("retailor_only"):
                 out.add(r["id"])

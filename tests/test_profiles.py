@@ -20,7 +20,7 @@ sys.path.insert(0, os.path.join(ROOT, "agent"))
 sys.path.insert(0, os.path.join(ROOT, "agent", "flows"))
 sys.path.insert(0, ROOT)
 _TMP = tempfile.mkdtemp()
-HIS = "feranicus@gmail.com"
+HIS = "owner@example.org"
 os.environ.update({"DATA_DIR": _TMP, "AUTOPILOT_DB": os.path.join(_TMP, "autopilot.sqlite"),
                    "PROFILES_DB": os.path.join(_TMP, "profiles.sqlite"),
                    "JHW_TRACKER_DB": os.path.join(_TMP, "tracker.sqlite"), "ALERTS_ENABLED": "0",
