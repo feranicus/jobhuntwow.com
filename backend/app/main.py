@@ -847,7 +847,7 @@ def autopilot_worker_logs(req: WorkerLogReq, _w: str = Depends(require_worker)):
     res = _ap.save_log(req.kind, data)
     if req.kind == "telegram" and res.get("ok"):
         from . import botcheck as _bc
-        _bc.maybe()                       # every 4 hours the conversation is read for errors (in the background)
+        _bc.maybe()                       # every hour: errors of the conversation and new failed forms (in the background)
     return res
 
 
@@ -1043,13 +1043,19 @@ def autopilot_skip(item_id: str, user: str = Depends(require_user)):
     return {"ok": _ap.request_skip(user, item_id)}
 
 
+@app.post("/api/autopilot/item/{item_id}/handoff/auto")
+def autopilot_handoff_auto(item_id: str, user: str = Depends(require_user)):
+    """'Finish it automatically': the engine fills AND sends this job, visible in the live browser."""
+    return autopilot_handoff(item_id, user, auto=True)
+
+
 @app.post("/api/autopilot/item/{item_id}/handoff")
-def autopilot_handoff(item_id: str, user: str = Depends(require_user)):
+def autopilot_handoff(item_id: str, user: str = Depends(require_user), auto: bool = False):
     """'Finish it in the live browser': refill this job, stop before Submit, keep it open, wait for him."""
     from . import autopilot as _ap
     if not _ap.allowed(user):
         raise HTTPException(status_code=403, detail="the autopilot is not enabled for this account")
-    out = _ap.request_handoff(user, item_id)
+    out = _ap.request_handoff(user, item_id, auto=auto is True)
     if out.get("ok") and not _ap.is_main(user):
         from . import pool as _pool
         out["pool"] = _pool.acquire(user)          # a pool user needs their browser for it

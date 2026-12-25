@@ -200,7 +200,7 @@ def pipeline(states, can=True, before=None, inputs=None):
             return []
         return {"jobs": [{"id": 1, "name": n, "conclusion": c, "status": "completed", "steps": [{"name": "Deploy", "conclusion": c}]} for n, c in states[i][2].items()]}
     t = [0.0]
-    with put((flow, "_json", gh), (flow, "_write", lambda p, m, b=None: (wrote.append((p.rsplit("/", 1)[1], b)), (True, ""))[1])):
+    with put((flow, "_json", gh), (flow, "why_failed", lambda job: []), (flow, "_write", lambda p, m, b=None: (wrote.append((p.rsplit("/", 1)[1], b)), (True, ""))[1])):
         rc, out = said(flow.follow, "c" * 40, before, inputs, sleep=lambda x: t.__setitem__(0, t[0] + x), now=lambda: t[0])
     return rc, wrote, out
 

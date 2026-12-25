@@ -1010,6 +1010,12 @@ def apply(item: dict) -> tuple:
                    route="home" if route_home(bool(item.get("via_home"))) else "server")
     except Exception as e:
         log("[warn] run not measured: %s: %s" % (type(e).__name__, str(e)[:100]))
+    try:
+        _flows()
+        import failures as FAIL
+        FAIL.add(item, res[0], res[1], redact(out), OUT, LOGS, since=t0)
+    except Exception as e:
+        log("[warn] failed-forms file: %s" % type(e).__name__)
     _improve(item, "run", state=res[0], why=res[1], tools=_tally(out), **{"continue": bool(item.get("resume_tab"))})
     return res
 
@@ -2253,7 +2259,10 @@ def handoff(item: dict, wait_s: int = 0, sleep=None, pages=None, run=None, resum
         # it knows (his CV included - a saved page cannot give a file back), presses Submit, holds the captcha for his
         # tick and reads the site's answer. He ticks; nothing else.
         state, why = (run or apply)(dict(item, url=target, region=v.get("region", ""), via_home=v.get("via_home", ""), session=True))
-        log("[ticks] %s: %s - %s" % (item["id"], state, why))
+        log("[%s] %s: %s - %s" % ("auto" if item.get("auto") else "ticks", item["id"], state, why))
+        if item.get("auto"):                     # his button: he pressed it, so he hears how it ended
+            tell("%s: %s - %s\n%s" % ({"applied": "SENT", "captcha": "NOT SENT, the human check was not ticked"}.get(state, "NOT SENT"),
+                                      item.get("title", ""), item.get("company", ""), why))
         if state == "applied":
             report(item["id"], "applied", "applying", why=why)
         elif state == "captcha":                 # not ticked: the server puts it and the rest of the session back
@@ -2385,7 +2394,7 @@ def reusable(st, item=None) -> dict:
 
 
 UPLOAD_KINDS = ("worker", "graph", "engine", "events", "chromium", "stagehand", "telegram", "all", "answers", "answers_json",
-                "improve", "improve_jobs", "tailscale", "candidate")
+                "improve", "improve_jobs", "tailscale", "candidate", "failures")
 # where each one lives inside this container (the host watchdog writes chromium/stagehand/telegram/all)
 _LOG_PATH = {"events": lambda: os.getenv("EVENTS_LOG", os.path.join(OUT, "events.jsonl")),
              # the candidate.md the engine answers every form from, as it is on the twin RIGHT NOW

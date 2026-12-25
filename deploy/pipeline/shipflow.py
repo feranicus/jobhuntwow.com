@@ -381,6 +381,22 @@ def _after_notes(jobs):
     return [n["message"] for n in got if n.get("title") == "aftercare"] if isinstance(got, list) else []
 
 
+WHY = re.compile(r"\bFAIL\b|HALTED|NO-GO|\[X\]|GATE:|PANEL RULE|Traceback|\b\w*Error: ")
+
+
+def why_failed(job_id, log=None):
+    """The telling lines of a failed job, so this window says the reason and not only the step's name (25 Dec 2026)."""
+    if log is None:
+        r = _gh(["api", "repos/%s/actions/jobs/%s/logs" % (REPO, job_id)])
+        log = r.stdout if r.returncode == 0 else ""
+    out = [re.sub(r"^\S+Z\s+", "", ln).strip()[:220] for ln in str(log).splitlines()]
+    out = [ln for ln in out if WHY.search(ln) and "0 failed" not in ln.replace("GATE: GO", "") or "GATE: GO" in ln]
+    if any("HALTED BY THE PANEL" in ln for ln in out):
+        out = [ln for ln in out if re.search(r"HALTED|GATE: GO|PANEL RULE", ln)]
+        out.append("Every real check passed; AI reviewers stopped it. To release this version anyway: python ship.py --override-panel")
+    return out[-8:]
+
+
 def follow(sha, before_yes=None, inputs=None, sleep=time.sleep, now=time.time):
     """Print every stage of the pipeline for one commit until production answers. 0 live, 1 failed, 2 unknown,
     LIVE_NOT_CLEAN. before_yes: what the owner's PC must check while production waits; False stops this run.
@@ -438,6 +454,12 @@ def follow(sha, before_yes=None, inputs=None, sleep=time.sleep, now=time.time):
                 for st in j.get("steps") or []:
                     if st.get("conclusion") == "failure":
                         print("      %s: %s" % (j["name"], st["name"]))
+                if j.get("conclusion") == "failure" and j.get("id"):
+                    try:
+                        for ln in why_failed(j["id"]):
+                            print("        | " + ln)
+                    except (Exception, SystemExit) as e:
+                        print("        (its log could not be read: %s)" % type(e).__name__)
             live = next((j for j in jobs if j["name"].startswith("production")), {})
             print("      Production: %s" % {"success": "the new version IS live; what failed came after it",
                                             "failure": "went back to the version before, or was never touched - the step above says which"}.get(

@@ -175,6 +175,7 @@ const AP_STATE = { qualified: "#0d9488", applied: "#16a34a", rejected: "#64748b"
   failed: "#c0392b", working: "#2563eb", queued: "#475569" };
 // ONE BUTTON PER LOG (2026-12-11, his order): the server keeps each file; nothing here is parsed.
 const AP_LOGS = [
+  ["failures", "Failed forms", "every job that was not sent: why, a recording of its form (what it asks, what stayed empty) and the engine's last lines"],
   ["candidate", "candidate.md", "your profile exactly as Electronic uses it on every form right now - every answer it learned is in it"],
   ["answers", "Learned answers", "everything you answered on Telegram, remembered for every future form (candidate.md stays yours)"],
   ["cost", "Run cost", "what the last run cost: models by phase, the twin droplet's hours, per job and per application"],
@@ -665,8 +666,12 @@ function JobDetail({ id, onBack }) {
                   onClick={() => handoff("gave_up")}>Stop waiting</button>}
             </>
           : txt(d.state) !== "working" && txt(d.state) !== "rejected" &&
-              <button className="btn sm" title="the worker opens this job in the live browser, fills in everything we know, does NOT press Submit, and waits for you"
-                onClick={() => handoff("")}>Finish it myself in the live browser</button>}
+              <>
+                {txt(d.state) !== "applied" && <button className="btn sm" title="Electronic fills in the whole form, presses Submit and reads the site's answer. You can watch it in the live browser; you are only needed when the site shows a human check"
+                  onClick={() => handoff("auto")}>Finish it automatically in the live browser</button>}
+                <button className="btn sm ghost" title="the worker opens this job in the live browser, fills in everything we know, does NOT press Submit, and waits for you"
+                  onClick={() => handoff("")}>Finish it myself in the live browser</button>
+              </>}
         {/* HE APPLIED IT HIMSELF (2026-12-14: the 'I submitted it' button only existed while a hand-off WAITED, so a
             job he finished by hand could never be claimed). Always there until the job is applied. */}
         {txt(d.state) !== "applied" &&

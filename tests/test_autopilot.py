@@ -613,8 +613,9 @@ ck("RAISED it-raise  ConnectionError: jobhw.org 502" in _gl, "...and a node that
 # upload kind must be named here on purpose, so a log nobody can download never ships silently.
 # 2026-12-13: + tailscale (the home bridge's own log, his request).
 # 2026-12-14: + candidate (his request: candidate.md among the Job Scout download buttons - the file the twin USES).
+# 2026-12-25: + failures (every form that was not sent, as a recording).
 ck(set(w.UPLOAD_KINDS) == {"worker", "graph", "engine", "events", "chromium", "stagehand", "telegram", "all", "answers", "answers_json",
-                           "improve", "improve_jobs", "tailscale", "candidate"}
+                           "improve", "improve_jobs", "tailscale", "candidate", "failures"}
    and all(k in ap.LOG_KINDS for k in w.UPLOAD_KINDS) and all(k in ap.LOG_KINDS for k in ap.COMPUTED_LOGS),
    "every log the twin uploads has a download button's kind on the server, and vice versa", (w.UPLOAD_KINDS, sorted(ap.LOG_KINDS)))
 
