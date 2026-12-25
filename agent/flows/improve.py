@@ -192,11 +192,11 @@ def _selftest() -> int:
     eng = "\n".join([
         "[llm_driver] [ladder] 'First name' = 'Evgeny'   (via schema:intent:first_name p=1.00, NO model call)",
         "[llm_driver] [ladder] 'City *' = 'Lewes'   (via schema:plan:playbook, NO model call)",
-        "[llm_driver] [ladder] 'Email address' = 'feranicus@s4biz.io'   (via profile, NO model call)",
+        "[llm_driver] [ladder] 'Email address' = 'admin@example.org'   (via profile, NO model call)",
         "[llm_driver] [ladder] 'Secure Password' = '***'   (via human, NO model call)",
         "[llm_driver] [jev-step] fill i=5 (0.40s, jev: TYPE_TEXT p=0.60/0.87, NO text model)",
         "[llm_driver] step  5/45 fill   i=5 'Vorname' = 'Evgeny'  why='jev: TYPE_TEXT p=0.60/0.87'",
-        "[llm_driver] step  4/45 fill   i=32 'text' = 'feranicus@s4biz.io'  why='Confirm email field is empty'",
+        "[llm_driver] step  4/45 fill   i=32 'text' = 'admin@example.org'  why='Confirm email field is empty'",
         "[llm_driver] [jev-step] abstains: target p=0.45",
         "[llm_driver] [playjev] 7 field(s) placed by Jev, filled by Playwright",
         "[ask_human/bridge] The 'Arbeitszeugnis' upload is required",

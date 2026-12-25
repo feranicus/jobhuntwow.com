@@ -19,7 +19,7 @@ sys.path.insert(0, os.path.join(ROOT, "agent", "flows"))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.join(ROOT, "agent"))
 _TMP = tempfile.mkdtemp()
-HIS = "feranicus@gmail.com"
+HIS = "owner@example.org"
 os.environ.update({"DATA_DIR": _TMP, "AUTOPILOT_DB": os.path.join(_TMP, "ap.sqlite"), "JHW_TRACKER_DB": os.path.join(_TMP, "t.sqlite"),
                    "JHW_VAULT_DB": os.path.join(_TMP, "vault.sqlite"), "ALERTS_ENABLED": "0",
                    "SESSION_SECRET": "test-secret-not-used-in-prod", "AUTOPILOT_TOKEN": "m" * 40, "AGENT_PROXY_TOKEN": "p" * 40,

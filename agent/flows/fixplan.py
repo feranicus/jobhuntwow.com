@@ -219,7 +219,7 @@ def _selftest() -> int:
                                                                 "How did you hear about Peoplevisor? *")],
              "errors": [{"label": "Email *", "msg": "Please fill in this field."}]}
     ck("the saved page's open fields are read, de-duplicated", len(open_labels(facts)) == 10)
-    mine = {"Last Name *": ("Vainshtein", "x"), "Email *": ("feranicus@s4biz.io", "x"), "Phone *": ("3025157794", "x"),
+    mine = {"Last Name *": ("Vainshtein", "x"), "Email *": ("admin@example.org", "x"), "Phone *": ("3025157794", "x"),
             "Address *": ("16192 Coastal Highway", "x"), "City *": ("Lewes", "x"), "State *": ("Delaware", "x"),
             "ZIP *": ("19958", "x"), "How did you hear about Peoplevisor? *": ("LinkedIn", "x")}
     p1 = build(facts, 1, route=lambda fs: {f["label"]: mine[f["label"]] for f in fs if f["label"] in mine}, out=o)
@@ -243,7 +243,7 @@ def _selftest() -> int:
     sp = save(p2, "it-pv", o)
     ck("the plan is saved and read back", load(sp)["round"] == 2)
     t = seed(load(sp), {})
-    ck("the plan seeds the ladder's table with its source", t.get(norm("Email *")) == ("feranicus@s4biz.io", "plan:his answers (Jev)"))
+    ck("the plan seeds the ladder's table with its source", t.get(norm("Email *")) == ("admin@example.org", "plan:his answers (Jev)"))
     n = learn_playbook("peoplevisor.bamboohr.com", p2, o)
     pb = load_playbook("peoplevisor.bamboohr.com", o)
     ck("a CONFIRMED plan becomes the host's playbook", n >= 8 and pb.get(norm("City *"), {}).get("value") == "Lewes")

@@ -161,6 +161,32 @@ def _keep(name: str) -> bool:
     return not (base.endswith(SKIP_EXT) or base == "__pycache__" or base.startswith("."))
 
 
+_TEXT = (".py", ".sh", ".yml", ".yaml", ".conf", ".txt", ".md", ".json", ".js", ".ts", ".html", ".css", ".j2")
+
+
+def lf(name: str, data: bytes) -> bytes:
+    """Text leaves this PC with Unix line ends. 25 Dec 2026: the merge on GitHub was checked out here with Windows ones, run-chrome.sh
+    began with "bash\\r", Chrome never started on the twin and the apply agent stood still. The deploy decides, not a git setting."""
+    base = os.path.basename(name)
+    return data.replace(b"\r\n", b"\n") if base.endswith(_TEXT) or base.startswith("Dockerfile") else data
+
+
+def _add(tf, path: str, rel: str) -> None:
+    if not _keep(rel):
+        return
+    if os.path.isdir(path):
+        for n in sorted(os.listdir(path)):
+            _add(tf, os.path.join(path, n), rel + "/" + n)
+        return
+    ti = tf.gettarinfo(path, arcname=rel)
+    if not ti.isreg():
+        return
+    with open(path, "rb") as fh:
+        data = lf(rel, fh.read())
+    ti.size = len(data)
+    tf.addfile(ti, io.BytesIO(data))
+
+
 def payload() -> bytes:
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode="w:gz") as tf:
@@ -169,7 +195,7 @@ def payload() -> bytes:
             if not os.path.exists(p):
                 print("  [!] not found, not shipped: agent/%s" % rel, flush=True)
                 continue
-            tf.add(p, arcname=rel, filter=lambda ti: ti if _keep(ti.name) else None)
+            _add(tf, p, rel)
         for f in OUT_FILES:
             p = os.path.join(AGENT, "out", f)
             if os.path.isfile(p):
@@ -272,8 +298,42 @@ EVIDENCE_CMD = ("echo \"uptime: $(uptime -p) since $(uptime -s)\"; free -m | sed
                 "systemctl list-timers --all --no-pager 2>/dev/null | grep -iE 'apt|upgrade|reboot' | head -4; "
                 "echo '-- watchdog + pool agent during the build (did anything touch a container?) --'; "
                 "journalctl -t jhw-ap-watchdog --since '-30min' --no-pager 2>/dev/null | tail -6; "
+                "echo '-- the browser container: its health check and its own last words --'; "
+                "docker inspect -f '{{.State.Health.Status}} {{range .State.Health.Log}}{{.Output}}{{end}}' jhw-ap-browser 2>&1 | tail -c 400; echo; "
+                "docker logs --tail 25 jhw-ap-browser 2>&1; "
                 "echo '-- build unit --'; systemctl status jhw-ap-build --no-pager 2>&1 | head -5; "
                 "echo '-- build.log tail --'; tail -15 %s/build.log 2>/dev/null" % REMOTE)
+
+
+# THE WAY BACK FOR THE APPLY AGENT (2026-12-25): the website had one, this stack did not, so a bad release left him without an agent.
+# Only a stack whose browser is HEALTHY is kept, so a broken release never overwrites the good copy.
+_IMAGES = ("jhw-agent", "jhw-stagehand", "jhw-bot")
+KEEP_SH = ("if [ \"$(docker inspect -f '{{.State.Health.Status}}' jhw-ap-browser 2>/dev/null || true)\" = healthy ]; then "
+           "rm -rf .previous.new && mkdir .previous.new && for f in %s; do [ ! -e \"$f\" ] || cp -a \"$f\" .previous.new/; done; "
+           "for i in %s; do docker tag $i:twin $i:previous 2>/dev/null || true; done; rm -rf .previous && mv .previous.new .previous && echo '  the running version is kept'; "
+           "else echo '  [i] the running version is not healthy, so it is not kept as a way back'; fi" % (" ".join(SHIP), " ".join(_IMAGES)))
+BACK_SH = "\n".join([
+    "set -e", "cd " + REMOTE, "[ -f .previous/docker-compose.autopilot.yml ] || { echo AP_NO_PREVIOUS; exit 1; }",
+    "for f in %s; do [ ! -e \".previous/$f\" ] || { rm -rf \"$f\"; cp -a \".previous/$f\" .; }; done" % " ".join(SHIP),
+    "for i in %s; do docker tag $i:previous $i:twin; done" % " ".join(_IMAGES),
+    "docker compose -f docker-compose.autopilot.yml up -d --no-build --force-recreate 2>&1 | tail -5",
+    "for i in $(seq 1 24); do [ \"$(docker inspect -f '{{.State.Health.Status}}' jhw-ap-browser)\" = healthy ] && "
+    "[ \"$(docker inspect -f '{{.State.Status}}' jhw-ap-worker)\" = running ] && { echo AP_BACK_OK; exit 0; }; sleep 5; done",
+    "echo 'the previous version does not come up either'; exit 1"])
+
+
+def go_back(say, runner=None) -> bool:
+    if runner is None:
+        import estate
+        sys.path.insert(0, os.path.join(HERE, "deploy", "stagegate"))
+        import gate as g
+        runner = lambda sh: g.ssh_script(sh, host=estate.staging_host(), timeout=300, retries=0)  # noqa: E731
+    out, _err, _rc = runner(BACK_SH)
+    ok = "AP_BACK_OK" in (out or "")
+    say("  Electronic: %s" % ("the version before runs again and goes on applying" if ok else
+                              "there is no healthy version to go back to - it stands still until the next good release" if "AP_NO_PREVIOUS" in (out or "") else
+                              "[X] THE WAY BACK FAILED TOO: %s" % (out or "no answer")[-300:]))
+    return ok
 
 
 def script(b64: str, env: str) -> str:
@@ -282,6 +342,7 @@ def script(b64: str, env: str) -> str:
         "set -euo pipefail",
         "umask 077",
         "mkdir -p %s && chmod 700 %s && cd %s" % (REMOTE, REMOTE, REMOTE),
+        KEEP_SH,
         "echo '== unpack =='",
         "base64 -d > /tmp/ap.tgz <<'B64'", b64, "B64",
         "tar -xzf /tmp/ap.tgz -C %s && rm -f /tmp/ap.tgz" % REMOTE,
@@ -631,6 +692,14 @@ def gate_checks(say, label=""):
 
 
 def stage(say, reboot_test=True) -> bool:
+    """The gate, and the way back when it says no."""
+    ok = _stage(say, reboot_test)
+    if not ok:
+        go_back(say)
+    return ok
+
+
+def _stage(say, reboot_test=True) -> bool:
     """The autopilot's part of the STAGING GATE. True only on positive evidence, before AND after a reboot."""
     say("  -- autopilot: deploy the worker stack to the twin (detached build, followed live) --")
     if deploy() != 0:

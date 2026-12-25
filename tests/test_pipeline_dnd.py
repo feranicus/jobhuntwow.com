@@ -47,10 +47,10 @@ def main() -> int:
     from app.auth import require_user
     from app import tracker as T
 
-    app.dependency_overrides[require_user] = lambda: "feranicus@s4biz.io"
+    app.dependency_overrides[require_user] = lambda: "admin@example.org"
     c = TestClient(app)
     T.init()
-    T.record_tailored({"job_id": "j-drag", "email": "feranicus@s4biz.io",
+    T.record_tailored({"job_id": "j-drag", "email": "admin@example.org",
                        "jd": {"company": "Cisco", "title": "Project Manager",
                               "url": "https://cisco.com/jobs/1"},
                        "files": ["resume_cisco_project-manager.pdf"]}, jd_text="a posting")
@@ -178,7 +178,7 @@ def main() -> int:
        "an empty patch changes nothing and says so")
 
     # RE-READ: the ladder again, on demand, for rows written before the sniff understood postings.
-    T.record_tailored({"job_id": "j-blind", "email": "feranicus@s4biz.io",
+    T.record_tailored({"job_id": "j-blind", "email": "admin@example.org",
                        "jd": {"title": "About the job", "company": "", "url": ""},
                        "files": ["resume_about-the-job.pdf"]},
                       jd_text="About the job\nAtera is looking for a Senior Program Manager.")

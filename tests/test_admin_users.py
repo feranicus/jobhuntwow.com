@@ -7,9 +7,11 @@ import sys
 import tempfile
 import time
 
+os.environ["AUTOPILOT_USERS"] = "owner@example.org"      # an invented account: no real address in a test
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "backend"))
 _TMP = tempfile.mkdtemp()
+os.environ.update(EXTRA_ADMIN_EMAILS="owner@example.org,admin@example.org", JHW_AUTOPILOT_IDENTITIES="owner@example.org,proxy:165.245.244.174")   # invented accounts
 os.environ["DATA_DIR"] = _TMP
 os.environ.setdefault("SESSION_SECRET", "test-secret")
 os.environ["ALERTS_ENABLED"] = "0"
@@ -69,7 +71,7 @@ ck(o2["users"][0]["requests"] is None and not o2["activity_source"]["readable"],
 ck(admin_users.detail("nobody@example.org")["known"] is False, "an unknown account is known:false")
 
 # the operator signs in as this address; it must be an administrator
-ck(auth.is_admin("feranicus@gmail.com") and auth.is_admin("feranicus@s4biz.io"),
+ck(auth.is_admin("owner@example.org") and auth.is_admin("admin@example.org"),
    "both of his addresses are administrators")
 ck(not auth.is_admin("real@example.org"), "an ordinary account is not")
 

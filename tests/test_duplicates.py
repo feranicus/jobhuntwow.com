@@ -11,7 +11,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "backend"))
 _TMP = tempfile.mkdtemp()
 os.environ.update({"DATA_DIR": _TMP, "AUTOPILOT_DB": os.path.join(_TMP, "ap.sqlite"), "JHW_TRACKER_DB": os.path.join(_TMP, "t.sqlite"),
-                   "AUTOPILOT_USERS": "feranicus@gmail.com", "AUTOPILOT_POOL": "1", "ALERTS_ENABLED": "0"})
+                   "AUTOPILOT_USERS": "owner@example.org", "AUTOPILOT_POOL": "1", "ALERTS_ENABLED": "0"})
 FAILS = []
 
 

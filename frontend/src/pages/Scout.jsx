@@ -384,6 +384,16 @@ function AutopilotPanel({ runId, count, sourcesButton }) {
     } catch (e) { setMsg(txt(e?.message || e)); }
   };
   const act = async (cid, a) => { try { await postJSON(`/api/autopilot/campaign/${encodeURIComponent(cid)}/${a}`, {}); setS(await getJSON(statusUrl())); } catch (e) { setMsg(txt(e?.message || e)); } };
+  // AUTOMATIC SENDING (2026-12-25): one explicit yes, kept on the server with its time; one click takes it back.
+  const auto = s.auto_send || {};
+  const toggleAuto = async () => {
+    try {
+      if (!auto.on && !confirm(`${txt(auto.words)}\n\nYou can switch it off at any time. Agree?`)) return;
+      const r = await postJSON("/api/autopilot/consent", auto.on ? { action: "off" } : { action: "on", confirm: "yes" });
+      setMsg(r.on ? `Automatic sending is on since ${txt(r.since)}.` : "Automatic sending is off. Repaired applications wait for your Send again.");
+      setS(await getJSON(statusUrl()));
+    } catch (e) { setMsg(txt(e?.message || e)); }
+  };
   const worker = (s.workers || [])[0];
   const camp = (s.campaigns || [])[0];
   const cnt = (camp && camp.counts) || {};
@@ -489,6 +499,8 @@ function AutopilotPanel({ runId, count, sourcesButton }) {
               onClick={ticks}>Tick the captchas now</button>}
             {camp.parked && <button className="btn sm" title="the re-tailored documents are on their Pipeline cards - send them now, best score first"
               onClick={() => { if (confirm("Send the repaired applications now?")) act(camp.id, "send"); }}>Send the repaired ones</button>}
+            {s.auto_send && <button className={`btn sm ${auto.on ? "" : "ghost"}`} aria-pressed={!!auto.on} title={txt(auto.words)} onClick={toggleAuto}>
+              Automatic sending: {auto.on ? `on since ${new Date(Number(auto.ts) * 1000).toLocaleDateString()}` : "off"}</button>}
             {(camp.working || []).map((w) => <span key={txt(w.id)} className="page-sub" style={{ margin: 0 }}>now: {txt(w.title)} - {txt(w.company)} ({txt(w.stage) || "starting"}) <button className="btn sm ghost" title="stop this job now and move to the next one" onClick={() => skip(w.id)}>Skip</button></span>)}
           </div>
           <div className="row" style={{ gap: 6, flexWrap: "wrap", margin: "6px 0" }}>

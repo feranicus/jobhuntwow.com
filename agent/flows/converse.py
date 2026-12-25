@@ -9,7 +9,7 @@ MEASURED, why he is right. Twice tonight the engine asked an open question, he a
 INSTRUCTION, and the code typed the instruction into a password box:
     ask: "Reply with its PASSWORD"                  he said: "Use google sso"
     ask: "Does the candidate have an account?"      he said: "no lets create one"
-    -> [wd 695.0s] tried your password against ['evgeny@s4biz.io', 'evgeny@s4biz.io']
+    -> [wd 695.0s] tried your password against ['user2@example.org', 'user2@example.org']
 An ask that can only consume a secret cannot hold a conversation. So:
 
   1. EVERY ask OFFERS CLOSED OPTIONS, numbered, with what each one will DO.
@@ -109,7 +109,7 @@ def ask_text(question: str, options: list, labels: dict | None = None) -> str:
 
 
 DEFAULT_LABELS = {
-    "CREATE":   "Create a new account with evgeny@s4biz.io and the vault password "
+    "CREATE":   "Create a new account with user2@example.org and the vault password "
                 "(I read the verification e-mail myself)",
     "RESET":    "Send a password reset, then read the e-mail and set a new one",
     "PASSWORD": "I will paste the existing password",
@@ -165,7 +165,7 @@ def _selftest() -> int:
 
     print("\n[5] the things that must NOT be mistaken for a credential")
     for t in ("https://accenture.wd103.myworkdayjobs.com/AccentureCareers",
-              "evgeny@s4biz.io", "jobhuntwow.com", "yes", "ok", "8"):
+              "user2@example.org", "jobhuntwow.com", "yes", "ok", "8"):
         check(f"{t[:38]!r} is not a password", parse(t, OPTS)["intent"] != "PASSWORD",
               str(parse(t, OPTS)))
 

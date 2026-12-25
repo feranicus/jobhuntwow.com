@@ -110,6 +110,11 @@ python ship.py --rollback       # back to last-known-good, redeployed
 python ship.py --canary 30      # kept browser sessions on the next 30 jobs, then a comparison (docs/BROWSER_SESSIONS.md)
 ```
 
+**Automatic sending of repaired applications** is off until you agree once: `auto on`, then `yes auto` on Telegram, or the button "Automatic
+sending" on Job Scout. `auto off` or the same button takes it back at once. `send` releases one batch. Every 4 hours `backend/app/botcheck.py`
+reads the Telegram conversation and mails the errors in it.
+
+
 This PC deploys nothing. GitHub is down? `python ship.py --direct`. (NOTE: there is no
 `jhw.py deploy` subcommand; this line used to claim there was, and that sent one operator to a
 command that does not exist. `python ship.py` is the deploy verb.) The check

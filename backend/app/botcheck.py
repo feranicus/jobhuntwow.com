@@ -1,0 +1,126 @@
+"""botcheck.py - every 4 hours: which answers of the Telegram bot were errors, and is anything going out? (2026-12-25, his order)
+
+25 Dec: he wrote 'send' twice and got "HTTPStatusError, try again in a minute" twice. Nobody but him saw it. The worker already uploads the
+conversation (kind "telegram"); this reads it, counts, and mails ONE report. A scheduled task on his PC reads the mail and prepares
+the fix. No error and applications going out = no mail. Never raises into the request that triggered it."""
+import json
+import os
+import re
+import threading
+import time
+
+EVERY_S = int(os.getenv("JHW_BOTCHECK_S", str(4 * 3600)))
+_BUSY = threading.Lock()
+ERR = re.compile(r"could not|cannot (reach|start)|refused my key|answered with error|did not answer|HTTPStatusError|\b\w+Error\b|failed|unreachable|not saved|timed out|\u26a0", re.I)
+BOT = re.compile(r"(?:^(\S+Z?)\s+)?\[chat\] bot -> you: (.*)")
+HIM = re.compile(r"\[chat\] you -> bot: (.*)")
+ENGINE = re.compile(r"\[(?:ERR|ERROR)\] .*|\[bot\] .*(?:failed|Error).*|\[notify\] (?:TELEGRAM API|send failed).*")
+_MASK = re.compile(r"[\w.+-]+@[\w.-]+|\+?\d[\d ]{8,}\d|\b\d{6,10}:AA[\w-]+")
+
+
+def _state_path():
+    from . import autopilot as ap
+    return os.path.join(ap.logs_dir(), ".botcheck.json")
+
+
+def _load() -> dict:
+    try:
+        with open(_state_path(), encoding="utf-8") as fh:
+            d = json.load(fh)
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def errors(text: str, after: str = "") -> tuple:
+    """PURE. ([{'ts','said','him'}], newest timestamp). docker's timestamps sort as text; a line without one is always new."""
+    out, him, newest = [], "", after
+    for ln in str(text or "").splitlines():
+        ts = ln.split(" ", 1)[0] if re.match(r"\d{4}-\d\d-\d\dT", ln) else ""
+        if ts and ts > newest:
+            newest = ts
+        h = HIM.search(ln)
+        if h:
+            him = h.group(1)[:120]
+            continue
+        b = BOT.search(ln)
+        e = None if b else ENGINE.search(ln)
+        said = b.group(2) if b and ERR.search(b.group(2)) else e.group(0) if e else ""
+        if said and (not ts or ts > after):
+            out.append({"ts": ts[:19], "said": _MASK.sub("***", said)[:300], "him": _MASK.sub("***", him) if b else ""})
+    return out, newest
+
+
+def numbers(now=None) -> dict:
+    """What went out in 24 h, straight from the table. None = could not be read, never 0."""
+    from . import autopilot as ap
+    now = now or time.time()
+    try:
+        with ap._con() as c:
+            got = dict(c.execute("SELECT state, COUNT(*) FROM items WHERE updated>=? GROUP BY state", (now - 86400,)).fetchall())
+            waiting = sum(c.execute("SELECT COUNT(*) FROM items WHERE campaign=? AND state='qualified'", (x,)).fetchone()[0] for x in ap._no_send_campaigns(c))
+            why = c.execute("SELECT why, COUNT(*) n FROM items WHERE updated>=? AND state IN ('hold','failed','needs_human') GROUP BY substr(why,1,40) ORDER BY n DESC LIMIT 8",
+                            (now - 86400,)).fetchall()
+        return {"confirmed": got.get("applied", 0), "stopped": sum(got.get(k, 0) for k in ("hold", "failed", "needs_human")), "waiting_for_send": waiting,
+                "why": [(r[1], _MASK.sub("***", str(r[0] or ""))[:110]) for r in why]}
+    except Exception as e:
+        return {"confirmed": None, "stopped": None, "waiting_for_send": None, "why": [], "unread": type(e).__name__}
+
+
+def report(errs: list, n: dict) -> tuple:
+    """PURE. (subject, body)."""
+    by = {}
+    for e in errs:
+        k = re.sub(r"\d+", "#", e["said"])[:90]
+        by.setdefault(k, []).append(e)
+    L = ["Errors in the Telegram conversation: %d (%d different)" % (len(errs), len(by))]
+    for es in sorted(by.values(), key=len, reverse=True)[:15]:
+        L.append("  %dx  %s  last %s%s" % (len(es), es[-1]["said"], es[-1]["ts"] or "?", ("  after you wrote: %s" % es[-1]["him"]) if es[-1]["him"] else ""))
+    f = lambda x: "could not be read" if x is None else x  # noqa: E731
+    L += ["", "Last 24 hours", "  confirmed by the site: %s" % f(n["confirmed"]), "  stopped before the end: %s" % f(n["stopped"]), "  waiting for your 'send': %s" % f(n["waiting_for_send"])]
+    L += ["", "Why applications stopped"] + ["  %dx  %s" % x for x in n["why"]] if n["why"] else []
+    return "[jobhw.org] bot check: %d error(s), %s confirmed in 24 h" % (len(errs), f(n["confirmed"])), "\n".join(L)
+
+
+def check(now=None, mail=None) -> dict:
+    from . import autopilot as ap, notify
+    st, now = _load(), now or time.time()
+    raw = ap.read_log("telegram")
+    text = raw.decode("utf-8", "replace") if isinstance(raw, bytes) else str(raw or "")
+    errs, newest = errors(text, str(st.get("newest") or ""))
+    n = numbers(now)
+    quiet = not errs and (n["confirmed"] or 0) > 0
+    sent = False
+    if not quiet:
+        s, b = report(errs, n)
+        sent = bool((mail or notify.email)(s, b))
+    if sent or quiet:                                   # a mail that did not go out is tried again with the same errors
+        st["newest"] = newest
+    st["ts"] = now
+    p = _state_path()
+    with open(p + ".part", "w", encoding="utf-8") as fh:
+        json.dump(st, fh)
+    os.replace(p + ".part", p)
+    notify._log(evt="bot_check", errors=len(errs), confirmed=n["confirmed"], mailed=sent)
+    return {"errors": len(errs), "mailed": sent, "quiet": quiet}
+
+
+def maybe(now=None, start=None) -> bool:
+    """Called at every upload (once a minute): starts one check in the background when the last is 4 hours old."""
+    try:
+        now = now or time.time()
+        if os.getenv("ALERT_DELIVERY", "1") == "0" or now - float(_load().get("ts") or 0) < EVERY_S or not _BUSY.acquire(blocking=False):
+            return False
+
+        def run():
+            try:
+                check(now)
+            except Exception as e:
+                from . import notify
+                notify._log(evt="bot_check", result="error", err=repr(e)[:160])
+            finally:
+                _BUSY.release()
+        (start or (lambda f: threading.Thread(target=f, daemon=True).start()))(run)
+        return True
+    except Exception:
+        return False

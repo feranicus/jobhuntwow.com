@@ -260,7 +260,7 @@ def _selftest() -> int:
 
     P = {"first_name": "Evgeny", "last_name": "Vainshtein", "city": "Frankfurt",
          "postal_code": "61169", "address_line": "Hermann-J.-Bach-Weg 16",
-         "email": "evgeny@s4biz.io", "phone": "+49 15785541545"}
+         "email": "user2@example.org", "phone": "+49 1700000000"}
     D = {"resume.pdf": True, "cover_letter.pdf": True}
 
     def sn(els, missing=None):
