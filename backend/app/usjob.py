@@ -40,6 +40,22 @@ NOT_US_RX = re.compile(r"\b(excl\.?|excluding|except|outside( of)?|not in|non-?)
                        r"washington,? uk|birmingham,? uk)\b", re.I)
 
 
+# WHAT ONLY A US EMPLOYER WRITES (2026-12-25, Planet Depos: "Remote", dollars and a 401(k) - and he got German documents). A posting that is
+# also open to Europe or the world keeps his German ones.
+US_SIGN_RX = re.compile(r"\b401\s?\(?k\)?|\bw-?2 (employee|position|only)\b|\bEOE\b|\bequal employment opportunity commission\b|\bFLSA\b|\bunited states only\b|\bus only\b", re.I)
+WIDER_RX = re.compile(r"\b(worldwide|anywhere in the world|work from anywhere|emea|europe(an)?|germany|united kingdom|international applicants)\b", re.I)
+# payroll systems that only US employers use for their job pages
+US_HOST_RX = re.compile(r"(^|\.)(paylocity\.com|paycomonline\.net|paycor\.com|isolvedhire\.com|applicantpro\.com|governmentjobs\.com|usajobs\.gov)$", re.I)
+
+
+def us_host(url: str = "") -> bool:
+    from urllib.parse import urlparse
+    try:
+        return bool(US_HOST_RX.search(urlparse(str(url or "")).hostname or ""))
+    except ValueError:
+        return False
+
+
 def place_unknown(location: str = "") -> bool:
     """True when a location names no place at all: blank, 'Remote', 'Anywhere', '(Hybrid)'..."""
     return bool(re.fullmatch(r"(?i)[\s(\[]*(remote|anywhere|worldwide|hybrid|on-?site|flexible)?[\s)\]]*",
@@ -70,8 +86,12 @@ def is_us(location: str = "", text: str = "", title: str = "") -> bool:
         return True
     if re.search(r",\s*IL\b", loc) and not IL_RX.search(loc):
         return True
-    if loc.strip() and not re.search(r"remote|anywhere|worldwide", loc, re.I):
+    # ONLY A PLACE ENDS THE QUESTION. The title was joined to a blank location, so "Senior PM" counted as a place and the posting was never read
+    if str(location or "").strip() and not re.search(r"remote|anywhere|worldwide", str(location), re.I):
         return False
+    whole = str(text or "")[:20000]
+    if US_SIGN_RX.search(whole) and not WIDER_RX.search(whole) and not CA_RX.search(whole) and not IL_RX.search(whole):
+        return True
     t = str(text or "")[:4000]
     return bool(re.search(r"\b(united states|u\.s\. based|us-based|within the us|in the us\b|usa\b|"
                           r"authori[sz]ed to work in the (us|united states))", t, re.I) or US_TEXT_RX.search(t))

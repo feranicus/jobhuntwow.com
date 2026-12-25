@@ -119,6 +119,26 @@ def phone_national(raw: str) -> str:
     return d.lstrip("0")
 
 
+def phone_contact(raw: str) -> tuple:
+    """(digits for the box, country for the list beside it). ONE decision for both, so a German number never stands beside another country.
+    On a US job it is the number of his US company."""
+    try:
+        import known as KN
+        us = re.sub(r"\D", "", KN.answer("Phone")[0] or "") if os.getenv("JHW_JOB_REGION", "").upper() == "US" else ""
+    except Exception as e:
+        _log(f"    US number not read: {type(e).__name__}")
+        us = ""
+    if len(us) == 11 and us.startswith("1"):
+        return us[1:], "United States"
+    return phone_national(raw), "Germany" if re.match(r"\D*(0049|49|0)", raw or "") else ""
+
+
+def phone_country_open(sel: dict, filled: list) -> bool:
+    """THE PHONE'S COUNTRY is marked optional and the site still demands it once a number is there (JetBrains, 2026-12-25: "Select a country")."""
+    return "phone" in filled and not sel.get("required") and not (sel.get("value") or "").strip() \
+        and bool(re.fullmatch(r"country\W*", str(sel.get("label") or "").strip(), re.I))
+
+
 def city_only(raw: str) -> str:
     """`Friedberg 61169` -> `Friedberg`; `Friedberg (Hessen)` -> `Friedberg`.
 
@@ -719,7 +739,7 @@ async def drive(data: dict, resume_path: str = "", ats_url: str = "", answer_fn=
         # control and picking `Germany +`. The choice loop does exactly that, with the real option list
         # and the recorded answer, and it got `Germany +49` in 1.3s. A futile attempt that logs a
         # scary line on every run is worse than no attempt: it trains you to read past the log.
-        nat = phone_national(b.get("phone", ""))
+        nat, phone_land = phone_contact(b.get("phone", ""))
         if nat and await _fill_exact(page, "Phone", nat):
             r["filled"].append("phone")
             _log(f"    phone sent as the NATIONAL number {nat!r} "
@@ -865,7 +885,7 @@ async def drive(data: dict, resume_path: str = "", ats_url: str = "", answer_fn=
             for _round in range(2):                      # a choice can reveal a new required field
                 sels = await _selects(page)
                 todo = [x for x in sels
-                        if x.get("required") and not (x.get("value") or "").strip()]
+                        if (x.get("required") and not (x.get("value") or "").strip()) or phone_country_open(x, r["filled"])]
                 if not todo:
                     break
                 _log(f"    {len(todo)} choice field(s) still to answer: "
@@ -896,8 +916,9 @@ async def drive(data: dict, resume_path: str = "", ats_url: str = "", answer_fn=
                             if len(opts) >= 25 else ""))
                     # A LONG LIST IS TRUNCATED BY THE WIDGET, NOT BY THE PAGE. Narrow it with the
                     # answer we already believe in before asking anyone to choose from a partial list.
+                    of_phone = phone_country_open(sel, r["filled"]) and phone_land
                     if len(opts) >= 25:
-                        seed = (KB.known_choice(ATS, label) if KB else "") \
+                        seed = of_phone or (KB.known_choice(ATS, label) if KB else "") \
                             or CH.rule(label, [], defaults) or _answer(label, data, employer) \
                             or (b.get("country", "") if re.search(r"country", label, re.I) else "")
                         seed = re.sub(r"\s*\+\d+\s*$", "", str(seed)).strip()
@@ -907,8 +928,9 @@ async def drive(data: dict, resume_path: str = "", ats_url: str = "", answer_fn=
                                 _log(f"    typed {seed[:18]!r} -> {len(narrowed)} option(s): "
                                      f"{narrowed[:5]}")
                                 opts = narrowed
-                    got = await CH.decide(label, opts, ats=ATS, employer=employer, facts=facts,
-                                          defaults=defaults, asker=asker, log=_log)
+                    mine = [o for o in opts if of_phone and o.lower().startswith(of_phone.lower()) and not re.search(r"minor|outlying", o, re.I)]
+                    got = {"value": mine[0], "via": "phone number"} if mine else await CH.decide(
+                        label, opts, ats=ATS, employer=employer, facts=facts, defaults=defaults, asker=asker, log=_log)
                     if got["value"] and await _choose_option(page, idx, got["value"]):
                         _log(f"    {label[:40]!r} <- {got['value'][:40]!r}  (via {got['via']})")
                         r["filled"].append("sel:" + label[:22])
@@ -927,11 +949,24 @@ async def drive(data: dict, resume_path: str = "", ats_url: str = "", answer_fn=
                         except Exception:
                             pass
 
+        # ---- QUESTIONS WITH TICK BOXES, and his own answers in every list that is still open
+        open_checks = []
+        try:
+            import known as KN
+
+            async def _decide(q, options):
+                return (await CH.decide(q, options, ats=ATS, employer=employer, facts=_facts(data), defaults=defaults, asker=asker, log=_log) or {}).get("value") if CH is not None else ""
+            open_checks = await KN.fill_checkgroups(page, employer=employer, log=lambda t: _log("    " + t), decide=_decide)
+            await KN.fill_selects(page, employer=employer, log=lambda t: _log("    " + t))
+        except Exception as e:
+            _log(f"    tick boxes: {type(e).__name__}: {str(e)[:80]}")
+
         # ---- SUBMIT, and only on POSITIVE evidence that the form is complete.
         r["stage"] = "review"
         r["errors"] = await _errors(page)
         _sels_now = await _selects(page)
-        missing = await _required_empty(page, _sels_now)
+        missing = await _required_empty(page, _sels_now) + open_checks \
+            + ["Phone country" for x in _sels_now if phone_country_open(x, r["filled"])]
         if r["errors"]:
             _log(f"    the page says: {r['errors'][:3]}")
         if missing:
@@ -1169,7 +1204,7 @@ def _selftest() -> int:
     ck("asker=asker" in ship and "asker=answer_fn" not in ship,
        "the last rung is the HUMAN, never a model: a self-declaration must not be generated")
     ck('r["note"] = ("REFUSING to submit' in ship, "and it REFUSES rather than sending a blank form")
-    ck("thank you|application (submitted|received)" in ship,
+    ck("CF.confirmed(" in ship,                       # the words live in confirm.py, their one home
        "success is claimed only on the SITE's own confirmation")
     ck("submit-unconfirmed" in ship, "an unconfirmed submit is reported as a failure")
 

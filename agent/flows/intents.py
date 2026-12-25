@@ -226,7 +226,7 @@ def value_for(key: str, defaults: dict, learned: list, region: str = "") -> str:
     if region == "US":
         us = {"salary_expectation": "us_salary_expectation_usd", "salary_currency": None,
               "phone": "us_phone", "city": "us_city", "country": "us_country", "address_line": "us_address_line",
-              "postal_code": "us_postal_code", "requires_visa_sponsorship": "us_requires_visa_sponsorship"}
+              "postal_code": "us_postal_code", "state_region": "us_state", "requires_visa_sponsorship": "us_requires_visa_sponsorship"}
         if key in us:
             if us[key] is None:
                 return "USD"

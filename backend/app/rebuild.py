@@ -121,6 +121,137 @@ def stale_reasons(manifest: dict, card: dict) -> list:
     return out
 
 
+def nameless(m: dict) -> bool:
+    """PURE. The documents of this card were made before 19 Dec 2026, when a certificate was printed where his name belongs."""
+    h = (m or {}).get("header") if isinstance((m or {}).get("header"), dict) else None
+    return bool(m) and (h is None or not str(h.get("name") or "").strip()
+                        or bool(re.search(r"certified|practitioner|candidate$", str(h.get("name") or ""), re.I)))
+
+
+def his_name(owner: str) -> str:
+    from . import electronic as _el
+    try:
+        return str(_el._basics(profile_for(owner)).get("name") or "").strip()
+    except Exception as e:
+        _log(evt="rebuild_name", result="error", err="%s: %s" % (type(e).__name__, str(e)[:120]))
+        return ""
+
+
+def wrong_heading(owner: str, job_id: str, name: str = "") -> str:
+    """READ THE DELIVERED FILES (2026-12-25): both PDFs must carry his name at the top. '' = they do. The record beside them is
+    not proof: Planet got a CV headed "AWS Certified Cloud Practitioner" six days after that fault was "fixed"."""
+    from . import electronic as _el
+    from pypdf import PdfReader
+    name = name or his_name(owner)
+    if not name:
+        return "his name is not known here, so the documents cannot be checked"
+    flat = lambda s: re.sub(r"\W+", "", str(s).lower())  # noqa: E731
+    d = _el.job_dir(owner, job_id)
+    names = sorted(os.listdir(d)) if os.path.isdir(d) else []
+    for kind in ("resume", "cover_letter"):
+        hit = [f for f in names if f.startswith(kind) and f.endswith(".pdf")]
+        if not hit:
+            return "there is no %s PDF" % kind
+        for f in hit:
+            try:
+                top = PdfReader(os.path.join(d, f)).pages[0].extract_text() or ""
+            except Exception as e:
+                return "%s cannot be read (%s)" % (f, type(e).__name__)
+            # THE HEADING IS HIS NAME, not a sentence further down that mentions it
+            lines = [flat(x) for x in top.splitlines() if flat(x)][:4]
+            if not any(x.startswith(flat(name)) and len(x) <= len(flat(name)) + 40 for x in lines):
+                return "%s is not headed with his name but with '%s'" % (f, " ".join(top.split())[:60])
+    return ""
+
+
+def _files(owner: str, job_id: str) -> list:
+    from . import electronic as _el
+    d = _el.job_dir(owner, job_id)
+    return sorted(f for f in (os.listdir(d) if os.path.isdir(d) else []) if f.endswith((".pdf", ".docx")))
+
+
+def _put_aside(owner: str, job_id: str) -> None:
+    """Submit was clicked with these files: what may have reached the employer is kept in before/ when they are redone."""
+    import shutil
+    from . import electronic as _el
+    d = _el.job_dir(owner, job_id)
+    to = os.path.join(d, "before")
+    if _files(owner, job_id) and not os.path.isdir(to):
+        os.makedirs(to)
+        for f in _files(owner, job_id) + ["job.json"]:
+            if os.path.isfile(os.path.join(d, f)):
+                shutil.copy2(os.path.join(d, f), os.path.join(to, f))
+
+
+async def fresh(owner: str, item: dict, generate=None) -> dict:
+    """RIGHT BEFORE A JOB IS SENT: {'ok', 'files', 'region', 'why'}. Documents that are old or do not carry his name are redone
+    now, whatever kept the half-hourly rebuild from this card. ok False = nothing may be uploaded."""
+    from . import tracker as _t, baseline as _bl, usjob as _us
+    jid = str(item.get("job_id") or "")
+    if not jid:
+        return {"ok": True, "files": [], "region": "", "why": "no documents yet"}
+    card = _t.get(jid) or {}
+    sha = (_bl.info(owner) or {}).get("sha") or ""
+    if _us.place_unknown(card.get("location")):           # "Remote" says nothing: is it a US job? Asked now, not in half an hour
+        from . import jd_ingest as _ji
+        loc = await _ji.posting_location(str(card.get("location") or ""), str(card.get("jd_url") or item.get("url") or ""), lookup=_LOCATE,
+                                         title=str(item.get("title") or ""), company=str(item.get("company") or ""), text=str(card.get("jd_text") or ""))
+        if not _us.place_unknown(loc) and _t.set_location(jid, loc):
+            say(owner, "      %s - %s is a job in: %s (the card did not say)" % (item.get("title", ""), item.get("company", ""), loc))
+            card = _t.get(jid) or dict(card, location=loc)
+    region = _us.region(str(card.get("location") or item.get("location") or ""), str(card.get("jd_text") or ""), str(item.get("title") or ""))
+
+    def bad() -> str:
+        old = stale_reasons(_manifest(owner, jid), dict(card, _baseline_sha=sha))
+        return "; ".join(old) or wrong_heading(owner, jid)
+    for _ in range(60):                               # the half-hourly rebuild may be writing this very card
+        if jid not in _busy:
+            break
+        await asyncio.sleep(5)
+    why = await asyncio.to_thread(bad)
+    if not why:
+        return {"ok": True, "files": _files(owner, jid), "region": region, "why": ""}
+    say(owner, "=== before sending: %s - %s is redone now (%s)" % (item.get("title", ""), item.get("company", ""), why))
+    job = {"job_id": jid, "item": item.get("id") or "", "campaign": item.get("campaign") or "", "baseline_sha": sha}
+    try:
+        ok, said = await rebuild_one(owner, job, profile_for(owner), generate=generate)
+    except Exception as e:
+        ok, said = False, "%s: %s" % (type(e).__name__, str(e)[:200])
+    left = await asyncio.to_thread(wrong_heading, owner, jid)
+    if left:
+        ok, said = False, left
+    say(owner, "      %s" % ("redone" if ok else "NOT redone: %s" % said))
+    return {"ok": ok, "files": _files(owner, jid) if ok else [], "region": region, "why": why if ok else said}
+
+
+def report_nameless(owner: str, mail=None) -> list:
+    """WHAT WENT OUT WITHOUT HIS NAME, said once by mail (2026-12-25): he decides whether to write to those employers. The sent
+    files stay as they were sent."""
+    from . import tracker as _t, notify as _nt
+    sent = []
+    for row in _t.rows(email=owner, limit=20000):
+        jid = str(row.get("job_id") or "")
+        stage = _t.canon_stage(row.get("stage") or "tailored")
+        if jid and stage != "rejected" and (int(row.get("sent_ts") or 0) > 0 or stage != "tailored") \
+                and nameless(_manifest(owner, jid)) and "is not headed" in wrong_heading(owner, jid):      # the file decides, not its age
+            sent.append({"job_id": jid, "title": str(row.get("title") or ""), "company": str(row.get("employer") or ""), "ts": int(row.get("sent_ts") or 0)})
+    p = log_path(owner) + ".nameless.json"
+    try:
+        with open(p, encoding="utf-8") as fh:
+            told = set(json.load(fh))
+    except (OSError, ValueError):
+        told = set()
+    new = [s for s in sent if s["job_id"] not in told]
+    if new:
+        body = ["The documents on these cards carry another heading (for example \"AWS Certified Cloud Practitioner\") where your name belongs.",
+                "They are marked as sent or moved on. The form itself carried your name, or you attached another file by hand: only you know that.", ""]
+        body += ["- %s - %s%s" % (s["title"], s["company"], time.strftime(" (%d %b %Y)", time.gmtime(s["ts"])) if s["ts"] else "") for s in new]
+        if (mail or _nt.email)("[jobhw.org] %d application(s) with documents that lack your name" % len(new), "\n".join(body)):
+            with open(p, "w", encoding="utf-8") as fh:
+                json.dump(sorted(told | {s["job_id"] for s in new}), fh)
+    return new
+
+
 def _manifest(owner: str, job_id: str) -> dict:
     from . import electronic as _el
     try:
@@ -149,12 +280,13 @@ def plan(owner: str) -> list:
         if not jid or int(row.get("sent_ts") or 0) > 0 or _t.canon_stage(row.get("stage") or "tailored") != "tailored":
             continue
         it = items.get(jid) or {}
-        if _ap.MAYBE_SENT.search(str(it.get("why") or "")):
-            continue                                  # Submit was clicked: it may already be with the employer
         if not os.path.isdir(_el.job_dir(owner, jid)):
             continue
+        m = _manifest(owner, jid)
+        if _ap.MAYBE_SENT.search(str(it.get("why") or "")) and not (nameless(m) and "is not headed" in wrong_heading(owner, jid)):
+            continue                                  # Submit was clicked: it may already be with the employer
         card = dict(_t.get(jid) or row, _baseline_sha=bsha)
-        why = stale_reasons(_manifest(owner, jid), card)
+        why = stale_reasons(m, card)
         if why:
             out.append({"job_id": jid, "title": row.get("title") or "", "company": row.get("employer") or "",
                         "location": card.get("location") or "", "why": why, "item": it.get("id") or "",
@@ -194,14 +326,15 @@ async def backfill_locations(owner: str) -> int:
         jid, url = str(row.get("job_id") or ""), str(row.get("jd_url") or "")
         if (jid and url and jid not in _located and not int(row.get("sent_ts") or 0)
                 and _t.canon_stage(row.get("stage") or "tailored") == "tailored" and _us.place_unknown(row.get("location"))):
-            todo.append((jid, url, str(row.get("location") or "")))
+            c = _t.get(jid) or row
+            todo.append((jid, url, str(row.get("location") or ""), {"title": str(c.get("title") or ""), "company": str(c.get("employer") or ""), "text": str(c.get("jd_text") or "")}))
     todo = todo[:BACKFILL_MAX]
     changed = 0
     for i in range(0, len(todo), 5):
         batch = todo[i:i + 5]
-        locs = await asyncio.gather(*[_ji.posting_location(old, url, lookup=_LOCATE)
-                                      for jid, url, old in batch], return_exceptions=True)
-        for (jid, url, old), loc in zip(batch, locs):
+        locs = await asyncio.gather(*[_ji.posting_location(old, url, lookup=_LOCATE, **more)
+                                      for jid, url, old, more in batch], return_exceptions=True)
+        for (jid, url, old, _more), loc in zip(batch, locs):
             _located.add(jid)
             if isinstance(loc, str) and loc and loc != old:
                 _t.set_location(jid, loc)
@@ -280,7 +413,21 @@ def refresh_names(owner: str) -> int:
     return n
 
 
+_busy = set()                         # cards being redone right now
+
+
 async def rebuild_one(owner: str, job: dict, profile: str, generate=None) -> tuple:
+    if job["job_id"] in _busy:
+        return False, "it is being redone already"
+    _busy.add(job["job_id"])
+    try:
+        _put_aside(owner, job["job_id"])
+        return await _rebuild_one(owner, job, profile, generate=generate)
+    finally:
+        _busy.discard(job["job_id"])
+
+
+async def _rebuild_one(owner: str, job: dict, profile: str, generate=None) -> tuple:
     """(ok, why). The SAME path as the worker's tailor: in place, the search's baseline, the card's own posting."""
     from . import tracker as _t, electronic as _el, jd_ingest as _ji, autopilot as _ap, llm_meter as _lm
     card = _t.get(job["job_id"]) or {}
@@ -417,6 +564,7 @@ async def scheduler():
                     continue
                 await backfill_locations(o)          # a 'Remote' card may be a US job: ask its posting first
                 await asyncio.to_thread(refresh_names, o)     # a web address that is gone leaves the unsent documents
+                await asyncio.to_thread(report_nameless, o)
                 if plan(o):
                     await run(o)
         except Exception as e:

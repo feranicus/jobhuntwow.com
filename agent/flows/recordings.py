@@ -359,8 +359,12 @@ def load(ats: str) -> dict:
 
 def known_value(ats: str, label: str) -> str:
     """The stored answer, with web addresses that are gone replaced (known.fresh)."""
-    from known import fresh
-    return fresh(_known_value(ats, label))
+    import known as KN
+    if re.search(r"web ?site|portfolio|git ?hub|homepage", str(label or ""), re.I):
+        v = KN.answer(label)[0]                  # A LINK IS WHAT HIS FILE SAYS TODAY: a recording of August typed a dead site into forms
+        if v:
+            return v
+    return KN.fresh(_known_value(ats, label))
 
 
 def _known_value(ats: str, label: str) -> str:

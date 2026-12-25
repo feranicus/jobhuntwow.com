@@ -1238,6 +1238,12 @@ async def _submit(page, r: dict) -> bool:
             _log("  REFUSING submit — no resume/cover upload was confirmed on this run")
             r["note"] = (r.get("note") or "") + " refused to submit: no document attached."
             return False
+    try:
+        import known as KN
+        await KN.fill_selects(page, log=lambda t: _log("  " + t))
+        await KN.fill_us_note(page, log=lambda t: _log("  " + t))
+    except Exception as e:
+        _log(f"  lists: {type(e).__name__}")
     blank = await _required_empty(page)
     if blank:
         _log(f"REFUSING submit — still required+empty: {blank}")

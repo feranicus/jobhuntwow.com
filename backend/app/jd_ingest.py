@@ -733,7 +733,34 @@ async def location_of(url: str, timeout: float = 20.0) -> str:
         return ""
 
 
-async def posting_location(location: str, url: str, lookup=None) -> str:
+async def _us_evidence(url: str, title: str, company: str, text: str, read=None, find=None) -> bool:
+    """The posting names no place: is it a US job all the same? Its text, its page, then the employer's OWN posting (its address
+    alone can say it: Paylocity is a US payroll system). Never raises."""
+    import asyncio as _aio
+    from . import usjob as _us
+    if _us.us_host(url) or (text and _us.is_us("", text, title)):
+        return True
+    try:
+        if find is None:
+            from . import resolve as _rs
+            find = _rs.employer_posting
+        own = str((await _aio.to_thread(find, title, company) or {}).get("url") or "") if title and company else ""
+    except Exception:
+        own = ""
+    if _us.us_host(own):
+        return True
+    for u in [x for x in (url, own) if x]:
+        try:
+            got = await _aio.wait_for((read or from_url)(u), timeout=20) or {}
+        except Exception:
+            continue
+        if _us.is_us(str(got.get("location") or ""), str(got.get("text") or ""), title):
+            return True
+    return False
+
+
+async def posting_location(location: str, url: str, lookup=None, title: str = "", company: str = "", text: str = "",
+                           read=None, find=None) -> str:
     """The card's location, or - when it names NO place ('Remote', blank) - the posting's own, read from its ATS.
     Off with JHW_POSTING_LOOKUP=0 (and under the test suites' JHW_EGRESS_LOOKUP=0: tests never reach the net)."""
     import os as _os
@@ -745,7 +772,11 @@ async def posting_location(location: str, url: str, lookup=None) -> str:
         if lookup is None:
             return loc
     got = await (lookup or location_of)(url)
-    return got if got and not _us.place_unknown(got) else loc
+    if got and not _us.place_unknown(got):
+        return got
+    if (title or company or text) and await _us_evidence(url, title, company, text, read, find):
+        return "United States"
+    return loc
 
 
 async def _workday(client, url: str):

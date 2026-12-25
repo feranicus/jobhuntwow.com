@@ -174,6 +174,7 @@ ck(it["id"] == "m" and not it["session"] and not it["auto"], "'Finish it myself'
 import autopilot_worker as w  # noqa: E402
 w.OUT, said, runs = TMP, [], []
 w.tell, w.report, w.graph, w.place_documents, w.is_board = said.append, (lambda *a, **k: {"ok": True}), (lambda: 1 / 0), (lambda *a, **k: True), (lambda u: False)
+w.fresh_documents = lambda it, files: {"ok": True, "files": files, "region": "", "why": ""}
 st, _ = w.handoff(dict(JOB, session=True, auto=True), run=lambda j: runs.append(j) or ("applied", "the site confirmed it"))
 ck(st == "applied" and runs and runs[0].get("autosubmit") != "0" and said and said[-1].startswith("SENT"), "it runs the engine with Submit and tells him the result", (st, said))
 jsx = open(os.path.join(ROOT, "frontend", "src", "pages", "Scout.jsx"), encoding="utf-8").read()

@@ -1291,6 +1291,14 @@ def autopilot_lessons_forget(req: LessonForgetReq, user: str = Depends(require_u
     return {"ok": _les.forget(user, req.key)}
 
 
+@app.post("/api/autopilot/worker/fresh-docs")
+async def autopilot_fresh_docs(req: WorkerReq, _w: str = Depends(require_worker)):
+    """The last question before a job is sent: are its documents today's and headed with the person's name? Redone here if not."""
+    from . import rebuild as _rb
+    it = _ap_item_held(req, _w)
+    return await _rb.fresh(it["owner"], it)
+
+
 @app.post("/api/autopilot/worker/tailor")
 async def autopilot_tailor(req: WorkerReq, _w: str = Depends(require_worker)):
     """The SAME Tailor he uses, for the item's owner: the documents and the Pipeline row are his."""
@@ -1310,7 +1318,7 @@ async def autopilot_tailor(req: WorkerReq, _w: str = Depends(require_worker)):
         jd["location"] = it["location"]              # the queue knows where the job is: US/Canada is decided from it
     # 'Remote' NAMES NO PLACE (2026-12-20, Bask Health: "Remote" on the board, "New York, New York, United States" on
     # the posting): ask the posting's own ATS where it is, so a US job gets his US paragraph and address.
-    _loc2 = await _ji.posting_location(jd.get("location") or "", it.get("url", ""))
+    _loc2 = await _ji.posting_location(jd.get("location") or "", it.get("url", ""), title=it.get("title", ""), company=it.get("company", ""), text=text)
     if _loc2 and _loc2 != (jd.get("location") or ""):
         jd["location"] = _loc2
     # A US JOB'S FORMS get his US contact block (region). The LETTER's US/Canada paragraph is printed by
