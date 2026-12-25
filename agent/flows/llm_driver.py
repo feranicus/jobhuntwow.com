@@ -358,7 +358,13 @@ FILL_JS = """
   const ins = [...document.querySelectorAll('input,textarea')]
     .filter(el => vis(el) && !bad.test(el.type || '') && !el.disabled && !el.readOnly);
   let target = null;
-  for (const el of ins) {
+  // THE BOX'S OWN LABEL FIRST (2026-12-25): on Ashby the label sits one level above the div around the input, so the search
+  // below read an empty string and "Name" was "not found" on a form that shows it
+  const own = (el) => { const by = (el.getAttribute('aria-labelledby') || '').split(' ')[0];
+    const l = (el.labels && el.labels[0]) || (by && document.getElementById(by));
+    return norm(l ? l.innerText : el.getAttribute('aria-label')).replace(/[*:]/g, '').trim(); };
+  if (lab) target = ins.find(el => own(el) === lab.trim()) || ins.find(el => lab.length >= 6 && own(el).startsWith(lab.trim())) || null;
+  if (!target) for (const el of ins) {
     const around = norm((el.closest('div,li,tr,fieldset,section') || el.parentElement || {}).innerText);
     if (lab && around.includes(lab.slice(0, 25))) { target = el; break; }
   }
@@ -2275,6 +2281,10 @@ async def run(facts: str, resume_path: str = "",
                         inp = inputs.nth(k)
                         if await inp.evaluate("e => (e.files && e.files.length) || 0"):
                             continue
+                        if await inp.evaluate("e => !!(e.closest && e.closest('[class*=autofill]'))"):
+                            # "AUTOFILL FROM RESUME" IS NOT THE RESUME BOX (2026-12-25, Ashby): it rewrote what we had typed,
+                            # and the required Resume box below stayed empty because "the resume was attached"
+                            continue
                         ctx = (await inp.evaluate(
                             # the nearest ancestor that NAMES a document (measured on Rippling: the
                             # first texts up are "Drop or select (.doc / .docx / .pdf)" for both boxes)
@@ -2482,6 +2492,12 @@ async def run(facts: str, resume_path: str = "",
                 if not filled:
                     print("[llm_driver] 'review' matched but NOTHING has been filled yet "
                           "- ignoring it and continuing to drive the form", flush=True)
+                elif r["_missing"] and r.get("_review_blank", 0) < 3:
+                    # REQUIRED BOXES ARE STILL EMPTY: fill them, do not stop here (2026-12-25: the page dropped 3 values and
+                    # the run ended "reached Review" with everything known)
+                    r["_review_blank"] = r.get("_review_blank", 0) + 1
+                    print(f"[llm_driver] the page shows Submit but {len(r['_missing'])} required field(s) are empty "
+                          f"- filling them again ({r['_review_blank']}/3)", flush=True)
                 else:
                     done_ok = await _submit(page, r)
                     if not done_ok and r.get("_site_refused") and r.get("_refusals", 0) < 2:

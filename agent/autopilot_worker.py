@@ -1082,8 +1082,49 @@ def preflight(now=None, browser=None, home=None, reset=None) -> str:
 
 
 def preflight_wait() -> int:
-    """30 s, 60 s, 2 min, 4 min, then every 5 min."""
-    return min(300, 30 * 2 ** max(0, min(_PF["n"], 6) - 1))
+    """30 s, 60 s, then every minute for the browser (he may be waiting for his job to open), every 5 min for his PC."""
+    return min(300 if "PC" in _PF["why"] else 60, 30 * 2 ** max(0, min(_PF["n"], 6) - 1))
+
+
+HOLD = os.path.join(OUT, "release_running")
+HOLD_S = 15 * 60          # the host renews it every minute while the release holds this server's lock
+
+
+def release_running(now=None) -> bool:
+    """NO JOB IS OPENED INTO A REBOOT (2026-12-25). The release writes this file; an old one means nobody renews it."""
+    try:
+        return (now or time.time()) - os.path.getmtime(HOLD) < HOLD_S
+    except OSError:
+        return False
+
+
+_SCREEN = {"t": 0.0}
+
+
+def say_on_screen(text: str, connect=None, now=None) -> bool:
+    """AN EMPTY WHITE PAGE EXPLAINS NOTHING: the empty tab says why it is empty. Only a tab that shows about:blank is
+    written to, once a minute at most. Never raises."""
+    now = now or time.time()
+    if now - _SCREEN["t"] < 60:
+        return False
+    _SCREEN["t"] = now
+    js = ("(t) => { document.title = 'Electronic'; document.body.style.cssText = 'font:20px system-ui;margin:15vh auto;max-width:34em;"
+          "color:#222'; document.body.textContent = t; }")
+    try:
+        def write(b):
+            pages = [p for c in b.contexts for p in c.pages]
+            if len(pages) == 1 and pages[0].url == "about:blank":
+                pages[0].evaluate(js, text)
+                return True
+            return False
+        if connect:
+            return write(connect(CDP))
+        from playwright.sync_api import sync_playwright
+        with sync_playwright() as pw:
+            return write(pw.chromium.connect_over_cdp(CDP, timeout=8000))
+    except Exception as e:
+        log("[i] screen note:", type(e).__name__)
+        return False
 
 
 def close_asks(item_id: str) -> int:
@@ -1205,7 +1246,7 @@ def reset_browser(wait=None) -> None:
 def n_fetch(s):
     it = s["item"]
     c = s.get("cached") or {}
-    if c.get("jd"):
+    if len(c.get("jd") or "") >= 400:         # 40 characters is a page title, not a posting: read it again
         report(it["id"], "working", "fetching", line="reusing the posting read on the previous attempt (%d chars)" % len(c["jd"]))
         return {"jd": c["jd"], "apply_url": c.get("apply_url", ""), "blocked": c.get("blocked", ""), "via_home": c.get("via_home", "")}
     report(it["id"], "working", "fetching")
@@ -1501,7 +1542,8 @@ def resume_saved(item: dict, restore=None, latest=None) -> dict:
             fill_js, select_js = LD.FILL_JS, LD.SELECT_JS
         except Exception as e:
             log("[warn] resume_saved: the fill helpers are unavailable (%s)" % type(e).__name__)
-        return (restore or SN.restore)(CDP, snap, fill_js, select_js)
+        docs = {k: p for k, p in (("resume", os.path.join(OUT, "resume.pdf")), ("cover", os.path.join(OUT, "cover_letter.pdf"))) if os.path.isfile(p)}
+        return (restore or SN.restore)(CDP, snap, fill_js, select_js, docs=docs)
     except Exception as e:
         return {"ok": False, "why": "%s: %s" % (type(e).__name__, str(e)[:80])}
 
@@ -2658,6 +2700,12 @@ def loop() -> None:
                 report_home()                 # Job Scout shows whether the bridge carries traffic home
             except Exception as e:
                 log("[warn] home bridge report failed: %s" % type(e).__name__)
+        if release_running() and not _PF["why"]:
+            _TICK["t"] = time.time()
+            say_on_screen("A new version is being tested on this server. Electronic opens the next job when that is over (about 10 minutes).")
+            call_quiet("/api/autopilot/worker/heartbeat", {"worker": NAME, "note": "waiting: a new version is being tested on the server (about 10 min)"})
+            time.sleep(20)
+            continue
         if preflight():
             _TICK["t"] = time.time()
             call_quiet("/api/autopilot/worker/heartbeat", {"worker": NAME, "note": "waiting: " + _PF["why"]})
@@ -2675,7 +2723,7 @@ def loop() -> None:
         except Exception as e:
             log("[warn] the question list: %s: %s" % (type(e).__name__, str(e)[:100]))
         try:
-            got = call("/api/autopilot/worker/claim", {"worker": NAME})
+            got = call("/api/autopilot/worker/claim", {"worker": NAME, "fresh": bool(t_start)})
             backoff = IDLE_S
             if t_start:
                 log("[i] first claim reached jobhw.org %.0fs after the worker started" % (time.time() - t_start))
@@ -2712,6 +2760,7 @@ def loop() -> None:
                 call("/api/autopilot/worker/heartbeat", {"worker": NAME, "note": "idle"})
             except Exception:
                 pass
+            say_on_screen("Nothing is open right now. Electronic is waiting for the next job: " + re.sub(r"\s+", " ", idle)[:300])
             time.sleep(IDLE_S)
             continue
         if item.get("phase") == "improve" and not prepare_improve(item, profile):

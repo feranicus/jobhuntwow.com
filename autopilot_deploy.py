@@ -115,6 +115,9 @@ SERVICES = ("jhw-ap-browser", "jhw-ap-stagehand", "jhw-ap-worker", "jhw-ap-bot")
 # Chrome also ignores the CDP Browser.close the worker sends. Every action is logged to journald.
 WATCHDOG = r"""#!/bin/sh
 STATE=/run/jhw-ap-watchdog.fails
+# A RELEASE HOLDS THIS SERVER'S LOCK (2026-12-25): the apply agent opens no new job into the coming reboot
+if [ -d /opt/jobhuntwow/.staging.lock ] && [ -z "$(find /opt/jobhuntwow/.staging.lock -maxdepth 0 -mmin +90)" ]; then
+  touch /opt/jhw-autopilot/out/release_running; else rm -f /opt/jhw-autopilot/out/release_running; fi
 # A DEPLOY IS NOT A FAULT (2026-12-17). Mid-recreate, compose renames the old browser to
 # <id>_jhw-ap-browser for a few seconds; this watchdog took that for a leftover, removed it, and the
 # release died "No such container: 4c1b22..." with every service healthy a minute later. While the
@@ -701,6 +704,10 @@ def stage(say, reboot_test=True) -> bool:
 
 def _stage(say, reboot_test=True) -> bool:
     """The autopilot's part of the STAGING GATE. True only on positive evidence, before AND after a reboot."""
+    import estate
+    sys.path.insert(0, os.path.join(HERE, "deploy", "stagegate"))
+    import gate as g
+    g.wait_for_application(estate.staging_host(), say)
     say("  -- autopilot: deploy the worker stack to the twin (detached build, followed live) --")
     if deploy() != 0:
         say("  [X] the autopilot did not deploy to the twin")
@@ -786,7 +793,7 @@ def worker_reached_production(say, wait_s=240) -> bool:
     ensure()
     probe = ("docker exec jhw-web python -c \"import sqlite3,time,os; "
              "p=os.path.join(os.getenv('DATA_DIR','/data'),'autopilot.sqlite'); "
-             "c=sqlite3.connect(p); r=c.execute('SELECT name, seen, note FROM workers ORDER BY seen DESC LIMIT 1').fetchone(); "
+             "c=sqlite3.connect(p); r=c.execute('SELECT name, seen, note FROM workers WHERE name NOT LIKE \\'slot%\\' ORDER BY seen DESC LIMIT 1').fetchone(); "
              "print('AP_SEEN', (round(time.time()-r[1]) if r else 'none'), (r[0] if r else ''), (r[2] if r else ''))\" 2>&1")
     last, again = "", False
     while _t.time() - t0 < wait_s:

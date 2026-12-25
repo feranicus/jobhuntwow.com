@@ -195,6 +195,21 @@ async def _answer_yes_no_near(page, question_rx: str, prefer_yes: bool, tag: str
     role-based matching alone fails; climb from the question text and click the literal Yes/No.
     """
     want = "Yes" if prefer_yes else "No"
+    # --- 0) THE SAME QUESTION AS A TEXT BOX (2026-12-25, OpenLoop: "Will you now or in the future require visa sponsorship?" is
+    # a line to type into; the run looked for buttons, asked him twice and stopped) ---
+    try:
+        box = page.get_by_role("textbox", name=re.compile(question_rx, re.I))
+        if await box.count() == 1 and await box.first.is_visible():
+            one_line, label = await box.first.evaluate("e => [e.tagName === 'INPUT', ((e.labels && e.labels[0]) || {}).innerText || '']")
+            if one_line and re.match(r"\s*(do|does|are|is|will|would|have|has|can|could|did)\b", label, re.I):
+                await box.first.fill(want, timeout=5000)
+                await box.first.blur()
+                if (await box.first.input_value() or "").strip() == want:
+                    _log(f"  yes/no {tag}: {want} (text box)")
+                    r["filled"].append(f"tick:{tag}")
+                    return True
+    except Exception as e:
+        _log(f"  yes/no {tag}: text box {type(e).__name__}")
     # --- 1) DOM climb from question text (most reliable for Ashby) ---
     try:
         ok = await page.evaluate(
@@ -210,6 +225,8 @@ async def _answer_yes_no_near(page, question_rx: str, prefer_yes: bool, tag: str
               if (!q) return {ok:false, why:'no-question'};
               let root = q;
               for (let depth = 0; depth < 10 && root; depth++) {
+                // never past the question's own block: a "No" further up answers somebody else's question
+                if (root.querySelectorAll('[class*=question-title],legend').length > 1) break;
                 const candidates = [
                   ...root.querySelectorAll('button,[role=button],input[type=radio],label,[role=radio]')
                 ];
@@ -247,64 +264,52 @@ async def _answer_yes_no_near(page, question_rx: str, prefer_yes: bool, tag: str
     except Exception as e:
         _log(f"  yes/no {tag}: DOM eval error {type(e).__name__}")
 
-    # --- 2) Playwright role=radio / button near get_by_text ---
+    # --- 2) Playwright role=radio / button, INSIDE the question's own block and nowhere else ---
+    # 2026-12-25: the old pattern could never match, and its fallback pressed the next label on the page and logged "No".
     try:
         q = page.get_by_text(re.compile(question_rx, re.I))
         for qi in range(min(await q.count(), 3)):
             node = q.nth(qi)
             if not await node.is_visible():
                 continue
+            block = node.locator("xpath=ancestor-or-self::*[self::fieldset or @role='radiogroup' or @role='group' "
+                                 "or contains(@class,'fieldEntry')][1]")
             for role in ("radio", "button"):
                 try:
-                    loc = node.locator("xpath=ancestor-or-self::*[position()<=8]").get_by_role(
-                        role, name=re.compile(rf"^\\s*{want}\\s*$", re.I)
-                    )
-                    if await loc.count() == 0:
-                        # broader: following siblings container
-                        loc = node.locator("xpath=following::*[self::button or @role='button' or @role='radio' or self::label][1]")
-                    if await loc.count() == 0:
-                        continue
-                    el = loc.first
-                    if not await el.is_visible():
+                    loc = block.get_by_role(role, name=re.compile(rf"^\s*{want}\s*$", re.I))
+                    if await loc.count() != 1 or not await loc.first.is_visible():
                         continue
                     if role == "radio":
-                        try:
-                            await el.check(timeout=4000)
-                        except Exception:
-                            await el.click(timeout=4000)
+                        await loc.first.check(timeout=4000)
+                        if not await loc.first.is_checked():
+                            continue
                     else:
-                        await el.click(timeout=4000)
+                        await loc.first.click(timeout=4000)
                     _log(f"  yes/no {tag}: {want} (pw {role})")
                     r["filled"].append(f"tick:{tag}")
                     return True
                 except Exception:
                     continue
-    except Exception:
-        pass
-
-    # --- 3) Sponsorship-only: Yes/No radio whose ancestor text contains 'sponsor' ---
-    try:
-        if re.search(r"sponsor", question_rx, re.I):
-            radios = page.get_by_role("radio", name=re.compile(rf"^\\s*{want}\\s*$", re.I))
-            for i in range(min(await radios.count(), 8)):
-                el = radios.nth(i)
-                if not await el.is_visible():
-                    continue
-                ctx = await el.evaluate("""(el) => {
-                  let n = el, t = '';
-                  for (let i = 0; i < 5 && n; i++) { t += ' ' + (n.innerText||''); n = n.parentElement; }
-                  return t;
-                }""") or ""
-                if re.search(r"sponsor", ctx, re.I):
-                    if not await el.is_checked():
-                        await el.check(timeout=4000)
-                    if await el.is_checked():
-                        _log(f"  yes/no {tag}: {want} (sponsor context)")
-                        r["filled"].append(f"tick:{tag}")
-                        return True
-    except Exception:
-        pass
+    except Exception as e:
+        _log(f"  yes/no {tag}: {type(e).__name__}")
     return False
+
+
+def region_defaults(defaults: dict, us=None) -> dict:
+    """A US JOB GETS HIS US ANSWERS (candidate.md ## us_presence), as in llm_driver: his US phone, his written sponsorship and
+    work-permission answers. This adapter typed the German number into US forms."""
+    if os.getenv("JHW_JOB_REGION", "").upper() != "US":
+        return defaults
+    if us is None:
+        try:
+            from llm_driver import _us_presence
+            us = _us_presence()
+        except Exception as e:
+            _log(f"  US answers unavailable: {type(e).__name__}")
+            us = {}
+    pairs = (("phone_national", "us_phone_national"), ("require sponsorship", "us_requires_visa_sponsorship"),
+             ("legally authorised to work", "us_authorized_to_work_in_us"))
+    return {**defaults, **{k: str(us[f]) for k, f in pairs if us.get(f)}}
 
 
 async def _apply_screening_radios(page, defaults: dict, r: dict) -> int:
@@ -370,7 +375,7 @@ async def _apply_screening_radios(page, defaults: dict, r: dict) -> int:
     ).lower()
     if auth in ("yes", "y", "true", "1"):
         hit = False
-        for pat in (r"Yes.*authori[sz]ed", r"^Yes$", r"I am authori[sz]ed"):
+        for pat in (r"Yes.*authori[sz]ed", r"I am authori[sz]ed"):       # never a bare "Yes": it was the first one on the page
             try:
                 loc = page.get_by_role("radio", name=re.compile(pat, re.I))
                 if await loc.count() and await loc.first.is_visible():
@@ -392,6 +397,9 @@ async def _apply_screening_radios(page, defaults: dict, r: dict) -> int:
                 r=r,
             ):
                 n += 1
+    elif auth in ("no", "n", "false", "0"):
+        if await _answer_yes_no_near(page, r"authori[sz]ed to work", prefer_yes=False, tag="work_auth", r=r):
+            n += 1
 
     # based in Germany → Yes (candidate lives in Friedberg, Hessen)
     if await _answer_yes_no_near(
@@ -1391,7 +1399,7 @@ async def drive(data: dict, resume_path: str = "", answer_fn=None, asker=None,
          "unresolved": []}
     know = _load_knowledge()
     b = _basics(data)
-    defaults = _defaults(data)
+    defaults = region_defaults(_defaults(data))
     url = ats_url or data.get("ats_url") or ""
     if not url:
         r["note"] = "no Ashby URL"
@@ -1459,7 +1467,7 @@ async def drive(data: dict, resume_path: str = "", answer_fn=None, asker=None,
 
         # ---- contact
         name = b.get("full_name") or f"{b.get('first','')} {b.get('last','')}".strip()
-        if await _fill_by_label(page, r"first and last name|full name|^name$", name):
+        if await _fill_by_label(page, r"first and last name|full name|^name\s*\*?$", name):
             r["filled"].append("name")
         email = b.get("email") or ""
         if await _fill_by_label(page, r"^e-?mail", email):
@@ -1483,7 +1491,8 @@ async def drive(data: dict, resume_path: str = "", answer_fn=None, asker=None,
                     return re.sub(r"[^\d]", "", str(x or ""))
         # Prefer phone_national (form-safe). Wrong spaced phone produced 1578551545.
         phone_nat = (
-            str(b.get("phone_national") or "")
+            (str(defaults.get("phone_national") or "") if os.getenv("JHW_JOB_REGION", "").upper() == "US" else "")
+            or str(b.get("phone_national") or "")
             or str(defaults.get("phone_national") or "")
             or str((data.get("contact") or {}).get("phone_national") or "")
         ).strip()
