@@ -231,7 +231,8 @@ mails = []
 ck(bc.check(mail=lambda s, b: mails.append((s, b)) or False)["mailed"] is False, "the mail could not be sent")
 r = bc.check(mail=lambda s, b: mails.append((s, b)) or True)
 ck(r["errors"] == 3 and r["mailed"] and "2x  I could not start it" in mails[-1][1] and "after you wrote: Send" in mails[-1][1] and "3 error(s)" in mails[-1][0], "...so the next one carries the same errors, counted", mails[-1])
-ck(bc.check(mail=lambda s, b: mails.append((s, b)) or True)["errors"] == 0 and "0 confirmed in 24 h" in mails[-1][0], "no error but nothing sent for a day is said too")
+ck(bc.check(mail=lambda s, b: mails.append((s, b)) or True)["quiet"], "'nothing goes out' is not repeated every hour")
+ck(bc.check(now=time.time() + 90000, mail=lambda s, b: mails.append((s, b)) or True)["errors"] == 0 and "0 confirmed in 24 h" in mails[-1][0], "no error but nothing sent for a day is said too")
 with ap._con() as c:
     c.execute("UPDATE items SET state='applied', updated=? WHERE id=(SELECT id FROM items LIMIT 1)", (int(time.time()),))
 k = len(mails)
@@ -242,7 +243,7 @@ n = bc.numbers()
 ap._con = real
 ck(n["confirmed"] is None and "could not be read" in bc.report([], n)[1], "a table that cannot be read is not zero")
 runs = []
-ck(bc.maybe(now=time.time() + 60, start=runs.append) is False and bc.maybe(now=time.time() + bc.EVERY_S + 60, start=lambda f: runs.append(1) or bc._BUSY.release()) is True and runs == [1], "once in four hours, not at every upload")
+ck(bc.maybe(now=time.time() + 60, start=runs.append) is False and bc.maybe(now=time.time() + bc.EVERY_S + 60, start=lambda f: runs.append(1) or bc._BUSY.release()) is True and runs == [1], "once an hour, not at every upload")
 
 print("-" * 70)
 print("%d check(s) failed" % len(FAILS))

@@ -1079,16 +1079,17 @@ def claim(worker: str, owners=None) -> dict:
                       [now, _w + "%", now - RETRY_HOLD_S] + oargs)
         # HE ASKED TO FINISH ONE HIMSELF (2026-12-13): it jumps the queue, whatever its campaign's state
         # handoff=2 = queued by a TICK SESSION (start_ticks): after anything he picked by hand, oldest first
-        ho = c.execute("SELECT i.* FROM items i WHERE i.handoff IN (1,2) AND i.state='qualified'" + osql +
-                       " ORDER BY i.handoff, i.updated LIMIT 1", oargs).fetchone()
+        ho = c.execute("SELECT i.* FROM items i WHERE i.handoff IN (1,2,3) AND i.state='qualified'" + osql +
+                       " ORDER BY i.handoff=2, i.updated LIMIT 1", oargs).fetchone()
         if ho:
-            c.execute("UPDATE items SET state='working', worker=?, lease_until=?, attempts=1, handoff=1, updated=? WHERE id=?",
-                      (str(worker)[:60], now + LEASE_S, now, ho["id"]))
+            auto = int(ho["handoff"] or 0) == 3        # 3 = "Finish it automatically": filled, SENT, and shown in the live browser
+            c.execute("UPDATE items SET state='working', worker=?, lease_until=?, attempts=1, handoff=?, updated=? WHERE id=?",
+                      (str(worker)[:60], now + LEASE_S, 3 if auto else 1, now, ho["id"]))
             c.execute("DELETE FROM handoffs WHERE item=?", (ho["id"],))
-            _event(c, ho["id"], ho["campaign"], "FINISH-IT-YOURSELF: refilling %s - %s in the live browser, then waiting for you"
-                   % (ho["title"], ho["company"]))
+            _event(c, ho["id"], ho["campaign"], ("AUTOMATIC: filling and sending %s - %s in the live browser" if auto else
+                   "FINISH-IT-YOURSELF: refilling %s - %s in the live browser, then waiting for you") % (ho["title"], ho["company"]))
             d = dict(ho)
-            d.update(state="working", attempts=1, phase="handoff", session=int(ho["handoff"] or 0) == 2)
+            d.update(state="working", attempts=1, phase="handoff", session=int(ho["handoff"] or 0) in (2, 3), auto=auto)
             d["route"] = _route(c, ho["owner"]) if is_main(ho["owner"]) else "server"
             return {"item": d}
         rows = c.execute("SELECT i.* FROM items i JOIN campaigns cp ON cp.id=i.campaign "
@@ -1334,7 +1335,7 @@ def start_ticks(owner: str) -> int:
 HANDOFF_FROM = ("needs_human", "hold", "failed", "applied", "qualified", "queued")
 
 
-def request_handoff(owner: str, item_id: str) -> dict:
+def request_handoff(owner: str, item_id: str, auto: bool = False) -> dict:
     """FINISH IT YOURSELF (2026-12-13, his words: "click every link of each job and it needs to open inside
     the docker chrome with the state of what was filled ... then explicitly wait for me till I confirm").
     The job jumps the queue; the worker refills the form with everything we know (stops BEFORE Submit),
@@ -1349,19 +1350,21 @@ def request_handoff(owner: str, item_id: str) -> dict:
             # the lease, every 'Stop' after that was refused, and it sat 'waiting for you' for 45 minutes.
             return {"ok": False, "why": "it is already handed to the live browser (%s) - use 'Stop waiting' to end it first"
                     % handoff_state(dict(r), c)["state"]}
+        if auto and r["state"] == "applied":
+            return {"ok": False, "why": "it is already sent - Electronic does not send the same application twice"}
         if r["state"] not in HANDOFF_FROM:
             return {"ok": False, "why": "it is %s right now - wait until the current run on it ends" % r["state"]}
         # ONE live browser: a hand-off still running on ANOTHER of his jobs is told to let go ('handoff:superseded')
-        for o in c.execute("SELECT id, campaign FROM items WHERE owner=? AND handoff=1 AND id<>?",
+        for o in c.execute("SELECT id, campaign FROM items WHERE owner=? AND handoff IN (1,3) AND id<>?",
                            (str(owner or "").lower(), str(item_id))).fetchall():
             c.execute("INSERT OR REPLACE INTO handoffs VALUES (?,?,?)", (o["id"], "superseded", time.time()))
             _event(c, o["id"], o["campaign"], "you handed off another job - the live browser lets go of this one")
-        c.execute("UPDATE items SET state='qualified', handoff=1, attempts=0, lease_until=0, worker='', updated=? WHERE id=?",
-                  (now, item_id))
+        c.execute("UPDATE items SET state='qualified', handoff=?, attempts=0, lease_until=0, worker='', updated=? WHERE id=?",
+                  (3 if auto else 1, now, item_id))
         c.execute("DELETE FROM handoffs WHERE item=?", (item_id,))
         c.execute("DELETE FROM skips WHERE item=?", (item_id,))
-        _event(c, item_id, r["campaign"], "you asked to finish this one yourself - it is next for the live browser")
-    _log(evt="autopilot_handoff", item=item_id)
+        _event(c, item_id, r["campaign"], "you asked to finish this one %s - it is next for the live browser" % ("automatically" if auto else "yourself"))
+    _log(evt="autopilot_handoff", item=item_id, auto=auto)
     return {"ok": True}
 
 
@@ -1370,7 +1373,7 @@ def end_handoff(owner: str, item_id: str, outcome: str) -> bool:
     if outcome not in ("submitted", "gave_up"):
         return False
     with _lock, _con() as c:
-        r = c.execute("SELECT campaign FROM items WHERE id=? AND owner=? AND handoff=1", (str(item_id), str(owner or "").lower())).fetchone()
+        r = c.execute("SELECT campaign FROM items WHERE id=? AND owner=? AND handoff IN (1,3)", (str(item_id), str(owner or "").lower())).fetchone()
         if not r:
             return False
         c.execute("INSERT OR REPLACE INTO handoffs VALUES (?,?,?)", (item_id, outcome, time.time()))
@@ -1502,7 +1505,7 @@ def release_own(worker: str) -> int:
                     mine.append((r["owner"], r["id"]))
                 _event(c, r["id"], r["campaign"], "closed: you pressed '%s'" % ("I submitted it" if sent else "Stop waiting"))
             elif r["handoff"]:
-                c.execute("UPDATE items SET state='qualified', handoff=1, worker='', lease_until=0, updated=? WHERE id=?", (now, r["id"]))
+                c.execute("UPDATE items SET state='qualified', worker='', lease_until=0, updated=? WHERE id=?", (now, r["id"]))
                 _event(c, r["id"], r["campaign"], "the apply agent restarted - your job is opened again now")
             else:
                 c.execute("UPDATE items SET lease_until=0, attempts=MAX(0, attempts-1), updated=? WHERE id=?", (now, r["id"]))
@@ -1534,6 +1537,8 @@ def handoff_state(r: dict, c=None) -> dict:
     ev = _q("SELECT line FROM events WHERE item=? ORDER BY ts DESC LIMIT 1", (r["id"],))
     if ev and str(ev["line"]).startswith("waiting for you in the live browser"):
         return {"state": "waiting", "note": str(ev["line"])}
+    if int(r.get("handoff") or 0) == 3:
+        return {"state": "refilling", "note": "Electronic fills it in and sends it now. Watch it in the live browser; you are only needed for a human check"}
     return {"state": "refilling", "note": "the worker is filling it in the live browser right now"}
 
 
@@ -1881,6 +1886,7 @@ LOG_KINDS = {
     "improve": "Self-improvement: every save -> learn -> continue cycle, what was missing, which tool or model filled it, what was learned",
     "improve_jobs": "Improvement per job: how many cycles each job took, runs, fields filled per tool, answers learned, result",
     "cost": "Run cost: what the last run cost - models by phase, the twin's hours, per job and per application",
+    "failures": "Failed forms: every job that was not sent - why, the recording of its form (questions, options, filled or empty; no answers) and the engine's last lines",
     "candidate": "candidate.md - the profile Electronic answers every form from, exactly as the twin uses it now",
 }
 COMPUTED_LOGS = ("llm", "models", "cost")

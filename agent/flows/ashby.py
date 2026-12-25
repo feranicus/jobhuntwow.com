@@ -29,6 +29,7 @@ try:
     import ask
 except Exception:
     ask = None
+import ashby_form as FORM
 
 AUTOSUBMIT = os.getenv("JHW_AUTOSUBMIT", "1").strip() not in ("0", "false", "no")
 _KNOW_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "knowledge", "ashby.json")
@@ -234,6 +235,8 @@ async def _answer_yes_no_near(page, question_rx: str, prefer_yes: bool, tag: str
                   const t = (el.innerText || el.getAttribute('aria-label') || el.value || '')
                     .replace(/\\s+/g, ' ').trim();
                   if (!new RegExp('^' + want + '$', 'i').test(t)) continue;
+                  // ALREADY CHOSEN: a second click on this button takes the answer away (measured on the live form, 2026-12-25)
+                  if (el.getAttribute('aria-pressed') === 'true' || el.checked) return {ok:true, why:'already', depth, text:t};
                   // skip if this control belongs to a different long question in a nested sibling
                   try {
                     el.scrollIntoView({block:'center'});
@@ -283,7 +286,7 @@ async def _answer_yes_no_near(page, question_rx: str, prefer_yes: bool, tag: str
                         await loc.first.check(timeout=4000)
                         if not await loc.first.is_checked():
                             continue
-                    else:
+                    elif await loc.first.get_attribute("aria-pressed") != "true":
                         await loc.first.click(timeout=4000)
                     _log(f"  yes/no {tag}: {want} (pw {role})")
                     r["filled"].append(f"tick:{tag}")
@@ -293,6 +296,21 @@ async def _answer_yes_no_near(page, question_rx: str, prefer_yes: bool, tag: str
     except Exception as e:
         _log(f"  yes/no {tag}: {type(e).__name__}")
     return False
+
+
+def _form_fact(q: str, options: list, data: dict, defaults: dict, KN, employer: str = "") -> tuple:
+    """(value, why): what this adapter knows about a question, before any model. One place, so that every pass answers the same."""
+    if not options:
+        v = known_link(q, data, defaults)
+        if v:
+            return v, "his link"
+        if re.search(r"^\s*(full |legal |first and last )?name\s*\*?$", q, re.I):
+            return _basics(data).get("full_name") or "", "his name"
+        if re.search(r"(city|where|location).{0,40}(reside|live|based|located)|current (location|city)", q, re.I):
+            return str((data.get("basics") or {}).get("location") or ""), "where he lives"
+        if re.search(r"notice period", q, re.I):
+            return _notice_text(defaults), "notice"
+    return KN.answer(q, options, employer=employer)
 
 
 def region_defaults(defaults: dict, us=None) -> dict:
@@ -908,6 +926,10 @@ async def _answer_text(page, label_rx: str, value: str) -> bool:
 
 
 async def _required_empty(page) -> list[str]:
+    """What the form reader sees (it knows the Yes/No buttons) and, where it cannot read the page, the plain boxes."""
+    fields = await FORM.read(page)
+    if fields:
+        return [f["q"][:70] for f in FORM.open_ones(fields)][:12]
     try:
         return await page.evaluate("""() => {
           const out = [], seen = new Set(), radioSeen = new Set();
@@ -1660,6 +1682,22 @@ async def drive(data: dict, resume_path: str = "", answer_fn=None, asker=None,
         except Exception as e:
             _log(f"  common questions: {type(e).__name__}: {e}")
 
+        async def _settle() -> list | None:
+            """Every question once, from his facts, then the ladder (flows/ashby_form.py). -> still open / None = not readable"""
+            try:
+                import known as KN
+                who = url.split("ashbyhq.com/")[-1].split("/")[0]
+                facts = lambda q, o: _form_fact(q, o, data, defaults, KN, who)  # noqa: E731
+            except Exception as e:
+                _log(f"  his facts are unavailable: {type(e).__name__}")
+                facts = None
+            async def ladder(q, options):
+                return await answer_fn(q, options, data) if answer_fn else ""
+            left = await FORM.settle(page, facts, ladder)
+            _log("  form: %s" % ("not readable as an Ashby form" if left is None else "every required question is answered" if not left else "still open: %s" % left))
+            return left
+
+        await _settle()
         # ---- AUTONOMOUS LADDER (never pause for the human mid-form)
         # 1) answer_fn / deterministic leftovers
         # 2) 3-LLM escalate.panel (quorum) → act on the page
@@ -1867,6 +1905,13 @@ async def drive(data: dict, resume_path: str = "", answer_fn=None, asker=None,
             if not missing:
                 break
             _log(f"  validation recovery attempt {attempt+1}: {missing}")
+            left = await _settle()
+            if left == []:
+                # the red list on the page is the one of the LAST click; the form itself is complete: send it
+                r["stage"], r["submitted"] = "review", False
+                continue
+            if left:
+                missing = left
             # re-run common answers + targeted heal
             try:
                 await _answer_common_ashby_questions(page, data, defaults, url, r)
@@ -2007,7 +2052,7 @@ async def drive(data: dict, resume_path: str = "", answer_fn=None, asker=None,
             r["submitted"] = False
 
         # Final pass: red-banner leftovers → deterministic Yes/No, then escalate, then Telegram
-        if not r.get("submitted"):
+        if not r.get("submitted") and await _required_empty(page):
             try:
                 body = await _page_text(page)
                 leftover = _validation_missing(body) or []
@@ -2102,8 +2147,11 @@ async def drive(data: dict, resume_path: str = "", answer_fn=None, asker=None,
         _log(r["note"])
         return r
     finally:
-        # do not close CDP browser
-        pass
+        # do not close CDP browser. THE RECORDING of this form: what it asks and what stayed empty (no values)
+        try:
+            FORM.save(url, await FORM.read(page), "submitted" if r.get("submitted") else str(r.get("stage")), r.get("note") or "")
+        except Exception as e:
+            _log(f"recording: {type(e).__name__}")
 
 
 # --------------------------------------------------------------------------- self-test

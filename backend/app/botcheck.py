@@ -1,15 +1,17 @@
-"""botcheck.py - every 4 hours: which answers of the Telegram bot were errors, and is anything going out? (2026-12-25, his order)
+"""botcheck.py - every hour: errors of the Telegram bot, new failed forms, and is anything going out? (2026-12-25, his order)
 
 25 Dec: he wrote 'send' twice and got "HTTPStatusError, try again in a minute" twice. Nobody but him saw it. The worker already uploads the
 conversation (kind "telegram"); this reads it, counts, and mails ONE report. A scheduled task on his PC reads the mail and prepares
-the fix. No error and applications going out = no mail. Never raises into the request that triggered it."""
+the fix. The mail carries the RECORDING of every form that newly failed (agent/flows/failures.py). Nothing new = no mail;
+"nothing is going out" alone is said once a day. Never raises into the request that triggered it."""
 import json
 import os
 import re
 import threading
 import time
 
-EVERY_S = int(os.getenv("JHW_BOTCHECK_S", str(4 * 3600)))
+EVERY_S = int(os.getenv("JHW_BOTCHECK_S", "3600"))
+BODY_MAX = 60000
 _BUSY = threading.Lock()
 ERR = re.compile(r"could not|cannot (reach|start)|refused my key|answered with error|did not answer|HTTPStatusError|\b\w+Error\b|failed|unreachable|not saved|timed out|\u26a0", re.I)
 BOT = re.compile(r"(?:^(\S+Z?)\s+)?\[chat\] bot -> you: (.*)")
@@ -67,7 +69,18 @@ def numbers(now=None) -> dict:
         return {"confirmed": None, "stopped": None, "waiting_for_send": None, "why": [], "unread": type(e).__name__}
 
 
-def report(errs: list, n: dict) -> tuple:
+def failed_forms(text: str, after: str = "") -> tuple:
+    """PURE. (the entries of failures.log newer than `after`, the newest timestamp)."""
+    out, newest = [], after
+    for block in re.split(r"(?m)^(?=##### )", str(text or "")):
+        m = re.match(r"##### (\S+) \|", block)
+        if m and m.group(1) > after:
+            out.append(block.rstrip())
+            newest = max(newest, m.group(1))
+    return out, newest
+
+
+def report(errs: list, n: dict, forms=()) -> tuple:
     """PURE. (subject, body)."""
     by = {}
     for e in errs:
@@ -79,7 +92,17 @@ def report(errs: list, n: dict) -> tuple:
     f = lambda x: "could not be read" if x is None else x  # noqa: E731
     L += ["", "Last 24 hours", "  confirmed by the site: %s" % f(n["confirmed"]), "  stopped before the end: %s" % f(n["stopped"]), "  waiting for your 'send': %s" % f(n["waiting_for_send"])]
     L += ["", "Why applications stopped"] + ["  %dx  %s" % x for x in n["why"]] if n["why"] else []
-    return "[jobhw.org] bot check: %d error(s), %s confirmed in 24 h" % (len(errs), f(n["confirmed"])), "\n".join(L)
+    if forms:
+        L += ["", "Newly failed forms: %d. [x] = filled, [ ] = empty when the run ended" % len(forms), ""]
+        size, shown = 0, 0
+        for b in forms:
+            if shown and size + len(b) > BODY_MAX:
+                break
+            L += [b, ""]
+            size, shown = size + len(b), shown + 1
+        if shown < len(forms):
+            L.append("%d more: Job Scout, button 'Failed forms'" % (len(forms) - shown))
+    return "[jobhw.org] bot check: %d error(s), %d failed form(s), %s confirmed in 24 h" % (len(errs), len(forms), f(n["confirmed"])), "\n".join(L)
 
 
 def check(now=None, mail=None) -> dict:
@@ -89,24 +112,28 @@ def check(now=None, mail=None) -> dict:
     text = raw.decode("utf-8", "replace") if isinstance(raw, bytes) else str(raw or "")
     errs, newest = errors(text, str(st.get("newest") or ""))
     n = numbers(now)
-    quiet = not errs and (n["confirmed"] or 0) > 0
+    raw = ap.read_log("failures")
+    forms, newest_form = failed_forms(raw.decode("utf-8", "replace") if isinstance(raw, bytes) else raw, str(st.get("newest_form") or ""))
+    quiet = not errs and not forms and ((n["confirmed"] or 0) > 0 or now - float(st.get("mailed") or 0) < 86400)
     sent = False
     if not quiet:
-        s, b = report(errs, n)
+        s, b = report(errs, n, forms)
         sent = bool((mail or notify.email)(s, b))
     if sent or quiet:                                   # a mail that did not go out is tried again with the same errors
-        st["newest"] = newest
+        st["newest"], st["newest_form"] = newest, newest_form
+    if sent:
+        st["mailed"] = now
     st["ts"] = now
     p = _state_path()
     with open(p + ".part", "w", encoding="utf-8") as fh:
         json.dump(st, fh)
     os.replace(p + ".part", p)
-    notify._log(evt="bot_check", errors=len(errs), confirmed=n["confirmed"], mailed=sent)
-    return {"errors": len(errs), "mailed": sent, "quiet": quiet}
+    notify._log(evt="bot_check", errors=len(errs), confirmed=n["confirmed"], mailed=sent, forms=len(forms))
+    return {"errors": len(errs), "forms": len(forms), "mailed": sent, "quiet": quiet}
 
 
 def maybe(now=None, start=None) -> bool:
-    """Called at every upload (once a minute): starts one check in the background when the last is 4 hours old."""
+    """Called at every upload (once a minute): starts one check in the background when the last is an hour old."""
     try:
         now = now or time.time()
         if os.getenv("ALERT_DELIVERY", "1") == "0" or now - float(_load().get("ts") or 0) < EVERY_S or not _BUSY.acquire(blocking=False):
