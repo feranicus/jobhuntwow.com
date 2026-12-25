@@ -594,7 +594,7 @@ function JobDetail({ id, onBack }) {
       const r = await postJSON("/api/autopilot/item/" + encodeURIComponent(id) + "/handoff" + (what ? "/" + what : ""), {});
       setHmsg(r.ok ? (what === "submitted" ? "Recorded: you submitted it. It turns green when the employer's email arrives."
         : what === "gave_up" ? "Stopped: the worker lets go of it within 20 s and moves on."
-        : "Queued first: the live browser refills it within a minute. Open NoVNC Live Browser and finish it there.")
+        : "")          // the line above (handoff_note) says when it opens, and why not yet
         : txt(r.why || r.detail || "refused"));
       setTick((n) => n + 1);
     } catch (e) { setHmsg(txt(e && e.message)); }

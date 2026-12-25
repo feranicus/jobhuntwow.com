@@ -959,10 +959,10 @@ w.place_documents = lambda it, files, opener=None: _placed.append(tuple(files)) 
 w.call = lambda *a, **k: _tcalls.append(a[0]) or {}
 w.report = lambda *a, **k: {}
 _o = w.n_tailor({"item": {"id": "i"}, "jd": "posting", "profile": "cv", "cached": {"job_id": "job-9", "files": ["resume_a.pdf", "cover_a.pdf"], "region": "US"}})
-_f = w.n_fetch({"item": {"id": "i", "url": "u"}, "cached": {"jd": "posting", "apply_url": "a"}})
+_f = w.n_fetch({"item": {"id": "i", "url": "u"}, "cached": {"jd": "posting " * 60, "apply_url": "a"}})
 _q = w.n_qualify({"item": {"id": "i"}, "cached": {"job_id": "job-9", "score": {"qv": 2}, "why": "fit"}})
 w.place_documents, w.call, w.report = _save_pd, _save_call, _save_rep
-ck(_o.get("job_id") == "job-9" and _placed and not _tcalls and _f["jd"] == "posting" and _q["score"] == {"qv": 2},
+ck(_o.get("job_id") == "job-9" and _placed and not _tcalls and _f["jd"].startswith("posting posting") and _q["score"] == {"qv": 2},
    "on resume: no re-fetch, no re-qualify, no re-tailor - the documents are only re-placed", (_o, _tcalls))
 import adblock as _AB  # noqa: E402
 ck(_AB.selftest() == 0 and "await _AB.install(ctx)" in _ldsrc and "ab.install_sync(ctx)" in _wsrc,
@@ -2718,7 +2718,7 @@ _r44 = _SN44.restore("cdp", {"dir": _d44, "url": "https://acme.jobs.personio.com
                      "FILLJS---", "SELECTJS-", connect=lambda cdp: _b44)
 ck(_r44["ok"] and _c44.cookies == [{"name": "sid", "domain": ".personio.com"}] and _c44.p.url.endswith("/job/9/apply")
    and _r44["refilled"] == 2 and _r44["missed"] == ["Datum"]
-   and [e[0] for e in _c44.p.ev] == ["FILLJS---", "SELECTJS-", "FILLJS---"]
+   and [e[0] for e in _c44.p.ev if e[1] is not None] == ["FILLJS---", "SELECTJS-", "FILLJS---"]
    and not any((e[1] or {}).get("value") == "***" for e in _c44.p.ev),
    "restore() puts the site session back, opens the saved URL, refills text AND list values, never replays a password", _r44)
 _st44 = []

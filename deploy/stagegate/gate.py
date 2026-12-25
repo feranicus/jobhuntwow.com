@@ -1111,6 +1111,27 @@ def deploy_to_staging(say) -> bool:
     return True
 
 
+# HIS APPLICATION IS NOT CUT IN HALF (2026-12-25): the gate rebooted this server 40 s after his job was opened. The apply agent
+# is told to open nothing new, and the one on screen gets up to 10 minutes. Its file is written while a job runs; one
+# that nobody touched for 5 minutes belongs to a dead run. No apply agent on this server = nothing to wait for.
+WAIT_APPLICATION = r"""
+O=/opt/jhw-autopilot/out; [ -d $O ] || { echo "no apply agent on this server"; exit 0; }
+touch $O/release_running
+F=$O/autopilot.current.json; T=0
+while [ -n "$(find $F -mmin -5 2>/dev/null)" ] && [ $T -lt 600 ]; do sleep 10; T=$((T+10)); done
+[ -n "$(find $F -mmin -5 2>/dev/null)" ] && echo "an application is still open after ${T}s - it is resumed after the restart" || echo "no application is running (waited ${T}s)"
+"""
+
+
+def wait_for_application(host="", say=print) -> None:
+    """Best-effort: it never fails a release."""
+    try:
+        out, err, rc = ssh_script(WAIT_APPLICATION, host=host, timeout=660, retries=0)
+        say("    apply agent: %s" % ((out or "").strip().splitlines() or ["could not ask (ssh rc=%s)" % rc])[-1][:200])
+    except Exception as e:
+        say("    apply agent: could not ask (%s)" % type(e).__name__)
+
+
 def boot_id(host="", quiet=False):
     """(boot_id, kernel, uptime_s) or None. retries=0 while polling: a refusal IS the signal."""
     out, _, rc = ssh_script(BOOTID, host=host, timeout=25, retries=0 if quiet else 1)
@@ -1234,6 +1255,7 @@ def run(reboot_test=True, quiet=False):
     reboot = {}
     if reboot_test:
         say("rebooting the twin - the one test production can never run...")
+        wait_for_application(host)
         was = boot_id(host)
         ssh_script(REBOOT, timeout=60, retries=0)
         waited, now = wait_for_reboot(host, was, timeout=420)

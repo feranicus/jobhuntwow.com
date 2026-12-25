@@ -789,6 +789,7 @@ class WorkerReq(BaseModel):
     jd_text: str = ""
     profile: str = ""
     cover_format: str = "letter"
+    fresh: bool = False                 # the first claim after the worker started
 
 
 def require_worker(request: Request) -> str:
@@ -1157,6 +1158,8 @@ def autopilot_claim(req: WorkerReq, _w: str = Depends(require_worker)):
         # a slot's worker NAME carries its slot (slot1:twin), so a release can re-queue exactly its jobs
         raise HTTPException(status_code=400, detail="worker name must be %s" % ("'<slot>:<name>'" if _w != "main" else "not slot-prefixed"))
     _ap.heartbeat(name, note="claiming")
+    if req.fresh:
+        _ap.release_own(name)
     owners = sorted(_ap.USERS) if _w == "main" else [o for o in [_pool.owner_for(_w)] if o]
     return _ap.claim(name, owners=owners)
 

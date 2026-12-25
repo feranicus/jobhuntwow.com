@@ -1465,6 +1465,54 @@ def request_skip(owner: str, item_id: str) -> bool:
     return True
 
 
+def queue_note(owner: str, q) -> str:
+    """WHY IT IS NOT OPEN YET, from the apply agent's own last sign of life (2026-12-25, his words: "why me ... is been
+    queued": the page promised 'within a minute' for half an hour while the browser was down). `q` = one-row query."""
+    if not is_main(owner):
+        return "next in line: your live browser opens it when it is up"
+    w = q("SELECT seen, item, note FROM workers WHERE name NOT LIKE 'slot%' ORDER BY seen DESC LIMIT 1", ())
+    if not w:
+        return "NOT open yet: the apply agent has never reported. It opens by itself when the agent is up"
+    age, note = time.time() - float(w["seen"] or 0), str(w["note"] or "")
+    if age > 180:
+        return "NOT open yet: the apply agent has been silent for %d min (a restart or a release). It opens by itself when the agent is back" % (age // 60)
+    if note.startswith("waiting: "):
+        return "NOT open yet: %s. It opens by itself as soon as that is over" % note[9:]
+    busy = q("SELECT i.title, i.company FROM items i WHERE i.state='working' AND i.worker NOT LIKE 'slot%' AND i.lease_until>? "
+             "ORDER BY i.updated DESC LIMIT 1", (int(time.time()),))
+    if busy:
+        return "next: there is one live browser and it is finishing %s - %s first" % (busy["title"], busy["company"])
+    return "next: it opens in the live browser within a minute"
+
+
+def release_own(worker: str) -> int:
+    """THE WORKER HAS JUST STARTED (2026-12-25): whatever is still booked on its own name belongs to its dead self. The twin
+    rebooted 40 s after his job was opened; the job stayed booked for 30 min and he looked at an empty browser. A job he
+    is finishing goes back to the front; any other is free at once, and the restart does not cost it an attempt."""
+    now, n, mine = int(time.time()), 0, []
+    with _lock, _con() as c:
+        for r in c.execute("SELECT * FROM items WHERE state='working' AND worker=?", (str(worker)[:60],)).fetchall():
+            end = c.execute("SELECT outcome FROM handoffs WHERE item=?", (r["id"],)).fetchone() if r["handoff"] else None
+            if end:                                  # he pressed a button while the agent was down: his word counts, nothing reopens
+                sent = end["outcome"] == "submitted"
+                c.execute("UPDATE items SET state='needs_human', why='you stopped waiting', handoff=0, worker='', lease_until=0, updated=? "
+                          "WHERE id=?", (now, r["id"]))
+                c.execute("DELETE FROM handoffs WHERE item=?", (r["id"],))
+                if sent:
+                    mine.append((r["owner"], r["id"]))
+                _event(c, r["id"], r["campaign"], "closed: you pressed '%s'" % ("I submitted it" if sent else "Stop waiting"))
+            elif r["handoff"]:
+                c.execute("UPDATE items SET state='qualified', handoff=1, worker='', lease_until=0, updated=? WHERE id=?", (now, r["id"]))
+                _event(c, r["id"], r["campaign"], "the apply agent restarted - your job is opened again now")
+            else:
+                c.execute("UPDATE items SET lease_until=0, attempts=MAX(0, attempts-1), updated=? WHERE id=?", (now, r["id"]))
+                _event(c, r["id"], r["campaign"], "the apply agent restarted - this job goes on now")
+            n += 1
+    for owner, item in mine:
+        mark_applied_by_him(owner, item)            # the Pipeline card too
+    return n
+
+
 def handoff_state(r: dict, c=None) -> dict:
     """THE TRUTH ABOUT A HAND-OFF, for the job screen (2026-12-14: it said 'Queued: the live browser refills it
     next' while the worker had been waiting on it for 10 minutes). From the item row + its newest event:
@@ -1482,7 +1530,7 @@ def handoff_state(r: dict, c=None) -> dict:
                 % {"submitted": "you pressed 'I submitted it'", "superseded": "you handed off another job"}.get(
                     hd["outcome"], "you pressed 'Stop waiting'")}
     if r.get("state") != "working":
-        return {"state": "queued", "note": "queued: the live browser takes it as soon as the worker is free"}
+        return {"state": "queued", "note": queue_note(str(r.get("owner") or ""), _q)}
     ev = _q("SELECT line FROM events WHERE item=? ORDER BY ts DESC LIMIT 1", (r["id"],))
     if ev and str(ev["line"]).startswith("waiting for you in the live browser"):
         return {"state": "waiting", "note": str(ev["line"])}

@@ -210,12 +210,30 @@ def write_session(state: dict, url: str, d: str) -> str:
         return "session not saved: %s" % type(e).__name__
 
 
-def restore(cdp: str, snap: dict, fill_js: str = "", select_js: str = "", connect=None) -> dict:
+def form_url(url: str) -> str:
+    """PURE. The page that carries the FORM. The engine reaches it by a click, so the saved address is the posting's: Ashby
+    and Lever keep the form one step further (2026-12-25: his job came back on the Overview tab, 0 values put back)."""
+    m = re.match(r"^(https?://jobs\.(?:eu\.)?(ashbyhq\.com|lever\.co)/[^/?#]+/[0-9a-f-]{36})/?(\?[^#]*)?$", str(url or ""), re.I)
+    if not m:
+        return str(url or "")
+    return m.group(1) + ("/application" if "ashby" in m.group(2).lower() else "/apply") + (m.group(3) or "")
+
+
+FIELDS_JS = """() => [...document.querySelectorAll('input,textarea,select')].filter(e => { const r = e.getBoundingClientRect();
+  return r.width > 2 && r.height > 2 && !/^(hidden|submit|button|file)$/i.test(e.type || ''); }).length"""
+# which document an upload box asks for. An "autofill from resume" box is none: it rewrites the whole form.
+UPLOAD_JS = """e => { if (e.closest('[class*=autofill]')) return ''; let u = e; for (let i = 0; i < 6 && u; i++) { u = u.parentElement;
+  const t = (u && u.innerText || '').trim().slice(0, 80); if (/cover|anschreiben|motivation/i.test(t)) return 'cover';
+  if (/r[e\u00e9]sum[e\u00e9]|\\bcv\\b|lebenslauf/i.test(t)) return 'resume'; } return ''; }"""
+
+
+def restore(cdp: str, snap: dict, fill_js: str = "", select_js: str = "", connect=None, docs=None) -> dict:
     """FINISH IT YOURSELF FROM WHERE IT STOPPED. Puts the saved session into the live Chrome, opens the saved
     URL in a NEW tab (left open for him), and puts back every saved value - text by FILL_JS, a list by
     SELECT_JS, read back by the page itself. Passwords ('***') and ticks are never replayed.
     -> {'ok', 'url', 'cookies', 'refilled', 'missed', 'why'}. Never raises."""
-    res = {"ok": False, "url": str((snap or {}).get("url") or ""), "cookies": 0, "refilled": 0, "missed": [], "why": ""}
+    res = {"ok": False, "url": str((snap or {}).get("url") or ""), "cookies": 0, "refilled": 0, "missed": [], "docs": [], "why": ""}
+    res["url"] = form_url(res["url"])
     d = str((snap or {}).get("dir") or "")
     if not res["url"].startswith("http"):
         res["why"] = "no saved page for this job"
@@ -262,6 +280,25 @@ def restore(cdp: str, snap: dict, fill_js: str = "", select_js: str = "", connec
                 except Exception:
                     pass
             page.wait_for_timeout(1500)
+            for _ in range(12):                      # the form is drawn by scripts: wait for its boxes, 18 s at most
+                try:
+                    n = page.evaluate(FIELDS_JS)
+                except Exception:
+                    break
+                if not isinstance(n, int) or n:
+                    break
+                page.wait_for_timeout(1500)
+            if docs:
+                # HIS DOCUMENTS FIRST: a saved page cannot give a file back
+                try:
+                    for el in page.query_selector_all("input[type=file]"):
+                        kind = el.evaluate(UPLOAD_JS)
+                        if docs.get(kind) and kind not in res["docs"]:
+                            el.set_input_files(docs[kind])
+                            res["docs"].append(kind)
+                            page.wait_for_timeout(1500)
+                except Exception as e:
+                    print("[snapshot] the documents were not put back: %s" % type(e).__name__, flush=True)
             for f in (snap.get("filled") or []):
                 lab, val, typ = str(f.get("label") or ""), str(f.get("value") or ""), str(f.get("type") or "")
                 if not lab or not val or val == "***" or typ in ("checkbox", "radio", "password", "file"):
@@ -280,8 +317,16 @@ def restore(cdp: str, snap: dict, fill_js: str = "", select_js: str = "", connec
                     res["refilled"] += 1
                 else:
                     res["missed"].append(lab[:60])
-            res["ok"] = True
             res["url"] = page.url
+            if res["missed"] and not res["refilled"]:
+                # NOTHING WAS PUT BACK = NOT REOPENED (2026-12-25: "0 value(s) put back" was announced as READY FOR YOU)
+                res["why"] = "none of the %d saved values found its box" % len(res["missed"])
+                try:
+                    page.close()
+                except Exception:
+                    pass
+            else:
+                res["ok"] = True
     except Exception as e:
         res["why"] = "%s: %s" % (type(e).__name__, str(e)[:100])
     return res
