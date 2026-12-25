@@ -137,6 +137,15 @@ def his_name(owner: str) -> str:
         return ""
 
 
+def headed(top: str, name: str) -> bool:
+    """PURE. Is his name the heading? The FIRST line may have the headline glued to it: a PDF reader joins the two when the headline is long
+    ("Eva ExampleSenior Project and Programme Manager | Cloud..."). That right document was refused on 25 Dec, twice. Lines 2 to 4 only
+    when they are little more than the name: a sentence that mentions him is no heading."""
+    flat = lambda s: re.sub(r"\W+", "", str(s).lower())  # noqa: E731
+    n, lines = flat(name), [flat(x) for x in str(top or "").splitlines() if flat(x)][:4]
+    return bool(n) and any(x.startswith(n) and (k == 0 or len(x) <= len(n) + 40) for k, x in enumerate(lines))
+
+
 def wrong_heading(owner: str, job_id: str, name: str = "") -> str:
     """READ THE DELIVERED FILES (2026-12-25): both PDFs must carry his name at the top. '' = they do. The record beside them is
     not proof: Planet got a CV headed "AWS Certified Cloud Practitioner" six days after that fault was "fixed"."""
@@ -145,7 +154,6 @@ def wrong_heading(owner: str, job_id: str, name: str = "") -> str:
     name = name or his_name(owner)
     if not name:
         return "his name is not known here, so the documents cannot be checked"
-    flat = lambda s: re.sub(r"\W+", "", str(s).lower())  # noqa: E731
     d = _el.job_dir(owner, job_id)
     names = sorted(os.listdir(d)) if os.path.isdir(d) else []
     for kind in ("resume", "cover_letter"):
@@ -157,9 +165,7 @@ def wrong_heading(owner: str, job_id: str, name: str = "") -> str:
                 top = PdfReader(os.path.join(d, f)).pages[0].extract_text() or ""
             except Exception as e:
                 return "%s cannot be read (%s)" % (f, type(e).__name__)
-            # THE HEADING IS HIS NAME, not a sentence further down that mentions it
-            lines = [flat(x) for x in top.splitlines() if flat(x)][:4]
-            if not any(x.startswith(flat(name)) and len(x) <= len(flat(name)) + 40 for x in lines):
+            if not headed(top, name):
                 return "%s is not headed with his name but with '%s'" % (f, " ".join(top.split())[:60])
     return ""
 

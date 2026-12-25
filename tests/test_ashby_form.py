@@ -146,7 +146,7 @@ txt = open(os.path.join(logs, "failures.log"), encoding="utf-8").read()
 two, newest = bc.failed_forms(txt)
 ck(len(two) == 2 and len(bc.failed_forms(txt, "1970-01-01T00:20:00Z")[0]) == 1 and bc.failed_forms(txt, newest)[0] == [], "the hourly mail carries only what is new")
 s, b = bc.report([], {"confirmed": 0, "stopped": 1, "waiting_for_send": 0, "why": []}, two)
-ck("2 failed form(s)" in s and "recording:" in b, "the mail contains the recordings", s)
+ck("2 failed form(s) open, 2 new" in s and "recording:" in b, "the mail contains the recordings", s)
 ck(FL.add(JOB, "applied", "", "", TMP, logs) == 1 and "it-1 |" not in open(os.path.join(logs, "failures.log"), encoding="utf-8").read(), "a job that was sent leaves the file")
 
 print("[4] the button 'Finish it automatically'")

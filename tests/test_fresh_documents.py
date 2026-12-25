@@ -105,6 +105,14 @@ res = {"name": NAME, "headline": "Senior Project Manager", "contact": {"email": 
 cov = {"name": NAME, "headline": "Senior Project Manager", "email": "eva@example.org", "application": "Application for PM at Acme", "opening": "Hello.", "reasons": [{"title": "One", "proof": "P"}], "close": "Bye."}
 out = DO.write_all(res, cov, d, company="Acme", title="PM")
 ck(not out["errors"] and RB.wrong_heading(ME, "real") == "", "our own renderer's real files pass", (out["errors"], RB.wrong_heading(ME, "real")))
+LONG = "Senior Project and Programme Manager | Cloud, SDLC & AI | Enterprise Systems and SAP Delivery"
+for doc in (res, cov):
+    doc["headline"] = LONG
+out = DO.write_all(res, cov, d, company="Acme", title="PM")
+ck(not out["errors"] and RB.wrong_heading(ME, "real") == "", "...also with a long headline", (out["errors"], RB.wrong_heading(ME, "real")))
+ck(RB.headed(NAME + LONG + "\nAcme LLC, 1 Main Street", NAME), "the Tessera case: name and headline read as one line")
+ck(not RB.headed("Certified Practitioner\n" + NAME + " has twenty years of experience in programmes and projects", NAME) and not RB.headed(WRONG + LONG, NAME)
+   and not RB.headed("", NAME), "a sentence about him, another heading or an empty page is still refused")
 
 print("[2] the half-hourly rebuild")
 card("sent-fine", NAME, {"files": []}, sent=5, stage="applied")          # old, no record, but the file carries his name

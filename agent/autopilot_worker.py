@@ -303,8 +303,75 @@ def xray(title: str, company: str, opener=None) -> str:
     return ""
 
 
+# Boards that want an account before they show the employer: their Apply button is never pressed (his rule of 11 Dec)
+WALLED = ("linkedin.", "indeed.", "glassdoor.", "stepstone.", "xing.", "jobicy.com", "arbeitsagentur.de", "wellfound.", "welcometothejungle.", "otta.")
+BOARD_APPLY_JS = r"""() => { const v = e => { const r = e.getBoundingClientRect(), s = getComputedStyle(e); return r.width > 2 && r.height > 2 && s.visibility !== 'hidden' && s.display !== 'none' && !e.closest('[inert]'); };
+  const a = [...document.querySelectorAll('a[href],button')].filter(e => v(e) && !/sponsored/.test(e.rel || '') && !/partner|affiliate/i.test(e.getAttribute('href') || ''))
+    .find(e => /^(apply|bewerben|jetzt bewerben|view (the )?(job|original)|go to (job|application))\b/i.test((e.innerText || '').trim()) && !/with ai|auto.?apply|with (indeed|linkedin)/i.test(e.innerText));
+  if (!a) return ''; a.setAttribute('data-jhw-exit', '1'); return (a.innerText || '').trim().slice(0, 60); }"""
+
+
+def board_exit(item: dict, board: str = "", open_=None) -> tuple:
+    """-> (url, why). THE BOARD'S OWN "APPLY" LINK, pressed once in the live browser like a person does; where it lands is the employer's
+    posting (2026-12-25, Open Cosmos: the engine pressed it ten times and never looked at the tab it opened). The landing page must
+    name this company and this title. Every tab opened here is closed here. Never raises."""
+    board = board or item.get("url", "")
+    host = urllib.parse.urlparse(board).netloc.lower()
+    if not is_board(board) or any(x in host for x in WALLED):
+        return "", "%s shows the employer only after a sign-in" % host
+    try:
+        url, text = (open_ or _press_apply)(board, bool(item.get("via_home")))
+    except Exception as e:
+        return "", "the Apply link on %s could not be opened (%s)" % (host, type(e).__name__)
+    if not url or is_board(url):
+        return "", "%s has no Apply link that leaves the board" % host
+    if not confirms(text, item.get("title", ""), item.get("company", "")):
+        return "", "the Apply link leads to %s, which does not show this job (probably closed)" % urllib.parse.urlparse(url).netloc
+    return url.split("#")[0], "the board's own Apply link"
+
+
+def _press_apply(board: str, via_home: bool) -> tuple:
+    from playwright.sync_api import sync_playwright
+    with sync_playwright() as p:
+        b = p.chromium.connect_over_cdp(CDP)
+        own = route_home(via_home) and not chrome_is_home()
+        ctx = b.new_context(proxy={"server": HOME_PROXY}) if own else (b.contexts[0] if b.contexts else b.new_context())
+        old, pg = list(ctx.pages), None
+        try:
+            pg = ctx.new_page()
+            pg.goto(board, timeout=45000, wait_until="domcontentloaded")
+            pg.wait_for_timeout(2500)
+            if not pg.evaluate(BOARD_APPLY_JS):
+                return "", ""
+            had = list(ctx.pages)
+            pg.click("[data-jhw-exit]", timeout=8000)
+            to = pg
+            for _ in range(40):
+                new = [x for x in ctx.pages if x not in had]
+                to = new[-1] if new else pg
+                if to.url.startswith("http") and not is_board(to.url):
+                    break
+                pg.wait_for_timeout(500)
+            to.wait_for_load_state("domcontentloaded", timeout=20000)
+            text = ""
+            for _ in range(8):
+                text = to.inner_text("body") or ""
+                if len(text) >= 600:
+                    break
+                to.wait_for_timeout(1000)
+            return to.url, to.title() + " " + urllib.parse.urlparse(to.url).netloc.replace("-", " ").replace(".", " ") + " " + text
+        finally:
+            for x in [x for x in ctx.pages if x not in old]:
+                try:
+                    x.close()
+                except Exception:
+                    log("[board] a tab could not be closed")
+            if own:
+                ctx.close()
+
+
 def employer_posting(item: dict) -> tuple:
-    """-> (url, how). Our own ATS index first (jobhw.org), then the web X-ray. ('', why) = none."""
+    """-> (url, how). Our own ATS index first (jobhw.org), then the board's own Apply link, then the web X-ray. ('', why) = none."""
     try:
         r = call("/api/autopilot/worker/resolve", {"worker": NAME, "item": item["id"]}, timeout=60)
         if r.get("url"):
@@ -312,6 +379,12 @@ def employer_posting(item: dict) -> tuple:
         why = r.get("why", "")
     except Exception as e:
         why = "index lookup failed (%s)" % type(e).__name__
+    if is_board(item.get("url", "")):
+        u, said = board_exit(item)
+        log("[board] %s -> %s" % (item.get("url", "")[:90], u or said))
+        if u:
+            return u, said
+        why = "; ".join(x for x in (why, said) if x)
     u = xray(item.get("title", ""), item.get("company", ""))
     return (u, "web X-ray search") if u else ("", why or "not found")
 
@@ -930,6 +1003,7 @@ def apply(item: dict) -> tuple:
     _RUN_T0[str(item.get("id") or "")] = time.time()
     env = dict(os.environ, JHW_AUTOPILOT="1", JHW_ENGINE_RUN="1", JHW_ATTEMPT_ID="%s-%d" % (item.get("id") or "", int(time.time())),
                JHW_JOB_NAME=("%s at %s" % (item.get("title", ""), item.get("company", "")))[:160], JHW_ASK_TIMEOUT=os.getenv("JHW_ASK_TIMEOUT", "90"),
+               JHW_JOB_TITLE=str(item.get("title") or "")[:160],   # flows/tabs.py: never into another job of the same company
                JHW_SUBMIT_WAIT_S=str(hold_s(item)),                # a captcha after Submit is held as long as he is here
                JHW_ITEM_ID=str(item.get("id") or ""),              # the engine saves its own page under this job (snapshot.take_live)
                JHW_JOB_REGION=str(item.get("region") or ""),       # "US" -> his US company's contact details
@@ -1415,7 +1489,8 @@ def n_apply(s):
     # a board page is where the job was LISTED. The engine goes to the employer's own posting, or
     # the job is skipped - it never registers an account on an aggregator.
     if is_board(target):
-        u, how = employer_posting(it)
+        u, how = employer_posting(dict(it, via_home=s.get("via_home", "")))
+        remember_job(it, u)                      # his own click on that page is recognised as this job
         if not u:
             host = urllib.parse.urlparse(target).netloc
             st_, why_ = by_email(it, "board_only", "Skipped: only listed on %s - the employer's own posting was not found (%s)" % (host, how),
@@ -2297,7 +2372,15 @@ def handoff(item: dict, wait_s: int = 0, sleep=None, pages=None, run=None, resum
         v["region"] = v.get("region") or now.get("region") or ""
     target = v.get("apply_url") or item["url"]
     if is_board(target):
-        u, _how = employer_posting(item)
+        u, _how = employer_posting(dict(item, via_home=v.get("via_home", "")))
+        if not u and item.get("session"):        # his button: say it now, do not wander about on a board for eight minutes
+            why = "Not sent: only listed on %s - %s" % (urllib.parse.urlparse(target).netloc, _how)
+            report(item["id"], "hold", "applying", why=why)
+            tell("NOT SENT: %s - %s\n%s" % (item.get("title", ""), item.get("company", ""), why))
+            log("[handoff] %s: %s" % (item["id"], why))
+            return "board_only", why
+        if u:
+            report(item["id"], "working", "applying", line="employer's own posting (%s): %s" % (_how, u[:160]))
         target = u or target
     remember_job(item, target)
     if item.get("session"):
