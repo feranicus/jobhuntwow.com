@@ -605,6 +605,8 @@ def write_all(resume: Any, cover: Any, outdir: str, photo: str = "",
     succeeded plus an 'errors' map, instead of an exception and zero files.
     """
     os.makedirs(outdir, exist_ok=True)
+    from . import names
+    resume, cover = names.current(resume), names.current(cover)       # no document carries an address that is gone
     n = lambda kind, ext: docnames.doc_name(kind, company, title, seq, ext)   # noqa: E731
     jobs = [
         (n("resume", "docx"), resume_docx, resume),

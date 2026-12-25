@@ -313,6 +313,14 @@ def _target_len(question: str) -> str:
 
 async def write(question: str, profile: dict, *, defaults: dict | None = None, job: dict | None = None,
                 cover: str = "", log=print) -> dict:
+    """_write, with web addresses that are gone replaced (known.fresh)."""
+    from known import fresh
+    got = await _write(question, profile, defaults=defaults, job=job, cover=cover, log=log)
+    return dict(got, value=fresh(got.get("value"))) if isinstance(got, dict) else got
+
+
+async def _write(question: str, profile: dict, *, defaults: dict | None = None, job: dict | None = None,
+                 cover: str = "", log=print) -> dict:
     """One free-text answer. Returns {value, via, why}. `value` is '' when nothing may be said."""
     # NEVER RAISE OUT OF HERE. The caller's whole run died because an exception from this function
     # left `drive()` — so the choice fields, the panel and the human ask were never reached. A helper

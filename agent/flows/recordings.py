@@ -358,6 +358,12 @@ def load(ats: str) -> dict:
 
 
 def known_value(ats: str, label: str) -> str:
+    """The stored answer, with web addresses that are gone replaced (known.fresh)."""
+    from known import fresh
+    return fresh(_known_value(ats, label))
+
+
+def _known_value(ats: str, label: str) -> str:
     """The value a HUMAN successfully put in this field on this ATS. '' if we have never seen it.
 
     This is the highest-confidence answer available anywhere in the system: it is not inferred, not

@@ -165,7 +165,7 @@ LEVER_JS = r"""
   }
   const std = [['name','Full name'],['email','Email'],['phone','Phone'],['org','Current company'],
                ['urls[LinkedIn]','LinkedIn URL'],['urls[GitHub]','GitHub URL'],['urls[Portfolio]','Portfolio URL'],
-               ['urls[Other]','Other website']];
+               ['urls[Other]','Other website'],['location','Current location']];
   for (const [n, t] of std) { const el = document.querySelector('[name="' + n + '"]');
     if (el) out.push({name: n, text: t, type: 'text', required: !!el.required, options: []}); }
   for (const s of document.querySelectorAll('select[name^="eeo["]')) {
@@ -193,6 +193,18 @@ def parse_lever(rows) -> list:
     return out
 
 
+SELECTED_JS = "(s) => { const e = document.querySelector(s); const o = e && e.options && e.options[e.selectedIndex]; return o ? o.text : ''; }"
+SET_SELECT_JS = """(a) => { const e = document.querySelector(a.sel); if (!e || !e.options) return '';
+  const n = t => (t || '').replace(/\\s+/g, ' ').trim(); const o = [...e.options].find(o => n(o.text) === n(a.text)); if (!o) return '';
+  Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(e, o.value);
+  for (const t of ['input', 'change']) e.dispatchEvent(new Event(t, {bubbles: true}));
+  const p = e.options[e.selectedIndex]; return p ? p.text : ''; }"""
+
+
+def same(a, b) -> bool:
+    return " ".join(str(a or "").split()) == " ".join(str(b or "").split()) != ""
+
+
 async def fill_direct(page, fields: list, table: dict, log=print, on_refused=None) -> int:
     """PLAYWRIGHT, NO MODEL: every field that has a stable selector AND an answer in `table` is written
     by its own name, then READ BACK (a write is not done until it is read back). -> fields that took."""
@@ -213,8 +225,18 @@ async def fill_direct(page, fields: list, table: dict, log=print, on_refused=Non
                 opt = pick_option(val, f["options"])
                 if not opt:
                     continue
-                await page.select_option(sel, label=opt, timeout=4000)
-                ok = (await page.eval_on_selector(sel, "e => e.options[e.selectedIndex] && e.options[e.selectedIndex].text")) == opt
+                # 25 Dec 2026, Planet: all four voluntary lists stayed on "Select ..." and the log said only "Error". Two ways now,
+                # each read back, and the reason is written down.
+                ok, why = False, ""
+                try:
+                    await page.select_option(sel, label=opt, timeout=4000)
+                    ok = same(await page.evaluate(SELECTED_JS, sel), opt)
+                except Exception as e:
+                    why = " ".join(str(e).split())[:140]
+                if not ok:
+                    ok = same(await page.evaluate(SET_SELECT_JS, {"sel": sel, "text": opt}), opt)
+                    if why or not ok:
+                        log("[schema] %r: the list was set %s (%s)" % (f["label"][:40], "by its own value" if ok else "NOT", why or "it did not keep the choice"))
             else:
                 await page.fill(sel, str(val), timeout=4000)
                 ok = (await page.input_value(sel)) == str(val)

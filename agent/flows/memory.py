@@ -243,6 +243,12 @@ SHORT_FACT = int(os.getenv("JHW_SHORT_FACT", "80"))
 
 
 def recall(question: str, scope: str = "global") -> str:
+    """The stored answer, with web addresses that are gone replaced (known.fresh)."""
+    from known import fresh
+    return fresh(_recall(question, scope))
+
+
+def _recall(question: str, scope: str = "global") -> str:
     """The best answer we have. A CONFIRMED answer for this employer beats a confirmed global one,
     which beats anything unconfirmed — evidence outranks recency."""
     c = conn()

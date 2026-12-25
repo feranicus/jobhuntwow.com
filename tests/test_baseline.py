@@ -144,7 +144,9 @@ real = [f for f in _gl.glob(os.path.join(ROOT, "agent", "userdata", "baseline_re
 cand_md = os.path.join(ROOT, "agent", "userdata", "candidate.md")
 if real and os.path.exists(cand_md):
     try:
-        _txt = LS.baseline_text(real[0])
+        # as learned_sync writes it: his CV file still names a site that is gone, candidate.md never does (25 Dec 2026)
+        from app import names as _names
+        _txt = _names.current(LS.baseline_text(real[0]))
         _md = open(cand_md, encoding="utf-8").read()
         ck(B.sync_candidate(_md, _txt) == (_md, []), "HIS candidate.md IS one to one with his baseline resume right now",
            B.sync_candidate(_md, _txt)[1])

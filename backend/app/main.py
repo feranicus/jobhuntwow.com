@@ -1371,6 +1371,12 @@ def autopilot_artifact(item: str, filename: str, _w: str = Depends(require_worke
     it = _ap_scoped(_w, item)
     if not it.get("job_id"):
         raise HTTPException(status_code=404, detail="no documents for that item")
+    if filename == "application.pdf":                 # letter + CV in one PDF, for a form with one upload box
+        from fastapi.responses import Response as _Resp
+        try:
+            return _Resp(content=_el.one_file(it["owner"], it["job_id"]), media_type="application/pdf")
+        except (OSError, ValueError) as e:
+            raise HTTPException(status_code=404, detail="the two PDFs could not be joined: %s" % str(e)[:120])
     return _el.artifact(it["job_id"], filename, email=it["owner"])
 
 

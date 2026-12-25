@@ -4,9 +4,9 @@
 SaaS AI Cloud Platform on Serverless LLM Inference
 Designed and built a SaaS AI cloud platform based on serverless AI inference, running four large
 language models: Gemma 4, Llama 4 Maverick, DeepSeek V3.2 and Kimi K2.6. Two products run
-on the platform: CyberGod.ai, a sales intelligence platform for people who sell cybersecurity, and
+on the platform: herkos.net, a sales intelligence platform for people who sell cybersecurity, and
 Perseus, an AI SOC automation platform.
-CyberGod.ai
+herkos.net
 
 Volkswagen D3 Edge Platform Rollout to Dealerships
 Delivered the VW D3 edge computing rollout across the dealer network with ZEDEDA and
