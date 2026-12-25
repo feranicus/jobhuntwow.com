@@ -57,7 +57,7 @@ def main() -> int:
                  "STANDING ORDER — his phone does not ring for a form",
                  "STANDING RULE — BUILD IT",
                  "STANDING RULE — containers",
-                 "SETTLED — deploy is DIRECT from the PC",
+                 "SETTLED — ONE ROAD: GitHub deploys",
                  "A write is not done until it has been READ BACK",
                  "ONE HOME",
                  "the WEBSITE",

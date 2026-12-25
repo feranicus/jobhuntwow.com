@@ -184,16 +184,17 @@ file. Therefore, with ZERO exceptions in this project:
    If the verification isn't in front of me, the fix does not exist.
 This supersedes any convenience of the editor. No exceptions, ever, in this repo.
 
-## SETTLED — deploy is DIRECT from the PC. GitHub is NOT in the deploy path. (do not re-litigate)
-**`python ship.py`** (engine: `deploy_direct.py`) = tarball the build context over ONE ssh session
-to /opt/jobhuntwow -> **the droplet builds the image itself** -> up -d --force-recreate -> wire the
-marker-scoped Caddy block -> verify with a tagged probe. NO `gh workflow run`, NO GHCR pull, NO CI
-wait: the GitHub round-trip added a 2-minute stall and a second source of truth for zero benefit.
-**IT NEEDS NO DOCKER ON THIS MACHINE**: every docker command travels inside the ssh payload, which
-`tests/test_gate_integrity.py` asserts. Never put a registry or a CI wait back into the deploy, and
-never make the website depend on the local apply sandbox.
-(`jhw.py deploy` and `jhw.py push` HAVE NEVER EXISTED. `jhw.py` drives the local apply sandbox;
-the website is `ship.py`.)
+## SETTLED — ONE ROAD: GitHub deploys, this PC never does (his order, 24 Dec 2026)
+**`python ship.py`** = tests -> `ship/` branch -> PR -> green gate -> merge -> it follows `pipeline.yml`: gate + build ->
+scan + signature -> twin + REBOOT -> the owner's yes -> `ship.py --promote` (backup, pull, check, **goes back by
+itself**) -> `--aftercare`. Before the yes the owner's PC sends new `.env` lines and gates Electronic on the twin.
+- Nothing compiles on a server. An old yes deploys nothing (`promote.newest()`). Unknown is never green.
+- `--direct` is the emergency road (GitHub down; marked `[direct]`). Never add a third.
+- The rules of the repo are code: `deploy/pipeline/shipflow.py::governance()`. The server key lives only in environment
+  `droplets`; foreign actions are pinned to a commit; Actions logs are PUBLIC (`release_log.public_lines`).
+- It needs no Docker on this machine, and the website never depends on the local apply sandbox.
+(Until then the PC deployed DIRECTLY and GitHub was not in the path: every commit was deployed twice, compiled on
+production, with no way back. `docs/CICD_ONE_ROAD_MIGRATION.md`. `jhw.py deploy` / `push` HAVE NEVER EXISTED.)
 
 ## HARD RULE — the engine must never ASK for a fact it already owns
 `candidate_block()` was built ONLY from `templates/resume_data.json`, so the whole
@@ -204,7 +205,7 @@ asked the human on Telegram for answers sitting on disk, and invented `01-03-202
 candidate.md, asking for it is a defect.
 
 ## STANDING ORDER — his phone does not ring for a form (2026-12-24, replaces "ASK on Telegram")
-Facts -> documents -> ONE list for all parked jobs (`ask_batch`). Only a code he alone receives rings.
+Facts -> documents -> ONE list for all parked jobs (`ask_batch`, NEW ones within 30 min). Only a code he alone receives rings.
 1. `SWEEP_JS` answers every leftover `<select>` from `SELECT_DEFAULTS`; unlisted = the first real option.
 2. Two clicks that change nothing end the run (`STUCK_N`); then the employer's own site, then a mail
    (`own_site`, `by_email`, `mailapply.py`). A guessed address is "Emailed", never "Applied".
@@ -228,7 +229,7 @@ asked for, is a refusal dressed as prudence and wastes a whole round trip.
 
 | Fact | Value |
 |---|---|
-| Two products, two commands | **the WEBSITE** (jobhw.org · /tailor · /pipeline) ships with `python ship.py`, **no Docker on this PC** — the droplet builds it over ONE ssh session. **The LOCAL apply sandbox** (Chromium + noVNC driving Workday/Ashby/Greenhouse) is `python jhw.py` and needs Docker Desktop. Never let one demand the other's prerequisites. |
+| Two products, two commands | **the WEBSITE** (jobhw.org · /tailor · /pipeline) ships with `python ship.py`, **no Docker on this PC**. **The LOCAL apply sandbox** (Chromium + noVNC driving Workday/Ashby/Greenhouse) is `python jhw.py` and needs Docker Desktop. Never let one demand the other's prerequisites. |
 | ONE orchestrator | `agent/jhw.py`; the repo-root `jhw.py` is a LAUNCHER forwarding argv + exit code. A copied entry point is a value with two homes, except it is the thing the operator types. |
 | The answer ladder | **recorded human answer → learned answer → written rule / profile → 3-LLM panel → the human.** A model is the FOURTH thing consulted, never the first. |
 | Recordings are ground truth | `playrecord/` codegen → `flows/recordings.py` → `flows/knowledge/<ats>.json`, compiled inside `apply`. The raw recording holds his password and is NEVER committed. |
@@ -346,8 +347,8 @@ a diagnostic. `grep` the history file for the phrase if you need the incident.
   `agent/gitops.py` — the safepoint and the guard that keeps credentials out of git.
 - `backend/app/` — the website. `electronic.py` is the Tailor (jd → generate → artifacts);
   `docnames.py` owns what the files are CALLED; `tracker.py` is one row per application.
-- `ship.py` — the website orchestrator (tests → commit+push → staging gate → deploy → verify →
-  safepoint); `deploy_direct.py` is its engine, ONE ssh session, built on the droplet.
+- `ship.py` — the website orchestrator (`do_road`); `deploy/pipeline/` — `shipflow.py` (GitHub), `promote.py`
+  (production + way back); `deploy_direct.py` — what one server runs, ONE ssh session.
   `ci_key.py` + `stagegate.py` — the CI deploy key, cybergod's file copied one-to-one.
 - `docs/decisions/` — the evidence for every rule above.
 
@@ -438,9 +439,8 @@ a diagnostic. `grep` the history file for the phrase if you need the incident.
 - **ONE GATE, ONE ARTIFACT, ONE DEPLOY, ONE LOCK.** `ci.yml::quality-and-secrets` runs
   `ship.py --test` (never a YAML copy), no secrets, `--network none`, checkout `:ro`.
   `pipeline.yml` builds `jhw-web` ONCE, scans it (CRITICAL stops the promotion), rehearses it on
-  the twin (`WEB_TAG`) and PULLS it in production (`deploy_direct.py --ghcr`) - the BUILD path is
-  byte-identical and asserted. `teamlock.py` takes the SIBLING'S lock: one droplet, two repos and
-  a laptop. `web-deploy.yml` is manual-only or one commit deploys twice.
+  the twin (`WEB_TAG`) and PULLS it in production. `teamlock.py` takes the SIBLING'S lock: one
+  droplet, three repos and a laptop; the TWIN has its own (`TWIN_LOCK`), herkos.net takes it too.
 - **PORTABILITY IS A CONTRACT.** jobhw.org must move to another cloud with a compose file and a
   DNS record. The sibling's stack may be named ONLY behind an env var with a default
   (`teamlock.lock_path()` ASKS the box; `${JHW_EVENTS_VOLUME:-...}`), asserted by a grep over the

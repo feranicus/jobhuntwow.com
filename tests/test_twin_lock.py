@@ -114,7 +114,7 @@ st = wf["jobs"]["staging"]
 acq = [s for s in st["steps"] if "teamlock.py --acquire" in str(s.get("run", ""))]
 ck(len(acq) == 1, "the pipeline's staging job takes a lock exactly once", len(acq))
 if acq:
-    env = acq[0].get("env") or {}
+    env = dict(st.get("env") or {}, **(acq[0].get("env") or {}))
     ck(env.get("DEPLOY_LOCK") == teamlock.TWIN_LOCK, "...the SAME path ship.py takes (one home: teamlock.TWIN_LOCK)", env.get("DEPLOY_LOCK"))
     ck("--wait" in acq[0]["run"], "...and WAITS for a local ship instead of failing on it", acq[0]["run"])
     ck(str(env.get("DEPLOY_LOCK_STALE_S")) == str(teamlock.TWIN_STALE_S),

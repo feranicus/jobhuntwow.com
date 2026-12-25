@@ -67,3 +67,8 @@ security-reports/
 
 # his baseline resume for every job: pushed to jobhw.org by ship.py, NEVER committed (contact details)
 agent/userdata/baseline_resume*
+
+# his reference letters and certificates (learned_sync.sync_documents) and the browser's kept sessions: never in this public repository
+agent/userdata/documents/
+browser_profiles/
+state_backup.json

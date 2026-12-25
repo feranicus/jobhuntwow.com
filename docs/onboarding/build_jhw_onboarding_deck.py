@@ -377,8 +377,8 @@ def build():
     s, y = d.slide("B · THE RELEASE  ·  3 OF 3", "What GitHub runs.",
                    "Three workflows in .github/workflows. CI runs the operator's own phase, never a YAML copy of it.")
     wf = [("ci.yml", "THE GATE OF RECORD", "quality-and-secrets\npython ship.py --test in Dockerfile.ci\nno secrets · --network none · read-only checkout", VIOLET),
-          ("pipeline.yml", "THE AUTOMATIC PATH", "gate -> build -> scan -> staging\n-> production (approval env + teamlock)\nCRITICAL scan finding stops promotion", CYAN),
-          ("web-deploy.yml", "MANUAL ONLY", "workflow_dispatch: build, deploy\none commit must never\ndeploy twice", INDIGO)]
+          ("pipeline.yml", "THE AUTOMATIC PATH", "gate + build -> scan -> twin + reboot\n-> the owner's yes -> production\ngoes back by itself", CYAN),
+          ("codeql.yml", "CODE SCANNING", "after every release and weekly\nresults under Security\nstops nothing yet", INDIGO)]
     for i, (fn, name, sub, c) in enumerate(wf):
         x = 0.55 + i * 4.13
         d._rect(s, x, 1.82, 3.9, 1.9, CARD, c, lw=1.25)

@@ -261,6 +261,9 @@ r3 = w.write_kit({"owner": B, "name": "Bob", "email": B, "resume": "Bob resume"}
 ck((r1, r2, r3) == ("written", "same", "refused") and "Alice resume" in cand and "Bob" not in open(os.path.join(u, "candidate.md")).read(),
    "the kit is written once; a DIFFERENT user in the same container is refused (the worker then exits)", (r1, r2, r3))
 _old = (w.SLOT, w.HOME_PROXY)
+# 24 Dec 2026: tell() keeps the words of a day in OUT. OUT was the default folder here, so the FIRST ship of a day passed and the
+# second one on the same PC failed on "not sent twice". A test writes into its own folder, never into the machine's.
+_old_told, w.TOLD_FILE = w.TOLD_FILE, os.path.join(_d, "told.json")
 w.SLOT, w.HOME_PROXY = "slot1", ""
 _sent = []
 _orig_call_quiet = w.call_quiet
@@ -284,6 +287,7 @@ try:
        "a slot never reports his home bridge, never messages Telegram, never asks his bot for a baseline (his worker does message)", _sent)
 finally:
     w.SLOT, w.HOME_PROXY = _old
+    w.TOLD_FILE = _old_told
     w.call_quiet = _orig_call_quiet
     if _saved_ask is not None:
         sys.modules["ask"] = _saved_ask

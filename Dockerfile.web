@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1.7
 # JobHuntWOW ("Electronic") — ONE image: the built React SPA + the FastAPI backend.
-# Built IN GitHub Actions and pushed to GHCR (.github/workflows/web-deploy.yml).
-# NEVER built on the droplet (see DEPLOY.md).
+# Built IN GitHub Actions and pushed to GHCR (.github/workflows/pipeline.yml).
+# Built on the droplet only by the emergency road, `ship.py --direct` (see DEPLOY.md).
 #
 # Secure by design (CLAUDE.md standing rule): non-root USER, no secrets in the image
 # (runtime env only), healthcheck on /api/health, single exposed port 8000, no published
@@ -41,7 +41,7 @@ ENV PYTHONUNBUFFERED=1 \
 # OS_PATCH_LEVEL is the date the OS packages were last refreshed. It is COMMITTED on purpose: an
 # unchanged RUN line is served from the layer cache for months, and `apt-get upgrade` inside a cached
 # layer upgrades nothing. Changing the date is what makes the fixes arrive.
-ARG OS_PATCH_LEVEL=2026-12-22
+ARG OS_PATCH_LEVEL=2026-12-25
 # tzdata and the `python` name come with python:3.12-slim and not with ubuntu:24.04; the healthcheck,
 # the build steps below and autopilot_deploy.py's probe all say `python`.
 RUN echo "OS patch level $OS_PATCH_LEVEL" && export DEBIAN_FRONTEND=noninteractive \

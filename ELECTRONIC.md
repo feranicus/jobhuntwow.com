@@ -28,7 +28,7 @@ touches — account, chat, documents — is cloud and always-on.
 | Portal shell: Login / Cabinet / Assistant / History / Landing / Privacy | `webapp/frontend/src/pages/*` | rebrand + new pages |
 | Chat assistant (LLM over the portal) | `webapp/backend/app/assistant.py` | new system prompt |
 | Telegram bot | `cassandra-bot/cassandra_bot.py` | new commands, multi-tenant |
-| Deploy: GHCR + Actions + Caddy vhost + TLS | `ship_web.py`, `deploy_web_direct.py`, `deploy/caddy/*` | new vhost |
+| Deploy: GHCR + Actions + Caddy vhost + TLS | `ship.py`, `deploy_direct.py`, `deploy/caddy/*` | new vhost |
 | DO LLM routing + OpenAI-compatible proxy | `jobhuntwow-app/backend/app/{llm,proxy}.py` | already ours |
 | Cabinet skeleton (Dashboard/Scout/Pipeline) | `jobhuntwow-app/frontend/src/pages/*` | already ours |
 

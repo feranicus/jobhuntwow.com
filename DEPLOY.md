@@ -1,59 +1,48 @@
-# Deploying JobHuntWOW ("Electronic")
+# Deploying JobHuntWOW
 
-## ONE command (PowerShell)
+One command, since 24 December 2026 the same for everybody. Why it changed: `docs/CICD_ONE_ROAD_MIGRATION.md`.
 
-```powershell
-cd "C:\Python SW\Linkedin Scraper\jobhuntwow-app"
+```
 python ship.py
 ```
 
-That is the whole deploy. It does, by itself:
+| Where | What | Stops the release |
+|---|---|---|
+| this PC | tests; learned answers and his resume go into candidate.md | a red test |
+| this PC | branch `ship/...`, pull request, wait for `quality-and-secrets` and every other check, merge | a red check, somebody's open question |
+| GitHub | build `jhw-web` once, beside the gate; sign it | the build |
+| GitHub | Ever Jobs: built only when its commit or our pins changed | never (the servers keep the one they run) |
+| GitHub | scan with Trivy, read the signature | a CRITICAL finding, a foreign image |
+| twin | deploy the same image, 28 checks, REBOOT, 28 checks, the panel | one missing or red check |
+| owner's PC | new `.env` lines to the server (names printed, values never); Electronic deployed and tested on the twin when `agent/` changed | a red agent |
+| GitHub | the owner's yes. `python ship.py` gives it for him | no yes |
+| production | `ship.py --promote`: newest commit only, backup, keep the running version, pull, check, **go back by itself** | anything |
+| GitHub | `ship.py --aftercare`: safe point, every page, security counts, the log to the owner | nothing, it reports |
+| owner's PC | the worker reaches the new site, resume pushed, the key's old copy deleted | |
 
-1. **preflight** — one SSH to the droplet (key auto-detected from `%USERPROFILE%\.ssh`).
-2. **ship** — tars the build context (`backend/`, `frontend/`, `Dockerfile.web`, `index.html`,
-   `docker-compose.web.yml`, `deploy/caddy/`) and scp's it to `/opt/jobhuntwow`.
-   `node_modules`, `dist`, `__pycache__`, `.git` and any `.env` are excluded.
-3. **secrets** — writes `/opt/jobhuntwow/.env` (chmod 600) over **stdin**, never in argv.
-4. **build ON THE DROPLET** — `docker compose -p jobhuntwow -f docker-compose.web.yml build`.
-   No registry, no GitHub, no CI wait.
-5. **start** — `up -d --force-recreate` (never `--remove-orphans`: shared host).
-6. **Caddy** — runs `deploy/fix_caddy.py` on the droplet: it parses the shared Caddyfile,
-   expands `{$DOMAIN}`, strips our hostnames out of any block that is not ours (this is what
-   removes the old static one-pager), re-appends our managed block, validates and reloads.
-   Other vhosts (videodead, cybergod.ai) are never touched; a timestamped `.bak` is kept.
-7. **verify** — tags the request and greps jhw-web's access log to PROVE public traffic reaches
-   the container, then asserts `/api/health` is JSON, `/` is the landing, `/login` is the SPA.
+Run it again at any time: it picks up the open branch, pull request or run. Two merges close together: the older waiting run
+is cancelled. A commit that did not get a yes in time can never replace a newer one.
 
-**GitHub is not involved.** `python ship.py` commits and pushes for source control as part of the ship; it is not
-part of deploying. Other verbs:
+**Emergency, GitHub is down:** `python ship.py --direct`. This PC deploys to the twin and to production and the servers compile,
+as every release did until 24 Dec 2026. The commit carries `[direct]`, so GitHub does not deploy it again.
 
-- `python jhw.py status` — is the public site our app?
-- `python diagnose_web.py` — who serves the domain, and how do events reach Grafana (section G)
-- `python probe_models.py` — ask the live endpoint which models answer, with status + timing
-- `python deploy/mailcheck.py --to you@x` — ask Google why OTP mail fails
-- `python jhw.py obs` — verify events reach Loki and install the Grafana dashboard
-- `python jhw.py logs --grep otp` — tail jhw-web
+**Going back:** `python ship.py --rollback [TAG]` from the PC, or on GitHub: Actions, pipeline, Run workflow, the older tag
+(first 12 characters of the commit). The data is not touched. Backups: `/var/backups/jhw/<time>/` on production, the last seven;
+every SQLite file is opened and counted after copying. They are on the same server: a copy elsewhere is still missing.
 
+**A second developer:** `python ship.py --add-developer LOGIN`. He clones, runs `gh auth login` and `python ship.py`. He gets no
+server key and no `.env`; from then on a change needs a review.
 
----
+| Rule | Where it is written |
+|---|---|
+| main: a pull request and a green gate; from two people on a review | `deploy/pipeline/shipflow.py` `protection()` |
+| environment `production`: waits for the owner | `governance()`, applied by the owner's own run |
+| environment `droplets`: holds `DROPLET_SSH_KEY`, only for main | `governance()`; `ci_key.py` finds or makes the key |
+| who must review what | `.github/CODEOWNERS` |
+| one release per server at a time | `teamlock.py`: production's lock is shared with herkos.net and s4biz.io, the twin has its own |
 
-# JobHuntWOW ("Electronic") — how www.jobhuntwow.com is built and deployed
-
-**Single source of truth. Everything below is code in this repo; GitHub builds it and ships it to the
-droplet. Nothing is built on the droplet. Nothing on the droplet is hand-edited.**
-
-## The one command
-
-```bash
-cd "C:\Python SW\Linkedin Scraper\jobhuntwow-app"
-python ship_web.py
-```
-
-That does all of it: preflight (git + `gh` + repo/remote, bootstrapping them if missing) -> refuse to
-push if a secret file got staged -> commit + push -> trigger and stream the deploy workflow -> verify
-`https://www.jobhuntwow.com/api/health` returns `200`. It is idempotent: re-run it any time.
-
-Requirement, once: the GitHub CLI installed and logged in (`gh auth login`).
+Actions logs are public. `--promote` and `--aftercare` print only their verdict there; the whole log is kept on production in
+`/opt/jobhuntwow/release-logs/` and sent by mail and Telegram.
 
 ## Architecture (one host, one image)
 
@@ -78,62 +67,12 @@ Browser --HTTPS--> www.jobhuntwow.com  (A-record -> droplet)
 - **Isolation.** VideoDead / Amnezia / colt-stack are never modified. Our vhost is a separate block
   delimited by `# jhw:jobhuntwow BEGIN/END` markers.
 
-## The pipeline (`.github/workflows/web-deploy.yml`)
+## What must exist once
 
-Runs on push to `main` touching `backend/**`, `frontend/**`, `Dockerfile.web`,
-`docker-compose.web.yml`, `deploy/caddy/**`, or the workflow itself - or via "Run workflow".
-
-1. **build** (`permissions: packages: write`) - GitHub builds `Dockerfile.web` and pushes
-   `ghcr.io/<owner>/jhw-web:latest` and `:<sha>` to GHCR, labelled
-   `org.opencontainers.image.source` so GHCR links the package to the repo (no "make public" click
-   needed; the deploy also `docker login`s with the workflow token).
-2. **deploy** (`permissions: packages: read`) - optional Tailscale hop, then SSH to the droplet to:
-   - `scp` `docker-compose.web.yml` + `deploy/caddy/jobhuntwow.caddy` to `/opt/jobhuntwow/`,
-   - write `/opt/jobhuntwow/.env` (chmod 600) from the `JHW_ENV_B64` secret, or keep the existing one
-     and fail loudly if there is none,
-   - `docker compose -p jobhuntwow -f docker-compose.web.yml pull && up -d --force-recreate`
-     (**never** the remove-orphans flag - it has deleted live sibling services in this fleet),
-   - strip the `# jhw:jobhuntwow BEGIN/END` block from the shared Caddyfile, re-append the committed
-     snippet, `caddy validate`, then `caddy reload --force` (restores the backup and fails if validate
-     fails, so a bad config can never take the site down),
-   - verify: image, single network, and the real proxy hop `caddy -> jhw-web:8000/api/health`
-     (**fatal** if it fails), then the public vhost (**warning only** - it depends on the DNS step).
-
-Every `ssh`/`scp` carries `-o ConnectTimeout=10 -o BatchMode=yes -o ServerAliveInterval=15
--o ServerAliveCountMax=4 -o StrictHostKeyChecking=accept-new`. A missing timeout once hung a deploy
-for 40 minutes.
-
-Rollback: re-run the workflow from an older commit, or set `WEB_TAG=<sha>` in `/opt/jobhuntwow/.env`
-and re-run. The `jhw_data` volume persists across image changes.
-
-## What you must set (once)
-
-### GitHub secrets - Settings -> Secrets and variables -> Actions -> *Secrets*
-
-| Secret | Required | What it is |
-|---|---|---|
-| `DROPLET_SSH_KEY` | **yes** | Private SSH key (PEM, whole file) that can log into the droplet. |
-| `DROPLET_HOST`    | yes*    | Droplet address for SSH, e.g. `64.225.108.200`. *Not needed if you set the `TAILNET_HOST` variable. |
-| `DROPLET_USER`    | no      | SSH user. Defaults to `root`. |
-| `JHW_ENV_B64`     | **yes** (first deploy) | **Base64 of your runtime `.env`** (`DO_INFERENCE_KEY`, `AGENT_PROXY_TOKEN`, `QWEN_MODEL`, ...). It is written to `/opt/jobhuntwow/.env` chmod 600 and never echoed. Omit it later to keep whatever is on the droplet. |
-| `TS_AUTHKEY`      | no      | Tailscale auth key, only if the droplet's `:22` is not reachable from GitHub runners. The step is skipped when empty. |
-
-`GITHUB_TOKEN` is built in - you do not create it.
-
-Make the base64 (do not paste the raw file into the secret box):
-
-```bash
-# macOS/Linux:  base64 -w0 .env
-# Windows PowerShell:
-[Convert]::ToBase64String([IO.File]::ReadAllBytes(".env"))
-```
-
-### GitHub variables - same page, *Variables* tab (optional)
-
-| Variable | Default | What it is |
-|---|---|---|
-| `TAILNET_HOST` | (unset) | Tailscale IP of the droplet; used instead of `DROPLET_HOST` when set. |
-| `JHW_NETWORK`  | `videodead_appnet` | The **existing external** Docker network the shared Caddy is on. |
+* The GitHub CLI, signed in: `gh auth login`.
+* The server key. `python ship.py` puts it into the environment `droplets` by itself; `python ship.py --fix-ci-key` makes and
+  proves a new one.
+* `/opt/jobhuntwow/.env` on the server. The owner's PC keeps it current; GitHub never holds it.
 
 ### DNS - the ONE irreducible human step
 
@@ -146,7 +85,7 @@ A    www    ->  <droplet public IP>
 
 Only the domain owner can do this; no script can mint DNS credentials. Until both records point at
 the droplet, Caddy cannot issue a certificate and `https://www.jobhuntwow.com` will not answer - the
-deploy still succeeds and prints a warning, and `ship_web.py`'s final check will report it.
+deploy still succeeds and prints a warning.
 
 **Remove any GitHub-Pages A-records (185.199.108-111.153) and the `www` CNAME to GitHub.** A domain
 half-claimed by GitHub Pages while DNS caches expire is exactly the 404/502 flip-flop that cost days
@@ -184,14 +123,14 @@ Either way the change is a **committed file + a re-run**, never an SSH edit.
 
 ## Files - what to edit for what
 
-| Want to change... | Edit this, then `python ship_web.py` |
+| Want to change... | Edit this, then `python ship.py` |
 |---|---|
 | The app itself (API, cabinet, chat) | `backend/app/**`, `frontend/src/**` |
 | The image (deps, build, entrypoint, SPA serving) | `Dockerfile.web` |
 | The container (limits, env, volumes, network) | `docker-compose.web.yml` |
 | The vhost / reverse proxy / TLS | `deploy/caddy/jobhuntwow.caddy` |
-| The pipeline | `.github/workflows/web-deploy.yml` |
-| Runtime secrets | the `JHW_ENV_B64` GitHub secret (never a file in git) |
+| The pipeline | `.github/workflows/pipeline.yml` |
+| Runtime secrets | `.env` on the owner's PC (never in git) |
 
 ## Security posture (enforced in the files above)
 
@@ -199,8 +138,8 @@ Either way the change is a **committed file + a re-run**, never an SSH edit.
 - No published ports at all - nothing on `0.0.0.0`.
 - `mem_limit: 1g`, `cpus: 1.0`; `json-file` logs capped at 3 x 10 MB.
 - `HEALTHCHECK` on `/api/health` in the image *and* in compose.
-- Secrets only in `/opt/jobhuntwow/.env` (chmod 600) and GitHub Actions secrets. Never `COPY`d into
-  a layer, never printed. `.env` is gitignored, and `ship_web.py` aborts if one is ever staged.
+- Secrets only in `/opt/jobhuntwow/.env` (chmod 600). Never `COPY`d into
+  a layer, never printed. `.env` is gitignored.
 - Not enabled (deliberately, and honestly): read-only root filesystem. It was not verified against
   this backend's write paths, and an unverified control is worse than a documented gap.
 
@@ -212,7 +151,7 @@ docker logs --tail 100 jhw-web
 docker inspect jhw-web -f '{{range $k,$v := .NetworkSettings.Networks}}{{$k}} {{end}}'   # must be ONE
 ```
 
-To change anything you found: edit the committed file and run `python ship_web.py`.
+To change anything you found: edit the committed file and run `python ship.py`.
 
 ## Backups
 
@@ -238,11 +177,11 @@ docker run --rm -v jobhuntwow_jhw_data:/d -v "$PWD":/b alpine tar czf /b/jhw_dat
 
 ## The twin's lock (2026-12-12)
 
-Two things deploy to and REBOOT the staging twin: `python ship.py` on the operator's PC, and the
-staging job of `.github/workflows/pipeline.yml` (started by ship.py's own push). Both take ONE lock
+Three things deploy to and REBOOT the staging twin: the staging job of `pipeline.yml`, the check of
+Electronic on the owner's PC (before the yes), and herkos.net's staging gate (since 24 Dec 2026). Both take ONE lock
 on the twin, `teamlock.TWIN_LOCK` = `/opt/jobhuntwow/.staging.lock`:
 
-- `ship.py` takes it BEFORE the push and releases it after the last twin check (in a `finally`).
+- `ship.py` takes it for the check of Electronic only (with `--direct`: before the push) and releases it in a `finally`.
 - The pipeline WAITS for it (`teamlock.py --acquire --wait 3600`) instead of rebooting the twin
   under a running ship. Expect the pipeline's staging job to show "HELD by <you>@<pc> - waiting"
   while your ship runs; that is the lock working.

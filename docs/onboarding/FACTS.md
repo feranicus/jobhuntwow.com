@@ -338,7 +338,13 @@ web onboarding / chat answer -> profiles.learn (source 'onboarding' / 'web')
 
 ## 8. Release
 
-### 8.1 `python ship.py --autopilot` (the website + the agent), phases in order (`ship.py`)
+### 8.0 `python ship.py` since 24 Dec 2026: the one road (`ship.py::do_road`, `deploy/pipeline/`)
+
+The PC opens a pull request, waits for the gate, merges and follows `pipeline.yml`: gate + build side by side, scan + signature,
+the twin with a reboot, the owner's yes, `ship.py --promote` (backup, pull, check, goes back by itself), `ship.py --aftercare`.
+Before the yes the owner's PC sends new `.env` lines and runs phase 7 below when `agent/` changed. Table: `docs/CICD.md`, part 0.
+
+### 8.1 `python ship.py --direct` (the emergency road; every release until 24 Dec 2026), phases in order
 
 1. `1/6 TESTS` - `do_tests()`: compile (77 files named in its list), ruff F821/F811/F822, then every suite and selftest; `authz` (every non-public route 401).
 2. learned answers merged into candidate.md (`learned_sync.py`), keys asked (`keyprompt.py`: Jev, Tailscale) - never under `--test`.
@@ -366,7 +372,7 @@ Gate checks (agent, 15): ap_browser_healthy, ap_stagehand_healthy, ap_worker_run
 |---|---|---|
 | `ci.yml` (CI) | push, pull_request, workflow_dispatch | `quality-and-secrets` - runs `python ship.py --test` in `Dockerfile.ci`, no secrets, `--network none`, read-only checkout |
 | `pipeline.yml` | push, workflow_dispatch | `gate -> build -> scan (CRITICAL stops) -> staging -> production` (approval environment, teamlock) |
-| `web-deploy.yml` | workflow_dispatch only | `build`, `deploy` |
+| `codeql.yml` | push, weekly | `analyze` |
 
 - gitleaks allowlist: 9 of at most 9 paths (`tests/test_secret_scan.py::MAX`).
 - `CLAUDE.md`: 39,951 bytes of a 40,000-byte budget (`tests/test_claude_md_size.py::BUDGET`); the history lives in `docs/decisions/`.

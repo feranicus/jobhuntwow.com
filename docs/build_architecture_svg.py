@@ -219,7 +219,7 @@ def left_column():
                 "'reject <job>' -> worker/skip-by-text; says 'Skipped' only when it ran",
                 "TICK NEEDED, READY FOR YOU, APPLIED"], "orange")]),
         ("HIS PC", "Windows; no Docker needed for the website", "grey", [
-            ("python ship.py --autopilot", ["the ONE command: tests, gates on the twin, deploy, verify, tag"], "host"),
+            ("python ship.py --autopilot", ["the ONE command: tests, pull request, then GitHub"], "host"),
             ("Tailscale exit node (home bridge)", ["sites that block the server see his home IP (route auto / home)"], "host")]),
     ]
     anchors = {}
@@ -436,8 +436,8 @@ def right_column():
         ("CI - .github/workflows (3)", "GitHub holds the code; the PC deploy is direct", "grey", [
             ("Workflows", [
                 "ci.yml quality-and-secrets: python ship.py --test in Dockerfile.ci, no secrets, --network none, read-only checkout",
-                "pipeline.yml: gate -> build -> scan (CRITICAL stops) -> staging -> production (approval + teamlock)",
-                "web-deploy.yml: manual only",
+                "pipeline.yml: gate + build -> scan + signature -> twin + reboot -> the owner's yes -> production (goes back by itself)",
+                "ship.py on the PC opens the pull request and follows; it deploys nothing (--direct = emergency)",
                 "gitleaks allowlist 9 of 9; CLAUDE.md 39,951 of 40,000 bytes"], "host")]),
     ]
     anchors = {}

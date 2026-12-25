@@ -99,17 +99,18 @@ budget.
 
 ## Release  (`python ship.py`)
 
-**ONE command releases the app.** It runs the test gates, pushes to GitHub, validates the change on a
-staging droplet that it **reboots**, deploys, verifies the code actually inside the running container,
-and tags a rollback point:
+**ONE command releases the app.** It runs the tests, opens a pull request, merges it when it is green and follows
+GitHub: build once, scan, test platform with a **reboot**, your yes, production. Production goes back by itself when the
+new version does not answer:
 
 ```
 python ship.py                  # the whole release
 python ship.py --test           # gates only
 python ship.py --rollback       # back to last-known-good, redeployed
+python ship.py --canary 30      # kept browser sessions on the next 30 jobs, then a comparison (docs/BROWSER_SESSIONS.md)
 ```
 
-`ship.py` calls `deploy_direct.py` directly — nothing is reimplemented. (NOTE: there is no
+This PC deploys nothing. GitHub is down? `python ship.py --direct`. (NOTE: there is no
 `jhw.py deploy` subcommand; this line used to claim there was, and that sent one operator to a
 command that does not exist. `python ship.py` is the deploy verb.) The check
 inventory, the four-model review panel, the governance rules and how to enable the staging droplet

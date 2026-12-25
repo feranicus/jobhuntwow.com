@@ -39,16 +39,16 @@ import struct
 import subprocess
 import sys
 
-# THE ONLY DELTA FROM THE SIBLING'S FILE IS THIS LINE: the repository. Same key (~/.ssh/colt_deploy
-# is the first candidate below and is already authorized on both droplets), same mechanism, same
-# code - cybergod.ai's ci_key.py, copied rather than re-derived, on the operator's instruction:
-# "stop inventing america from scratch just reuse one to one same key and mechanism".
+# THE ONLY DELTA FROM THE SIBLING'S FILE IS THIS LINE: the repository. Copied one-to-one, never re-derived.
 REPO = os.environ.get("REPO", "feranicus/jobhuntwow.com")
 HOST = os.environ.get("DROPLET_HOST", "64.225.108.200")
 USER = os.environ.get("DROPLET_USER", "root")
 
-# The key setup_github_cicd.py generates, then the general-purpose one ship.py deploys with.
-CANDIDATES = [os.path.join(os.path.expanduser("~"), ".ssh", "colt_deploy"),
+# The key --fix-ci-key mints for GitHub, then the one setup_github_cicd.py generates, then the general-purpose ones.
+# colt_ci was missing here until 24 Dec 2026: the ship found the operator's own key first, which has a passphrase, and
+# said "no usable key on this PC" while the right one lay beside it.
+CANDIDATES = [os.path.join(os.path.expanduser("~"), ".ssh", "colt_ci"),
+              os.path.join(os.path.expanduser("~"), ".ssh", "colt_deploy"),
               os.path.join(os.path.expanduser("~"), ".ssh", "id_ed25519"),
               os.path.join(os.path.expanduser("~"), ".ssh", "id_rsa")]
 
@@ -422,15 +422,43 @@ def environments_used_by_workflows(root=None):
     return out
 
 
-def secret_names(repo=REPO, runner=None):
-    """The repository secret NAMES (never values - GitHub cannot return them). None = unknown."""
-    d = _gh_json(["api", "repos/%s/actions/secrets?per_page=100" % repo], runner=runner)
+#: The GitHub environment that holds everything able to reach a server. Only main may use it, so a branch of a
+#: developer (whose workflow file he can edit) never sees the key.
+ENV = "droplets"
+
+
+def secret_names(repo=REPO, runner=None, env=None):
+    """The repository (or environment) secret NAMES (never values - GitHub cannot return them). None = unknown."""
+    where = "environments/%s" % env if env else "actions"
+    d = _gh_json(["api", "repos/%s/%s/secrets?per_page=100" % (repo, where)], runner=runner)
     if not isinstance(d, dict):
         return None
     return {s.get("name") for s in d.get("secrets") or [] if s.get("name")}
 
 
-def push_value(name, value, repo=REPO, runner=None):
+#: What a failed write may say on a console: fixed sentences, chosen by what the answer contains. The answer itself
+#: comes out of a call that had the secret in hand, so it is compared and never printed (CodeQL, PR 27).
+_WHY = (("not installed", "the GitHub CLI is not installed here: winget install GitHub.cli"),
+        ("not authenticated", "the GitHub CLI is not signed in: gh auth login"),
+        ("disappeared", "the key file disappeared"), ("no value", "there is no value to write"),
+        ("403", "GitHub refused it: this account may not write it"), ("404", "GitHub does not know that place"))
+
+
+def why(answer):
+    for needle, sentence in _WHY:
+        if needle in (answer or ""):
+            return sentence
+    return "GitHub did not accept it"
+
+
+def places(rows):
+    """The labels of scopes() or push_everywhere(), rebuilt from a fixed list for the same reason."""
+    have = {r[0] for r in rows}
+    return [p for p in ("organization", "repository", "environment:production", "environment:staging", "environment:droplets")
+            if p in have]
+
+
+def push_value(name, value, repo=REPO, runner=None, env=None):
     """gh secret set NAME, for a plain value. Same doctrine as push(): BYTES on stdin, never argv
     (argv is visible in `ps` and shell history) and never text mode (a TextIOWrapper rewrites
     "\\n" as "\\r\\n" on Windows - the 2026-10-15 libcrypto incident). (ok, detail)."""
@@ -446,10 +474,10 @@ def push_value(name, value, repo=REPO, runner=None):
         def runner(cmd, stdin_bytes):
             r = subprocess.run(cmd, input=stdin_bytes, capture_output=True, timeout=120)
             return r.returncode, ((r.stdout or b"") + (r.stderr or b"")).decode("utf-8", "replace")
-    rc, out = runner(["gh", "secret", "set", name, "--repo", repo], data)
+    rc, out = runner(["gh", "secret", "set", name, "--repo", repo] + (["--env", env] if env else []), data)
     if rc != 0:
         return False, (out or "gh exited %d" % rc).strip()[:300]
-    return True, "%s set on %s" % (name, repo)
+    return True, "%s set on %s%s" % (name, repo, " (environment: %s)" % env if env else "")
 
 
 def push(path, repo=REPO, runner=None, env=None):
@@ -490,18 +518,36 @@ def push(path, repo=REPO, runner=None, env=None):
     return True, "%s set on %s%s" % (SECRET, repo, " (environment: %s)" % env if env else "")
 
 
+def jobs_without_environment(root=None):
+    """["file.yml"] whose key-reading jobs outnumber its environments: they read the repository's copy."""
+    import glob
+    import re as _re
+    root = root or os.path.dirname(os.path.abspath(__file__))
+    res = []
+    for f in sorted(glob.glob(os.path.join(root, ".github", "workflows", "*.yml"))):
+        with open(f, encoding="utf-8", errors="replace") as fh:
+            src = fh.read()
+        # one block per job: two spaces, a name, a colon
+        for job in _re.split(r"(?m)^  (?=[A-Za-z0-9_-]+:\s*$)", src.split("\njobs:", 1)[-1])[1:]:
+            if "secrets.DROPLET_SSH_KEY" in job and not _re.search(r"(?m)^    environment:", job):
+                res.append(os.path.basename(f))
+    return res
+
+
 def push_everywhere(path, repo=REPO, runner=None, api=None):
     """Set the secret in EVERY scope the deploy jobs can read. (ok, [detail, ...]).
 
-    The repository scope is always written. Every environment a DROPLET_SSH_KEY-using workflow
+    The repository scope is written only while a job reads the key without naming an environment. Every environment a DROPLET_SSH_KEY-using workflow
     declares is ALSO written, because an environment secret silently overrides the repository one
     and that is exactly how a correct fix kept failing. Writing the same proven key into each scope
     makes them agree, which is the only way to have one effective value when GitHub insists on
     several homes.
     """
     details = []
-    ok_all, detail = push(path, repo, runner)
-    details.append(("repository", ok_all, detail))
+    ok_all = True
+    if jobs_without_environment():
+        ok_all, detail = push(path, repo, runner)
+        details.append(("repository", ok_all, detail))
     targets = list(environments_used_by_workflows())
     for label, where in scopes(repo, api):
         if label.startswith("environment:") and where not in targets:
@@ -516,10 +562,9 @@ def push_everywhere(path, repo=REPO, runner=None, api=None):
 def find_key(explicit=None):
     if explicit:
         return explicit if os.path.exists(explicit) else None
-    for c in CANDIDATES:
-        if os.path.exists(c):
-            return c
-    return None
+    here = [c for c in CANDIDATES if os.path.exists(c)]
+    # One GitHub can use, if there is one; else the first, so the caller can say what is wrong with it.
+    return next((c for c in here if parses(c)[0] is True), here[0] if here else None)
 
 
 def check(path):

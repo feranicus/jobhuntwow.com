@@ -193,6 +193,74 @@ def sync_candidate_from_baseline(path: str = CAND, say=print) -> list:
         return []
 
 
+PORTFOLIO_URL = "https://feranicus.github.io/feranicus/"
+DOCS_MD = os.path.join(HERE, "agent", "userdata", "candidate_documents.md")          # gitignored: the repository is public
+DOCS_OUT = os.path.join(HERE, "agent", "userdata", "documents")                     # gitignored too
+# facts that belong to nobody else's form: his birth date and the employers' bank lines
+_PRIVATE = re.compile(r"(?m)^.*\b(?:IBAN|BIC|Bankleitzahl|Kontonummer|Konto-Nr)\b.*$|\s*,?\s*\bborn (on|in)\b[^.;\n]{0,30}?\d{4}|\b[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){3,7}(?: ?[A-Z0-9]{1,3})?\b|\bgeb(oren|\.)[^.;\n]{0,25}?\d{4}", re.I)
+
+
+def docs_dir() -> str:
+    return _env("JHW_DOCS_DIR") or os.path.join(os.path.expanduser("~"), "Downloads", "Resumes and positions", "Additional documents")
+
+
+def page_text(html: str) -> str:
+    import html as H
+    s = re.sub(r"(?is)<(script|style|svg|head)\b.*?</\1>", " ", html)
+    s = re.sub(r"(?i)</?(p|div|li|h\d|section|article|br|tr)\b[^>]*>", "\n", s)
+    return re.sub(r"\n\s*\n+", "\n", re.sub(r"[ \t]+", " ", H.unescape(re.sub(r"<[^>]+>", " ", s)))).strip()
+
+
+def sync_documents(say=print, src: str = "", md: str = DOCS_MD, out: str = DOCS_OUT, opener=None) -> list:
+    """HIS SPECIAL DOCUMENTS (2026-12-25, his order): the letters, certificates and the portfolio page become text the answer book
+    reads BEFORE he is asked, and the PDF letters themselves are there when a form wants a reference. A source that cannot be read
+    today keeps the text it had. -> what changed. Never raises."""
+    import shutil
+    src, changed = src or docs_dir(), []
+    try:
+        try:
+            with open(md, encoding="utf-8") as fh:
+                old = dict(re.findall(r"(?ms)^## (.+?)\n(.*?)(?=^## |\Z)", fh.read()))
+        except OSError:
+            old = {}
+        new = dict(old)
+        try:
+            with (opener or urllib.request.urlopen)(urllib.request.Request(PORTFOLIO_URL, headers={"User-Agent": "Mozilla/5.0"}), timeout=20) as r:
+                t = page_text(r.read(2_000_000).decode("utf-8", "replace"))
+            if len(t) > 2000:
+                new["Portfolio page " + PORTFOLIO_URL] = t
+        except Exception as e:
+            say("  portfolio page: not read (%s) - the text from last time stays" % type(e).__name__)
+        names = sorted(n for n in os.listdir(src) if n.lower().endswith((".pdf", ".docx"))) if os.path.isdir(src) else []
+        if not names:
+            say("  special documents: nothing in %s - what was read before stays" % src)
+        for n in names:
+            try:
+                t = baseline_text(os.path.join(src, n)).strip()
+            except Exception:
+                t = ""
+            if len(t) > 100:
+                new[n] = t
+            elif n not in new:
+                say("  [!] %s is a picture without text - it can be attached, not read" % n)
+            if not re.search(r"portfolio|resume|\bcv\b", n, re.I):         # these have their own upload boxes
+                to = os.path.join(out, n)
+                if not os.path.exists(to) or os.path.getsize(to) != os.path.getsize(os.path.join(src, n)):
+                    os.makedirs(out, exist_ok=True)
+                    shutil.copy2(os.path.join(src, n), to)
+                    changed.append("file " + n)
+        new = {k: re.sub(r"(?m)^#", " #", _PRIVATE.sub("", v)).strip() + "\n\n" for k, v in new.items()}
+        changed += [k for k in new if new[k].strip() != (old.get(k) or "").strip()]
+        if changed:
+            with open(md + ".part", "w", encoding="utf-8", newline="\n") as fh:
+                fh.write("# His documents as text, made by learned_sync.py. The CV wins where they differ.\n\n" + "".join("## %s\n%s" % (k, new[k]) for k in sorted(new)))
+            os.replace(md + ".part", md)
+        say("  special documents: %d read%s" % (len(new), ", new: " + "; ".join(changed) if changed else ", nothing new"))
+    except Exception as e:
+        say("  [!] special documents not read: %s: %s" % (type(e).__name__, str(e)[:120]))
+    return changed
+
+
 def push_baseline(say=print, poster=None, base: str = "", token: str = "") -> str:
     """HIS BASELINE RESUME (2026-12-20): agent/userdata/baseline_resume.pdf|docx|txt (gitignored - it carries his
     contact details) is pushed to jobhw.org when it CHANGED, and every tailor of his leads with it from then on.

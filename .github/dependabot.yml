@@ -1,0 +1,20 @@
+version: 2
+# Pinned versions need somebody who raises them. Each update is a pull request and passes the same gate.
+updates:
+  - package-ecosystem: "github-actions"
+    directories: ["/", "/.github/actions/ssh-key"]
+    schedule: { interval: "weekly" }
+    groups: { actions: { patterns: ["*"] } }
+  - package-ecosystem: "pip"
+    directories: ["/backend", "/agent"]
+    schedule: { interval: "weekly" }
+    open-pull-requests-limit: 3
+    groups: { python: { patterns: ["*"] } }
+  - package-ecosystem: "npm"
+    directory: "/frontend"
+    schedule: { interval: "weekly" }
+    open-pull-requests-limit: 3
+    groups: { npm: { patterns: ["*"] } }
+  - package-ecosystem: "docker"
+    directory: "/"
+    schedule: { interval: "weekly" }

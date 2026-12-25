@@ -707,6 +707,19 @@ async def _clear_overlay(page) -> str:
     return done
 
 
+_KEEP = {"ctx": None, "dir": "", "task": None}
+
+
+async def _keep_last() -> None:
+    """The private window's session, once more before the window closes."""
+    if _KEEP["task"]:
+        _KEEP["task"].cancel()
+    if _KEEP["dir"]:
+        import session_keep as _SK
+        await _SK.save(_KEEP["ctx"], _KEEP["dir"])
+    _KEEP.update(ctx=None, dir="", task=None)
+
+
 async def _connect(pw):
     browser = await pw.chromium.connect_over_cdp(CDP_URL)
     ACTION_TIMEOUT = int(os.getenv("JHW_ACTION_TIMEOUT", "8000"))
@@ -716,7 +729,11 @@ async def _connect(pw):
         # THE HOME BRIDGE (2026-12-12): the site refuses the twin's address. A NEW context whose traffic
         # goes through his PC (CDP Target.createBrowserContext proxyServer - Playwright's per-context
         # proxy, which works over connect_over_cdp). It shows in noVNC as its own window.
-        ctx = await browser.new_context(proxy={"server": _bridge})
+        # It closes with the engine and took its session along every time; with JHW_KEEP_DIR it starts with the last one.
+        import session_keep as _SK
+        _kd = _SK.engine_dir()
+        ctx = await browser.new_context(proxy={"server": _bridge}, **_SK.context_args(_kd))
+        _KEEP.update(ctx=ctx, dir=_kd, task=_SK.autosave(ctx, _kd))
         await ctx.new_page()
         print(f"[llm_driver] home bridge: this application runs in a browser context behind {_bridge}", flush=True)
     # AUDITED 2026-08-16: `page.set_default_timeout(8000)` was set INSIDE the per-step action loop, so
@@ -3027,6 +3044,7 @@ async def run(facts: str, resume_path: str = "",
         r["note"] = f"llm_driver error: {e}"
         print(f"[llm_driver] EXIT: unhandled error: {str(e)[:160]}", flush=True)
     finally:
+        await _keep_last()
         if browser:
             try: await browser.close()
             except Exception: pass

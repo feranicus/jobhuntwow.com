@@ -38,7 +38,8 @@ ENV_FROM_AGENT = ["TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID", "JHW_WORKDAY_EMAIL",
                   "JHW_ATS_PASSWORD",    # his one ATS-account password -> atscreds' default (never in git)
                   # THE HOME BRIDGE (2026-12-12): a Tailscale node on the twin whose HTTP proxy leaves
                   # through HIS PC (the exit node), for the sites that refuse a datacenter address
-                  "TS_AUTHKEY", "JHW_EXIT_NODE"]
+                  "TS_AUTHKEY", "JHW_EXIT_NODE",
+                  "JHW_PERSISTENT_PROFILE"]   # 1 = kept browser sessions always, 0 = never, absent = only in a canary
 
 
 def read_env(path: str) -> dict:
@@ -534,6 +535,22 @@ echo '== reboots'; last -x reboot shutdown 2>/dev/null | head -4
 echo '== tailscale log, last 15 lines'; docker logs --tail 15 jhw-ap-tailscale 2>&1 | cut -c1-200
 echo SNAPSHOT_END
 """
+
+
+def canary(what: str, say, runner=None) -> int:
+    """`python ship.py --canary N|report|off`: one command in the worker on the twin. Nothing is deployed or restarted."""
+    args = {"off": "off", "report": "report"}.get(what, "start %d" % int(what) if what.isdigit() else "")
+    if not args:
+        say("[X] --canary takes a number of jobs, report or off")
+        return 2
+    if runner is None:
+        import estate
+        sys.path.insert(0, os.path.join(HERE, "deploy", "stagegate"))
+        import gate as g
+        runner = lambda sh: g.ssh_script(sh, host=estate.staging_host(), timeout=90, retries=1)  # noqa: E731
+    out, err, rc = runner("docker exec jhw-ap-worker python3 /agent/flows/canary.py " + args)
+    say((out or "").strip() or "[X] the worker did not answer: %s" % (err or "").strip()[-200:])
+    return rc
 
 
 def snapshot(say, runner=None) -> str:

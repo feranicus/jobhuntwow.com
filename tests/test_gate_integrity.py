@@ -415,9 +415,12 @@ check("boot_id" in nocomments(GATE_SRC) and "random/boot_id" in GATE_SRC,
 # ============================================================== 11-12  ship.py governance
 print("\n[11-12] ship.py: the gate gates, and the deploy is not reimplemented")
 sh = nocomments(SHIP_SRC)
+# 24 Dec 2026: `python ship.py` alone goes through GitHub (tests/test_road.py). These are the promises of the emergency
+# road, `python ship.py --direct`, which is the code every release used until then.
+check(re.search(r"if not a\.direct:\s+return do_road\(a\)", sh), "without --direct this PC deploys nothing")
 main_src = sh[sh.index("def main("):]
 i_stage = main_src.index("do_stage(")
-i_deploy = main_src.index("do_deploy()")
+i_deploy = main_src.index("do_deploy()", i_stage)
 check(i_stage < i_deploy, "the staging gate runs BEFORE the production deploy")
 check('return 2' in main_src[i_stage:i_deploy] and 'gate_res == "NO-GO"' in main_src,
       "a NO-GO returns exit 2 before the deploy is reached")
@@ -482,7 +485,7 @@ check("nothing to commit - pushing anyway" in sh,
       "droplet has no independent history")
 check("tag_known_good" in sh and "last-known-good" in sh and "--rollback" in SHIP_SRC,
       "a verified release writes a safe point, and there is a rollback path to it")
-check(sh.index("tag_known_good()") > sh.index("do_verify()"),
+check(main_src.index("tag_known_good()") > main_src.index("do_verify()"),
       "the safe point is tagged only AFTER verification (never tag an unverified state)")
 
 # NO-GO must actually stop the release. Functional, with the expensive stages stubbed out.
@@ -494,6 +497,8 @@ _saved = (ship.do_tests, ship.do_git, ship.do_stage, ship.do_deploy, ship.do_ver
 # A suite never takes the REAL twin lock (it would ssh the twin from his PC) - stubbed, restored below.
 _saved_twin = ship._twin_lock_take
 ship._twin_lock_take = lambda a: None
+_saved_dlock = ship._deploy_lock
+ship._deploy_lock = lambda: __import__("contextlib").nullcontext(True)      # nor production's
 import autopilot_deploy as _apd_snap  # noqa: E402
 _saved_snap = _apd_snap.snapshot
 _apd_snap.snapshot = lambda say, runner=None: ""      # nor photograph the real twin over ssh
@@ -506,7 +511,7 @@ try:
     ship.do_deploy = lambda: calls.append("deploy") or True
     ship.do_verify = lambda: calls.append("verify") or True
     ship.tag_known_good = lambda: calls.append("tag") or "t"
-    sys.argv = ["ship.py"]
+    sys.argv = ["ship.py", "--direct"]
 
     ship.do_stage = lambda reboot_test=True: ("NO-GO", "the twin failed 3 checks")
     rc = ship.main()
@@ -519,6 +524,12 @@ try:
     check(rc == 0 and calls == ["deploy", "verify", "tag"],
           "SKIP: the release continues (loudly unvalidated) - an unprovisioned twin must not block "
           "the operator (calls=%r)" % calls)
+
+    calls.clear()
+    ship._deploy_lock = lambda: __import__("contextlib").nullcontext(False)
+    rc = ship.main()
+    check(rc == 2 and not calls, "production held by another release: nothing is deployed (calls=%r)" % calls)
+    ship._deploy_lock = lambda: __import__("contextlib").nullcontext(True)
 
     calls.clear()
     ship.do_stage = lambda reboot_test=True: ("GO", "clean")
@@ -545,7 +556,7 @@ try:
         _apd.ensure_token = lambda: "t" * 32
         ship.pack_fingerprint = lambda: "fp"
         ship.do_stage = lambda reboot_test=True: ("GO", "clean")
-        sys.argv = ["ship.py", "--autopilot"]
+        sys.argv = ["ship.py", "--direct", "--autopilot"]
         calls.clear()
         _apd.stage = lambda say, reboot_test=True: calls.append("ap_stage") or False
         _apd.worker_reached_production = lambda say: calls.append("ap_reach") or True
@@ -564,7 +575,7 @@ try:
         check(rc == 0 and calls == ["ap_stage", "deploy", "verify", "ap_reach", "tag"],
               "green: the worker is gated FIRST, production after it, the tag LAST - nothing is deployed after the checks (calls=%r)" % calls)
         calls.clear()
-        sys.argv = ["ship.py", "--autopilot", "--no-stage"]
+        sys.argv = ["ship.py", "--direct", "--autopilot", "--no-stage"]
         rc = ship.main()
         check(rc == 2 and "deploy" not in calls,
               "--autopilot with --no-stage is refused: the worker lives on the twin (calls=%r)" % calls)
@@ -572,6 +583,7 @@ try:
         (_apd.ensure_token, _apd.stage, _apd.worker_reached_production) = _ap_saved
 finally:
     ship._twin_lock_take = _saved_twin
+    ship._deploy_lock = _saved_dlock
     _apd_snap.snapshot = _saved_snap
     (ship.do_tests, ship.do_git, ship.do_stage, ship.do_deploy, ship.do_verify,
      ship.pack_fingerprint, ship.tag_known_good, sys.argv) = _saved

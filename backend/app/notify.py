@@ -85,9 +85,40 @@ def telegram(text, markdown=False):
     return ok
 
 
-def email(subject, body, to=None):
+def telegram_document(filename, data, caption=""):
+    """Send a FILE to every configured chat (sendDocument, multipart). Plain caption, no Markdown:
+    a log line full of `_` and `*` would make Telegram reject the whole upload as bad entities."""
+    if os.environ.get("ALERT_DELIVERY", "1") == "0" or not TG_TOKEN:       # the staging twin never messages him
+        return False
+    import uuid
+    ok = False
+    for chat in _tg_chats():
+        try:
+            b = uuid.uuid4().hex
+            parts = []
+            for k, v in (("chat_id", str(chat)), ("caption", (caption or "")[:1024])):
+                parts.append(('--%s\r\nContent-Disposition: form-data; name="%s"\r\n\r\n%s\r\n'
+                              % (b, k, v)).encode("utf-8"))
+            parts.append(('--%s\r\nContent-Disposition: form-data; name="document"; filename="%s"\r\n'
+                          'Content-Type: application/octet-stream\r\n\r\n'
+                          % (b, filename.replace('"', "_"))).encode("utf-8"))
+            parts.append(data)
+            parts.append(("\r\n--%s--\r\n" % b).encode("utf-8"))
+            req = urllib.request.Request(
+                "https://api.telegram.org/bot%s/sendDocument" % TG_TOKEN, data=b"".join(parts),
+                headers={"Content-Type": "multipart/form-data; boundary=%s" % b})
+            with urllib.request.urlopen(req, timeout=60) as r:
+                ok = (r.status == 200) or ok
+        except Exception as e:
+            _log(evt="alert_delivery", channel="telegram_document", chat=str(chat), result="error",
+                 err=repr(e)[:160])
+    return ok
+
+
+def email(subject, body, to=None, attachments=None):
     """Gmail API (HTTPS). SMTP is blocked outbound on this droplet — do not 'fix' this to SMTP.
-    `to` may be a comma list or a python list; every recipient gets it."""
+    `to` may be a comma list or a python list; every recipient gets it.
+    `attachments`: [(filename, bytes, maintype, subtype)]."""
     if to is None:
         to = ALERT_MAILS
     if isinstance(to, str):
@@ -105,6 +136,8 @@ def email(subject, body, to=None):
         msg = EmailMessage()
         msg["Subject"] = subject[:200]; msg["From"] = GMAIL_SENDER; msg["To"] = to
         msg.set_content(body)
+        for fn, data, maintype, subtype in (attachments or []):
+            msg.add_attachment(data, maintype=maintype, subtype=subtype, filename=fn)
         info = json.loads(base64.b64decode(GMAIL_SA_B64))
         creds = service_account.Credentials.from_service_account_info(
             info, scopes=["https://www.googleapis.com/auth/gmail.send"], subject=GMAIL_SENDER)

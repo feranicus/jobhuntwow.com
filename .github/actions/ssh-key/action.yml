@@ -48,5 +48,9 @@ runs:
           exit 1
         fi
 
+        # FOR EVERY ssh ON THIS RUNNER. Seven of our scripts name no key and rely on ssh finding one, as it does on a PC;
+        # on a runner it found nothing. One line here instead of the same three in each of them.
+        printf 'Host *\n  IdentityFile %s\n' '${{ inputs.path }}' > /home/runner/.ssh/config && chmod 600 /home/runner/.ssh/config
+
         ssh-keyscan -H "${DROPLET_HOST:-64.225.108.200}" >> /home/runner/.ssh/known_hosts 2>/dev/null || true
         ssh-keyscan -H "${STAGING_HOST:-165.245.244.174}" >> /home/runner/.ssh/known_hosts 2>/dev/null || true

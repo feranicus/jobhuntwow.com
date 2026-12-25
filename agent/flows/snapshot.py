@@ -124,7 +124,12 @@ async def take_live(page, reason: str) -> dict:
         except Exception:
             png = b""
         d = os.path.join(out, "snapshots", re.sub(r"[^\w.-]", "_", item), time.strftime("%Y%m%d-%H%M%S"))
-        return _write(d, facts, await page.content(), png, await page.context.storage_state())
+        state = await page.context.storage_state()
+        try:
+            state = dict(state, tab=await page.evaluate(TAB_JS))
+        except Exception:
+            pass
+        return _write(d, facts, await page.content(), png, state)
     except Exception as e:
         print("[snapshot] the engine could not save its page: %s: %s" % (type(e).__name__, str(e)[:120]), flush=True)
         return {}
@@ -151,7 +156,12 @@ def take(cdp: str, out_dir: str, item_id: str, reason: str, host_hint: str = "",
             except Exception:
                 png = b""
             facts.update(reason=reason, item=item_id, ts=time.time())
-            return _write(d, facts, page.content(), png, page.context.storage_state())
+            state = page.context.storage_state()
+            try:
+                state = dict(state, tab=page.evaluate(TAB_JS))
+            except Exception:
+                pass
+            return _write(d, facts, page.content(), png, state)
     except Exception as e:
         print("[snapshot] could not save: %s: %s" % (type(e).__name__, str(e)[:120]), flush=True)
         return {}
@@ -181,10 +191,16 @@ def site_only(state: dict, url: str) -> dict:
     return {"cookies": ck, "origins": og}
 
 
+TAB_JS = """() => { const o = {}; try { for (let i = 0; i < sessionStorage.length; i++) { const k = sessionStorage.key(i);
+  o[k] = sessionStorage.getItem(k); } } catch (e) {} return {origin: location.origin, items: o}; }"""
+
+
 def write_session(state: dict, url: str, d: str) -> str:
     """-> 'saved N cookie(s)' / the reason it was not. Never raises, never logs a value."""
     try:
         st = site_only(state, url)
+        if (state or {}).get("tab"):
+            st["tab"] = state["tab"]                 # sessionStorage of this one tab: where a wizard keeps its step
         path = os.path.join(d, "session.json")
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
@@ -237,6 +253,14 @@ def restore(cdp: str, snap: dict, fill_js: str = "", select_js: str = "", connec
                     except Exception:
                         pass
             page.goto(res["url"], wait_until="domcontentloaded", timeout=45000)
+            tab = st.get("tab") or {}
+            if tab.get("items"):
+                # only on the very origin it came from; the page then starts again with its own step in place
+                try:
+                    if page.evaluate("(t)=>{if(location.origin!==t.origin)return false;for(const k in t.items)sessionStorage.setItem(k,t.items[k]);return true}", tab):
+                        page.goto(res["url"], wait_until="domcontentloaded", timeout=45000)
+                except Exception:
+                    pass
             page.wait_for_timeout(1500)
             for f in (snap.get("filled") or []):
                 lab, val, typ = str(f.get("label") or ""), str(f.get("value") or ""), str(f.get("type") or "")

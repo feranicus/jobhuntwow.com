@@ -92,7 +92,7 @@ This repository ships two things that run in different places. Name the product 
 
 | product | runs on | command | needs |
 |---|---|---|---|
-| the **website** (jobhw.org: Job Scout, Pipeline, Tailor, the Electronic chat) | production droplet `64.225.108.200` | `python ship.py` | nothing local; the image is built on the droplet |
+| the **website** (jobhw.org: Job Scout, Pipeline, Tailor, the Electronic chat) | production droplet `64.225.108.200` | `python ship.py` | nothing local; GitHub builds the image |
 | **Electronic** (the 24/7 apply agent) + the website | staging twin `165.245.244.174` + production | `python ship.py --autopilot` | nothing local |
 | the **local apply sandbox** (Chromium + noVNC on a PC) | your machine | `python jhw.py local` | Docker Desktop |
 
@@ -137,7 +137,7 @@ python ship.py --autopilot -m "French veto at hand-off too"
 | command | when |
 |---|---|
 | `python ship.py --test` | the gates, nothing committed or deployed |
-| `python ship.py` | a website-only change (no agent code touched) |
+| `python ship.py` | everything, website and agent |
 
 Everything else (`--no-stage`, `--no-reboot`, `--rollback`, `--override-panel`, `--fix-ci-key`) belongs
 to the maintainer. Each one skips or weakens a protection that exists because something went wrong
@@ -150,8 +150,8 @@ once. `--autopilot --no-stage` is refused outright, because the agent lives on t
 | workflow | starts on | what it does |
 |---|---|---|
 | `ci.yml` | push, pull request | `quality-and-secrets`: runs `python ship.py --test` in `Dockerfile.ci`, no secrets, `--network none`, read-only checkout, gitleaks first |
-| `pipeline.yml` | push, manual | gate, build once, scan (a CRITICAL finding stops it), staging on the twin, production behind an approval environment, all under the same lock |
-| `web-deploy.yml` | manual only | the old single deploy; kept manual so one push never deploys twice |
+| `pipeline.yml` | push, manual | gate + build, scan + signature (a CRITICAL finding stops it), the twin with a reboot, the owner's yes, production (goes back by itself), aftercare |
+| `codeql.yml` | push, weekly | code scanning, results under Security |
 
 `quality-and-secrets` is the name the branch ruleset requires. It runs the operator's own test phase,
 never a YAML copy of it.
@@ -273,9 +273,9 @@ When a rule in `CLAUDE.md` matters and you want the story, search `docs/decision
 
 ```
 python ship.py --test          gates only, nothing committed
-python ship.py                 the website: test, push, twin gate, deploy, verify, tag
-python ship.py --autopilot     the website and Electronic
-python ship.py --autopilot -m "msg"   the same, with a commit message
+python ship.py                 test, pull request, merge, follow GitHub to production; Electronic ships by itself when agent/ changed
+python ship.py -m "msg"        the same, with a message
+python ship.py --direct        emergency only: GitHub is down
 python jhw.py local            the local apply sandbox (Docker Desktop)
 python jhw.py doctor           diagnose the local sandbox
 gh run list --limit 5          recent CI runs

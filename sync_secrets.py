@@ -153,7 +153,7 @@ def main() -> None:
             print("      python sync_secrets.py --ssh-key C:\\path\\to\\droplet_key")
         if "TS_AUTHKEY" in todo:
             print("      python sync_secrets.py --ts-authkey tskey-auth-...   (mint a fresh one)")
-    print("\nNext:  python ship_web.py")
+    print("\nNext:  python ship.py")
 
 
 if __name__ == "__main__":

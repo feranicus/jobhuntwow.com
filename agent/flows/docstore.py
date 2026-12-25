@@ -20,7 +20,7 @@ ALLOWED = (".pdf", ".doc", ".docx", ".png", ".jpg", ".jpeg", ".txt", ".odt")
 PREFIX = "FILE:"
 
 KINDS = {
-    "reference": r"arbeitszeugnis|zwischenzeugnis|zeugnis|referenz|reference|recommendation|empfehlung|"
+    "reference": r"arbeitszeugnis|zwischenzeugnis|zeugnis|referenz|refer+ence|recommendation|empfehlung|"
                  r"testimonial|letter of recommendation|employment (?:certificate|letter)",
     "certificate": r"zertifikat|certificate|certification|certified|aws certified|ccna|ccnp|ccie|pmp|prince2|itil|cissp",
     "diploma": r"diplom|diploma|degree|bachelor|master|abschluss|transcript|studium|university|hochschule",
@@ -45,12 +45,24 @@ def safe_name(name: str) -> str:
     return stem + ext
 
 
-def load(out: str = "") -> list:
+def given() -> list:
+    """The files that came with his profile (userdata/documents, put there by learned_sync.sync_documents). Older than anything
+    he sends in Telegram, so what he sends wins. A standby slot has its own userdata and never sees them."""
+    d = os.path.join(os.path.dirname(os.getenv("JHW_PROFILE", "/agent/userdata/candidate.md")), "documents")
+    try:
+        names = sorted(os.listdir(d))
+    except OSError:
+        return []
+    return [{"name": n, "path": os.path.join(d, n), "kinds": sorted(kinds_of(n)), "ident": bool(_IDENT.search(n)), "ts": 0} for n in names if n.lower().endswith(ALLOWED)]
+
+
+def load(out: str = "", all_=False) -> list:
     try:
         d = json.load(open(os.path.join(doc_dir(out), "index.json"), encoding="utf-8"))
-        return [x for x in d if isinstance(x, dict) and os.path.isfile(x.get("path", ""))]
+        mine = [x for x in d if isinstance(x, dict) and os.path.isfile(x.get("path", ""))]
     except Exception:
-        return []
+        mine = []
+    return (given() if all_ else []) + mine
 
 
 def save(name: str, data: bytes, label: str = "", out: str = "") -> dict:
@@ -107,7 +119,7 @@ def pick(box_label: str, out: str = "") -> str:
     want = kinds_of(box_label)
     if not want:
         return ""
-    for r in reversed(load(out)):          # append order IS age order (ts ties within a second)
+    for r in reversed(load(out, all_=True)):          # append order IS age order (ts ties within a second)
         if r.get("ident"):
             continue
         if want & set(r.get("kinds") or []):

@@ -609,7 +609,13 @@ a median baseline that excludes today; a model called for the first time today i
 
 ## 18. Release: ship.py, the gates, CI
 
-### 18.1 `python ship.py --autopilot`
+### 18.0 `python ship.py`: the one road, since 24 December 2026
+
+The PC opens a pull request, waits for the gate, merges and follows GitHub: gate and build side by side, scan and signature, the
+twin with a reboot, the owner's yes, production (backup, pull, check, back by itself), aftercare. Electronic is tested on the twin
+before the yes when `agent/` changed; no flag is needed. The table is in `docs/CICD.md`, part 0.
+
+### 18.1 `python ship.py --direct`: the emergency road
 
 ```
  1/6  TESTS          77 files compiled, ruff F821/F811/F822, every suite and selftest, authz audit
@@ -656,8 +662,8 @@ at most 9), `tests/test_claude_md_size.py` (`CLAUDE.md` at 39,951 of 40,000 byte
 | workflow | trigger | jobs |
 |---|---|---|
 | `ci.yml` | push, pull request, manual | `quality-and-secrets`: `python ship.py --test` in `Dockerfile.ci` (Python 3.12, ruff, no Node, no Playwright), no secrets, `--network none`, read-only checkout |
-| `pipeline.yml` | push, manual | gate, build once, scan (CRITICAL stops it), staging on the twin, production behind an approval environment, both under the twin lock |
-| `web-deploy.yml` | manual only | build, deploy |
+| `pipeline.yml` | push, manual | cancel older waiting runs, gate, build once, Ever Jobs, scan + signature, staging on the twin, the owner's yes, production, aftercare |
+| `codeql.yml` | push, weekly | code scanning, results under Security |
 
 ---
 

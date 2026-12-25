@@ -6,8 +6,8 @@ MEASURED on his Telegram export: 526 messages since August. 253 asked something 
 operate this page" (an Indeed button, a pop-up, a sign-in, a captcha). So the door to his phone has two jobs:
   1  kind()  - WHAT IS THIS MESSAGE? Page trouble is the engine's problem: never a message, the job is parked with
      its reason. A captcha is one TICK NEEDED line from the worker, never a question. A code he alone receives rings.
-  2  write() - a real question goes to one model WITH ALL HIS DOCUMENTS: candidate.md, the portfolio, the LinkedIn
-     export, this job's cover letter and posting. "Do you have blockchain experience?" has an answer in there; when
+  2  write() - a real question goes to one model WITH ALL HIS DOCUMENTS: candidate.md, the portfolio page, his reference letters and
+     certificates (candidate_documents.md, made by learned_sync.sync_documents), the LinkedIn export, this job's cover letter and posting. "Do you have blockchain experience?" has an answer in there; when
      it does not, the honest answer ("no direct experience, the closest is ...") is an answer too.
 
 HE IS STILL THE ONLY ONE WHO ANSWERS: a salary his file does not cover, a self-declaration, a legal status, an ID
@@ -31,7 +31,7 @@ PROXY = os.getenv("JHW_PROXY_BASE", "http://backend:8000/v1").rstrip("/")
 TOKEN = os.getenv("AGENT_PROXY_TOKEN", "none")
 MODELS = [m for m in os.getenv("JHW_BOOK_MODELS", "jhw-content,jhw-answer2,jhw-answer3").split(",") if m]
 TIMEOUT = float(os.getenv("JHW_BOOK_TIMEOUT", "40"))
-CAP = 46000
+CAP = 110000            # all his sources together are about 90,000 characters; at 46,000 the last ones were cut off unseen
 
 # ------------------------------------------------------------------------------------------- 1  what is it
 _CODE = re.compile(r"(verification|security|one-?time|6-?digit|e-?mailed( you)?( a)?) ?code|code (from|we sent|sent to)", re.I)
@@ -84,7 +84,8 @@ def dossier(base: str = "") -> str:
         if m and m.group(1).strip():
             body = "\n".join(ln for ln in m.group(1).splitlines() if not re.match(r"\s*(#|- (date_of_birth|id_number_policy|past_employers))", ln))
             out.append("[%s]\n%s" % (s, body.strip()))
-    for n, t in (("project_portfolio.md", "PROJECT PORTFOLIO"), ("candidate_linkedin.md", "LINKEDIN (supplement: the CV above wins)")):
+    for n, t in (("project_portfolio.md", "PROJECT PORTFOLIO"), ("candidate_documents.md", "HIS PORTFOLIO PAGE, REFERENCE LETTERS AND CERTIFICATES"),
+                 ("candidate_linkedin.md", "LINKEDIN (supplement: the CV above wins)")):
         x = read(n).strip()
         if x:
             out.append("[%s]\n%s" % (t, x))

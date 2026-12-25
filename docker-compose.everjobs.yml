@@ -3,8 +3,8 @@
 # 39 ATS (Workday, Personio, SuccessFactors, Taleo, Phenom, iCIMS ... - per company, via
 # companySlug) and 15 company career APIs. jhw-web calls it at http://ever-jobs:3001.
 #
-# BUILT ON THE DROPLET from a PINNED commit (EVER_JOBS_SHA, set by deploy_direct.py, which
-# downloads that exact tarball into ./ever-jobs-src). Nothing here tracks a moving branch.
+# Built on GitHub from a PINNED commit (deploy_direct.EVER_JOBS_SHA) and pulled; only `ship.py --direct` builds it here,
+# from ./ever-jobs-src. Nothing here tracks a moving branch.
 # Its own compose project (jobhuntwow-everjobs): jhw-web's `up --force-recreate` never touches it,
 # and a failed build of this one never stops the site.
 #
