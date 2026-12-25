@@ -741,6 +741,8 @@ async def drive(data: dict, resume_path: str = "", ats_url: str = "", answer_fn=
 
         # ---- FILES.
         r["stage"] = "files"
+        import onefile as ONE
+        resume_path, cover_path = await ONE.choose(page, resume_path, cover_path, log=_log)
         if await _attach(page, r"resume/?cv", resume_path):
             r["filled"].append("resume")
             await page.wait_for_timeout(1500)

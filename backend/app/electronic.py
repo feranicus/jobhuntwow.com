@@ -1565,6 +1565,31 @@ def artifacts(job_id: str, email: str = Depends(require_user)):
     return {"job_id": job_id, "files": files, "manifest": manifest}
 
 
+def one_file(email: str, job_id: str) -> bytes:
+    """The cover letter and the resume of this job as ONE PDF, the letter first (2026-12-25). Joined when it is asked for, so
+    it is always made of the two files that are on the card now. ValueError when one of them is missing or unreadable."""
+    import io
+    from pypdf import PdfReader, PdfWriter
+    d = job_dir(email, job_id)
+    names = sorted(f for f in (os.listdir(d) if os.path.isdir(d) else []) if f.endswith(".pdf"))
+    out = PdfWriter()
+    for kind in ("cover_letter", "resume"):
+        hit = [f for f in names if f.startswith(kind)]
+        if not hit:
+            raise ValueError("no %s PDF on this card" % kind)
+        try:
+            pages = PdfReader(os.path.join(d, hit[0])).pages
+            if not len(pages):
+                raise ValueError("no pages")
+            for p in pages:
+                out.add_page(p)
+        except Exception as e:
+            raise ValueError("%s: %s" % (hit[0], type(e).__name__))
+    b = io.BytesIO()
+    out.write(b)
+    return b.getvalue()
+
+
 @router.get("/artifacts/{job_id}/{filename}")
 def artifact(job_id: str, filename: str, email: str = Depends(require_user)):
     """Download one generated file. Path traversal is impossible: the name is allow-listed."""

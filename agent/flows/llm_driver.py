@@ -243,6 +243,13 @@ ENUM_JS = r"""
         if(x.length>=3&&x.length<=220&&!GENERIC.test(x))t=x;}
     }
     return (t||own).replace(/[*]+\s*$/,'').trim().slice(0,70);};
+  // THE QUESTION OF A RADIO, AND ITS GROUP (2026-12-25). Every radio was read alone: with "No" chosen, "Yes" counted as an empty
+  // required field, and a model ticked "Yes" over his own "No" (US work permit). A group is one field.
+  const groupOf=(el)=>el.name?[...document.querySelectorAll('input[type=radio]')].filter(x=>x.name===el.name&&x.form===el.form):[el];
+  const askOf=(el)=>{const g=groupOf(el);const root=el.closest('fieldset,[role=radiogroup]');let t=root?clean((root.querySelector('legend')||{}).innerText||root.getAttribute('aria-label')||''):'';
+    let up=el;for(let k=0;k<8&&up&&!t;k++){up=up.parentElement;if(!up||up.tagName==='FORM'||up.tagName==='BODY')break;
+      if(!g.every(x=>up.contains(x)))continue;let x=clean(up.innerText);for(const o of g)x=x.replace(clean(lab(o)),' ');x=clean(x);if(x.length>3&&x.length<500)t=x;}
+    return t.slice(0,200);};
   const cssOf=(el)=>{const q=(v)=>String(v).replace(/["\\]/g,'\\$&');
     // a component repeats its id on the host AND on the input inside: '#first-name-input' matched two
     if(hostOf(el)) return el.id?el.tagName.toLowerCase()+'#'+CSS.escape(el.id):(el.name?el.tagName.toLowerCase()+'[name="'+q(el.name)+'"]':'');
@@ -275,6 +282,8 @@ ENUM_JS = r"""
       text:(el.innerText||(hostOf(el)&&el.tagName==='BUTTON'?hostOf(el).innerText:'')||'').replace(/\s+/g,' ').trim().slice(0,50),
       val:(el.value||'').slice(0,40),
       checked:(el.type==='checkbox'||el.type==='radio')?!!el.checked:undefined,
+      question:el.type==='radio'?askOf(el):undefined,
+      chosen:el.type==='radio'?(groupOf(el).filter(x=>x.checked).map(lab)[0]||undefined):undefined,
       placeholder:el.getAttribute('placeholder')||'',
       arr:isArr(el)||undefined,
       css:cssOf(el),
@@ -289,12 +298,14 @@ ENUM_JS = r"""
     if(el.type==='hidden'||el.type==='file'||el.disabled)return;
     const req = el.required || el.getAttribute('aria-required')==='true' ||
                 /\*/.test((el.closest('.form-group,.field,li,div')||{innerText:''}).innerText.slice(0,120)) ||
-                /[*\u2731]\s*$|\(required\)|\(erforderlich\)|pflichtfeld/i.test(lab(el));
+                /[*\u2731]\s*$|\(required\)|\(erforderlich\)|pflichtfeld/i.test(lab(el)) ||
+                (el.type==='radio'&&/[*\u2731]|\brequired\b/i.test(askOf(el)));
     if(!req)return;
+    if(el.type==='radio'){const g=groupOf(el);if(g.some(x=>x.checked)||g.find(vis)!==el)return;}
     const empty = (el.type==='checkbox'||el.type==='radio') ? !el.checked : !String(el.value||'').trim();
     if(empty){
       const idx = el.getAttribute('data-jhw-idx');
-      missing.push({i: idx===null?null:Number(idx), label: lab(el).slice(0,60), type: el.type||el.tagName});
+      missing.push({i: idx===null?null:Number(idx), label: (el.type==='radio'?askOf(el)||lab(el):lab(el)).slice(0,60), type: el.type||el.tagName});
     }
   });
   // Validation messages, EACH TIED TO THE FIELD IT BELONGS TO. A bare list of strings
@@ -877,6 +888,9 @@ async def _typeahead(page, css: str, want: str, label: str = "") -> dict:
     is never to stall on a site whose list is simply missing the right answer.
     """
     want = (want or "").strip()
+    if re.search(r"address|location|where .*(based|live)", label or "", re.I) and re.search(r"\d", want):
+        # A LIST OF TOWNS IS SEARCHED BY THE TOWN (2026-12-25): "Hermann-J.-Bach-Weg 16" was cut to "Herm" and gave "Hermanus, South Africa"
+        want = str(_defaults().get("city") or "").strip() or want
     ladder, seen = [], set()
     for p in (want, want[:4], want[:3], want[:2]):
         p = p.strip()
@@ -1262,6 +1276,38 @@ async def confirm_now(page, r: dict, when: str) -> bool:
 AUTOSUBMIT = os.getenv("JHW_AUTOSUBMIT", "1").lower() not in ("0", "false", "no")
 
 
+CONSENT_JS = r"""
+() => { const T = e => ((e && e.innerText) || '').replace(/\s+/g, ' ').trim(); const out = [];
+  for (const e of document.querySelectorAll('input[type=checkbox]')) {
+    if (e.checked || e.disabled) continue;
+    const l = (e.labels && e.labels[0]) || e.closest('label'); const b = (l || e).getBoundingClientRect();
+    if (b.width < 2 || b.height < 2) continue;
+    const t = T(l) || T(e.parentElement);
+    const must = e.required || e.getAttribute('aria-required') === 'true' || /[*\u2731]|\brequired\b|erforderlich|pflicht/i.test(t);
+    const asks = /privacy|datenschutz|terms|conditions|personal (data|details|information)|process my|application/i.test(t) &&
+                 /\b(agree|accept|consent|confirm|acknowledge|have read|zustimm|einverstanden|gelesen|akzeptier)/i.test(t);
+    if (!must || !asks || /newsletter|marketing|future (jobs|opportunities|vacancies)|talent (pool|community)|job alerts/i.test(t)) continue;
+    e.click(); if (!e.checked && l) l.click();
+    out.push((e.checked ? '' : 'NOT TICKED: ') + t.slice(0, 90)); }
+  return out; }
+"""
+
+
+async def tick_consents(page) -> int:
+    """THE BOX EVERY EMPLOYER DEMANDS (2026-12-25, Wrangu: Submit pressed, "Must be accepted"). Only a REQUIRED privacy / terms box, never
+    a newsletter or a talent pool. His file says agree_to_terms: Yes."""
+    try:
+        if KN is not None and not str(KN.load()[0].get("agree_to_terms") or "").lower().startswith("yes"):
+            return 0
+        got = await page.evaluate(CONSENT_JS) or []
+    except Exception as e:
+        print(f"[llm_driver] consent boxes not read ({type(e).__name__})", flush=True)
+        return 0
+    for t in got:
+        print(f"[llm_driver] required consent ticked: {t!r}", flush=True)
+    return len(got)
+
+
 async def _submit(page, r: dict) -> bool:
     """Click Submit and PROVE it went through — and REFUSE while a required field is empty.
 
@@ -1276,6 +1322,8 @@ async def _submit(page, r: dict) -> bool:
     The Workday path has had this guard since `presubmit.py` was written; this driver never got it.
     The docstring already claimed "never called while anything is unresolved" — a comment is not a
     guard."""
+    if AUTOSUBMIT:
+        await tick_consents(page)
     try:
         blank = [b for b in (r.get("_missing") or []) if b][:8]
         if blank:
@@ -1514,7 +1562,8 @@ _PROF_KEYS = (
     (r"phone|telefon|mobile|handy",                                  ("phone",)),
     (r"linkedin",                                                    ("linkedin",)),
     (r"github",                                                      ("github",)),
-    (r"web ?site|homepage|portfolio",                                ("website",)),
+    (r"portfolio",                                                   ("portfolio", "website")),
+    (r"web ?site|homepage",                                          ("website",)),
     (r"^city|^town|location \(city\)|^ort$",                         ("city",)),
     (r"^country|^land$",                                             ("country",)),
     (r"street|^address|adresse",                                     ("address",)),
@@ -1703,9 +1752,17 @@ async def _schema_prefill(page, r: dict, url: str, ats: str, employer: str, fact
         return
     if not fields:
         return
+    if KN is not None:
+        KN.note_region([f.get("label") for f in fields])
     prof, defaults = _profile(data), _defaults()
 
     def det(label, f):
+        if re.match(r"\s*current location\b", label or "", re.I):
+            return str((prof.get("basics") or {}).get("location") or ""), "profile"      # where he IS, on a US form too
+        if KN is not None and re.search(r"(mailing|postal|full) address", label or "", re.I):
+            got = KN.answer(label, [], employer=employer)
+            if got[0]:
+                return got                                    # the whole address, not only its first line
         v = _us_answer(label)
         if v:
             return v, "us_presence"
@@ -2272,6 +2329,10 @@ async def run(facts: str, resume_path: str = "",
             # with a file chip, and "the first input" becomes the cover-letter box.
             by_kind = {"resume": next((p_ for p_ in wanted if "resume" in _os.path.basename(p_)), ""),
                        "cover": next((p_ for p_ in wanted if "cover" in _os.path.basename(p_)), "")}
+            import onefile as ONE
+            if by_kind["resume"] and by_kind["cover"] and await page.locator('input[type="file"]').count():
+                by_kind["resume"], by_kind["cover"] = await ONE.choose(page, by_kind["resume"], by_kind["cover"],
+                                                                       log=lambda t: print("[llm_driver] " + t, flush=True))
             att = r.setdefault("_attached", {})
             try:
                 inputs = page.locator('input[type="file"]')
@@ -3020,6 +3081,12 @@ async def run(facts: str, resume_path: str = "",
                     except Exception:
                         await page.select_option(sel, value=want)
                 elif a == "click":
+                    if str((_el or {}).get("type", "")).lower() == "radio" and (_el or {}).get("chosen") and not (_el or {}).get("checked"):
+                        # AN ANSWERED QUESTION IS NOT RE-ANSWERED BY A MODEL
+                        print(f"[llm_driver]      -> REFUSED: this question is answered already ({_el['chosen']!r})", flush=True)
+                        facts += (f"\n({str(_el.get('question') or '')[:80]!r} is ALREADY answered with {_el['chosen']!r}. "
+                                  "That is the candidate's answer. Do not change it.)")
+                        continue
                     if str((_el or {}).get("type", "")).lower() in ("checkbox", "radio"):
                         res = await page.evaluate(CHECK_JS, {"sel": sel}) or {}
                         if res.get("ok"):

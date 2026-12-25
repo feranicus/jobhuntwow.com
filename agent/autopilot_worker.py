@@ -722,6 +722,22 @@ def place_documents(item: dict, files: list, opener=None) -> bool:
         with open(tmp, "wb") as fh:
             fh.write(data)
         os.replace(tmp, os.path.join(OUT, dst))
+    # ONE FILE WITH BOTH, for forms with one upload box. Without it the CV goes in alone, as before.
+    one = os.path.join(OUT, "application.pdf")
+    for old in (one, one + ".of"):
+        if os.path.exists(old):
+            os.remove(old)
+    try:
+        data = call("/api/autopilot/worker/artifact/%s/application.pdf" % item["id"], raw=True, opener=opener)
+        if bytes(data or b"")[:5] == b"%PDF-":
+            _flows()
+            import onefile as ONE
+            with open(one, "wb") as fh:
+                fh.write(data)
+            with open(one + ".of", "w", encoding="utf-8") as fh:
+                fh.write(ONE.mark(os.path.join(OUT, "resume.pdf"), os.path.join(OUT, "cover_letter.pdf")))
+    except Exception as e:
+        log("[warn] letter and CV as one file: %s: %s" % (type(e).__name__, str(e)[:100]))
     with open(os.path.join(OUT, ".tailored_for"), "w", encoding="utf-8") as fh:
         fh.write(hashlib.sha1(item["url"].encode()).hexdigest()[:16])
     return True

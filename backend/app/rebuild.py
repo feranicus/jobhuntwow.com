@@ -242,6 +242,44 @@ async def _read_posting(card: dict) -> tuple:
                  % (len(stored), note or "no link") if url else "the card's title and employer only - it has no link"), ""
 
 
+def refresh_names(owner: str) -> int:
+    """Unsent cards whose documents name a site that is gone: printed again from their own saved text, same file names, no
+    model and no cost (backend names.py). -> how many. A card that fails keeps its files and is named in the log."""
+    import tempfile
+    from . import tracker as _t, electronic as _el, documents as _d, names as _n
+    n = 0
+    for row in _t.rows(email=owner, limit=20000):
+        jid = str(row.get("job_id") or "")
+        if not jid or int(row.get("sent_ts") or 0) > 0 or _t.canon_stage(row.get("stage") or "tailored") != "tailored":
+            continue
+        d = _el.job_dir(owner, jid)
+        tp = os.path.join(d, "tailored.json")
+        try:
+            with open(tp, encoding="utf-8") as fh:
+                raw = fh.read()
+            if not _n.stale(raw):
+                continue
+            cur, m = _n.current(json.loads(raw)), _manifest(owner, jid)
+            old = [str(f) for f in m.get("files") or []]
+            with tempfile.TemporaryDirectory(dir=d) as tmp:
+                got = _d.write_all(cur.get("resume"), cur.get("cover"), tmp, photo=_el._photo_path(owner) if m.get("photo_used") else "")
+                if got.get("errors"):
+                    raise ValueError(str(got["errors"])[:200])
+                for new in got["files"].values():
+                    kind, ext = ("cover_letter" if "cover_letter" in os.path.basename(new) else "resume"), os.path.splitext(new)[1]
+                    for name in [f for f in old if f.startswith(kind) and f.endswith(ext)][:1]:
+                        os.replace(new, os.path.join(d, os.path.basename(name)))
+            _el._write_json(tp, cur)                       # last: a run that was cut is done again
+            n += 1
+        except FileNotFoundError:
+            continue
+        except Exception as e:
+            say(owner, "      %s: the old web address could not be replaced (%s: %s)" % (jid, type(e).__name__, str(e)[:160]))
+    if n:
+        say(owner, "=== %d unsent card(s) printed again with today's web address (no model was used)" % n)
+    return n
+
+
 async def rebuild_one(owner: str, job: dict, profile: str, generate=None) -> tuple:
     """(ok, why). The SAME path as the worker's tailor: in place, the search's baseline, the card's own posting."""
     from . import tracker as _t, electronic as _el, jd_ingest as _ji, autopilot as _ap, llm_meter as _lm
@@ -301,6 +339,10 @@ async def run(owner: str, generate=None, limit: int = 0) -> dict:
             await backfill_locations(owner)
         except Exception as e:
             say(owner, "=== the location check failed (%s: %s) - continuing without it" % (type(e).__name__, str(e)[:160]))
+        try:
+            await asyncio.to_thread(refresh_names, owner)
+        except Exception as e:
+            say(owner, "=== the web addresses were not checked (%s: %s)" % (type(e).__name__, str(e)[:160]))
         jobs = [j for j in plan(owner) if j["job_id"] not in gave_up]
         if limit:
             jobs = jobs[:limit]
@@ -374,6 +416,7 @@ async def scheduler():
                 if o in _running:
                     continue
                 await backfill_locations(o)          # a 'Remote' card may be a US job: ask its posting first
+                await asyncio.to_thread(refresh_names, o)     # a web address that is gone leaves the unsent documents
                 if plan(o):
                     await run(o)
         except Exception as e:

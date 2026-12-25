@@ -64,6 +64,36 @@ def load(path: str = "") -> tuple:
     return _CACHE["facts"], _CACHE["employers"]
 
 
+# A SITE THAT IS GONE IS NEVER TYPED (2026-12-25). Same table as backend/app/names.py; tests/test_planet_form.py compares them.
+RETIRED_SITES = {"cybergod.ai": "herkos.net"}
+_RETIRED = re.compile(r"(?i)\b(www\.)?(%s)\b" % "|".join(re.escape(k) for k in RETIRED_SITES))
+
+
+def fresh(s):
+    """PURE. The answer with every retired web address replaced (old answers, recordings and essays still name it)."""
+    return _RETIRED.sub(lambda m: RETIRED_SITES[m.group(2).lower()], s) if isinstance(s, str) else s
+
+
+_FORM_US = re.compile(r"(authori[sz]ed|eligible|legally able|permitted) to work in (the )?(u\.?\s?s\.?(a\.?)?|united states)(?![a-z])"
+                      r"|(reside|live|located) in (the )?(u\.?\s?s\.?(a\.?)?|united states)(?![a-z])", re.I)
+
+
+def form_region(questions) -> str:
+    """PURE. 'US' when the form itself asks about working or living in the US. The board had said only "Remote", so Planet's form
+    got his German number and his euro figure."""
+    return "US" if any(_FORM_US.search(str(q or "")) for q in questions or []) else ""
+
+
+def note_region(questions) -> str:
+    """Sets the region for the rest of this run when nobody knew it. -> the region in force."""
+    if not os.getenv("JHW_JOB_REGION", "").strip():
+        got = form_region(questions)
+        if got:
+            os.environ["JHW_JOB_REGION"] = got
+            print("[known] this form asks about working in the US: his US phone, address and figure are used", flush=True)
+    return os.getenv("JHW_JOB_REGION", "")
+
+
 def norm(s: str) -> str:
     s = re.sub(r"<[^>]+>", " ", str(s or "")).lower().replace("’", "'")
     s = re.sub(r"[*✱:]+|\((required|erforderlich|optional)\)|\bthis field is required\b", " ", s)
@@ -118,7 +148,8 @@ _EXACT = [
     (r"(year of graduation|graduation( year| date)?|end (date )?year|abschlussjahr)", ("graduation_year",)),
     (r"(education )?start (date )?year", ("education_start_year",)),
     (r"(github|git hub)( ?(profile|url|link|username))*|(the )?link to your github( profile)?", ("github",)),
-    (r"(personal )?(website|web ?site|homepage)( ?(url|link))?", ("website",)),
+    (r"(online |your |link to (your )?)?portfolio( ?(url|link|website|site))*", ("portfolio", "website")),
+    (r"(personal |other )?(website|web ?site|homepage)( ?(url|link))?", ("website",)),
     (r"(id|identity|passport|national id)( ?(no|number|card|nr))*( ?/ ?(id|passport)( ?(no|number|nr))*)?\.?|id no\. ?/ ?passport no", ("id_number_policy",)),
     (r"(referred by|referrer|referral name|name of (the )?(referrer|employee who referred you)|who referred you( .{0,30})?)", ("referred_by_answer",)),
     (r"(core |main |primary )?(tech(nology)? )?stack( .{0,40})?", ("core_stack",)),
@@ -387,7 +418,14 @@ def answer(question: str, options: list | None = None, employer: str = "", facts
         return out(fact("reason_for_leaving"), "he has not left")
     if re.search(r"(currently|presently) (employed|working)\b(?! (at|for|by|with))|current employment status|derzeit (beschäftigt|angestellt)", q):
         return out(fact("currently_employed"), "employment status")
-    if re.search(r"\b(references?|referees?|referenzen)\b", q) and not re.search(r"letter|zeugnis|upload|attach|number|code|job ref", q):
+    if re.search(r"\b(mailing|postal|home|street|full) address\b|postanschrift", q) and not re.search(r"e-?mail", q) and not options:
+        # "Please share your mailing address for future REFERENCE" was answered "References are available upon request"
+        town = " ".join(x for x in (fact("postal_code"), fact("city")) if x)
+        parts = [fact("address_line"), town, fact("country")]
+        if region == "US" and facts.get("us_company"):
+            parts = [facts["us_company"], fact("address_line"), "%s, %s %s" % (fact("city"), facts.get("us_state_code", ""), fact("postal_code")), "USA"]
+        return (", ".join(x for x in parts if x), "his address") if parts[0] else ("", "")
+    if re.search(r"\b(references?|referees?|referenzen)\b", q) and not re.search(r"letter|zeugnis|upload|attach|number|code|job ref|(future|for your|for) reference\b", q):
         n = "2" if re.search(r"\b(2|second|two)\b.{0,12}(name|company|title|position|link|contact)|reference (#|no\.? ?)?2", q) and not re.search(r"at least two|two (professional )?ref", q) else "1"
         part = "link" if re.search(r"linkedin|link|url", q) else "company" if re.search(r"company|employer|organi", q) else "title" if re.search(r"title|position|role", q) else "name" if re.search(r"\bname\b", q) else ""
         if part and not re.search(r"names? (and|of|&)|contact details|details of", q):

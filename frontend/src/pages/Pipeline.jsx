@@ -97,7 +97,11 @@ export default function Pipeline() {
       setNote("");
     }
   }
-  useEffect(() => { load(); }, []);
+  useEffect(() => {
+    load();
+    const job = new URLSearchParams(window.location.search).get("job");      // from a job's screen on Job Scout
+    if (job) openCard(job);
+  }, []);
 
   /* ONE move, whatever started it (drop or select). Optimistic, then verified, then reverted on
      failure — never left showing something the server did not accept. */

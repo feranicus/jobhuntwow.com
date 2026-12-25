@@ -680,6 +680,10 @@ function JobDetail({ id, onBack }) {
         {!(txt(d.state) === "rejected" && txt(d.why).startsWith("Rejected by you")) && !rejOpen &&
           <button className="btn sm ghost" style={{ color: "#c0392b" }} title="you decided against this job (or the employer said no) - asks why, then rejects it here and on your Pipeline"
             onClick={() => setRejOpen(true)}>I rejected it myself</button>}
+        {/* THE SAME JOB ON THE BOARD (2026-12-25, his order): in every state, also after a rejection */}
+        {txt(d.job_id)
+          ? <a className="btn sm ghost" href={"/pipeline?job=" + encodeURIComponent(txt(d.job_id))} title="opens this job's card in the Pipeline">Job in Pipeline</a>
+          : <span className="page-sub" style={{ margin: 0 }}>no Pipeline card yet (it gets one when its documents are made)</span>}
         {hmsg && <span className="page-sub" style={{ margin: 0 }}>{hmsg}</span>}
       </div>
       {rejOpen && (

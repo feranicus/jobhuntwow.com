@@ -181,7 +181,8 @@ def sync_candidate_from_baseline(path: str = CAND, say=print) -> list:
         sys.path.insert(0, os.path.join(HERE, "backend"))
         from app import baseline as _bl
         md = open(path, encoding="utf-8").read()
-        new, changes = _bl.sync_candidate(md, baseline_text(files[0]))
+        from app import names as _names
+        new, changes = _bl.sync_candidate(md, _names.current(baseline_text(files[0])))     # his CV file still names the old site
         if new != md:
             with open(path + ".part", "w", encoding="utf-8", newline="") as f:
                 f.write(new)

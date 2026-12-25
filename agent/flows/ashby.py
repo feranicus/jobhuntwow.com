@@ -555,6 +555,11 @@ async def _upload_files(page, resume_path: str, cover_path: str = "") -> list:
     filled = []
     want = []
     if resume_path and os.path.isfile(resume_path):
+        import onefile as ONE
+        _letter = cover_path or os.path.join(os.path.dirname(resume_path), "cover_letter.pdf")
+        _one, _ = await ONE.choose(page, resume_path, _letter if os.path.isfile(_letter) else "", log=lambda t: _log("  " + t))
+        resume_path = _one
+    if resume_path and os.path.isfile(resume_path):
         want.append(("resume", resume_path, re.compile(r"^\s*Resume\s*\*?\s*$", re.I),
                      re.compile(r"resume|cv\b|curriculum", re.I)))
     else:
@@ -1693,6 +1698,8 @@ async def drive(data: dict, resume_path: str = "", answer_fn=None, asker=None,
                 facts = None
             async def ladder(q, options):
                 return await answer_fn(q, options, data) if answer_fn else ""
+            if facts:
+                KN.note_region([f["q"] for f in await FORM.read(page)])
             left = await FORM.settle(page, facts, ladder)
             _log("  form: %s" % ("not readable as an Ashby form" if left is None else "every required question is answered" if not left else "still open: %s" % left))
             return left
