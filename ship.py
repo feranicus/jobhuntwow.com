@@ -1,30 +1,30 @@
 #!/usr/bin/env python3
 """ship.py - THE one command that releases JobHuntWOW. Everything else is a building block.
 
-    python ship.py
+    python ship.py          THE ROAD, the same for every developer (24 Dec 2026)
 
-    1/6  TESTS         requirements parse - py_compile - ruff F821/F811/F822 - the test suites
-    2/6  COMMIT+PUSH   ALWAYS pushes, even with nothing new to commit (GitHub is the source of truth)
-    3/6  STAGING GATE  deploy to the twin - health - REBOOT IT - health - completeness - AI panel
-    4/6  DEPLOY WEB    deploy_direct.py (ONE ssh session, builds on the droplet)
-    5/6  VERIFY        the public site AND the sha256 of the code INSIDE the running container
-    6/6  SAFE POINT    move `last-known-good`, write a dated `good-*` tag, push both
+    on this PC     tests - branch - pull request - the green gate - merge - then it follows GitHub
+    on GitHub      build once - scan + signature - test platform with REBOOT - the owner's yes - production - aftercare
+    on this PC     (owner) before the yes: new settings to the server, the apply agent on the twin
+                   (owner) after it: his resume, the worker reaches the site, the server key leaves the repository
+
+This PC deploys nothing. Production goes back to the version before by itself when the new one does not answer.
+Run it again at any time: it picks up the branch, the pull request or the run that is open.
 
 Flags NARROW it; they never split it (CLAUDE.md operating principle: one orchestrator, one command).
-    --test           stop after 1/6
-    --no-stage       skip the staging gate (say out loud that you did)
-    --no-reboot      run the staging gate without the reboot test (faster and WEAKER)
-    --rollback [TAG] reset to last-known-good (or TAG) and redeploy that exact state
-    -m "message"     commit message
+    --test             stop after the tests
+    --no-local-tests   skip the tests here (GitHub runs the same ones before the merge)
+    --override-panel   promote a GREEN test platform although the review panel says no
+    --direct           EMERGENCY: GitHub is down. This PC deploys to the twin and to production, as before 24 Dec 2026
+    --no-stage --no-reboot   only with --direct
+    --rollback [TAG]   reset to last-known-good (or TAG) and redeploy that exact state from this PC
+    --add-developer X  invite the GitHub user X
+    --canary N|report|off   kept browser sessions on the next N jobs, compared with the N before (docs/BROWSER_SESSIONS.md)
+    -m "message"       commit message
+Used by pipeline.yml, never by hand: --promote TAG [--going-back], --aftercare
 
-WHY DEPLOY IS DIRECT AND PUSH IS STILL MANDATORY
-------------------------------------------------
-GitHub is the source of truth for CODE and is NOT in the deploy path: no GHCR, no CI wait, no second
-source of truth (that is settled in CLAUDE.md and DEPLOY.md). But a commit that never leaves the PC
-is not a backup, and the droplet has no independent history - it is always rebuilt FROM the repo. So
-this pushes on every run, unconditionally, and only the IMAGE BUILD stays on the droplet.
-`git remote -v` for this checkout is https://github.com/feranicus/jobhuntwow.com.git, and that is
-verified before anything is pushed.
+WHY GITHUB DEPLOYS NOW. Until 24 Dec 2026 this PC deployed every commit and GitHub deployed it a second time, hours later.
+The images were compiled on production, and nothing went back by itself. docs/CICD_ONE_ROAD_MIGRATION.md
 """
 from __future__ import annotations
 
@@ -34,6 +34,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 import time
 
 HERE = os.path.abspath(os.path.dirname(__file__))
@@ -405,7 +406,7 @@ def do_tests() -> bool:
                 # its refusal to render "I could not look" as a zero, and the wiring check that
                 # proves the gate runs BEFORE the spend at every chokepoint.
                 "backend/app/llm_meter.py", "backend/app/hosts.py", "backend/app/resolve.py", "backend/app/usjob.py", "backend/app/security.py",
-                "backend/app/spend_watch.py", "tests/test_security_console.py", "tests/test_admin_users.py", "tests/test_scout_run.py", "tests/test_boards_sweep.py", "tests/test_data_status.py", "tests/test_startup_db.py", "tests/test_careers_pages.py", "tests/test_techmap.py", "tests/test_credits.py", "tests/test_stapply.py", "tests/test_titles_and_resume.py", "tests/test_fixtures_tracked.py", "tests/test_twin_lock.py", "tests/test_autopilot.py", "tests/test_pool.py", "tests/test_electronic_chat.py", "tests/test_electronic_actions.py", "tests/test_fleet.py", "tests/test_electronic_allowance.py", "tests/test_duplicates.py", "tests/test_vault.py", "tests/test_session_stable.py", "backend/app/engagement.py", "tests/test_engagement.py", "backend/app/doclang.py", "tests/test_tailor_format.py", "tests/test_repair.py", "tests/test_north_america.py", "backend/app/lowpay.py", "tests/test_lowpay.py", "tests/test_lessons.py", "tests/test_rebuild.py", "tests/test_baseline.py", "tests/test_cover_layout.py", "tests/test_hooks_order.py", "tests/test_vuln_floors.py", "tests/test_profiles.py", "tests/test_no_recorded_passwords.py", "release_log.py",
+                "backend/app/spend_watch.py", "tests/test_security_console.py", "tests/test_admin_users.py", "tests/test_scout_run.py", "tests/test_boards_sweep.py", "tests/test_data_status.py", "tests/test_startup_db.py", "tests/test_careers_pages.py", "tests/test_techmap.py", "tests/test_credits.py", "tests/test_stapply.py", "tests/test_titles_and_resume.py", "tests/test_fixtures_tracked.py", "tests/test_twin_lock.py", "tests/test_road.py", "tests/test_browser_sessions.py", "tests/test_autopilot.py", "tests/test_pool.py", "tests/test_electronic_chat.py", "tests/test_electronic_actions.py", "tests/test_fleet.py", "tests/test_electronic_allowance.py", "tests/test_duplicates.py", "tests/test_vault.py", "tests/test_session_stable.py", "backend/app/engagement.py", "tests/test_engagement.py", "backend/app/doclang.py", "tests/test_tailor_format.py", "tests/test_repair.py", "tests/test_north_america.py", "backend/app/lowpay.py", "tests/test_lowpay.py", "tests/test_lessons.py", "tests/test_rebuild.py", "tests/test_baseline.py", "tests/test_cover_layout.py", "tests/test_hooks_order.py", "tests/test_vuln_floors.py", "tests/test_profiles.py", "tests/test_no_recorded_passwords.py", "release_log.py",
                 # the ATS's OWN published form schema (Greenhouse API / Ashby GraphQL / Rippling page
                 # data, fixtures captured live) and the one ad/tracker list the apply browser aborts
                 "agent/flows/formschema.py", "agent/flows/adblock.py", "agent/flows/intents.py", "agent/flows/jevstep.py", "agent/flows/snapshot.py", "agent/flows/docstore.py", "agent/flows/improve.py", "agent/flows/confirm.py", "agent/flows/fixplan.py", "agent/flows/standing.py", "agent/flows/deepdom.py", "agent/flows/known.py", "agent/flows/formagent.py", "agent/flows/answerbook.py", "tests/test_known_and_formagent.py", "tests/test_tick_queue.py", "tests/test_captcha_session.py", "tests/test_plan_b.py", "agent/flows/employer_mail.py", "backend/app/mailapply.py",
@@ -434,7 +435,7 @@ def do_tests() -> bool:
             ok = False
             failed.append("%s is MISSING" % rel)
             continue
-        if run([sys.executable, p], timeout=900) != 0:
+        if run([sys.executable, p], timeout=900, env=dict(os.environ, JHW_OUT=tempfile.mkdtemp(prefix="jhw_out_"))) != 0:
             say("  [X] FAILED: %s" % rel)
             ok = False
             failed.append(rel)
@@ -538,8 +539,13 @@ def unshipped_summary() -> str:
 
 
 # ============================================================================ 2/6 git
+DIRECT_MARK = "[direct]"            # pipeline.yml does not deploy a commit that carries it
+
+
 def do_git(message: str) -> bool:
-    hr("2/6  COMMIT + PUSH   (GitHub is the source of truth for code; it is NOT in the deploy path)")
+    """The emergency road's commit. The road itself never pushes to main (deploy/pipeline/shipflow.py)."""
+    hr("2/6  COMMIT + PUSH   (--direct: marked %s, so GitHub does not deploy it a second time)" % DIRECT_MARK)
+    message = "%s %s" % (message, DIRECT_MARK)
     ahead, _ = git("rev-list", "--count", "@{u}..HEAD")
     if ahead and ahead != "0":
         say("  %s local commit(s) were not on the remote before this run" % ahead)
@@ -569,7 +575,8 @@ def do_git(message: str) -> bool:
     else:
         say("  nothing to commit - pushing anyway (push is idempotent; skipping it breaks the "
             "source-of-truth promise)")
-    out, rc = git("push", "origin", "HEAD")
+    # A red gate leaves the PC on its ship/ branch; what this road deploys must still be on main.
+    out, rc = git("push", "origin", "HEAD:main")
     if rc != 0:
         say("  [X] git push failed: %s" % out[:300])
         return False
@@ -677,13 +684,11 @@ def do_stage(reboot_test=True):
     try:
         return gate.run(reboot_test=reboot_test)
     except Exception as e:
-        # A BROKEN GATE MUST NEVER BECOME A BROKEN DEPLOY. Same doctrine as the false-positive
-        # auditor: a check is a signal, not an authority. It is reported loudly and named as
-        # unvalidated - it does not silently pass either.
         import traceback
         traceback.print_exc()
-        return "SKIP", ("The staging gate itself raised %s, so the change is UNVALIDATED. That is a "
-                        "defect in deploy/stagegate/gate.py, not a verdict on the release."
+        # Until 24 Dec 2026 this said SKIP and production got the release untested. A gate that crashed has not said yes.
+        return "NO-GO", ("The staging gate itself raised %s, so the change is UNVALIDATED. That is a "
+                         "defect in deploy/stagegate/gate.py, not a verdict on the release. In an emergency: --no-stage"
                         % type(e).__name__)
 
 
@@ -851,6 +856,7 @@ def tag_known_good() -> str:
 
 def do_rollback(target: str) -> int:
     hr("ROLLBACK -> %s" % target)
+    git("fetch", "--tags", "--force", "origin")       # the safe points are written by GitHub now
     _, rc = git("rev-parse", "--verify", target)
     if rc != 0:
         say("  [X] no such tag/commit: %s" % target)
@@ -862,9 +868,230 @@ def do_rollback(target: str) -> int:
     git("reset", "--hard", target)
     head, _ = git("rev-parse", "--short", "HEAD")
     say("  the PC is now at %s (%s)" % (head, target))
-    if not do_deploy():
-        return 1
-    return 0 if do_verify() else 1
+    with _deploy_lock() as got:
+        rc = 2 if not got else 0 if do_deploy() and do_verify() else 1
+    if rc == 0:
+        say("  main on GitHub is still the newer version: the next `python ship.py` brings this PC up to it and ships from there.")
+    return rc
+
+
+# ============================================================================ the road (24 Dec 2026)
+def _flow():
+    sys.path.insert(0, os.path.join(HERE, "deploy", "pipeline"))
+    import shipflow
+    return shipflow
+
+
+def _deploy_lock():
+    """Production's lock, for the two emergency verbs that deploy from this PC. GitHub, herkos.net and s4biz.io take it too."""
+    import contextlib
+    import teamlock
+
+    @contextlib.contextmanager
+    def lock():
+        ok, info = teamlock.wait_acquire(wait_s=3000, say=lambda m: say(m.replace("twin lock", "deploy lock")))
+        try:
+            yield ok
+        finally:
+            if ok and info.get("RESULT") == "acquired":
+                teamlock.release()
+    return lock()
+
+
+def update_from_main() -> bool:
+    """Somebody else's merge comes in first, by itself. A conflict stops here and nothing is lost."""
+    br, _ = git("rev-parse", "--abbrev-ref", "HEAD")
+    git("fetch", "origin", "main")
+    if br != "main":
+        say("  on branch %s%s" % (br, " - an earlier run left it open and it goes on" if br.startswith("ship/") else ""))
+        return True
+    behind, rc = git("rev-list", "--count", "HEAD..origin/main")
+    if rc != 0 or behind in ("", "0"):
+        return True
+    out, rc = git("pull", "--rebase", "--autostash", "origin", "main")
+    left, _ = git("diff", "--name-only", "--diff-filter=U")
+    if rc != 0 or left:
+        if rc != 0:
+            git("rebase", "--abort")
+        say("  [X] GitHub has %s newer change(s) and they touch the same lines as yours%s." % (
+            behind, ": " + ", ".join(left.splitlines()[:5]) if left else ""))
+        say("      Yours are safe (%s). Nothing was shipped." % ("in the files, marked <<<<<<<, and in `git stash`" if left else "unchanged"))
+        return False
+    say("  took %s newer change(s) from GitHub first" % behind)
+    return True
+
+
+def do_road(a, flow=None) -> int:
+    """Branch, pull request, gate, merge; GitHub does the rest and this window shows it. This PC deploys nothing."""
+    hr("THE ROAD   (pull request -> gate -> merge -> GitHub: build, scan, twin + reboot, your yes, production)")
+    flow = flow or _flow()
+    owner = flow.is_admin()
+    if not update_from_main():
+        return 2
+    import autopilot_deploy as apd
+    import deploy_direct as dd
+    if owner:
+        flow.governance()
+        apd.ensure_token()
+        try:
+            import estate
+            if estate.staging_host() and not estate.twin_is_production():
+                dd.sync_env(estate.staging_host(), dd.TWIN_ENV)
+        except (Exception, SystemExit) as e:
+            say("  [!] settings for the test platform not compared (%s) - it keeps its own" % type(e).__name__)
+    ok, info = flow.run(a.message or "ship %s" % time.strftime("%Y-%m-%d %H:%M"))
+    if not ok:
+        say("\n[X] %s" % info.get("error", "the pull request did not get through"))
+        if info.get("url"):
+            say("    Your work is safe on GitHub: %s" % info["url"])
+            say("    Fix what is named above, then again: python ship.py")
+        return 2
+    agent = {"due": bool(a.autopilot), "asked": False}
+
+    def check_agent() -> bool:
+        """The apply agent lives on the twin: tested there after GitHub's gate and before production (11 Dec 2026)."""
+        hr("STAGING GATE - AUTOPILOT   (deploy worker -> checks -> REBOOT -> checks)")
+        twin = None
+        try:
+            twin = _twin_lock_take(a)
+            if not _twin_lock_retake(a):
+                return False
+            apd.snapshot(say)
+            good = apd.stage(say, reboot_test=not a.no_reboot)
+        except (Exception, SystemExit) as e:
+            say("  [X] %s: %s" % (type(e).__name__, str(e)[:200]))
+            good = False
+        finally:
+            _twin_lock_release(twin or _TWIN["retaken"])
+        say("\nAUTOPILOT GATE: %s" % ("GO" if good else "NO-GO"))
+        if good:
+            agent["due"] = False
+            agent_is_live()
+        return good
+
+    def before_yes() -> bool:
+        agent["asked"] = True
+        try:
+            dd.sync_env()                                # new settings arrive before the container that reads them starts
+        except (Exception, SystemExit) as e:
+            say("  [!] settings not compared (%s) - the server keeps its own" % type(e).__name__)
+        return check_agent() if agent["due"] else True
+
+    inputs = {"override_panel": "true"} if a.override_panel else None
+    rc = flow.follow(info.get("merge_sha") or flow.current_sha(), before_yes if owner else None, inputs)
+    if rc not in (0, flow.LIVE_NOT_CLEAN) or not owner:
+        return rc
+    # It IS on production: what this PC does after a release is due either way.
+    if agent["due"] and not agent["asked"]:
+        say("\n  GitHub did not stop for a yes, so the apply agent is tested now, after the site.")
+        if not check_agent():
+            rc = 1
+    if a.autopilot and rc != 1 and not apd.worker_reached_production(say):
+        say("\n[X] jobhw.org is live, but the apply agent has not reached it.")
+        rc = 1
+    flow.isolate_keys()
+    try:
+        import learned_sync
+        learned_sync.push_baseline(say=say)
+    except Exception as e:
+        say("  [!] baseline resume not sent: %s: %s" % (type(e).__name__, str(e)[:120]))
+    if rc == 0:
+        say("\n[OK] RELEASED and VERIFIED: https://jobhw.org")
+    elif rc == flow.LIVE_NOT_CLEAN:
+        say("\n[!] RELEASED: https://jobhw.org runs the new version. A step AFTER it failed, named above.")
+    return rc
+
+
+def do_promote(tag, going_back=False) -> int:
+    """pipeline.yml, on GitHub, while it holds the deploy lock."""
+    sys.path.insert(0, os.path.join(HERE, "deploy", "pipeline"))
+    import re
+
+    import deploy_direct as dd
+    import promote
+    if not re.fullmatch(r"[0-9a-f]{12}", tag):
+        say("  [X] %r is not an image tag (12 characters of a commit)" % tag[:40])
+        return 2
+
+    def ssh(script, timeout):
+        try:
+            r = subprocess.run(dd.SSH + [dd.TGT, "bash -s"], input=script.encode(), capture_output=True, timeout=timeout)
+        except (OSError, subprocess.SubprocessError) as e:
+            say("  [!] the server did not answer: %s" % type(e).__name__)
+            return ""
+        out = (r.stdout + r.stderr).decode("utf-8", "replace")
+        say(out)
+        return out if r.returncode == 0 else ""          # half an answer is no answer
+
+    def verify():
+        # An older image never equals this checkout, so going back is judged by the public site alone. Three looks: one
+        # lost request from a runner far away must not take a good version off production.
+        for n in range(3):
+            if (_public_ok if going_back else do_verify)():
+                return True
+            if n < 2:
+                time.sleep(15)
+        return False
+    return promote.go(tag, verify, ssh, going_back)
+
+
+CVE_COUNT = r"""
+import glob, json, os, re
+for want in ("jhw-web", "ever-jobs"):
+    fs = [p for p in glob.glob("/var/lib/cvewatch/reports/*.json") if re.search(r"(^|_)%s_" % want, os.path.basename(p))]
+    if not fs:
+        print("CVE %s not measured yet" % want)
+        continue
+    p = max(fs, key=os.path.getmtime)
+    n = {}
+    for r in json.load(open(p)).get("Results") or []:
+        for v in r.get("Vulnerabilities") or []:
+            n[v.get("Severity")] = n.get(v.get("Severity"), 0) + 1
+    print("CVE %s critical=%d high=%d" % (want, n.get("CRITICAL", 0), n.get("HIGH", 0)))
+"""
+
+
+def _pages() -> list:
+    """[(path, words)] of pages that did not answer with content. The list comes from the router itself."""
+    import re
+    import urllib.request
+    sys.path.insert(0, os.path.join(HERE, "backend"))
+    from app import hosts
+    with open(os.path.join(HERE, "frontend", "src", "App.jsx"), encoding="utf-8") as fh:
+        paths = sorted(set(re.findall(r'path="(/[^"*:]*)"', fh.read())))
+    bad = []
+    for p in paths:
+        try:
+            req = urllib.request.Request("https://%s%s" % (hosts.CANONICAL, p), headers={
+                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0 Safari/537.36"})
+            with urllib.request.urlopen(req, timeout=25) as r:
+                n = len(r.read())
+                if r.status != 200 or n < 200:
+                    bad.append((p, "%s, %d bytes" % (r.status, n)))
+        except Exception as e:
+            bad.append((p, type(e).__name__))
+    say("  pages: %d of %d answer with content" % (len(paths) - len(bad), len(paths)))
+    return bad if paths else [("App.jsx", "no page was found in the router")]
+
+
+def aftercare() -> int:
+    """pipeline.yml, after production said LIVE. The server-wide work (backups off the server, CVE repair) stays in herkos.net."""
+    import deploy_direct as dd
+    say("  safe point: %s" % tag_known_good())
+    bad = _pages()
+    for p, words in bad:
+        say("  [!] TO REPAIR: the page %s (%s)" % (p, words))
+    try:
+        r = subprocess.run(dd.SSH + [dd.TGT, "python3 -"], input=CVE_COUNT.encode(), capture_output=True, timeout=60)
+        lines = [ln[4:] for ln in r.stdout.decode("utf-8", "replace").splitlines() if ln.startswith("CVE ")]
+    except (OSError, subprocess.SubprocessError):
+        lines = []
+    for ln in lines or ["security findings: could not be read"]:
+        say("  %s" % ln)
+        if "critical=" in ln and "critical=0 " not in ln:
+            say("  [!] TO REPAIR: a CRITICAL finding in %s - herkos.net's critfix repairs it" % ln.split()[0])
+    say("  DONE")
+    return 0
 
 
 # ============================================================================ main
@@ -881,13 +1108,32 @@ def main() -> int:
     ap.add_argument("--rollback", nargs="?", const="last-known-good", default=None,
                     metavar="TAG", help="reset to last-known-good (or TAG) and redeploy it")
     ap.add_argument("-m", "--message", default="", help="commit message")
+    ap.add_argument("--direct", action="store_true", help="EMERGENCY, GitHub is down: this PC deploys")
+    ap.add_argument("--no-local-tests", action="store_true", help="GitHub runs the same tests before the merge")
+    ap.add_argument("--canary", nargs="?", const="report", metavar="N|report|off", help="try the kept browser sessions on the next N jobs and compare")
+    ap.add_argument("--add-developer", metavar="LOGIN", help="invite a GitHub user to this repository")
+    ap.add_argument("--promote", metavar="TAG", help="(pipeline) deploy this scanned image, go back if it fails")
+    ap.add_argument("--going-back", action="store_true", help="(pipeline) TAG is an older version on purpose")
+    ap.add_argument("--aftercare", action="store_true", help="(pipeline) after production said LIVE")
     ap.add_argument("--fix-ci-key", action="store_true",
                     help="authorize the CI deploy key on every droplet, prove it, and write it "
                          "into every secret scope - then ship normally")
     a = ap.parse_args()
 
+    if a.promote:
+        return do_promote(a.promote.strip(), a.going_back)
+    if a.aftercare:
+        return aftercare()
+    if a.canary:
+        import autopilot_deploy
+        return autopilot_deploy.canary(a.canary, say)
+    if a.add_developer:
+        return _flow().add_developer(a.add_developer)
     if a.rollback:
         return do_rollback(a.rollback)
+    if (a.no_stage or a.no_reboot) and not (a.direct or a.test):
+        say("[X] --no-stage and --no-reboot belong to the emergency road: python ship.py --direct --no-stage")
+        return 2
 
     if a.fix_ci_key:
         # THE SIBLING'S BLOCK, same order and same reasons. ci_key.py here IS cybergod.ai's file
@@ -934,7 +1180,9 @@ def main() -> int:
     # browser, and only this command can tell them apart.
     say(unshipped_summary())
 
-    if not do_tests():
+    if a.no_local_tests and not (a.test or a.direct):
+        say("  tests: not here (--no-local-tests). GitHub runs the same ones and merges nothing red.")
+    elif not do_tests():
         say("\n[X] TESTS FAILED - nothing was committed, pushed or deployed.")
         return 1
     if a.test:
@@ -964,8 +1212,17 @@ def main() -> int:
         learned_sync.sync(say=say)
         # ...and ONE TO ONE with his baseline resume (work_experience, certifications) - before the commit
         learned_sync.sync_candidate_from_baseline(say=say)
+        if os.environ.get("SHIP_GATES_OFFLINE") != "1":
+            learned_sync.sync_documents(say=say)
     except Exception as e:
         say("  [!] learned answers not merged: %s: %s" % (type(e).__name__, str(e)[:120]))
+    if not a.autopilot and agent_needs_deploy(a):
+        a.autopilot = True                # his files just changed: Electronic reads them on the twin
+        say("  your files changed - Electronic ships with this release")
+
+    if not a.direct:
+        return do_road(a)
+    say("\n  [!] --direct: this PC deploys. GitHub sees the commit marked %s and does not deploy it again." % DIRECT_MARK)
 
     # THE TWIN'S LOCK, BEFORE THE PUSH (2026-12-12). The push starts GitHub's pipeline, whose staging
     # job ALSO deploys and REBOOTS the twin. Without one lock for both, this ship's reboot cut the
@@ -1126,10 +1383,15 @@ def _ship_rest(a):
         say("    makes the green staging run meaningless. Commit the change and re-run.")
         return 2
 
-    if not do_deploy():
-        say("\n[X] DEPLOY FAILED. No safe-point tag was written.")
-        return 1
-    if not do_verify():
+    with _deploy_lock() as got:
+        if not got:
+            say("\n[X] another release holds the server. Nothing on production was touched; run it again later.")
+            return 2
+        if not do_deploy():
+            say("\n[X] DEPLOY FAILED. No safe-point tag was written.")
+            return 1
+        verified = do_verify()
+    if not verified:
         # NEVER PRINT DONE ON A PATH WHERE A SUB-STEP RETURNED NON-ZERO.
         say("\n[X] VERIFY FAILED - the deploy is NOT confirmed and no safe point was tagged.")
         say("    Next:  python jhw.py diagnose")

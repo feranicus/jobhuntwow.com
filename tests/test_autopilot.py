@@ -1155,7 +1155,7 @@ _wsrc2 = open(os.path.join(ROOT, "agent", "autopilot_worker.py"), encoding="utf-
 # 2026-12-13: the condition moved into route_home() (his auto/home/server switch); in 'auto' a site read
 # through the bridge is STILL applied through it - section 37 measures route_home(True) in auto = True.
 ck('JHW_BROWSER_PROXY=HOME_PROXY if route_home(bool(item.get("via_home"))) and not chrome_is_home() else ""' in _wsrc2
-   and 'ctx = await browser.new_context(proxy={"server": _bridge})' in _ldsrc
+   and 'ctx = await browser.new_context(proxy={"server": _bridge}, **' in _ldsrc
    and 'if os.getenv("JHW_BROWSER_PROXY"):' in _ag,
    "a site read through the bridge is APPLIED through it: the engine opens a proxied browser context, no Stagehand")
 import yaml as _y  # noqa: E402
@@ -1164,7 +1164,7 @@ _ts = _dc["services"]["jhw-tailscale"]
 ck("ports" not in _ts and _ts.get("cap_drop") == ["ALL"] and _ts.get("profiles") == ["home"] and "healthcheck" in _ts
    and "mem_limit" in _ts, "the Tailscale node publishes NO port, drops every capability, and runs only with the home profile")
 _dsrc = open(os.path.join(ROOT, "autopilot_deploy.py"), encoding="utf-8").read()
-ck('"TS_AUTHKEY", "JHW_EXIT_NODE"]' in _dsrc and "COMPOSE_PROFILES=home" in _dsrc,
+ck('"TS_AUTHKEY", "JHW_EXIT_NODE",' in _dsrc and "COMPOSE_PROFILES=home" in _dsrc,
    "the auth key comes from agent/.env (never git) and switches the bridge on for every compose call")
 ap.home_bridge("twin", {"state": "on", "ip": "84.1.2.3", "direct": "165.245.244.174", "why": "x", "secret": "no"})
 _hs = ap.status("feranicus@gmail.com")["home"]

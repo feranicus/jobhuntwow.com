@@ -64,7 +64,9 @@ check("/dev/urandom" in blk and "chmod 600 everjobs.env" in blk and "test -s eve
       "the key is minted ON the box, once, and the file is private")
 for tag, tagged in (("build", ""), ("pull", "abc123")):
     rs = dd.remote_script(False, tagged)
-    check(blk in rs, "the sidecar block runs on the %s path too" % tag)
+    # Until 24 Dec 2026 the pull path compiled it too, on production, before the site. That build stood still that day and
+    # took the release down. Built by GitHub now; tests/test_road.py has the pull path's own checks.
+    check((blk in rs) == (not tagged), "the sidecar is compiled on the emergency road only: %s" % tag)
     # BYTES ON STDIN, as tests/test_gate_integrity.py::_bash_n does: text mode on Windows turns
     # every \n into \r\n and bash chokes on the \r. That exact false failure stopped a ship.
     if shutil.which("bash"):

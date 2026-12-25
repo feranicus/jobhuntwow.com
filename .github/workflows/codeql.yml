@@ -1,0 +1,29 @@
+# After every release and once a week, results under Security > Code scanning. It does NOT stop a pull request yet: this
+# code has never been scanned, and old findings would block every release. Once those are fixed, add `pull_request:` here;
+# shipflow.other_checks() then waits for it by itself.
+name: CodeQL
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "0 6 * * 2"
+
+jobs:
+  analyze:
+    runs-on: ubuntu-latest
+    permissions:
+      security-events: write
+      contents: read
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [python, javascript-typescript]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: github/codeql-action/init@107d1bed955603d0450c957e04541fd3660ec063 # v3
+        with:
+          language: ${{ matrix.language }}
+      - uses: github/codeql-action/analyze@107d1bed955603d0450c957e04541fd3660ec063 # v3
+        with:
+          category: "/language:${{ matrix.language }}"

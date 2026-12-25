@@ -1,0 +1,25 @@
+# From the second developer on, a change to these needs the owner's review (deploy/pipeline/shipflow.py protection()).
+# Everything else needs one review by anybody on the team.
+/.github/                        @feranicus
+/deploy/                         @feranicus
+/ship.py                         @feranicus
+/deploy_direct.py                @feranicus
+/autopilot_deploy.py             @feranicus
+/release_log.py                  @feranicus
+/teamlock.py                     @feranicus
+/stagegate.py                    @feranicus
+/ci_key.py                       @feranicus
+/sync_secrets.py                 @feranicus
+/estate.py                       @feranicus
+/ghcr.py                         @feranicus
+/Dockerfile.*                    @feranicus
+/docker-compose*.yml             @feranicus
+/.gitleaks.toml                  @feranicus
+/CLAUDE.md                       @feranicus
+/agent/userdata/                 @feranicus
+/backend/app/auth.py             @feranicus
+/backend/app/users.py            @feranicus
+/backend/app/admin_users.py      @feranicus
+/backend/app/vault.py            @feranicus
+/backend/app/vault_routes.py     @feranicus
+/backend/app/security.py         @feranicus

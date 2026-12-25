@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""deploy_direct.py — ship + BUILD + start JobHuntWOW ("Electronic") on the droplet, FROM THIS PC.
+"""deploy_direct.py - put JobHuntWOW on a server over ONE ssh session.
 
-NO GitHub. NO GHCR. NO CI. This machine scp's the build context to /opt/jobhuntwow and the
-droplet builds the image itself (`docker compose build`), exactly like cybergod's direct deploy.
-Reason: the GitHub round-trip added a 2-minute wait, a second source of truth and a failure mode
-that had nothing to do with the app.
+  --ghcr TAG   THE ROAD (24 Dec 2026): pull the image GitHub built and scanned. deploy/pipeline/promote.py and the
+               staging gate call it. Nothing is compiled on a server.
+  no tag       the emergency road (`python ship.py --direct`): the build context travels and the droplet builds.
+               Until 24 Dec 2026 this was the only road from the PC.
 
 Driven by `python ship.py` — you do not run this file yourself. (There is no `jhw.py deploy`
 subcommand; that name appeared in the docs and never in the argparse.)
@@ -12,7 +12,7 @@ subcommand; that name appeared in the docs and never in the argparse.)
 Env (all optional): DROPLET_HOST (default 64.225.108.200) · DROPLET_USER (root) · SSH_KEY (path)
 """
 from __future__ import annotations
-import argparse, os, subprocess, sys, tarfile, tempfile
+import argparse, os, re, subprocess, sys, tarfile, tempfile
 
 HERE = os.path.abspath(os.path.dirname(__file__))
 
@@ -168,6 +168,54 @@ def runtime_env() -> str:
     return "\n".join(f"{k}={merged[k]}" for k in sorted(merged)) + "\n"
 
 
+# Runs on a server: takes KEY=VALUE lines on stdin, changes only what differs, never removes a line, prints NAMES only.
+ENV_MERGE = r"""
+import os, shutil, sys
+p = sys.argv[1] + "/.env"
+new = dict(l.split("=", 1) for l in sys.stdin.read().splitlines() if "=" in l)
+old = open(p, encoding="utf-8").read().splitlines() if os.path.exists(p) else []
+have = {l.split("=", 1)[0]: l.split("=", 1)[1] for l in old if "=" in l and not l.startswith("#")}
+diff = sorted(k for k, v in new.items() if have.get(k) != v)
+if diff:
+    if old:
+        shutil.copy2(p, p + ".before")
+        os.chmod(p + ".before", 0o600)
+    out = [l for l in old if l.split("=", 1)[0] not in diff] + [k + "=" + new[k] for k in diff]
+    fd = os.open(p + ".new", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        fh.write("\n".join(out) + "\n")
+    os.replace(p + ".new", p)
+print("ENV_OK changed: " + (" ".join(diff) or "nothing"))
+"""
+TWIN_ENV = {"ALERT_DELIVERY": "0", "JHW_BOARDS_SWEEP": "0"}      # the test platform never pages him and never sweeps
+
+
+def sync_env(host: str = "", extra=None, body=None, runner=subprocess.run) -> bool:
+    """A new line in this PC's .env reaches the server BEFORE the release that needs it: GitHub holds no .env and keeps
+    the server's own (JHW_ENV_KEEP=1). The login key and the vault key are the server's; they are never in here."""
+    host = host or HOST
+    if body is None:
+        body = runtime_env()
+    vals = dict(l.split("=", 1) for l in body.splitlines() if "=" in l)
+    vals.pop("SESSION_SECRET", None)
+    if not all(vals.get(k) for k in ("DO_INFERENCE_KEY", "GMAIL_SENDER", "GMAIL_SA_B64")):
+        print("  settings: this PC does not have all of them - the server keeps its own", flush=True)
+        return False
+    vals.update(extra or {})
+    import base64
+    code = base64.b64encode(ENV_MERGE.encode()).decode()
+    cmd = SSH + ["%s@%s" % (USER, host), "python3 -c \"$(echo %s | base64 -d)\" %s" % (code, APP)]
+    try:
+        r = runner(cmd, input=("\n".join("%s=%s" % kv for kv in sorted(vals.items())) + "\n").encode(),
+                   capture_output=True, timeout=90)
+        out = (r.stdout or b"").decode("utf-8", "replace")
+    except (OSError, subprocess.SubprocessError) as e:
+        out = type(e).__name__
+    line = next((l for l in out.splitlines() if l.startswith("ENV_OK ")), "")
+    print("  settings on %s: %s" % (host, line[7:] if line else "[!] could not be compared - the server keeps its own"), flush=True)
+    return bool(line)
+
+
 def _filter(ti: tarfile.TarInfo):
     parts = set(ti.name.replace("\\", "/").split("/"))
     if parts & SKIP_DIRS:
@@ -265,12 +313,7 @@ STOP_IF_FULL = ("F=%s; if [ \"${F:-99}\" -lt 3 ]; then echo \"[X] only $F GB fre
                 "exit 1; fi" % FREE_GB)
 
 
-def everjobs_lines() -> list:
-    """The Ever Jobs sidecar: key, pinned source, build, start. BEST EFFORT BY DESIGN.
-    It is an optional source of Job Scout results; a failed build or a GitHub outage must never take
-    jobhw.org down, so every failure prints EVER_JOBS_DEPLOY_FAILED and the deploy carries on
-    (the site then says the live sources are unavailable - it never pretends there are none)."""
-    sha = EVER_JOBS_SHA
+def _everjobs_key(sha) -> list:
     return [
         "echo '== Ever Jobs sidecar: ever-co/jobs@%s (pinned) =='" % sha[:12],
         # WHAT HAPPENED SINCE THE LAST DEPLOY, read before this one touches it: a sidecar the
@@ -284,6 +327,40 @@ def everjobs_lines() -> list:
         "echo '  minted a new Ever Jobs API key (everjobs.env)'; }",
         "chmod 600 everjobs.env",
         "EJ_SHA=%s" % sha,
+    ]
+
+
+# critfix (herkos.net repo) may hold a patched copy of the PREVIOUS commit's image and re-applies
+# it hourly. A patch that was not made for this commit goes; critfix measures the new build.
+_DROP_OLD_PATCH = ("OV=/opt/critfix/overrides/%s-everjobs.yml; [ ! -f $OV ] || grep -q \"ever-jobs:${EJ_SHA:0:12}\" $OV "
+                   "|| { rm -f $OV; echo '  dropped the critfix patch made for an older ever-jobs commit'; }" % PROJ)
+
+
+def _everjobs_pull(sha) -> list:
+    """The scanned image GitHub built, never a build here. 24 Dec 2026: a build on production stood still and took the
+    site's release down with it. No EVER_JOBS_TAG (going back to an older version): what runs, keeps running."""
+    key = os.environ.get("EVER_JOBS_TAG", "").strip()
+    if not re.fullmatch(r"[0-9a-f]{12}-[0-9a-f]{8}", key):
+        return ["echo '  Ever Jobs: no image named for this release - the running one stays'"]
+    img, local = _ghcr_ref(key).replace("/jhw-web:", "/ever-jobs:"), "ever-jobs:" + sha[:12]
+    return _everjobs_key(sha) + [
+        _DROP_OLD_PATCH,
+        "{ timeout -k 20 600 docker pull -q %s && docker tag %s %s && EVER_JOBS_SHA=%s docker compose -p %s-everjobs "
+        "-f docker-compose.everjobs.yml up -d --no-build && echo '  ever-jobs: started'; } "
+        "|| echo '  [!] EVER_JOBS_DEPLOY_FAILED: pull or start failed - Job Scout keeps its daily index'"
+        % (img, img, local, sha[:12], PROJ),
+    ]
+
+
+def everjobs_lines(ghcr_tag: str = "") -> list:
+    """The Ever Jobs sidecar: key, pinned source, build, start. BEST EFFORT BY DESIGN.
+    It is an optional source of Job Scout results; a failed build or a GitHub outage must never take
+    jobhw.org down, so every failure prints EVER_JOBS_DEPLOY_FAILED and the deploy carries on
+    (the site then says the live sources are unavailable - it never pretends there are none)."""
+    sha = EVER_JOBS_SHA
+    if ghcr_tag:
+        return _everjobs_pull(sha)
+    return _everjobs_key(sha) + [
         "if [ \"$(cat ever-jobs-src/.sha 2>/dev/null)\" != \"$EJ_SHA\" ]; then "
         "rm -rf ever-jobs-src.new && mkdir -p ever-jobs-src.new && "
         "curl -fsSL --max-time 300 \"https://codeload.github.com/ever-co/jobs/tar.gz/$EJ_SHA\" "
@@ -293,10 +370,7 @@ def everjobs_lines() -> list:
         "else echo '  source already at the pinned commit'; fi",
         "[ ! -f ever-jobs-src/package-lock.json ] || python3 deploy/everjobs_pins.py ever-jobs-src "
         "|| echo '  [!] EVER_JOBS_DEPLOY_FAILED: the security pins were not applied - building upstream as it is'",
-        # critfix (herkos.net repo) may hold a patched copy of the PREVIOUS commit's image and re-applies
-        # it hourly. A patch that was not made for this commit goes; critfix measures the new build.
-        "OV=/opt/critfix/overrides/%s-everjobs.yml; [ ! -f $OV ] || grep -q \"ever-jobs:${EJ_SHA:0:12}\" $OV "
-        "|| { rm -f $OV; echo '  dropped the critfix patch made for an older ever-jobs commit'; }" % PROJ,
+        _DROP_OLD_PATCH,
         # 22 Dec 2026, 23:26 UTC: this build ran BEFORE the room was made, with 1 GB free, and died on
         # `npm ci`: ENOSPC. The old image (8 HIGH) kept running, and other containers met a full disk too.
         ROOM,
@@ -357,7 +431,9 @@ def remote_script(with_caddy: bool, ghcr_tag: str = "") -> str:
              "'touch /l/events.log && chown root:10001 /l/events.log && chmod 0664 /l/events.log && ls -l /l/events.log' "
              "|| echo '  [!] shared events volume not found - events still go to stdout'",
              ]
-    lines += everjobs_lines()
+    # Built here, it comes first as it always did. Pulled, it comes LAST (below): a side program never comes before the site.
+    if not ghcr_tag:
+        lines += everjobs_lines()
     lines += vault_key_lines()
     # ONE ARTIFACT, OR BUILD IT HERE - and the BUILD path below is byte-identical to what it has
     # always been (`tests/test_pipeline_architecture.py` asserts that, because "I refactored the
@@ -387,6 +463,8 @@ def remote_script(with_caddy: bool, ghcr_tag: str = "") -> str:
             "&& echo '  ghcr: logged in' "
             "|| echo '  [!] ghcr login failed - trying anonymously'; "
             "else echo '  [i] no GHCR_TOKEN: pulling ANONYMOUSLY (works only if the package is public)'; fi",
+            ROOM,
+            STOP_IF_FULL,
             f"docker pull {img} || {{ echo 'GHCR_PULL_FAILED {img}'; exit 1; }}",
             f"docker tag {img} jhw-web:local",
             "echo '== (re)start jhw-web from the PULLED image =='",
@@ -491,9 +569,10 @@ def remote_script(with_caddy: bool, ghcr_tag: str = "") -> str:
         "  echo '--- EVIDENCE: last 20 lines of jhw-web log ---'",
         "  docker logs --tail 20 jhw-web 2>&1 || true",
         "fi",
-        "",
     ]
-    return "\n".join(lines)
+    if ghcr_tag:
+        lines += everjobs_lines(ghcr_tag) + ["docker logout ghcr.io >/dev/null 2>&1 || true"]
+    return "\n".join(lines + [""])
 
 
 def full_script(b64: str, env_body: str, with_caddy: bool, ghcr_tag: str = "") -> str:

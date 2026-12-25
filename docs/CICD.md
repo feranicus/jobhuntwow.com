@@ -1,6 +1,6 @@
 # Release pipeline — `python ship.py`
 
-How a change reaches jobhuntwow.com: deterministic test gates, a staging twin that gets **rebooted**,
+How a change reaches jobhw.org: deterministic test gates, a staging twin that gets **rebooted**,
 and a four-model review panel that explains the evidence and **decides nothing**.
 
 Written from the code in this repo. Every check named here was read out of
@@ -8,42 +8,49 @@ Written from the code in this repo. Every check named here was read out of
 
 ---
 
-## 0. The one command
+## 0. The one command (since 24 December 2026)
 
 ```
 python ship.py
 ```
 
-That is the whole interface. Flags **narrow** it, they never split it:
+| Where | What | Stops the release |
+|---|---|---|
+| this PC | tests; learned answers and his resume go into candidate.md | a red test |
+| this PC | branch `ship/...`, pull request, wait for `quality-and-secrets` and every other check, merge | a red check, somebody's open question |
+| GitHub | build `jhw-web` once, beside the gate; sign it | the build |
+| GitHub | Ever Jobs: built only when its commit or our pins changed | never (the servers keep the one they run) |
+| GitHub | scan with Trivy, read the signature | a CRITICAL finding, a foreign image |
+| twin | deploy the same image, 28 checks, REBOOT, 28 checks, the panel | one missing or red check |
+| owner's PC | new `.env` lines to the server (names printed, values never); Electronic deployed and tested on the twin when `agent/` changed | a red agent |
+| GitHub | the owner's yes. `python ship.py` gives it for him | no yes |
+| production | `ship.py --promote`: newest commit only, backup, keep the running version, pull, check, **go back by itself** | anything |
+| GitHub | `ship.py --aftercare`: safe point, every page, security counts, the log to the owner | nothing, it reports |
+| owner's PC | the worker reaches the new site, resume pushed, the key's old copy deleted | |
 
-| flag | effect |
+Run it again at any time: it picks up the open branch, pull request or run. Two merges close together: the older waiting run
+is cancelled. A commit that did not get a yes in time can never replace a newer one.
+
+**Emergency, GitHub is down:** `python ship.py --direct`. This PC deploys to the twin and to production and the servers compile,
+as every release did until 24 Dec 2026. The commit carries `[direct]`, so GitHub does not deploy it again.
+
+**Going back:** `python ship.py --rollback [TAG]` from the PC, or on GitHub: Actions, pipeline, Run workflow, the older tag
+(first 12 characters of the commit). The data is not touched. Backups: `/var/backups/jhw/<time>/` on production, the last seven;
+every SQLite file is opened and counted after copying. They are on the same server: a copy elsewhere is still missing.
+
+**A second developer:** `python ship.py --add-developer LOGIN`. He clones, runs `gh auth login` and `python ship.py`. He gets no
+server key and no `.env`; from then on a change needs a review.
+
+| Rule | Where it is written |
 |---|---|
-| `--test` | stop after stage 1 |
-| `--no-stage` | skip the staging gate (it says out loud that the release is unvalidated) |
-| `--no-reboot` | run the staging gate without the reboot test (faster, and **weaker**) |
-| `--rollback [TAG]` | reset to `last-known-good` (or `TAG`) and redeploy that exact state |
-| `-m "msg"` | commit message |
-| `OVERRIDE_PANEL=1` | promote through a panel halt (see §4) |
+| main: a pull request and a green gate; from two people on a review | `deploy/pipeline/shipflow.py` `protection()` |
+| environment `production`: waits for the owner | `governance()`, applied by the owner's own run |
+| environment `droplets`: holds `DROPLET_SSH_KEY`, only for main | `governance()`; `ci_key.py` finds or makes the key |
+| who must review what | `.github/CODEOWNERS` |
+| one release per server at a time | `teamlock.py`: production's lock is shared with herkos.net and s4biz.io, the twin has its own |
 
-Everything else — `jhw.py deploy`, `deploy_direct.py`, `deploy/stagegate/gate.py`,
-`deploy/stagegate/quorum.py` — is a **building block** that `ship.py` calls. They stay individually
-runnable for debugging and you should never need them.
-
-```
-1/6  TESTS        requirements parse · compile + null-byte scan · ruff F821/F811/F822 · 3 suites
-2/6  COMMIT+PUSH  ALWAYS pushes, even with nothing new to commit
-3/6  STAGING GATE deploy to the twin → health → REBOOT IT → health → completeness → AI panel
-4/6  DEPLOY WEB   jhw.py deploy → deploy_direct.py (ONE ssh session, image built on the droplet)
-5/6  VERIFY       the public site AND the sha256 of the code inside the running container
-6/6  SAFE POINT   move `last-known-good`, write a dated `good-*` tag, push both
-```
-
-**GitHub is the source of truth for code and is NOT in the deploy path.** No GHCR, no CI wait, no
-second source of truth (settled in `CLAUDE.md` and `DEPLOY.md`). But a commit that never leaves the
-PC is not a backup and the droplet has no independent history, so stage 2 pushes unconditionally.
-Both this checkout and the landing checkout point at `https://github.com/feranicus/jobhuntwow.com.git`
-— verified, and they share history (`cd603d5` is an ancestor of this tree), so pushing from here is
-safe. `jhw.py`'s own guard refuses to push if `origin` is not that repo.
+Actions logs are public. `--promote` and `--aftercare` print only their verdict there; the whole log is kept on production in
+`/opt/jobhuntwow/release-logs/` and sent by mail and Telegram.
 
 ---
 
@@ -303,10 +310,7 @@ passes deliberately: "a job still completes after a reboot" is what the reboot t
    `ship.py::pack_fingerprint()` closes the same hole from outside: it fingerprints the shipped file
    set before staging and again before production and **refuses to promote if a byte moved**.
 2. **The frontend bundle is not hash-verified** against the commit (see §2).
-3. **`Dockerfile.web`'s header comment is stale** — it says the image is built in GitHub Actions and
-   pushed to GHCR and "NEVER built on the droplet", which is the opposite of what
-   `docker-compose.web.yml`, `deploy_direct.py` and `CLAUDE.md` all say. Harmless but misleading;
-   not changed here because the image build is out of this change's scope.
+3. **The backups of production lie on production.** `promote.py` makes them; nothing copies them to another place yet.
 4. **Two checkouts share one git remote** (this repo and the landing repo both push
    `feranicus/jobhuntwow.com`). They share history today; pushing from the landing repo after this
    one has moved ahead would need a merge.
@@ -317,7 +321,5 @@ passes deliberately: "a job still completes after a reboot" is what the reboot t
    write-ups mailed via the Gmail API + Telegram) is not ported; SMTP is blocked outbound on the
    droplet, so it would have to go through the Gmail API path that `backend/app/notify.py` already
    owns.
-7. **Nothing here has run against a droplet yet.** The pipeline was authored and verified offline:
-   suites green, rendered shell `bash -n` clean, embedded helper exercised in all three directions,
-   and every governance rule negative-tested. The first real `python ship.py` needs the operator's
-   machine and its ssh key.
+7. **The first run of a changed pipeline is its real test.** Offline the suites prove what the code decides, not that GitHub or a
+   server did it.

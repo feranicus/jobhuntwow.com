@@ -86,9 +86,12 @@ for n in names:
 check(len(auto) == 1, "exactly ONE workflow deploys on a push to main", auto or "none")
 check(auto == ["pipeline.yml"], "...and it is pipeline.yml", auto)
 
-wd, _ = load("web-deploy.yml")
-check("push" not in triggers(wd),
-      "the old web-deploy.yml is MANUAL only - two push-triggered deploys raced on one droplet")
+# web-deploy.yml was kept as a manual road until 24 Dec 2026. It wrote the shared Caddyfile with `sed -i`, which is how
+# six deploys once changed a file Caddy never read. A third road is one too many.
+check(not os.path.exists(os.path.join(WF, "web-deploy.yml")), "the old web-deploy.yml is gone")
+_loose = [(n, m) for n in names for m in re.findall(r"uses:\s*(\S+)", open(os.path.join(WF, n), encoding="utf-8").read())
+          if not m.startswith("./") and not re.search(r"@[0-9a-f]{40}$", m)]
+check(not _loose, "every action of somebody else is pinned to a commit, not to a name that can move", _loose)
 
 # ---- 2. the gate: no secrets, no network, the operator's own phase ---------------------------
 ci_src = open(os.path.join(WF, "ci.yml"), encoding="utf-8").read()
@@ -150,41 +153,57 @@ check(("nodejs" in dci) == bool(needs_node),
 pl_src = open(os.path.join(WF, "pipeline.yml"), encoding="utf-8").read()
 pl, _ = load("pipeline.yml")
 jobs = pl["jobs"]
-check(set(["gate", "build", "scan", "staging", "production"]) <= set(jobs),
-      "the five stages are present", sorted(jobs))
-check(jobs["build"]["needs"] == ["gate"], "build waits for the gate")
-check("scan" in jobs["production"]["needs"] and "staging" in jobs["production"]["needs"],
-      "production waits for the scan AND the staging gate", jobs["production"]["needs"])
-# READING `needs:` ALONE IS NOT THE PROPERTY. `if: always() && ...` defeats it - that is the
-# documented purpose of always() - so a job can list four dependencies and run when all four
-# failed. The sibling's line let a workflow_dispatch with a tag deploy with no gate, no scan and
-# no twin. Assert the GUARD, not the list.
+check({"supersede", "gate", "build", "everjobs", "scan", "staging", "approve", "production", "aftercare"} == set(jobs),
+      "the stages are present, and no other", sorted(jobs))
+# REWRITTEN 24 Dec 2026. "build waits for the gate" cost 3 minutes per release and protected nothing: what counts is that
+# nothing reaches a SERVER before the gate and the scan are green, and that is staging's `needs`, with no `if` around it.
+check(set(jobs["staging"]["needs"]) >= {"gate", "build", "scan"} and "if" not in jobs["staging"],
+      "nothing reaches a server before gate, build and scan are green (no `if` can defeat it)", jobs["staging"].get("if"))
+# `always()` defeats `needs:`. It is needed on the jobs after staging, because on the way back to an older tag build and
+# staging are skipped. So each of them must name the results it stands on. The old test forbade always() altogether.
+yes_if = " ".join((jobs["approve"].get("if") or "").split())
 prod_if = " ".join((jobs["production"].get("if") or "").split())
-check("always()" not in prod_if,
-      "...and does NOT use always(), which would cancel every one of those needs", prod_if[:90])
-check("needs.gate.result == 'success'" in prod_if,
-      "...the GATE is required even on the rollback path - a tag is not an exemption")
-check("cancelled()" in prod_if,
-      "...and a cancelled run does not deploy")
+check("needs.gate.result == 'success'" in yes_if and "needs.staging.result == 'success'" in yes_if
+      and "github.event.inputs.tag && needs.staging.result == 'skipped'" in yes_if,
+      "the question is asked only after a green gate and a green twin, or for an older tag", yes_if)
+check("needs.approve.result == 'success'" in prod_if and "approve" in jobs["production"]["needs"], "production stands on the owner's yes", prod_if)
+check("needs.production.result == 'success'" in (jobs["aftercare"].get("if") or ""), "the aftercare runs only after a good production")
+check(all("!cancelled()" in (jobs[j].get("if") or "") for j in ("approve", "production", "aftercare")), "a cancelled run does not go on")
+check(all("[direct]" in (jobs[j].get("if") or "") for j in ("supersede", "gate", "build", "everjobs")),
+      "a commit the emergency road already deployed is not deployed again")
+check("production" not in str(jobs["supersede"].get("needs")) and "in_progress" not in pl_src.split("  gate:")[0].split("jobs:")[1],
+      "a newer release cancels the ones that wait, never one that is deploying")
 prod_runs = " ".join(s.get("run") or "" for s in jobs["production"]["steps"])
-check("--ghcr" in prod_runs, "production PULLS the scanned image")
+check("ship.py --promote" in prod_runs, "production goes through promote.py: keep, deploy the scanned image, check, go back")
+_pm = open(os.path.join(ROOT, "deploy", "pipeline", "promote.py"), encoding="utf-8").read()
+check('"deploy_direct.py", "--ghcr", tag' in _pm, "...and promote.py PULLS the scanned image")
+_ej = jobs["everjobs"]["steps"]
+check(all(s.get("continue-on-error") for s in _ej if s.get("id") in ("ej", "src", "img", "ok")) and _ej[-1]["id"] == "done"
+      and "--severity CRITICAL" in [s for s in _ej if s.get("id") == "ok"][0]["run"],
+      "Ever Jobs is built, scanned and signed too, and whatever fails there never stops the site")
+check("gh attestation verify" in " ".join(s.get("run") or "" for s in jobs["scan"]["steps"]), "the signature is read, not only written")
+check(str(jobs["build"]["steps"][-1].get("continue-on-error")) == "None" and "attest-build" in jobs["build"]["steps"][-1]["uses"],
+      "...and an image that could not be signed stops the build")
 check("docker build" not in prod_runs and "compose" not in prod_runs,
       "...and never builds its own")
-stag_env = {}
+stag_env = dict(jobs["staging"].get("env") or {})
 for s in jobs["staging"]["steps"]:
     stag_env.update(s.get("env") or {})
 check("WEB_TAG" in stag_env,
       "staging rehearses the SAME tag, so both run the same bytes", sorted(stag_env))
+check(stag_env.get("EVER_JOBS_TAG") == (jobs["production"].get("env") or {}).get("EVER_JOBS_TAG") != None,
+      "...and the same Ever Jobs", stag_env.get("EVER_JOBS_TAG"))
 scan_run = " ".join(s.get("run") or "" for s in jobs["scan"]["steps"])
 check("--severity CRITICAL" in scan_run and "--exit-code 1" in scan_run,
       "a CRITICAL finding STOPS the promotion")
-check("sha256sum -c" in scan_run, "...and the scanner itself is checksum-verified")
+check(re.search(r"S=[0-9a-f]{64}", scan_run) and "sha256sum -c" in scan_run and "checksums.txt" not in scan_run,
+      "...and the scanner is checked against a checksum written HERE (one downloaded beside it proves nothing)")
 
 # ---- 5. one droplet, one deploy --------------------------------------------------------------
 groups = {n: (j.get("concurrency") or {}).get("group") for n, j in jobs.items()
           if (j.get("concurrency") or {}).get("group")}
 check(len(set(groups.values())) == 1 and set(groups) == {"staging", "production"},
-      "both droplet jobs share ONE concurrency group", groups)
+      "both droplet jobs share ONE concurrency group, and the question holds none", groups)
 lock_of = {}
 for name in ("staging", "production"):
     runs = [s.get("run") or "" for s in jobs[name]["steps"]]
@@ -198,7 +217,7 @@ for name in ("staging", "production"):
           "...and %s releases it even when the job fails" % name,
           "release step present: %s" % bool(rel))
     if acq:
-        e = jobs[name]["steps"][acq[0]].get("env") or {}
+        e = dict(jobs[name].get("env") or {}, **(jobs[name]["steps"][acq[0]].get("env") or {}))
         lock_of[name] = (e.get("DEPLOY_LOCK", "<default>"), e.get("DROPLET_HOST", ""))
 
 # EACH JOB LOCKS THE BOX IT TOUCHES. Staging reboots the TWIN; holding production's lock across
@@ -209,8 +228,13 @@ check(lock_of.get("staging", ("", ""))[0] != lock_of.get("production", ("", ""))
       lock_of)
 check("STAGING_HOST" in lock_of.get("staging", ("", ""))[1],
       "...and staging's lock lives on the twin", lock_of.get("staging"))
-check(jobs["production"].get("environment") == "production",
-      "production is behind an environment, which is where the required reviewer lives")
+# Until 24 Dec 2026 the production job carried this environment. Waiting for the answer it held the server's queue: run 84
+# waited, and every later release behind it.
+check(jobs["approve"].get("environment") == "production" and "concurrency" not in jobs["approve"],
+      "the owner's yes is a job of its own, behind the environment with the required reviewer")
+_keyed = sorted(n for n, j in jobs.items() if "secrets.DROPLET_SSH_KEY" in str(j))
+check(_keyed == ["aftercare", "production", "staging"] and all(jobs[n].get("environment") == "droplets" for n in _keyed),
+      "every job that holds the server key takes it from the environment only main may use", _keyed)
 
 # PORTABILITY IS A PROPERTY OF THIS APP, AND IT IS ASSERTED. jobhw.org shares a droplet with the
 # sibling TODAY; it must move to another droplet or another cloud with a docker compose and a DNS
@@ -283,7 +307,7 @@ check(re.search(r"env_body\s*=\s*None\s+if\s+os\.environ\.get\(", _dep)
 _renv = inspect.getsource(dd.runtime_env)
 check("GITHUB_ACTIONS" in _renv and "REFUSING TO WRITE .env" in _renv,
       "...while a runner with none of the secrets REFUSES rather than writing defaults over them")
-prod_env = {}
+prod_env = dict(jobs["production"].get("env") or {})
 for s_ in jobs["production"]["steps"]:
     prod_env.update(s_.get("env") or {})
 check(str(prod_env.get("JHW_ENV_KEEP")) == "1",

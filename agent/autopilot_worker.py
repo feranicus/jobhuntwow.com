@@ -159,7 +159,7 @@ def tell(text: str) -> None:
     try:
         import asyncio
         import ask
-        asyncio.run(ask.notify(text[:900]))
+        asyncio.run(ask.notify(text[:3000]))
     except Exception as e:
         log("[i] telegram notify skipped:", type(e).__name__)
 
@@ -512,26 +512,117 @@ def chrome_is_home() -> bool:
         return False
 
 
+TRACE = "https://www.cloudflare.com/cdn-cgi/trace"            # "loc=DE": the country a site sees for this address
+CLOCK = {"DE": "Europe/Berlin", "IL": "Asia/Jerusalem"}        # the two places he works from; elsewhere Chrome keeps its clock
+_COUNTRY = {}
+_BOOT = {"id": ""}
+
+
+def country(via_home: bool, fetch=None) -> str:
+    """'DE' or '' when it cannot be measured. Cached 30 min per way out."""
+    hit = _COUNTRY.get(bool(via_home))
+    if hit and time.time() - hit[1] < 1800:
+        return hit[0]
+    try:
+        if fetch is None:
+            if os.getenv("JHW_EGRESS_LOOKUP", "1") != "1":
+                return ""
+            with _opener(HOME_PROXY if via_home else "").open(urllib.request.Request(TRACE, headers={"User-Agent": UA}), timeout=15) as r:
+                text = r.read(2000).decode("ascii", "replace")
+        else:
+            text = fetch(via_home)
+        m = re.search(r"(?m)^loc=([A-Z]{2})\s*$", text)
+    except Exception as e:
+        log("[warn] the country of our address could not be measured: %s" % type(e).__name__)
+        return ""
+    if not m:
+        return ""
+    _COUNTRY[bool(via_home)] = (m.group(1), time.time())
+    return m.group(1)
+
+
+def _keep():
+    _flows()
+    import canary
+    import session_keep
+    return canary, session_keep
+
+
+def live_files(cc=None) -> dict:
+    """What run-chrome.sh reads besides the proxy, while the kept sessions are on: the profile folder and the clock. The profile
+    that exists today belongs to the country it is first used in; in another country Chrome gets a folder of its own."""
+    CAN, SK = _keep()
+    if not CAN.on(OUT):
+        return {"chrome_profile": "", "chrome_tz": ""}
+    cc = country(bool(chrome_proxy_wanted())) if cc is None else cc
+    p = os.path.join(OUT, "browser_profiles", "live.json")
+    home = SK._read(p).get("country") or ""
+    if not cc:
+        return {}                                              # not measured: nothing is changed on a guess
+    if not home:
+        os.makedirs(os.path.dirname(p), mode=0o700, exist_ok=True)
+        SK._write(p, {"country": cc})
+        home = cc
+    return {"chrome_profile": "" if cc == home else "country-" + cc.lower(), "chrome_tz": CLOCK.get(cc, "")}
+
+
+def keep_start(via_home: bool) -> tuple:
+    """-> (arm, folder). Before a job: which session folder it uses, and after a restart of Chrome the dropped cookies go back."""
+    try:
+        CAN, SK = _keep()
+        if not CAN.on(OUT):
+            return "baseline", ""
+        boot, chrome = "", ""
+        try:
+            with urllib.request.urlopen(CDP + "/json/version", timeout=5) as r:
+                v = json.loads(r.read().decode("utf-8", "replace"))
+            boot, chrome = str(v.get("webSocketDebuggerUrl") or ""), str(v.get("Browser") or "")
+        except Exception as e:
+            log("[warn] Chrome's version not read: %s" % type(e).__name__)
+        d, why = SK.profile(OUT, SLOT or "main", country(via_home), chrome)
+        if not d:
+            log("[session] not kept for this job: %s" % why)
+            return "baseline", ""
+        if (not via_home or chrome_is_home()) and boot != _BOOT["id"]:
+            _BOOT["id"] = boot
+            log("[session] %s restarted: %d session cookie(s) put back" % (chrome or "Chrome", SK.restore_live(CDP, d)))
+        return "canary", d
+    except Exception as e:
+        log("[warn] sessions: %s: %s" % (type(e).__name__, str(e)[:100]))
+        return "baseline", ""
+
+
 def apply_chrome_route(close=None) -> str:
     """Write what Chrome must use; when it CHANGED, close Chrome over CDP - supervisord starts it again
     and run-chrome.sh reads the file. Called only between jobs, never inside one. -> what was done."""
-    want = chrome_proxy_wanted()
+    want, changed = chrome_proxy_wanted(), []
     try:
-        have = open(CHROME_PROXY_FILE, encoding="utf-8").read().strip()
-    except OSError:
-        have = ""
-    if want == have:
+        extra = live_files()
+    except Exception as e:
+        log("[warn] sessions: %s: %s" % (type(e).__name__, str(e)[:100]))
+        extra = {}
+    for name, val in [(os.path.basename(CHROME_PROXY_FILE), want)] + sorted(extra.items()):
+        path = os.path.join(os.path.dirname(CHROME_PROXY_FILE), name)
+        try:
+            with open(path, encoding="utf-8") as fh:
+                have = fh.read().strip()
+        except OSError:
+            have = ""
+        if val == have:
+            continue
+        changed.append(name)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path + ".part", "w", encoding="utf-8") as fh:
+            fh.write(val)
+        os.replace(path + ".part", path)
+    if not changed:
         return "unchanged"
-    os.makedirs(os.path.dirname(CHROME_PROXY_FILE), exist_ok=True)
-    with open(CHROME_PROXY_FILE + ".part", "w", encoding="utf-8") as fh:
-        fh.write(want)
-    os.replace(CHROME_PROXY_FILE + ".part", CHROME_PROXY_FILE)
     try:
         (close or _close_chrome)()
     except Exception as e:
         log("[warn] could not restart the live browser for the new route: %s: %s" % (type(e).__name__, str(e)[:100]))
         return "written, restart failed"
-    log("[i] live browser restarted: %s" % ("EVERY tab now leaves through your home IP (Tailscale)" if want
+    log("[i] live browser restarted: %s" % ("another session folder or clock" if os.path.basename(CHROME_PROXY_FILE) not in changed else "EVERY tab now leaves through your home IP (Tailscale)" if want
                                            else "it goes out from the server's address again"))
     return "restarted"
 
@@ -820,6 +911,8 @@ def apply(item: dict) -> tuple:
                # PHASE 3: the fix plan for this round (flows/fixplan.py) - seeded into the ladder's table
                JHW_FILL_PLAN=str(item.get("fill_plan") or ""),
                JHW_ELECTRONIC_EMAIL="", PYTHONUNBUFFERED="1")   # the website records the application
+    arm, keep = keep_start(route_home(bool(item.get("via_home"))))
+    env["JHW_KEEP_DIR"] = keep if env["JHW_BROWSER_PROXY"] else ""       # a private window saves itself; the live one is saved below
     if item.get("autosubmit") == "0":
         env["JHW_AUTOSUBMIT"] = "0"           # FINISH-IT-YOURSELF: fill everything, NEVER press Submit
     lines, last, prog = [], [time.time()], [time.time()]
@@ -836,9 +929,11 @@ def apply(item: dict) -> tuple:
             last[0] = time.time()
             if PROGRESS.search(ln):
                 prog[0] = last[0]
-                flags.pop("captcha_at", None)           # he ticked it: the form moved on
+                if flags.pop("captcha_at", None):       # he ticked it: the form moved on
+                    flags["tick_s"] = round(last[0] - flags.get("check_t", last[0]))
             if CAPTCHA.search(ln):
                 flags.setdefault("captcha_at", last[0])
+                flags.setdefault("check_t", last[0])
             b = board_redirect(ln, item["url"])
             if b:
                 flags.setdefault("board", b)
@@ -907,6 +1002,14 @@ def apply(item: dict) -> tuple:
     res = (out_state, why_killed) if why_killed else verdict_of(out)
     if res[0] not in ("applied", "skipped", "paused", "lost") and INFRA.search(out):
         res = ("infra", "our side, not the job: %s" % INFRA.search(out).group(0)[:80])
+    try:
+        CAN, SK = _keep()
+        if keep and not env["JHW_KEEP_DIR"] and res[0] != "infra":
+            SK.save_live(CDP, keep)
+        CAN.record(item, res[0], res[1], out, time.time() - t0, arm, OUT, tick_s=flags.get("tick_s"), check="check_t" in flags,
+                   route="home" if route_home(bool(item.get("via_home"))) else "server")
+    except Exception as e:
+        log("[warn] run not measured: %s: %s" % (type(e).__name__, str(e)[:100]))
     _improve(item, "run", state=res[0], why=res[1], tools=_tally(out), **{"continue": bool(item.get("resume_tab"))})
     return res
 
@@ -1636,9 +1739,22 @@ def learn_from_plan(job: dict) -> int:
         return 0
 
 
-def ask_batch(now=None) -> int:
+ASK_S = int(os.getenv("AUTOPILOT_ASK_S", "1800"))      # a question nobody ever asked him reaches him within half an hour
+SOURCES = "your resume, LinkedIn, candidate.md, project portfolio and documents"
+
+
+def _docs_since(ts: float) -> bool:
+    """Did his files change after this question was parked? Then they are asked before he is."""
+    base = os.path.dirname(PROFILE)
+    try:
+        return any(os.path.getmtime(os.path.join(base, f)) > ts for f in os.listdir(base) if f.endswith(".md"))
+    except OSError:
+        return False
+
+
+def ask_batch(now=None, book=None) -> int:
     """ONE LIST, NOT ONE MESSAGE PER FORM (2026-12-24). The open questions of all parked jobs, each asked once, however many
-    jobs need it. Sent when he is at his phone, or every DIGEST_S. -> questions sent."""
+    jobs need it. 25 Dec 2026, his order: a NEW question does come to him, after his own files were read. -> questions sent."""
     now = now or time.time()
     if SLOT:
         return 0                                 # a pool user is asked on the site, by web_ask
@@ -1660,8 +1776,21 @@ def ask_batch(now=None) -> int:
     if not wait:
         return 0
     last = max([float(d.get("ts") or 0) for _, d in open_ if d.get("items")] or [0])
-    if now - last < DIGEST_S and not (he_is_here() and now - last > 900):
+    if now - last < ASK_S and not (he_is_here() and now - last > 900):
         return 0
+    stale = [d for _, d in wait if _docs_since(float(d.get("ts") or 0))]
+    if stale:
+        got = (book or _book)([], list(dict.fromkeys(l for d in stale for l in d.get("labels") or [])))
+        for p, d in list(wait):
+            mine = {l: got[l] for l in d.get("labels") or [] if l in got}
+            if not mine or len(mine) < len(d["labels"]):
+                continue                             # one of them still needs him: the whole form waits for that one
+            log("[i] answered from his files after all: %s" % "; ".join(l[:40] for l in mine))
+            if call_quiet("/api/autopilot/worker/requeue", {"worker": NAME, "item": d.get("item"), "why": "your files answer it now"}).get("ok"):
+                os.remove(p)
+                wait.remove((p, d))
+        if not wait:
+            return 0
     asked = {}
     for p, d in open_:                                      # a question he already has open is not asked again
         for l in d.get("labels") or []:
@@ -1687,8 +1816,8 @@ def ask_batch(now=None) -> int:
     if not labels:
         return 0
     jobs = [i["job"] for i in items]
-    q = "%d question%s for %d application%s. Nothing I have from you answers %s:\n\n%s\n\nReply like this:  1: your answer, 2: your answer\nI ask each one once and remember it.\n\nFor: %s" % (
-        len(labels), "" if len(labels) == 1 else "s", len(items), "" if len(items) == 1 else "s", "it" if len(labels) == 1 else "them",
+    q = ("%d question%s for %d application%s. I looked in " + SOURCES + ". %s not there:\n\n%s\n\nReply like this:  1: your answer, 2: your answer\nI ask each one once and remember it.\n\nFor: %s") % (
+        len(labels), "" if len(labels) == 1 else "s", len(items), "" if len(items) == 1 else "s", "It is" if len(labels) == 1 else "They are",
         "\n".join("%d. %s" % (n + 1, l[:200]) for n, l in enumerate(labels)), "; ".join(jobs[:6]) + (" and %d more" % (len(jobs) - 6) if len(jobs) > 6 else ""))
     path = os.path.join(ASK_DIR, "followup_list_%d.json" % int(now))
     with open(path + ".part", "w", encoding="utf-8") as fh:
@@ -2534,6 +2663,13 @@ def loop() -> None:
             call_quiet("/api/autopilot/worker/heartbeat", {"worker": NAME, "note": "waiting: " + _PF["why"]})
             time.sleep(preflight_wait())
             continue
+        try:
+            _done = _keep()[0].finish(OUT)
+            if _done:
+                log(_done)
+                tell(_done)
+        except Exception as e:
+            log("[warn] canary: %s: %s" % (type(e).__name__, str(e)[:100]))
         try:
             ask_batch()
         except Exception as e:

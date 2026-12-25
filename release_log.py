@@ -26,6 +26,7 @@ import glob
 import gzip
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -58,10 +59,12 @@ def new_path(now=None) -> str:
     return os.path.join(LOG_DIR, "ship-%s.log" % time.strftime("%Y%m%d-%H%M%S", time.localtime(now)))
 
 
-def tee(cmd, path, out=None, env=None, header=b"") -> int:
+def tee(cmd, path, out=None, env=None, header=b"", quiet=False) -> int:
     """Run cmd; every byte of its stdout+stderr goes to the console AND to path. Returns its rc.
     Reads CHUNKS, not lines, so a prompt with no newline (getpass, input) still shows at once."""
     out = out or sys.stdout
+    if quiet:
+        out = open(os.devnull, "w", encoding="utf-8")
     os.makedirs(os.path.dirname(path), exist_ok=True)
     dec = codecs.getincrementaldecoder("utf-8")(errors="replace")
     with open(path, "wb") as f:
@@ -221,9 +224,57 @@ def deliver(path, rc, argv, say=print, c=None, tg=None, mail=None) -> dict:
     return res
 
 
+# ON GITHUB THE LOG IS PUBLIC (24 Dec 2026, copied from herkos.net's shiplog.py). These two steps print their verdict there;
+# the whole console goes to the server, which keeps it and sends it to him.
+RUNNER_VERBS = ("--promote", "--aftercare")
+_PUBLIC = re.compile(r"^\s*(LIVE: |\[X\] |the previous version runs again|pages: |safe point: |DONE)")
+_ADDRESS = re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}\b|[\w.+-]+@[\w.-]+")
+_SECRET = re.compile(r"\b\d{8,10}:AA[\w-]{30,}|\bgh[pousr]_\w{30,}|\bghs_\w+|\bsk-[\w-]{20,}|\bdop_v1_[a-f0-9]{40,}")
+
+
+def public_lines(text) -> list:
+    res = [_ADDRESS.sub("***", _SECRET.sub("***", ln.rstrip()))[:200] for ln in text.splitlines() if _PUBLIC.match(ln)]
+    n = sum(1 for ln in text.splitlines() if "[!] TO REPAIR:" in ln)
+    if n:                                              # GitHub shows it on the run, shipflow.follow() on his PC
+        res.append("::warning title=aftercare::The site is up. %d thing(s) to repair, named in the owner's mail" % n)
+    return res
+
+
+def to_server(path, rc, what, runner=subprocess.run) -> bool:
+    """One ssh session: the server keeps the file and jhw-web sends it."""
+    import deploy_direct as dd
+    name = os.path.basename(path)
+    cmd = ("mkdir -p {d} && chmod 700 {d} && cat > {d}/{n} && ls -t {d}/ship-*.log | tail -n +61 | xargs -r rm -f; "
+           "docker exec -i jhw-web python -m app.ship_log --name {n} --rc {rc} --what {w} < {d}/{n}").format(
+               d=dd.APP + "/release-logs", n=name, rc=int(rc), w=what)
+    try:
+        with open(path, "rb") as fh:
+            r = runner(dd.SSH + [dd.TGT, cmd], input=fh.read(), capture_output=True, timeout=180)
+        return r.returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def on_runner(argv, env=None) -> str:
+    env = os.environ if env is None else env
+    if env.get(CHILD) == "1" or env.get("GITHUB_ACTIONS") != "true" or env.get("SHIP_GATES_OFFLINE") == "1":
+        return ""
+    return next((v.strip("-") for v in RUNNER_VERBS if v in argv), "")
+
+
 def wrap(main, argv, script) -> int:
     """ship.py's entry point. Runs main() directly when logging is off; otherwise re-runs ship.py
     as a child, saves everything, sends it, and returns the CHILD's exit code."""
+    verb = on_runner(argv)
+    if verb:
+        path = new_path().replace(".log", "-%s.log" % verb)
+        rc = tee([sys.executable, script] + list(argv), path, quiet=True,
+                 env=dict(os.environ, **{CHILD: "1", "PYTHONIOENCODING": "utf-8", "PYTHONUNBUFFERED": "1"}))
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            for ln in public_lines(fh.read()):
+                print(ln, flush=True)
+        print("  the whole log: %s to the owner" % ("sent" if to_server(path, rc, verb) else "NOT sent"), flush=True)
+        return rc
     if not enabled():
         return main()
     path = new_path()
@@ -253,6 +304,13 @@ def selftest() -> int:
     ck(not enabled({CHILD: "1"}), "the child never wraps itself again")
     ck(not enabled({"SHIP_GATES_OFFLINE": "1"}) and not enabled({"CI": "true"}), "off in CI / the offline gate")
     ck(not enabled({"SHIP_LOG": "0"}) and enabled({}), "on by default on his PC, off with SHIP_LOG=0")
+    ck(on_runner(["--promote", "x"], {"GITHUB_ACTIONS": "true"}) == "promote" and not on_runner(["--test"], {"GITHUB_ACTIONS": "true"})
+       and not on_runner(["--promote"], {}) and not on_runner(["--promote"], {"GITHUB_ACTIONS": "true", CHILD: "1"}),
+       "on a runner the two public steps are quiet, everywhere else nothing changes")
+    pub = public_lines("  LIVE: abc\n  settings: DB at 10.1.2.3\n  [X] mail a@b.co failed at 10.1.2.3\n  [!] TO REPAIR: Grafana\n")
+    ck(pub[:2] == ["  LIVE: abc", "  [X] mail *** failed at ***"] and len(pub) == 3 and "Grafana" not in "".join(pub),
+       "a public log gets the verdict, no address and no name of what is inside", pub)
+    sent = {}
     ck(not wants_send(["--test"]) and wants_send(["--autopilot", "--override-panel"]), "a --test run is saved, not sent")
     with tempfile.TemporaryDirectory() as d:
         p = os.path.join(d, "ship-20261220-091500.log")
@@ -308,6 +366,13 @@ def selftest() -> int:
         r = deliver(p, rc, ["--autopilot"], say=lines.append, c={},
                     tg=lambda *a: (False, "x"), mail=lambda *a: (_ for _ in ()).throw(RuntimeError("y")))
         ck(r["email"][0] is False and len(lines) == 2, "deliver() never raises and always reports both channels", lines)
+        okq = to_server(p, 1, "promote", runner=lambda c, **k: sent.update(cmd=c[-1], n=len(k["input"])) or subprocess.CompletedProcess(c, 0))
+        ck(okq and "app.ship_log" in sent["cmd"] and "--rc 1" in sent["cmd"] and sent["n"] == os.path.getsize(p),
+           "the runner's whole log goes to the server, which keeps and sends it", sent["cmd"][:120])
+        quiet = Sink()
+        quiet.buf = []
+        tee([sys.executable, ch], p, out=quiet, quiet=True)
+        ck(not quiet.buf and b"GRANDCHILD" in open(p, "rb").read(), "quiet: nothing on the console, everything in the file")
         big = os.path.join(d, "ship-big.log")
         open(big, "wb").write(os.urandom(10) + b"x" * (MAIL_RAW_MAX + 10))
         ck(b"application/gzip" in build_mail(big, "s", "b", "a@b", "t@u"), "a log over the mail limit is gzipped, not dropped")

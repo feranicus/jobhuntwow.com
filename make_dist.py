@@ -68,7 +68,7 @@ NEVER = re.compile(
     r"|(^|/)__pycache__(/|$)|\.pyc$|(^|/)\.git(/|$)|\.bak\d*$|\.sqlite$|\.log$"
     r"|(^|/)userdata(/|$)|Profile.*\.pdf$|(^|/)hermes-context(/|$)|(^|/)\.venv(/|$)"
     # owner-only tooling: deploy scripts (droplet IP + hostnames) and this builder (its own PII table)
-    r"|(^|/)(make_dist|ship|ship_web|deploy_direct|sync_secrets|diagnose_web"
+    r"|(^|/)(make_dist|ship|deploy_direct|sync_secrets|diagnose_web"
     r"|cleanup_browsermetrics)\.py$")
 
 # Docs worth sending, redacted on the way in.
