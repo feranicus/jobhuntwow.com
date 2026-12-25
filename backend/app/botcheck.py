@@ -11,6 +11,7 @@ import threading
 import time
 
 EVERY_S = int(os.getenv("JHW_BOTCHECK_S", "3600"))
+REPEAT_S = int(os.getenv("JHW_BOTCHECK_REPEAT_S", "6600"))      # open failures are mailed again after this long
 BODY_MAX = 60000
 _BUSY = threading.Lock()
 ERR = re.compile(r"could not|cannot (reach|start)|refused my key|answered with error|did not answer|HTTPStatusError|\b\w+Error\b|failed|unreachable|not saved|timed out|\u26a0", re.I)
@@ -80,8 +81,24 @@ def failed_forms(text: str, after: str = "") -> tuple:
     return out, newest
 
 
-def report(errs: list, n: dict, forms=()) -> tuple:
+def still_open(forms: list, now: float) -> list:
+    """The failures of the last 24 h whose job is still not sent and not rejected. Unreadable table = all of them, never none.
+    (25 Dec, 14:26: the hourly check said "nothing new" beside 46 stopped applications, because it only knew the new ones.)"""
+    since = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now - 86400))
+    out = [(b, m.group(2)) for b in forms for m in [re.match(r"##### (\S+) \| (\S+) \|", b)] if m and m.group(1) >= since]
+    try:
+        from . import autopilot as ap
+        with ap._con() as c:
+            st = {i: (c.execute("SELECT state FROM items WHERE id=?", (i,)).fetchone() or [""])[0] for _, i in out}
+    except Exception as e:
+        print("[botcheck] states not read: %s" % type(e).__name__, flush=True)
+        st = {}
+    return [b for b, i in out if st.get(i, "") not in ("applied", "rejected", "skipped", "emailed")]
+
+
+def report(errs: list, n: dict, forms=(), new=None) -> tuple:
     """PURE. (subject, body)."""
+    new = len(forms) if new is None else new
     by = {}
     for e in errs:
         k = re.sub(r"\d+", "#", e["said"])[:90]
@@ -93,7 +110,7 @@ def report(errs: list, n: dict, forms=()) -> tuple:
     L += ["", "Last 24 hours", "  confirmed by the site: %s" % f(n["confirmed"]), "  stopped before the end: %s" % f(n["stopped"]), "  waiting for your 'send': %s" % f(n["waiting_for_send"])]
     L += ["", "Why applications stopped"] + ["  %dx  %s" % x for x in n["why"]] if n["why"] else []
     if forms:
-        L += ["", "Newly failed forms: %d. [x] = filled, [ ] = empty when the run ended" % len(forms), ""]
+        L += ["", "Failed forms still open: %d, new since the last mail: %d. [x] = filled, [ ] = empty when the run ended" % (len(forms), new), ""]
         size, shown = 0, 0
         for b in forms:
             if shown and size + len(b) > BODY_MAX:
@@ -102,7 +119,7 @@ def report(errs: list, n: dict, forms=()) -> tuple:
             size, shown = size + len(b), shown + 1
         if shown < len(forms):
             L.append("%d more: Job Scout, button 'Failed forms'" % (len(forms) - shown))
-    return "[jobhw.org] bot check: %d error(s), %d failed form(s), %s confirmed in 24 h" % (len(errs), len(forms), f(n["confirmed"])), "\n".join(L)
+    return "[jobhw.org] bot check: %d error(s), %d failed form(s) open, %d new, %s confirmed in 24 h" % (len(errs), len(forms), new, f(n["confirmed"])), "\n".join(L)
 
 
 def check(now=None, mail=None) -> dict:
@@ -113,11 +130,15 @@ def check(now=None, mail=None) -> dict:
     errs, newest = errors(text, str(st.get("newest") or ""))
     n = numbers(now)
     raw = ap.read_log("failures")
-    forms, newest_form = failed_forms(raw.decode("utf-8", "replace") if isinstance(raw, bytes) else raw, str(st.get("newest_form") or ""))
-    quiet = not errs and not forms and ((n["confirmed"] or 0) > 0 or now - float(st.get("mailed") or 0) < 86400)
+    text = raw.decode("utf-8", "replace") if isinstance(raw, bytes) else str(raw or "")
+    fresh, newest_form = failed_forms(text, str(st.get("newest_form") or ""))
+    forms = still_open(failed_forms(text)[0], now)
+    fresh = [b for b in fresh if b in forms]
+    waited = now - float(st.get("mailed") or 0)
+    quiet = not errs and not fresh and not (forms and waited >= REPEAT_S) and ((n["confirmed"] or 0) > 0 or now - float(st.get("mailed") or 0) < 86400)
     sent = False
     if not quiet:
-        s, b = report(errs, n, forms)
+        s, b = report(errs, n, forms, len(fresh))
         sent = bool((mail or notify.email)(s, b))
     if sent or quiet:                                   # a mail that did not go out is tried again with the same errors
         st["newest"], st["newest_form"] = newest, newest_form

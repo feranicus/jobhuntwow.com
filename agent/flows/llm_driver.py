@@ -188,6 +188,7 @@ TOKEN   = os.getenv("AGENT_PROXY_TOKEN", "none")
 MODEL   = os.getenv("JHW_LLMDRIVER_MODEL", "jhw-driver")
 
 # index every visible interactive element and tag it with data-jhw-idx so we can act on it by index
+import tabs as TB  # noqa: E402
 from deepdom import DEEP_JS, deep  # noqa: E402,F401  (web components: flows/deepdom.py)
 
 ENUM_JS = r"""
@@ -204,6 +205,7 @@ ENUM_JS = r"""
   // NOTE offsetParent is null for position:fixed too, so that case is excluded explicitly or
   // every fixed modal button would vanish from the index.
   const vis=(el)=>{const r=el.getBoundingClientRect();const s=getComputedStyle(el);
+    if(/^(A|BUTTON)$/.test(el.tagName)&&el.closest('[inert]'))return false;   // the browser itself refuses that click
     if(s.visibility==='hidden'||s.display==='none'||s.opacity==='0')return false;
     if(r.width<2||r.height<2)return false;                       // 1x0.01px traps
     if(el.offsetParent===null&&s.position!=='fixed'&&s.position!=='sticky')return false;
@@ -682,6 +684,7 @@ async def _llm(messages) -> str:
 # SOMEBODY ELSE'S SIGN-IN (2026-12-24). DataKrew's form has 18 usable controls; "Apply With Indeed" was the only one the
 # driver saw, so it was clicked for two days and he was asked about it 33 times. The button leads to an Indeed account
 # this engine never signs in to: it is taken out of the list before any model sees it. What is not offered is not clicked.
+APPLY_START_RX = re.compile(r"^\W*(apply|start (your )?application|jetzt bewerben|bewerben|i.?m interested|postuler)\b", re.I)
 THIRD_RX = re.compile(r"^\W*(easy |quick |1-click )?(apply|application|continue|sign ?-?(in|up)|log ?in|register|autofill|bewerben|anmelden|weiter|fortfahren)\b.{0,24}"
                       r"\b(with|via|using|through|mit|über)\b.{0,14}\b(indeed|seek|linked ?in|xing|stepstone|glassdoor|monster|google|facebook|apple|microsoft)\b", re.I)
 EXT_PAGE_RX = re.compile(r"^https?://([\w.-]*\.)?(accounts\.google\.|secure\.indeed\.|indeed\.com|login\.microsoftonline\.|appleid\.apple\.|(www\.)?linkedin\.com/(login|checkpoint|uas)|(www\.)?facebook\.com/login)", re.I)
@@ -2356,7 +2359,7 @@ async def run(facts: str, resume_path: str = "",
               url: str = "", data: dict | None = None, asker=None) -> dict:
     r = {"ok": False, "steps": 0, "note": "", "actions": [], "unresolved": [],
          "_tried": {}, "_array_fixed": {}, "_seen": {}, "_picked_at": {}, "_swept": False,
-         "_page": None, "_ladder": [], "_ladder_rounds": 0, "_asked": 0}
+         "_page": None, "_ladder": [], "_ladder_rounds": 0, "_asked": 0, "_title": os.getenv("JHW_JOB_TITLE", "")}
     facts = (facts or "") + _login_rule() + _us_facts()
     # THE PLAN (phase 3) AND THE SITE'S PLAYBOOK: seeded into the table the ladder reads FIRST, so values
     # that were already known (peoplevisor: Jev knew all 10) are typed by the ladder's own widget code and
@@ -3188,12 +3191,27 @@ async def run(facts: str, resume_path: str = "",
                                       f"{res.get('checked')})", flush=True)
                             await page.wait_for_timeout(600)
                             continue
+                    _tabs, _from = list(getattr(getattr(page, "context", None), "pages", None) or []), str(getattr(page, "url", "") or "")
                     try:
                         await page.click(sel)
                     except Exception:
                         if not await _clear_overlay(page):      # a cookie banner or a pop-up took the click
                             raise
                         await page.click(sel)
+                    # ONE JOB, ONE TAB (flows/tabs.py): go where the click went; never into another job
+                    _long = " ".join(str((_el or {}).get(k) or "") for k in ("label", "text")) or _lbl
+                    _on, _say = await TB.follow(getattr(page, "context", None), page, _tabs, _long, r["_title"], any(x.startswith(("fill", "upload")) for x in r["actions"])
+                                                and not APPLY_START_RX.search(_long), log=lambda t: print("[llm_driver] " + t, flush=True))
+                    if _on is page and str(page.url or "") != _from:
+                        await page.wait_for_timeout(900)
+                        _o = TB.other_job(r["_title"], await TB._heads(page))
+                        if _o:
+                            print(f"[llm_driver]      -> {_o[:60]!r} is another job - going back", flush=True)
+                            await page.goto(_from, wait_until="domcontentloaded", timeout=30000)
+                            _say = f"(BANNED: {_lbl!r} leads to ANOTHER JOB ({_o[:80]}). Only this job: {r['_title']}.)"
+                    page = _on
+                    if _say:
+                        facts += "\n" + _say
                 else:
                     continue
                 print(f"[llm_driver]      -> ok", flush=True)
