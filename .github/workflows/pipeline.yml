@@ -46,7 +46,7 @@ jobs:
     timeout-minutes: 5
     permissions: { actions: write }
     steps:
-      - uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7
+      - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           script: |
             for (const status of ['waiting', 'queued', 'pending', 'requested']) {
@@ -69,7 +69,7 @@ jobs:
     permissions: { contents: read, checks: read }
     steps:
       - name: Wait for the required check on this commit
-        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           script: |
             const sha = context.sha;
@@ -99,9 +99,9 @@ jobs:
     outputs:
       tag: ${{ steps.meta.outputs.tag }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
-      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with: { registry: ghcr.io, username: "${{ github.actor }}", password: "${{ secrets.GITHUB_TOKEN }}" }
       - id: meta
         run: echo "tag=${GITHUB_SHA::12}" >> "$GITHUB_OUTPUT"
@@ -110,7 +110,7 @@ jobs:
         run: echo "${GITHUB_SHA::7} $(date -u '+%Y-%m-%d %H:%M') UTC" > backend/app/BUILD_STAMP
       - name: Build jhw-web
         id: web
-        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: Dockerfile.web
@@ -124,12 +124,12 @@ jobs:
       # scan job reads this signature since 24 Dec 2026. Sigstore down for long: python ship.py --direct.
       - id: attest1
         continue-on-error: true
-        uses: actions/attest-build-provenance@ef244123eb79f2f7a7e75d99086184180e6d0018 # v1
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with: { subject-name: "${{ env.IMAGE_OWNER }}/jhw-web", subject-digest: "${{ steps.web.outputs.digest }}", push-to-registry: true }
       - if: steps.attest1.outcome == 'failure'
         run: sleep 60
       - if: steps.attest1.outcome == 'failure'
-        uses: actions/attest-build-provenance@ef244123eb79f2f7a7e75d99086184180e6d0018 # v1
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with: { subject-name: "${{ env.IMAGE_OWNER }}/jhw-web", subject-digest: "${{ steps.web.outputs.digest }}", push-to-registry: true }
 
   # Ever Jobs is somebody else's program at a pinned commit plus our pins. Its image changes only when one of the two does,
@@ -147,9 +147,9 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       SIGNER: ${{ github.repository }}/.github/workflows/pipeline.yml
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
-      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with: { registry: ghcr.io, username: "${{ github.actor }}", password: "${{ secrets.GITHUB_TOKEN }}" }
       - name: Is this Ever Jobs already built and signed?
         id: ej
@@ -177,7 +177,7 @@ jobs:
         id: img
         if: steps.src.outcome == 'success'
         continue-on-error: true
-        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: ever-jobs-src
           push: true
@@ -189,7 +189,7 @@ jobs:
       - name: Sign it
         if: steps.img.outcome == 'success'
         continue-on-error: true
-        uses: actions/attest-build-provenance@ef244123eb79f2f7a7e75d99086184180e6d0018 # v1
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with: { subject-name: "${{ env.IMAGE_OWNER }}/ever-jobs", subject-digest: "${{ steps.img.outputs.digest }}", push-to-registry: true }
       - name: Scan it and read the signature
         id: ok
@@ -222,7 +222,7 @@ jobs:
     env:
       IMG: ghcr.io/${{ github.repository }}/jhw-web:${{ needs.build.outputs.tag }}
     steps:
-      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with: { registry: ghcr.io, username: "${{ github.actor }}", password: "${{ secrets.GITHUB_TOKEN }}" }
       # version, checksum, URL: the same values as TRIVY in the herkos.net repository, deploy/critfix/agent.py. The checksum
       # is written here: one that is downloaded beside the program proves nothing about the program.
@@ -255,8 +255,8 @@ jobs:
       SSH_KEY: /home/runner/.ssh/deploy_key
       DROPLET_USER: ${{ secrets.DROPLET_USER || 'root' }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with: { python-version: '3.12' }
       - uses: ./.github/actions/ssh-key
         with: { key: "${{ secrets.DROPLET_SSH_KEY }}" }
@@ -290,7 +290,7 @@ jobs:
       # GitHub truncates a long log in the browser; the gate's evidence is the whole point of it.
       - name: Staging gate log (full, untruncated)
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: stagegate-log
           path: stagegate.log
@@ -327,9 +327,9 @@ jobs:
       EVER_JOBS_TAG: ${{ needs.everjobs.outputs.key }}
       JHW_ENV_KEEP: "1"              # the server's own .env is authoritative; this runner has none
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { fetch-depth: 0 }
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with: { python-version: '3.12' }
       - uses: ./.github/actions/ssh-key
         with: { key: "${{ secrets.DROPLET_SSH_KEY }}" }
@@ -361,9 +361,9 @@ jobs:
       DROPLET_USER: ${{ secrets.DROPLET_USER || 'root' }}
       PYTHONIOENCODING: utf-8
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { fetch-depth: 0 }
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with: { python-version: '3.12' }
       - uses: ./.github/actions/ssh-key
         with: { key: "${{ secrets.DROPLET_SSH_KEY }}" }
