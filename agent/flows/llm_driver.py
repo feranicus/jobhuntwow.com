@@ -189,6 +189,7 @@ MODEL   = os.getenv("JHW_LLMDRIVER_MODEL", "jhw-driver")
 
 # index every visible interactive element and tag it with data-jhw-idx so we can act on it by index
 import tabs as TB  # noqa: E402
+import quickfill as QF  # noqa: E402
 from deepdom import DEEP_JS, deep  # noqa: E402,F401  (web components: flows/deepdom.py)
 
 ENUM_JS = r"""
@@ -290,7 +291,8 @@ ENUM_JS = r"""
     out.push({i:idx,tag:el.tagName.toLowerCase(),type:el.getAttribute('type')||'',
       role:el.getAttribute('role')||'',label:labOf(el),
       text:(el.innerText||(hostOf(el)&&el.tagName==='BUTTON'?hostOf(el).innerText:'')||'').replace(/\s+/g,' ').trim().slice(0,50),
-      val:(el.value||shownOf(el)||'').slice(0,40),
+      val:((el.tagName==='SELECT'&&el.value?(el.options[el.selectedIndex]||{}).text:el.value)||shownOf(el)||'').slice(0,40),
+      off:(el.tagName==='BUTTON'||el.type==='submit')&&el.disabled||undefined,
       shown:shownOf(el)||undefined,
       checked:(el.type==='checkbox'||el.type==='radio')?!!el.checked:undefined,
       question:el.type==='radio'?askOf(el):undefined,
@@ -313,9 +315,12 @@ ENUM_JS = r"""
     const req = el.required || el.getAttribute('aria-required')==='true' ||
                 /\*/.test((el.closest('.form-group,.field,li,div')||{innerText:''}).innerText.slice(0,120)) ||
                 /[*\u2731]\s*$|\(required\)|\(erforderlich\)|pflichtfeld/i.test(lab(el)) ||
+                /[*\u2731]\s*$|[*\u2731]\s*\(|\((required|erforderlich)\)\s*$/i.test(clean((el.labels&&el.labels[0]||{}).innerText)) ||   // the WHOLE label: lab() cuts at 70
                 (el.type==='radio'&&/[*\u2731]|\brequired\b/i.test(askOf(el)));
     if(!req)return;
     if(el.type==='radio'){const g=groupOf(el);if(g.some(x=>x.checked)||g.find(vis)!==el)return;}
+    // ONE TICK ANSWERS A GROUP (26 Dec, found by the recorder): with "Remote" ticked, "Berlin" still counted as an empty required field
+    if(el.type==='checkbox'&&!el.checked){const g=el.closest('fieldset,[role=group]');if(g&&[...g.querySelectorAll('input[type=checkbox]')].some(x=>x.checked))return;}
     const empty = (el.type==='checkbox'||el.type==='radio') ? !el.checked : !String(el.value||'').trim()&&!shownOf(el);
     if(empty){
       const idx = el.getAttribute('data-jhw-idx');
@@ -417,12 +422,16 @@ SELECT_JS = """
   // Find the <select> whose surrounding text carries this question.
   const sels = [...document.querySelectorAll('select')].filter(vis);
   if (!sels.length) return {ok: false, why: 'no visible select'};
-  let target = null;
-  for (const el of sels) {
+  // ITS OWN LABEL FIRST (2026-12-26, Personio): the div around the list does not hold the label, so nothing matched and the first empty list
+  // of the page was taken instead
+  const own = (el) => { const by = (el.getAttribute('aria-labelledby') || '').split(' ')[0], l = (el.labels && el.labels[0]) || (by && document.getElementById(by));
+    return norm(l ? l.innerText : el.getAttribute('aria-label')).replace(/[*:]/g, '').trim(); };
+  let target = (args.css && sels.find(el => el.matches(args.css))) || (lab ? sels.find(el => own(el) && own(el).startsWith(lab.trim())) : null) || null;
+  if (!target) for (const el of sels) {
     const around = norm((el.closest('div,li,tr,fieldset,section') || el.parentElement || {}).innerText);
     if (lab && around.includes(lab.slice(0, 25))) { target = el; break; }
   }
-  if (!target) target = sels.find(el => !el.value || /select an option/i.test(el.options[el.selectedIndex]?.text || ''));
+  if (!target && sels.length === 1) target = sels.find(el => !el.value || /select an option/i.test(el.options[el.selectedIndex]?.text || ''));
   if (!target) return {ok: false, why: 'no select matched the label'};
   const opts = [...target.options].map(o => ({v: o.value, t: (o.text || '').trim()}));
   const real = opts.filter(o => o.v !== '' && !/^\\s*(select an option|--|please select)/i.test(o.t));
@@ -1268,7 +1277,7 @@ PRESENT_CAPTCHA_JS = r"""() => {
   const seen = x => { const b = x.getBoundingClientRect(), s = getComputedStyle(x);
     return b.width > 2 && b.height > 2 && s.visibility !== 'hidden' && s.display !== 'none' && !/size=invisible|checkbox-invisible/i.test(x.src || ''); };
   const f = fs.find(seen) || fs[0];            // Lever: the first frame is a hidden one ("iframe 0" in every log)
-  const el = f || document.querySelector('[class*=captcha i], [id*=captcha i], .cf-turnstile, .g-recaptcha, .h-captcha');
+  const el = f || document.querySelector('[class*=captcha i], [id*=captcha i], div[id*=turnstile i], .cf-turnstile, .g-recaptcha, .h-captcha');
   if (!el) return 'none';
   el.scrollIntoView({block: 'center', inline: 'center'});
   return (f ? 'iframe ' : 'element ') + Math.round(el.getBoundingClientRect().top);
@@ -1358,6 +1367,32 @@ async def tick_consents(page) -> int:
     for t in got:
         print(f"[llm_driver] required consent ticked: {t!r}", flush=True)
     return len(got)
+
+
+async def _hold_for_check(page, r: dict, g: dict) -> bool:
+    """SUBMIT IS GREY UNTIL THE SITE'S HUMAN CHECK HAS PASSED (2026-12-26, Personio + Cloudflare). It often passes by itself in seconds. If not,
+    the page is held for HIS tick. Nothing here presses, solves or gets around the check. -> passed?"""
+    words = CF.SUBMIT_WORDS if CF else "submit|absenden"
+    print(f"[llm_driver] everything is filled in; Submit is locked by the site's {g.get('check')} check - giving it 20 s", flush=True)
+    t0, told = time.time(), False
+    while time.time() - t0 < 20 + SUBMIT_WAIT_S:
+        await page.wait_for_timeout(2000)
+        g = await QF.gate(page, words)
+        if g and (g.get("passed") or not g.get("grey")):
+            print("[llm_driver] the human check is done - pressing Submit", flush=True)
+            await page.wait_for_timeout(500)
+            return True
+        if time.time() - t0 >= 20:
+            if not told:
+                told = True
+                print(f"[llm_driver] BLOCKED: the site shows a captcha / human check before Submit - waiting up to {SUBMIT_WAIT_S // 60} min for you to tick it in the live browser", flush=True)
+                if SNAP is not None:
+                    await SNAP.take_live(page, "human check before Submit")
+                await _present_captcha(page)
+            elif int(time.time() - t0) % 30 < 2:
+                await _present_captcha(page)
+                print(f"[llm_driver] still waiting for the human check ({int(20 + SUBMIT_WAIT_S - (time.time() - t0))}s left)", flush=True)
+    return False
 
 
 async def _submit(page, r: dict) -> bool:
@@ -2288,7 +2323,7 @@ async def _ladder_fill(page, r: dict, els: list, miss: list, *, ats: str = "", e
                     if lab in r["unresolved"]:
                         r["unresolved"].remove(lab)
             elif is_select:
-                res = await page.evaluate(SELECT_JS, {"label": lab, "want": value}) or {}
+                res = await page.evaluate(SELECT_JS, {"label": lab, "want": value, "css": el.get("css") or ""}) or {}
                 shown = str(res.get("picked") or "")
                 ok = bool(res.get("ok")) and bool(res.get("verified"))
                 if res.get("ok") and not res.get("verified"):
@@ -2628,7 +2663,7 @@ async def run(facts: str, resume_path: str = "",
                              if isinstance(m, dict) and m.get("label")]
             errs = snap.get("errors") or []          # now [{msg,label,css,i,arr,val}, ...]
             emsg = [e.get("msg") if isinstance(e, dict) else str(e) for e in errs]
-            if snap.get("review"):
+            if snap.get("review") or r.pop("_ready", False):
                 # Same evidence rule as "done": landing on something that LOOKS like a review
                 # page without having filled anything means we never started. The NTT job page
                 # itself matched this on step 0 (filled=[], "reached Review") - a false success.
@@ -2786,6 +2821,29 @@ async def run(facts: str, resume_path: str = "",
                     r["actions"] += ["fill:radio"] * _rad
                     await page.wait_for_timeout(300)
                     continue                     # an answer can reveal or clear a field: read the page again
+            # A PLAIN FORM IN ONE PASS (flows/quickfill.py): every field his file answers, required or not, before any model
+            if r.get("_quick") != (_surl, len(els)):
+                r["_quick"] = (_surl, len(els))
+                _qf = await QF.fill(page, employer=_emp, log=lambda t: print("[llm_driver] " + t, flush=True))
+                r["_quick_open"] = _qf["open"] if _qf["fields"] >= 3 else None
+                if _qf["filled"]:
+                    r["actions"] += ["fill:quick"] * _qf["filled"]
+                    await page.wait_for_timeout(300)
+                    continue
+            if not miss and not emsg and any(x.startswith("fill") for x in r["actions"]):
+                _g = await QF.gate(page, CF.SUBMIT_WORDS if CF else "submit|absenden")
+                if _g.get("grey") and _g.get("check") and not _g.get("passed"):
+                    if not AUTOSUBMIT:
+                        r["ok"], r["note"] = True, "filled in; the human check and Submit are left to you"
+                        break
+                    if not await _hold_for_check(page, r, _g):
+                        r["note"] = "filled in completely; Submit stays locked until the human check is ticked"
+                        break
+                    r["_ready"] = True
+                    continue
+                if _g.get("submit") and not _g.get("grey") and r.get("_quick_open") is not None and not r.get("_readied"):
+                    r["_ready"] = r["_readied"] = True           # nothing is open and Submit is live: no model has to say so
+                    continue
             if miss and INT is not None and FSC is not None:
                 await _intent_prefill(r, els, miss, _surl)
                 if await _playjev_fill(r, _surl):
@@ -3152,7 +3210,7 @@ async def run(facts: str, resume_path: str = "",
                     # and dispatch input+change so React notices. Falls back to the FIRST real
                     # option rather than leaving a required question empty.
                     want = str(act.get("value", ""))
-                    res = await page.evaluate(SELECT_JS, {"label": _lbl, "want": want}) or {}
+                    res = await page.evaluate(SELECT_JS, {"label": _lbl, "want": want, "css": _css}) or {}
                     if res.get("ok"):
                         note = " (first option)" if res.get("fallback") else ""
                         if not res.get("verified"):
@@ -3171,6 +3229,11 @@ async def run(facts: str, resume_path: str = "",
                         await page.select_option(sel, label=want)
                     except Exception:
                         await page.select_option(sel, value=want)
+                elif a == "click" and (_el or {}).get("off"):
+                    print(f"[llm_driver]      -> {_lbl!r} is greyed out - not pressed", flush=True)
+                    facts += f"\n({_lbl!r} is DISABLED: a required field is still empty or not accepted. Find that field.)"
+                    r["actions"].append("blocked_grey")
+                    continue
                 elif a == "click":
                     if str((_el or {}).get("type", "")).lower() == "radio" and (_el or {}).get("chosen") and not (_el or {}).get("checked"):
                         # AN ANSWERED QUESTION IS NOT RE-ANSWERED BY A MODEL

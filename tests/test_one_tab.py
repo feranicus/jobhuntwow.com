@@ -34,6 +34,7 @@ FORM = "https://acme.pinpointhq.example/en/postings/1"
 
 print("[1] another job is recognised by its headline")
 ck(T.other_job(PM, ["Head of Product, Satellite Imagery"]) != "", "another title of the same company")
+ck(T.other_job("PM", ["Project Manager"]) == "", "a one-word title is no evidence against a page")
 for h in ([PM], ["Project Manager Software Engineering (m/w/d)"], ["Apply now"], ["Acme Space"], [], ["Software Project Manager"]):
     ck(T.other_job(PM, h) == "", "not another job: %s" % h)
 
@@ -66,9 +67,9 @@ class Page:
         self.ctx.pages.remove(self)
 
 
-def press(url, heads=(), label="Apply on Acme", filled=False, n=1):
+def press(url, heads=(), label="Apply on Acme", filled=False, n=1, on=PM):
     ctx = types.SimpleNamespace(pages=[])
-    old = Page(ctx, BOARD, [PM])
+    old = Page(ctx, BOARD, [on])
     before = list(ctx.pages)
     for _ in range(n):
         Page(ctx, url, heads)
@@ -79,8 +80,10 @@ def press(url, heads=(), label="Apply on Acme", filled=False, n=1):
 print("[2] the click is followed")
 ctx, old, got, say = press(FORM, [PM], n=3)
 ck(got.url == FORM and len(ctx.pages) == 1 and old.closed, "the engine goes on in the new tab and exactly one tab is left", [p.url for p in ctx.pages])
-ctx, old, got, say = press("https://acme.pinpointhq.example/en/postings/2", ["Head of Product, Satellite Imagery"])
+ctx, old, got, say = press("https://acme.pinpointhq.example/en/postings/2", ["Head of Product, Satellite Imagery"], on="Head of Product, Satellite Imagery")
 ck(got is old and len(ctx.pages) == 1 and "ANOTHER JOB" in say, "a tab with another job is closed and the engine is told", say)
+ctx, old, got, say = press(FORM, ["Softwareentwicklung Projektleiter"])
+ck(got.url == FORM, "the Apply link of his own posting is followed even when the employer names the job in another language", say)
 ctx, old, got, say = press("https://acme.example/how-we-hire", ["How we hire"], label="How we hire", filled=True)
 ck(got is old and len(ctx.pages) == 1 and not old.closed, "a link beside a half-filled form never takes him away from it", say)
 ctx, old, got, say = press(FORM, [PM], label="Apply on Acme", filled=True)

@@ -781,6 +781,11 @@ def fetch_jd(url: str, opener=None) -> str:
     return text[:20000]
 
 
+def _region(now: dict, before) -> str:
+    """TODAY'S ANSWER, not last week's: a job once called American kept its US phone number for good."""
+    return str((before if now.get("region") is None else now.get("region")) or "")
+
+
 def fresh_documents(item: dict, files: list) -> dict:
     """NOTHING OLD IS UPLOADED (2026-12-25: a CV headed "AWS Certified Cloud Practitioner" went into Planet's form, from a card nobody had
     redone). jobhw.org reads both PDFs and redoes them if needed. -> {'ok', 'files', 'region', 'why'}."""
@@ -788,7 +793,7 @@ def fresh_documents(item: dict, files: list) -> dict:
         got = call("/api/autopilot/worker/fresh-docs", {"worker": NAME, "item": item["id"]}, timeout=900)
     except urllib.error.HTTPError as e:
         if e.code == 404:                          # an older website, for the minutes between the two halves of a release
-            return {"ok": True, "files": files, "region": "", "why": "the website cannot check documents yet"}
+            return {"ok": True, "files": files, "region": None, "why": "the website cannot check documents yet"}
         return {"ok": False, "files": [], "region": "", "why": "the documents could not be checked (HTTP %d)" % e.code}
     except Exception as e:
         return {"ok": False, "files": [], "region": "", "why": "the documents could not be checked (%s)" % type(e).__name__}
@@ -842,6 +847,8 @@ def verdict_of(output: str) -> tuple:
     if "NOT ELIGIBLE:" in o:
         line = next((l for l in o.splitlines() if "NOT ELIGIBLE:" in l), "")
         return "not_eligible", "Not eligible: " + line.split("NOT ELIGIBLE:", 1)[1].strip()[:200]
+    if "Submit stays locked until the human check is ticked" in o:
+        return "captcha", "Waiting for your tick: the form is filled in, Submit opens when the site's human check is ticked - press Start to resume it"
     if "GAVE UP:" in o:
         line = next((l for l in reversed(o.splitlines()) if "GAVE UP:" in l), "")
         return "stuck", "Could not be operated: " + line.split("GAVE UP:", 1)[1].strip()[:200]
@@ -856,7 +863,7 @@ _INTERESTING = re.compile(r"^\s*(\[(i|OK|ok|warn|WARN|ERR|ACTION|ask_human[^\]]*
 # WHAT COUNTS AS PROGRESS (2026-12-11). The engine spent 17 minutes on Jobicy - a sign-up form, a
 # CAPTCHA, then searching the site for "Solutions Architect" - and every line it printed reset the
 # silence watchdog. Output is not progress. A field filled, a page advanced, a file attached is.
-PROGRESS = re.compile(r"-> ok\b|--- new page|\[ladder\] '|attached |uploaded|\[OK\]|SUBMITTED|navigated to", re.I)
+PROGRESS = re.compile(r"-> ok\b|\[quick\] '|--- new page|\[ladder\] '|attached |uploaded|\[OK\]|SUBMITTED|navigated to", re.I)
 NO_PROGRESS_S = int(os.getenv("AUTOPILOT_NO_PROGRESS_S", "240"))
 # A HUMAN CHECK (Cloudflare's tick box, a CAPTCHA) is ticked by HIM, never by code (2026-12-11, his ask:
 # "at night we need not skip but a solve mechanism"). The run does not stop for it: one Telegram line
@@ -1442,7 +1449,7 @@ def n_tailor(s):
         now = fresh_documents(it, c["files"])
         if now["ok"] and place_documents(it, now["files"]):
             report(it["id"], "working", "tailoring", job_id=c["job_id"], line="reusing the documents of this job's card")
-            return {"job_id": c["job_id"], "region": c.get("region", "") or now.get("region", ""), "files": now["files"]}
+            return {"job_id": c["job_id"], "region": _region(now, c.get("region")), "files": now["files"]}
         if not now["ok"]:                          # never the old ones, and never a tailoring that fails the same way
             return {"outcome": "hold", "outcome_why": "not sent: its documents are not right (%s)" % now["why"][:200], "job_id": c["job_id"]}
     t = call("/api/autopilot/worker/tailor", dict(worker=NAME, item=it["id"], jd_text=s["jd"], profile=s["profile"]), timeout=600)
@@ -2369,7 +2376,7 @@ def handoff(item: dict, wait_s: int = 0, sleep=None, pages=None, run=None, resum
         return "hold", why
     if now["files"]:
         place_documents(item, now["files"])
-        v["region"] = v.get("region") or now.get("region") or ""
+        v["region"] = _region(now, v.get("region"))
     target = v.get("apply_url") or item["url"]
     if is_board(target):
         u, _how = employer_posting(dict(item, via_home=v.get("via_home", "")))

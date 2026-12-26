@@ -43,7 +43,21 @@ NOT_US_RX = re.compile(r"\b(excl\.?|excluding|except|outside( of)?|not in|non-?)
 # WHAT ONLY A US EMPLOYER WRITES (2026-12-25, Planet Depos: "Remote", dollars and a 401(k) - and he got German documents). A posting that is
 # also open to Europe or the world keeps his German ones.
 US_SIGN_RX = re.compile(r"\b401\s?\(?k\)?|\bw-?2 (employee|position|only)\b|\bEOE\b|\bequal employment opportunity commission\b|\bFLSA\b|\bunited states only\b|\bus only\b", re.I)
-WIDER_RX = re.compile(r"\b(worldwide|anywhere in the world|work from anywhere|emea|europe(an)?|germany|united kingdom|international applicants)\b", re.I)
+WIDER_RX = re.compile(r"\b(worldwide|anywhere in the world|work from anywhere|emea|europe(an)?|europa|germany|deutschland|united kingdom|international applicants)\b|(?-i:\bEU\b)", re.I)
+# A POSTING FROM SOMEWHERE ELSE THAT MENTIONS THE US (26 Dec, envelio in Cologne: "three months a year from anywhere in the EU or the USA" in the
+# benefits, and his German form got the US phone number and dollars). German text, a gender tag or euros end the question.
+GENDER_TAG_RX = re.compile(r"\((?:[mwfdxi]\s*[/|]\s*){1,3}[mwfdxi]\)|\ball genders\b|\bgn\)", re.I)
+GERMAN_RX = re.compile(r"\b(und|der|die|das|mit|f\u00fcr|wir|du|sie|ihre?|deine?|unsere?|ist|oder|eine?|zu|bei|auf)\b", re.I)
+EURO_RX = re.compile(r"\u20ac\s?\d|\d\s?(\u20ac|EUR\b|euro\b)", re.I)
+# words of a location that name no place
+_NO_PLACE = re.compile(r"\b(remote|anywhere|worldwide|hybrid|on-?site|flexible|fully|full|part|time|first|friendly|work|working|home|office|from|in|or|and|only|possible|100|nationwide|position|job|role|location|multiple|locations|various|ok|optional)\b|[^\w]|\d", re.I)
+
+
+def elsewhere(text: str = "", title: str = "") -> bool:
+    """The posting is written for another country, whatever it mentions."""
+    t = str(text or "")[:20000]
+    n = len(re.findall(r"\w+", t))
+    return bool(GENDER_TAG_RX.search(str(title or "") + " " + t[:3000]) or EURO_RX.search(t) or (n >= 12 and len(GERMAN_RX.findall(t)) / n > 0.12))
 # payroll systems that only US employers use for their job pages
 US_HOST_RX = re.compile(r"(^|\.)(paylocity\.com|paycomonline\.net|paycor\.com|isolvedhire\.com|applicantpro\.com|governmentjobs\.com|usajobs\.gov)$", re.I)
 
@@ -89,12 +103,16 @@ def is_us(location: str = "", text: str = "", title: str = "") -> bool:
     # ONLY A PLACE ENDS THE QUESTION. The title was joined to a blank location, so "Senior PM" counted as a place and the posting was never read
     if str(location or "").strip() and not re.search(r"remote|anywhere|worldwide", str(location), re.I):
         return False
+    # "Cologne / Remote from Germany" IS A PLACE: whatever is left beside the word "remote" names one, and it is not in the US (asked above)
+    if len(_NO_PLACE.sub("", str(location or ""))) >= 3 or elsewhere(text, title):
+        return False
     whole = str(text or "")[:20000]
     if US_SIGN_RX.search(whole) and not WIDER_RX.search(whole) and not CA_RX.search(whole) and not IL_RX.search(whole):
         return True
     t = str(text or "")[:4000]
-    return bool(re.search(r"\b(united states|u\.s\. based|us-based|within the us|in the us\b|usa\b|"
-                          r"authori[sz]ed to work in the (us|united states))", t, re.I) or US_TEXT_RX.search(t))
+    if re.search(r"\b(u\.s\. based|us-based|based in the (us|united states|usa)|within the (us|united states)|authori[sz]ed to work in the (us|united states))\b", t, re.I) or US_TEXT_RX.search(t):
+        return True
+    return bool(re.search(r"\b(united states|in the us|usa)\b", t, re.I)) and not WIDER_RX.search(t)     # a mention beside Europe says nothing
 
 
 # AN ISRAEL JOB (his rule, 2026-12-12): his Israeli address and phone (candidate.md `## il_presence`).

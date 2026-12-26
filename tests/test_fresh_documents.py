@@ -86,7 +86,7 @@ r = fresh("old")
 ck(r["ok"] and made == ["old"] and RB.wrong_heading(ME, "old") == "", "Planet's case: the old ones are redone first", r)
 ck(sorted(os.listdir(os.path.join(d, "before"))) == ["cover_letter_acme_pm.pdf", "job.json", "resume_acme_pm.pdf"], "what may have been sent before is kept")
 card("lie", WRONG, good())
-ck("not headed with his name but with '%s" % WRONG in RB.wrong_heading(ME, "lie"), "the FILE is read, not the record beside it", RB.wrong_heading(ME, "lie"))
+ck(RB.wrong_heading(ME, "lie").startswith("'%s" % WRONG) and "is not headed" in RB.wrong_heading(ME, "lie"), "the FILE is read, not the record beside it", RB.wrong_heading(ME, "lie"))
 ck(fresh("lie")["ok"] and made[-1] == "lie", "...and it is redone")
 generate.head = WRONG
 card("bad", WRONG, {"files": []})
@@ -113,6 +113,31 @@ ck(not out["errors"] and RB.wrong_heading(ME, "real") == "", "...also with a lon
 ck(RB.headed(NAME + LONG + "\nAcme LLC, 1 Main Street", NAME), "the Tessera case: name and headline read as one line")
 ck(not RB.headed("Certified Practitioner\n" + NAME + " has twenty years of experience in programmes and projects", NAME) and not RB.headed(WRONG + LONG, NAME)
    and not RB.headed("", NAME), "a sentence about him, another heading or an empty page is still refused")
+
+print("[1b] the same person, written another way (26 Dec: 23 applications refused)")
+for jid, head in (("rev", "Example Eva"), ("upper", "EVA MARIA EXAMPLE")):
+    card(jid, head, good())
+    ck(RB.wrong_heading(ME, jid) == "", "%s is his name" % head, RB.wrong_heading(ME, jid))
+card("cv", "Ewa Przyklad", good("Ewa Przyklad"))
+ck(RB.wrong_heading(ME, "cv") == "", "the name of his own CV counts when his profile spells it differently", RB.wrong_heading(ME, "cv"))
+for bad in ("Core Expertise", "Senior Project Manager", WRONG):
+    card("no", bad, good(bad))
+    ck(RB.wrong_heading(ME, "no") != "", "%r on the card and in the file is still no name" % bad)
+d = card("two", NAME, dict(good(), files=["resume_acme_pm.pdf", "cover_letter_acme_pm.pdf"]))
+pdf(os.path.join(d, "resume_aaa_old.pdf"), WRONG)
+ck(RB.wrong_heading(ME, "two") == "" and "resume_aaa_old.pdf" not in RB._files(ME, "two"), "an old copy beside the card's files is neither checked nor sent")
+now = int(time.time())
+with ap._lock, ap._con() as c:
+    c.execute("INSERT INTO campaigns(id, owner, state, created) VALUES ('r', ?, 'active', ?)", (ME, now))
+    for iid, jid, why in (("it-r1", "rev", "not sent: its documents are not right (x.pdf is not headed with his name but w"), ("it-r2", "no", "not sent: its documents are not right ('X' is where his name belongs: x.pdf is not headed with his name)"),
+                          ("it-r3", "upper", "Low pay")):
+        c.execute("INSERT INTO items(id, campaign, owner, url, title, company, ats, state, stage, why, job_id, created, updated) VALUES (?,'r',?,?,'PM',?,'x','hold','tailoring',?,?,?,?)",
+                  (iid, ME, "https://jobs.example.org/" + iid, "Acme " + iid, why, jid, now, now))
+ck(RB.release_refused() == 1 and RB.release_refused() == 0, "a job stopped by the wrong check goes on by itself, once")
+with ap._lock, ap._con() as c:
+    got = {r["id"]: r["state"] for r in c.execute("SELECT id, state FROM items WHERE campaign='r'").fetchall()}
+    c.execute("DELETE FROM items WHERE campaign='r'")
+ck(got == {"it-r1": "qualified", "it-r2": "hold", "it-r3": "hold"}, "...a really wrong one and a rejected one stay", got)
 
 print("[2] the half-hourly rebuild")
 card("sent-fine", NAME, {"files": []}, sent=5, stage="applied")          # old, no record, but the file carries his name
