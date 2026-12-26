@@ -181,6 +181,7 @@ w._ROUTE["mode"] = "auto"
 runs = []
 w.graph = lambda: types.SimpleNamespace(get_state=lambda c: types.SimpleNamespace(values={"region": "US"}))
 w._language_veto, w.is_board = (lambda *a: ""), (lambda u: False)
+w.by_email = lambda it, state, why, *a, **k: (state, why)      # the mail has its own test: test_plan_b [6]
 for out, want in ((("applied", "the site confirmed it"), "applied"), (("captcha", "Waiting for your tick: x"), "needs_human"), (("stuck", "s"), "hold"), (("skipped", "s"), "rejected")):
     reps.clear()
     r = w.handoff(dict(IT, session=True), run=lambda j: runs.append(j) or out, resume=lambda i: 1 / 0)

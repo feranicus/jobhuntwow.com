@@ -61,6 +61,7 @@ AGENT = os.getenv("JHW_AGENT_PY", "/agent/agent.py")
 APPLY_TIMEOUT_S = int(os.getenv("AUTOPILOT_APPLY_TIMEOUT_S", "1800"))
 STALL_S = int(os.getenv("AUTOPILOT_STALL_S", "420"))
 APPLY_TRIES = int(os.getenv("AUTOPILOT_APPLY_TRIES", "2"))
+MAX_ATTEMPTS = int(os.getenv("AUTOPILOT_MAX_ATTEMPTS", "3"))      # the website fails a job after this many (backend/app/autopilot.py)
 CDP = os.getenv("JHW_CDP_URL", "http://127.0.0.1:9222")
 GRAPH_DB = os.getenv("AUTOPILOT_GRAPH_DB", os.path.join(OUT, "autopilot_graph.sqlite"))
 # A LONG-LIVED CHROME LEAKS (the architecture doc's main cause of 600-job runs dying). Every
@@ -1550,9 +1551,9 @@ def n_apply(s):
         return {"outcome": stop if stop in ("skipped", "paused") else "paused",
                 "outcome_why": "Skipped by you" if stop == "skipped" else "Paused by you"}
     if s.get("blocked"):
-        return {"outcome": "blocked", "apply_tries": s.get("apply_tries", 0) + 1,
-                "outcome_why": "Blocked: %s refuses this server's address (403) - your documents are on the card, "
-                               "apply from your own browser" % s["blocked"]}
+        st_, why_ = by_email(it, "blocked", "Blocked: %s refuses this server's address (403) - your documents are on the card, "
+                             "apply from your own browser" % s["blocked"], s.get("jd", ""), s.get("apply_url") or it["url"])
+        return {"outcome": st_, "apply_tries": s.get("apply_tries", 0) + 1, "outcome_why": why_}
     target = s.get("apply_url") or it["url"]
     # NEVER APPLY ON A JOB BOARD (2026-12-11, his rule after 17 minutes on Jobicy's sign-up wall):
     # a board page is where the job was LISTED. The engine goes to the employer's own posting, or
@@ -1580,7 +1581,7 @@ def n_apply(s):
         save_state(job, state, why)
     if state == "applied" and job.get("fill_plan"):
         learn_from_plan(job)
-    if state in PLAN_B_STATES:
+    if state in MAIL_STATES and last_try(it, state, s.get("apply_tries", 0) + 1):
         state, why = by_email(it, state, why, s.get("jd", ""), target)
     return {"outcome": state, "outcome_why": why, "apply_tries": s.get("apply_tries", 0) + 1}
 
@@ -1589,6 +1590,14 @@ def n_apply(s):
 # 1 the same job on the employer's own site, 2 a mail to the employer. A form that was SUBMITTED but not confirmed gets
 # neither: it may have arrived, and two applications are worse than one.
 PLAN_B_STATES = ("captcha", "stuck", "board_only")
+# A MAIL FOR EVERY FORM THAT CANNOT BE SENT (26 Dec 2026): it was reached on the automatic road only, and he presses "Finish it automatically": in two days
+# not one mail left. by_email itself refuses when Submit was pressed, and says so.
+MAIL_STATES = PLAN_B_STATES + ("blocked", "needs_human", "failed_attempt")
+
+
+def last_try(it: dict, state: str, tries: int) -> bool:
+    """A failed attempt gets its mail only when no other attempt follows."""
+    return state != "failed_attempt" or (tries >= APPLY_TRIES and int(it.get("attempts") or 0) >= MAX_ATTEMPTS)
 
 
 def _pressed_submit(item_id: str) -> bool:
@@ -1624,8 +1633,14 @@ def own_site(it: dict, job: dict, state: str, why: str, find=None, run=None) -> 
 
 def by_email(it: dict, state: str, why: str, jd: str, target: str = "", find=None, post=None) -> tuple:
     """-> (state, why): 'applied' for an address the posting gives, 'emailed' for a guessed one, else unchanged."""
-    if SLOT or os.getenv("AUTOPILOT_EMAIL_APPLY", "1") != "1" or (state == "captcha" and he_is_here()) or _pressed_submit(it["id"]):
+    if SLOT or os.getenv("AUTOPILOT_EMAIL_APPLY", "1") != "1":
         return state, why
+
+    def no(reason):                                      # every "no" is a line in the live window and in the "Alt email sent" log
+        report(it["id"], "working", "applying", line="ALT EMAIL not sent: %s" % reason)
+        return state, why
+    if _pressed_submit(it["id"]):
+        return no("Submit was pressed on the form, so it may have arrived; two applications are worse than one")
     try:
         _flows()
         import employer_mail as EM
@@ -1638,20 +1653,19 @@ def by_email(it: dict, state: str, why: str, jd: str, target: str = "", find=Non
                 log("[i] posting not read again for an address: %s" % type(e).__name__)
         got = (find or EM.find)(it.get("company", ""), jd or "", page, url)
         if not got.get("to"):
-            report(it["id"], "working", "applying", line="no email address: %s" % got.get("why", ""))
-            return state, why
+            return no("no address found, %s" % got.get("why", ""))
         facts = KN.load()[0]
         r = (post or call)("/api/autopilot/worker/email", {"worker": NAME, "item": it["id"], "to": got["to"], "guessed": bool(got.get("guessed")),
                                                          "name": str(facts.get("full_name") or ""), "phone": str(facts.get("phone") or "")}) or {}
         if not r.get("ok"):
-            report(it["id"], "working", "applying", line="not emailed: %s" % r.get("why", "no answer"))
-            return state, why
+            return no(r.get("why", "no answer from jobhw.org"))
         to = ", ".join(r.get("to") or got["to"])
         if got.get("guessed"):
             return "emailed", "Emailed to %s (guessed from the company's website, delivery not confirmed). The form: %s" % (to, why[:160])
         return "applied", "Sent by email to %s, the address in the posting (Gmail took it, id %s)" % (to, r.get("id", ""))
     except Exception as e:
         log("[warn] by email: %s: %s" % (type(e).__name__, str(e)[:120]))
+        report(it["id"], "working", "applying", line="ALT EMAIL not known if sent: %s" % type(e).__name__)
         return state, why
 
 
@@ -2464,9 +2478,11 @@ def handoff(item: dict, wait_s: int = 0, sleep=None, pages=None, run=None, resum
         # it knows (his CV included - a saved page cannot give a file back), presses Submit, holds the captcha for his
         # tick and reads the site's answer. He ticks; nothing else.
         state, why = (run or apply)(dict(item, url=target, region=v.get("region", ""), via_home=v.get("via_home", ""), session=True))
+        if state in MAIL_STATES:     # his button too, and a human check nobody ticked (his order, 26 Dec): what cannot be sent goes out as a mail
+            state, why = by_email(item, state, why, str(v.get("jd") or ""), target)
         log("[%s] %s: %s - %s" % ("auto" if item.get("auto") else "ticks", item["id"], state, why))
         if item.get("auto"):                     # his button: he pressed it, so he hears how it ended
-            tell("%s: %s - %s\n%s" % ({"applied": "SENT", "captcha": "NOT SENT, the human check was not ticked"}.get(state, "NOT SENT"),
+            tell("%s: %s - %s\n%s" % ({"applied": "SENT BY EMAIL" if why.startswith("Sent by email") else "SENT", "emailed": "EMAILED", "captcha": "NOT SENT, the human check was not ticked"}.get(state, "NOT SENT"),
                                       item.get("title", ""), item.get("company", ""), why))
         if state == "applied":
             report(item["id"], "applied", "applying", why=why)

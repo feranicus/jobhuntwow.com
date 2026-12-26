@@ -88,7 +88,7 @@ def tenant_of(url: str) -> str:
     return host
 
 
-def generate_password(length: int = 16) -> str:          # SuccessFactors refuses more than 18
+def generate_password(length: int = 20) -> str:
     """A password that satisfies every ATS complexity rule we have met: >=1 upper, >=1
     lower, >=1 digit, >=1 symbol, no ambiguous glyphs. Shuffled with secrets, never random."""
     if length < 12:
@@ -104,6 +104,48 @@ def generate_password(length: int = 16) -> str:          # SuccessFactors refuse
         if (any(c in _LOWER for c in pw) and any(c in _UPPER for c in pw)
                 and any(c in _DIGIT for c in pw) and any(c in _SYMBOLS for c in pw)):
             return pw
+
+
+# WHAT A SITE ACCEPTS AS A PASSWORD. SuccessFactors: 8 to 18 characters, capital and small letter, one more kind, no space (SAP note
+# 2103239, "options are preset"). Ours had 20, so no account could ever be created there (2026-12-25).
+LIMITS = {"successfactors": (8, 18)}
+
+
+def rule_broken(rule: str, pw: str):
+    """PURE. Does `pw` break this sentence of a site about passwords? True / False, None when the sentence is not understood."""
+    t, hits = str(rule or "").lower(), []
+    for m in re.finditer(r"(\d+)\s*(?:-|to|and|bis|und)\s*(\d+)\s*(?:characters|zeichen)", t):
+        hits.append(not int(m.group(1)) <= len(pw) <= int(m.group(2)))
+    if not hits:
+        n = re.search(r"(\d+)\s*(?:or more |or fewer )?(?:characters|zeichen)", t)
+        if n and re.search(r"longer than|at most|maximum|no more than|exceed|l\u00e4nger als|h\u00f6chstens|maximal|or fewer", t):
+            hits.append(len(pw) > int(n.group(1)))
+        elif n and re.search(r"at least|minimum|shorter than|mindestens|or more", t):
+            hits.append(len(pw) < int(n.group(1)))
+    if re.search(r"upper.?case|capital|gro\u00df", t):
+        hits.append(not re.search(r"[A-Z]", pw))
+    if re.search(r"lower.?case|small letter|klein", t):
+        hits.append(not re.search(r"[a-z]", pw))
+    if re.search(r"number|digit|ziffer|zahl", t):
+        either = re.search(r"punctuation|special|symbol|sonderzeichen", t) and re.search(r"\bor\b|\boder\b", t)
+        hits.append(not re.search(r"[^A-Za-z]" if either else r"\d", pw))
+    elif re.search(r"punctuation|special|symbol|sonderzeichen", t):
+        hits.append(not re.search(r"[^A-Za-z0-9]", pw))
+    if re.search(r"\bspaces?\b|unicode|leerzeichen", t):
+        hits.append(bool(re.search(r"\s|[^\x20-\x7e]", pw)))
+    return any(hits) if hits else None
+
+
+def misfit(pw: str, vendor: str) -> str:
+    """PURE. '' = this vendor can accept it, else the reason (never the password)."""
+    if vendor not in LIMITS:
+        return ""
+    lo, hi = LIMITS[vendor]
+    if not lo <= len(pw) <= hi:
+        return "it has %d characters, allowed are %d to %d" % (len(pw), lo, hi)
+    if not (re.search(r"[A-Z]", pw) and re.search(r"[a-z]", pw) and re.search(r"[^A-Za-z]", pw)):
+        return "it needs a capital letter, a small letter and a number or sign"
+    return "it has a space or a special letter" if re.search(r"\s|[^\x20-\x7e]", pw) else ""
 
 
 def load() -> dict:
@@ -170,15 +212,19 @@ def password_for(vendor: str) -> str:
     times returns the same string, which is the whole point of the fix."""
     d = load()
     mine = default_password()
-    if mine:
+    if mine and not misfit(mine, vendor):
         return mine                              # his own, for every new account
+    if mine:
+        print("[creds] your own password cannot be used on %s (%s) - this site gets one of its own" % (vendor, misfit(mine, vendor)), flush=True)
     bag = d.get(_VENDOR_KEY)
     if not isinstance(bag, dict):
         bag = {}
     pw = bag.get(vendor)
     if isinstance(pw, str) and pw.strip():
-        return pw
-    pw = generate_password()
+        if not misfit(pw, vendor):
+            return pw
+        bag[vendor + "_old"] = pw                # no account can have it; kept, never deleted
+    pw = generate_password(16 if vendor in LIMITS else 20)
     bag[vendor] = pw
     d[_VENDOR_KEY] = bag
     save(d)

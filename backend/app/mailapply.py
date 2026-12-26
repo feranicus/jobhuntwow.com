@@ -3,7 +3,9 @@ the resume and the cover letter that were written for this job.
 
   * WHERE TO is arithmetic, never a model. First choice: an address the posting itself gives. Second: jobs@ and info@ at the
     employer's own domain - a guess, and called one everywhere.
-  * ONE mail per job, ever. At most DAY_MAX a day and COMPANY_MAX in seven days to one domain.
+  * ONE mail per job, ever. The day limit is GOOGLE'S (support.google.com/a/answer/166852, read 26 Dec 2026): 2,000 messages and 3,000 outside
+    recipients in 24 hours. A guess goes to two addresses, so 1,500 mails is the ceiling; 100 stay free for the site's own mails from this mailbox
+    (sign-in codes, alerts), because a mailbox over the limit is locked for up to 24 hours. No limit per company (his order).
   * "Applied" is said only for an address from the posting and only after Gmail took the mail (it returns an id). A mail to
     a guessed address stays "Emailed". A mail that comes back takes the word back (`bounce`).
   * His account only: the sender is his mailbox. Nobody else's application is ever sent from it.
@@ -16,8 +18,9 @@ import os
 import re
 import time
 
-DAY_MAX = int(os.getenv("AUTOPILOT_EMAIL_DAY_MAX", "20"))
-COMPANY_MAX = int(os.getenv("AUTOPILOT_EMAIL_COMPANY_MAX", "2"))
+DAY_MAX = int(os.getenv("AUTOPILOT_EMAIL_DAY_MAX", "1400"))
+COMPANY_MAX = int(os.getenv("AUTOPILOT_EMAIL_COMPANY_MAX", "0"))      # in seven days to one domain, 0 = no limit
+SUBJECT_MAX = 400
 ADDR = re.compile(r"[a-z0-9][a-z0-9._%+-]{0,62}@(?:[a-z0-9-]{1,63}\.)+[a-z]{2,24}", re.I)
 GUESSED = ("jobs", "info", "careers", "career", "karriere", "bewerbung", "hr", "recruiting")
 # never an application address: robots, lawyers, support desks
@@ -65,16 +68,17 @@ def job_ref(url: str, title: str = "") -> str:
 def compose(title: str, company: str, url: str, name: str, lang: str = "en", phone: str = "") -> tuple:
     """PURE. (subject, body). Short on purpose: the cover letter is attached."""
     ref = job_ref(url, title)
+    subject = lambda s: s + ": " + url if url and len(s) + len(url) + 2 <= SUBJECT_MAX else s  # noqa: E731  a cut link is no link
     end = name + ("\n" + phone if phone else "")
     if str(lang or "").lower().startswith("de"):
-        return ("Bewerbung: %s%s" % (title, " (Referenz %s)" % ref if ref else ""),
-                "Guten Tag,\n\nhiermit bewerbe ich mich auf die Position \"%s\"%s.\n\nMein Lebenslauf und mein Anschreiben liegen bei. "
+        return (subject("Bewerbung als %s%s" % (title, " bei %s" % company if company else "")),
+                "Guten Tag,\n\nhiermit bewerbe ich mich auf die Position \"%s\"%s%s.\n\nMein Lebenslauf und mein Anschreiben liegen bei. "
                 "Die Stellenanzeige: %s\n\nIch freue mich auf Ihre Rückmeldung. Falls Sie nicht zuständig sind, leiten Sie diese E-Mail bitte an "
-                "die Personalabteilung weiter.\n\nMit freundlichen Grüßen\n%s" % (title, " bei %s" % company if company else "", url, end))
-    return ("Application: %s%s" % (title, " (ref. %s)" % ref if ref else ""),
-            "Dear Hiring Manager,\n\nI would like to apply for the position of %s%s.\n\nMy resume and my cover letter are attached. "
+                "die Personalabteilung weiter.\n\nMit freundlichen Grüßen\n%s" % (title, " bei %s" % company if company else "", " (Referenz %s)" % ref if ref else "", url, end))
+    return (subject("Application to position of %s%s" % (title, " at %s" % company if company else "")),
+            "Dear Hiring Manager,\n\nI would like to apply for the position of %s%s%s.\n\nMy resume and my cover letter are attached. "
             "The job posting: %s\n\nI look forward to hearing from you. If you are not the right contact, please forward this email to "
-            "your recruiting team.\n\nKind regards\n%s" % (title, " at %s" % company if company else "", url, end))
+            "your recruiting team.\n\nKind regards\n%s" % (title, " at %s" % company if company else "", " (ref. %s)" % ref if ref else "", url, end))
 
 
 def _table(c):
@@ -150,13 +154,15 @@ def send(item: dict, to: list, guessed: bool, name: str = "", phone: str = "", l
             return {"ok": False, "why": "already emailed to %s" % r["rcpt"]}
         if c.execute("SELECT COUNT(*) FROM mail_apply WHERE ts>? AND state<>'failed'", (now - 86400,)).fetchone()[0] >= DAY_MAX:
             return {"ok": False, "why": "the limit of %d mails a day is reached" % DAY_MAX}
-        if c.execute("SELECT COUNT(*) FROM mail_apply WHERE ts>? AND domain=? AND state<>'failed'", (now - 7 * 86400, dom)).fetchone()[0] >= COMPANY_MAX:
+        if COMPANY_MAX and c.execute("SELECT COUNT(*) FROM mail_apply WHERE ts>? AND domain=? AND state<>'failed'", (now - 7 * 86400, dom)).fetchone()[0] >= COMPANY_MAX:
             return {"ok": False, "why": "%s already got %d mails this week" % (dom, COMPANY_MAX)}
         c.execute("INSERT OR REPLACE INTO mail_apply VALUES (?,?,?,?,?,?,?)", (item["id"], now, ", ".join(rcpt), dom, int(bool(guessed)), "", "sending"))
+    import email.policy
     from email.message import EmailMessage
-    subject, body = compose(item.get("title", ""), item.get("company", ""), item.get("url", ""), name, lang or man.get("lang") or "en", phone)
-    m = EmailMessage()
-    m["Subject"], m["From"], m["To"] = re.sub(r"[\r\n]+", " ", subject)[:200], sender(), ", ".join(rcpt)
+    company = str((man.get("jd") or {}).get("company") or item.get("company", ""))        # the employer the letter greets, not a link's "wlt"
+    subject, body = compose(item.get("title", ""), company, item.get("url", ""), name, lang or man.get("lang") or "en", phone)
+    m = EmailMessage(policy=email.policy.SMTP.clone(max_line_length=990))      # a folded link in the subject got a space in front
+    m["Subject"], m["From"], m["To"] = re.sub(r"[\r\n]+", " ", subject)[:SUBJECT_MAX], sender(), ", ".join(rcpt)
     m.set_content(body)
     for fn, data in files:
         m.add_attachment(data, maintype="application", subtype="pdf", filename=fn)
@@ -167,7 +173,8 @@ def send(item: dict, to: list, guessed: bool, name: str = "", phone: str = "", l
         mid, st, why = "", ("failed" if "Gmail said HTTP" in str(e) else "unknown"), "%s: %s" % (type(e).__name__, str(e)[:160])
     with AP._lock, AP._con() as c:
         c.execute("UPDATE mail_apply SET msg_id=?, state=? WHERE item=?", (mid, st, item["id"]))
-        AP._event(c, item["id"], item.get("campaign", ""), ("EMAIL accepted by Gmail for %s" % ", ".join(rcpt)) if mid else "EMAIL not sent: %s" % why)
+        AP._event(c, item["id"], item.get("campaign", ""), ("ALT EMAIL SENT to %s (%s): %s - %s" % (
+            ", ".join(rcpt), "guessed address" if guessed else "address in the posting", item.get("title", ""), item.get("company", ""))) if mid else "ALT EMAIL not sent: %s" % why)
     AP._log(evt="autopilot_email", item=item["id"], domain=dom, guessed=bool(guessed), ok=bool(mid))
     return {"ok": bool(mid), "why": why, "to": rcpt, "id": mid}
 
@@ -196,9 +203,43 @@ def bounce(msg: dict) -> str:
             if it and it["state"] in ("applied", "hold") and re.search(r"(?i)email", it["why"] or ""):
                 c.execute("UPDATE items SET state='hold', why=?, updated=? WHERE id=?",
                           ("The email came back: %s does not take mail" % r["rcpt"], int(time.time()), r["item"]))
-                AP._event(c, r["item"], it["campaign"], "EMAIL CAME BACK: %s" % r["rcpt"])
+                AP._event(c, r["item"], it["campaign"], "ALT EMAIL CAME BACK: %s" % r["rcpt"])
             return r["item"]
     return ""
+
+
+SHOWN = ("sent", "bounced")                              # what the page lists: mails Gmail took, also the ones that came back
+
+
+def tag(row) -> dict:
+    """PURE. What a job's row shows about its mail."""
+    return {"to": str(row["rcpt"] or ""), "guessed": bool(row["guessed"]), "state": str(row["state"] or ""), "ts": row["ts"]}
+
+
+def log_text(now=None) -> str:
+    """The "Alt email sent" log: every mail with its address and state, then every job that got none and why. A failed read says so."""
+    from . import autopilot as AP
+
+    def t(x):
+        return time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(float(x or 0)))
+    try:
+        with AP._lock, AP._con() as c:
+            _table(c)
+            rows = [dict(r) for r in c.execute("SELECT m.*, i.title, i.company, i.url FROM mail_apply m LEFT JOIN items i ON i.id=m.item ORDER BY m.ts")]
+            no = [dict(r) for r in c.execute("SELECT e.ts, e.item, e.line, i.title, i.company FROM events e LEFT JOIN items i ON i.id=e.item "
+                                             "WHERE e.line LIKE 'ALT EMAIL not %' OR e.line LIKE 'ALT EMAIL CAME BACK%' ORDER BY e.ts DESC LIMIT 500")][::-1]
+    except Exception as e:
+        return "the mails could not be read: %s\n" % type(e).__name__
+    word = {"sent": "SENT", "bounced": "CAME BACK", "failed": "REFUSED BY GMAIL", "unknown": "NOT KNOWN IF SENT", "sending": "NOT KNOWN IF SENT"}
+    n = {s: sum(r["state"] == s for r in rows) for s in ("sent", "bounced")}
+    out = ["ALT EMAIL SENT: applications that went to the company by email because the form could not be sent",
+           "%s UTC   sent %d, came back %d   (limit: %d in 24 hours, %s to one company)   switch: %s" % (
+               t(now or time.time()), n["sent"] + n["bounced"], n["bounced"], DAY_MAX, "%d a week" % COMPANY_MAX if COMPANY_MAX else "no limit", "on" if enabled() else "OFF"), ""]
+    out += ["%s  %-17s to %s  (%s)  %s - %s  %s%s" % (t(r["ts"]), word.get(r["state"], r["state"]), r["rcpt"], "guessed" if r["guessed"] else "from the posting",
+                                                      r["title"] or r["item"], r["company"] or "", r["url"] or "", "  gmail id " + r["msg_id"] if r["msg_id"] else "") for r in rows] or ["no mail yet"]
+    out += ["", "NOT SENT, AND WHY (newest 500)"]
+    out += ["%s  %s - %s  %s" % (t(r["ts"]), r["title"] or r["item"], r["company"] or "", r["line"]) for r in no] or ["nothing"]
+    return "\n".join(out) + "\n"
 
 
 def _selftest() -> int:
@@ -215,7 +256,11 @@ def _selftest() -> int:
     ck(job_ref("https://jobs.smartrecruiters.com/acme/744000167364111") == "744000167364111"
        and job_ref("https://acme.wd3.myworkdayjobs.com/a/job/UK/Manager_JR166000") == "JR166000" and job_ref("https://acme.test/career/pm") == "", "the posting's own id")
     s, b = compose("Projektleiter", "Acme GmbH", "https://acme.test/1", "Eva Example", "de")
-    ck(s.startswith("Bewerbung: Projektleiter") and "Mit freundlichen Grüßen\nEva Example" in b, "a German posting gets a German mail")
+    ck(s == "Bewerbung als Projektleiter bei Acme GmbH: https://acme.test/1" and "Mit freundlichen Grüßen\nEva Example" in b, "a German posting gets a German mail")
+    s, b = compose("Implementation Manager", "Acme", "https://acme.wd3.myworkdayjobs.com/c/job/X/Implementation-Manager_R261001200-1", "Eva Example")
+    ck(s == "Application to position of Implementation Manager at Acme: https://acme.wd3.myworkdayjobs.com/c/job/X/Implementation-Manager_R261001200-1" and "R261001200" in b, "the subject names the position, the company and the link", s)
+    ck(compose("PM", "Acme", "https://acme.test/" + "x" * 500, "E")[0] == "Application to position of PM at Acme", "a link that does not fit is left out of the subject, never cut")
+    ck(1000 <= DAY_MAX <= 1500 and COMPANY_MAX == 0, "Google's own ceiling: 2,000 messages, 3,000 outside recipients, two per mail")
     print("mailapply selftest: %d check(s) failed" % len(bad))
     return 1 if bad else 0
 

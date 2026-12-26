@@ -24,6 +24,11 @@ HIDDEN = re.compile(r"\b(confidential|undisclosed|anonym\w*|partner company|jobg
 UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36"
 
 
+# "careers@acme.test (we do not accept applications to this email address)", 26 Dec 2026, Williams Lea: the only address of the posting was for people with a disability
+NOT_HERE = re.compile(r"(do(es)? not|don.?t|cannot|can.?t|won.?t|not) (be )?(accept|consider|process|review|read|monitor)\w*[^.]{0,40}(application|cv|resum|email)|not (be )?for applications|"
+                      r"accommodation|reasonable adjustment|disabilit|different format|keine bewerbung|nicht f(\u00fc|ue)r bewerbung|bewerbungen? (per|via|an) (diese )?e-?mail[^.]{0,40}(nicht|keine)", re.I)
+
+
 def from_text(text: str) -> list:
     """PURE. The posting's own addresses, best first."""
     t = html.unescape(str(text or ""))
@@ -34,8 +39,11 @@ def from_text(text: str) -> list:
         a = m.group(0).lower().rstrip(".")
         if BAD.search(a) or THIRD.search(a.split("@")[1]):
             continue
+        if NOT_HERE.search(t[max(0, m.start() - 170):m.end() + 110]):
+            hits[a] = -99
+            continue
         s = len(NEAR.findall(t[max(0, m.start() - 160):m.end() + 60])) + (3 if re.match(r"jobs?|career|karriere|bewerb|recruit|talent|hr\b|people|personal", a) else 0)
-        hits[a] = max(hits.get(a, 0), s)
+        hits[a] = hits[a] if hits.get(a, 0) < 0 else max(hits.get(a, 0), s)
     return [a for a, s in sorted(hits.items(), key=lambda x: -x[1]) if s > 0][:2]
 
 
@@ -53,6 +61,19 @@ def named(page: str, company: str) -> bool:
     return bool(w) and all(re.search(r"(?<![a-z0-9])%s(?![a-z0-9])" % re.escape(x), head) for x in w[:3])
 
 
+def workday(url: str, get) -> tuple:
+    """(employer, posting text) from Workday's public record. The link says only "wlt"; the record says Williams Lea Limited. ('', '') when it cannot be read."""
+    m = re.match(r"https?://([a-z0-9-]+)(\.wd\d+)?\.myworkdayjobs\.com/(?:[a-z]{2}-[A-Z]{2}/)?([^/?#]+)/job/([^?#]+)", str(url or ""), re.I)
+    if not m:
+        return "", ""
+    try:
+        d = json.loads(get("https://%s%s.myworkdayjobs.com/wday/cxs/%s/%s/job/%s" % (m.group(1), m.group(2) or "", m.group(1), m.group(3), m.group(4).strip("/"))) or "{}")
+        return re.sub(r"^[A-Z]{0,3}\d+[\s_-]+", "", str((d.get("hiringOrganization") or {}).get("name") or "")).strip(), str((d.get("jobPostingInfo") or {}).get("jobDescription") or "")
+    except Exception as e:
+        print("[mail] workday record not read: %s" % type(e).__name__, flush=True)
+        return "", ""
+
+
 def guesses(company: str, page: str = "", url: str = "") -> list:
     """PURE. Domains that could be the employer's: links on the posting first, then the name with the usual endings."""
     out = []
@@ -60,7 +81,7 @@ def guesses(company: str, page: str = "", url: str = "") -> list:
     if not w or HIDDEN.search(company or ""):
         return []
     slug, dash = "".join(w), "-".join(w)
-    for h in [urllib.parse.urlparse(url or "").netloc] + re.findall(r"""href=["']https?://([^/"'?#]+)""", str(page or ""), re.I):
+    for h in [urllib.parse.urlparse(url or "").netloc] + re.findall(r"""href=["']https?://([^/"'?#]+)""", str(page or ""), re.I) + [a.split("@")[1] for a in ADDR.findall(html.unescape(str(page or "")))]:
         h = h.lower().split(":")[0]
         h = h[4:] if h.startswith("www.") else h
         if not h or THIRD.search(h):
@@ -91,12 +112,16 @@ def takes_mail(domain: str, get=fetch) -> bool:
 
 def find(company: str, jd: str, page: str = "", url: str = "", get=fetch) -> dict:
     """{to, guessed, why}. Never raises; an empty `to` with a reason when there is nobody to write to."""
+    name, text = workday(url, get)
+    company, page = name or company, "%s %s" % (page or "", text)
     got = from_text("%s %s" % (jd or "", re.sub(r"<[^>]+>", " ", re.sub(r'href=["\']mailto:([^"\'?]+)', r"> \1 <", str(page or "")))))
     if got:
         return {"to": got[:1], "guessed": False, "why": "the posting gives this address"}
     if HIDDEN.search(company or "") or not words(company):
         return {"to": [], "guessed": True, "why": "the employer's name is hidden"}
-    for d in guesses(company, page, url):
+    if len("".join(words(company))) < 4:                 # "wlt": three letters are many companies, and a stranger would get his papers
+        return {"to": [], "guessed": True, "why": "the company name %r is too short to find its website safely" % company}
+    for d in guesses(company, "%s %s" % (page, jd or ""), url):
         try:
             home = get("https://" + d + "/")
         except Exception:
@@ -122,6 +147,14 @@ def selftest() -> int:
     ck(r["to"] == ["jobs@acmerobotics.de", "info@acmerobotics.de"] and r["guessed"], "the domain whose home page names the company, not the one for sale", r)
     ck(find("Acme Robotics GmbH", "x", get=lambda u: pages["https://acmerobotics.de/"] if "dns" not in u else "{}")["to"] == [], "no MX record, no mail")
     ck(find("jobgether", "x", get=lambda u: 1 / 0)["to"] == [], "a hidden employer is never guessed")
+    WL = ("If you have a disability and would prefer to apply in a different format please contact us at <a href=\"mailto:careersatwl@acmelea.test\">careersatwl@acmelea.test</a>"
+          "(we do not accept applications to this email address).")
+    ck(from_text(WL) == [] and from_text("Send your application to jobs@acmelea.test. " + "x " * 120 + WL) == ["jobs@acmelea.test"], "an address that refuses applications is never used, another one is", from_text(WL))
+    cxs = {"https://wlt.wd3.myworkdayjobs.com/wday/cxs/wlt/c/job/UK/IM_R1": json.dumps({"jobPostingInfo": {"jobDescription": WL}, "hiringOrganization": {"name": "Acme Lea Limited"}}),
+           "https://acmelea.test/": "<title>Acme Lea</title>", "https://dns.google/resolve?name=acmelea.test&type=MX": '{"Answer":[{"type":15,"data":"10 mx.acmelea.test."}]}'}
+    r = find("wlt", "x", url="https://wlt.wd3.myworkdayjobs.com/c/job/UK/IM_R1", get=lambda u: cxs[u])
+    ck(r["to"] == ["jobs@acmelea.test", "info@acmelea.test"] and r["guessed"], "Workday: the employer's real name, his own domain, not the refused address", r)
+    ck(find("wlt", "x", get=lambda u: "<title>wlt</title>")["to"] == [], "three letters are not a company")
     print("employer mail selftest: %d check(s) failed" % len(bad))
     return 1 if bad else 0
 

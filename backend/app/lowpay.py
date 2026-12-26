@@ -45,10 +45,45 @@ LATAM = ("latam", "latin america", "south america", "central america", "mexico",
          "cdmx", "monterrey", "guadalajara, mexico", "guadalajara, jalisco", "santiago, chile", "santiago de chile",
          "lima, peru", "quito", "caracas", "asunción", "asuncion", "la paz, bolivia", "san josé, costa rica",
          "panama city")
+# HIS WORDS, 26 Dec 2026: "in the job name its clearly written INDIA!!! this is a super low paid job". Morocco he rejected himself; the others are the same pay level.
+FAR_LOW = ("india", "bharat", "bangalore", "bengaluru", "hyderabad", "mumbai", "pune", "chennai", "noida", "gurgaon", "gurugram", "new delhi", "delhi", "kolkata", "ahmedabad", "pakistan", "karachi", "lahore", "islamabad",
+           "bangladesh", "dhaka", "sri lanka", "colombo", "nepal", "philippines", "manila", "cebu", "vietnam", "hanoi", "ho chi minh", "indonesia", "jakarta", "morocco", "casablanca", "rabat", "algeria", "tunisia", "tunis",
+           "egypt", "cairo", "nigeria", "kenya", "nairobi", "ghana", "accra", "ethiopia", "uganda", "tanzania", "senegal")
+_FL = re.compile(r"\b(%s)\b" % "|".join(re.escape(x) for x in sorted(FAR_LOW, key=len, reverse=True)), re.I)
 _EE = re.compile(r"\b(%s)\b" % "|".join(re.escape(x) for x in sorted(EASTERN_EUROPE, key=len, reverse=True)), re.I)
 _LA = re.compile(r"\b(%s)\b" % "|".join(re.escape(x) for x in sorted(LATAM, key=len, reverse=True)), re.I)
 # "New Mexico" is a US state, "Georgia" a US state: the country forms above never match them.
 _NOT = re.compile(r"\bnew mexico\b", re.I)
+LOW_RX = re.compile("|".join(x.pattern for x in (_EE, _LA, _FL)), re.I)
+_ELSE = re.compile(r"\b(germany|deutschland|dach|europe|emea|uk|united kingdom|france|spain|italy|netherlands|belgium|austria|switzerland|ireland|sweden|denmark|norway|finland|portugal|israel|united states|usa|us|canada|worldwide|global)\b", re.I)
+
+# WHAT HE WANTS NOW, HIS WORDS, 26 Dec 2026: "too many jobs are also super technical like Consultant, or SRE, or Architect with too many technical responsibilities, this is not what I want to do now. More Innovation,
+# Project or Program Management, Presale Management, Sales Engineering."
+WANTED = re.compile(r"\b(projects?|program(me)?s?|pmo|pre-?sales|sales engineer\w*|(solutions?|customer|field|partner) engineer\w*|bid manager|innovation|transformation|delivery (manager|lead|director|head|executive)|implementation (manager|lead|director)|"
+                    r"head of|director|vp|vice president|chief|projektleit\w+|projektmanag\w+|programmleit\w+|vertriebsingenieur\w*)\b", re.I)
+HANDS_ON = re.compile(r"\b(sre|site reliability|devops|devsecops|developer|programmer|sys ?admin|administrator|engineers?|entwickler(in)?|administrator(in)?|ingenieur(in)?)\b", re.I)
+ARCHITECT = re.compile(r"\b(architects?|architekt(in)?)\b", re.I)
+SELLING = re.compile(r"\bpre-?sales\b|\bsales engineer\w*|\baccount executives?\b|\bRF[PI]s?\b|\bproofs? of concept\b|\bPoCs?\b|\bproduct demo\w*|\bdemos?\b|\bsales (team|cycle|process)\w*|\bquota\b|\bpipeline (growth|generation)\b", re.I)
+
+
+def too_technical(title: str, text: str = "") -> str:
+    """'' or why this is a hands-on job. An architect is judged by the posting: presales work is what he wants. Unread = not judged."""
+    t = str(title or "")
+    if WANTED.search(t):
+        return ""
+    m = HANDS_ON.search(t)
+    if m:
+        return "Too technical: %s role" % m.group(0).lower()
+    if ARCHITECT.search(t) and len(str(text or "")) >= 800 and len({x.group(0).lower() for x in SELLING.finditer(own_part(text))}) < 2:
+        return "Too technical: architect role without presales work"
+    return ""
+
+
+def in_title(title: str) -> str:
+    """A low-pay country in the job's NAME: "Principal Security Engineer (India)". Not when the title names another place beside it."""
+    t = _NOT.sub(" ", str(title or ""))
+    m = LOW_RX.search(t)
+    return m.group(0) if m and not _ELSE.search(t) else ""
 _SEG = re.compile(r"\s*(?:;|\||/| or | and |\n|•)\s*", re.I)
 
 CONSULTANT = re.compile(r"\b(consultants?|berater(in)?)\b", re.I)
@@ -62,8 +97,8 @@ def _region(location: str) -> str:
         return ""
     found = []
     for s in segs:
-        ee, la = _EE.search(s), _LA.search(s)
-        if not (ee or la):
+        ee, la, fl = _EE.search(s), _LA.search(s), _FL.search(s)
+        if not (ee or la or fl):
             # a segment that names nowhere (e.g. "Remote", a district) does not rescue a job; one that names a
             # real other place does
             if re.search(r"[A-Za-z]{3,}", s) and not re.fullmatch(r"\s*(remote|hybrid|on-?site|office|\(.*\))\s*", s, re.I):
@@ -72,7 +107,7 @@ def _region(location: str) -> str:
                              r"united states|usa|canada|worldwide|anywhere|global|[A-Z][a-z]+, [A-Z]{2}\b)", s, re.I):
                     return ""
             continue
-        found.append((ee.group(0) if ee else la.group(0), "Eastern Europe" if ee else "LATAM"))
+        found.append(((ee or la or fl).group(0), "Eastern Europe" if ee else "LATAM" if la else "low-pay country"))
     return "%s (%s)" % (found[0][1], found[0][0]) if found else ""
 
 
@@ -193,6 +228,13 @@ def reject(title: str = "", location: str = "", text: str = "") -> str:
         rg = _region(location)
         if rg:
             return "Low pay: %s" % rg
+        nm = in_title(title)
+        if nm:
+            return "Low pay: %s in the job title" % nm.title()
+        ln = re.search(r"(?im)^\W*(?:job |work )?location\W{1,4}([^\n]{3,60})$", str(text or "")[:3000]) if not str(location or "").strip() or re.fullmatch(r"\W*remote\W*", str(location), re.I) else None
+        rg = _region(ln.group(1)) if ln else ""             # "Remote" on the board, "Location: Bangalore, India" in the posting
+        if rg:
+            return "Low pay: %s" % rg
         sal = salaries(text)
         if sal:
             best = max(sal, key=lambda x: x[0])
@@ -201,7 +243,7 @@ def reject(title: str = "", location: str = "", text: str = "") -> str:
         h = hybrid(title, location, text)
         if h:
             return "Hybrid: %s" % h
-        return ""
+        return too_technical(title, text)
     except Exception as e:                     # a rule must never take the qualifier down
         print("[lowpay] %s: %s" % (type(e).__name__, str(e)[:120]), flush=True)
         return ""
@@ -272,6 +314,17 @@ def _selftest() -> int:
         got = R(title, loc, t)
         ck(got.startswith("Hybrid:") == hy, "hybrid %r / %r / %r -> %s" % (loc, title, t[:30], hy), got)
     ck(R(None, None, None) == "", "None in, '' out")
+    # 26 December 2026, the jobs on his screen
+    LONG = "You own the reference architecture, write Terraform and Go, review code, run Kubernetes clusters and are on call. " * 9
+    for t, l, x, want in (("Principal Security Engineer, Detection & Response (India)", "", "", "Low pay: India"), ("GSI Partner Sales Engineer - India", "Remote", "", "Low pay: India"), ("Project Manager - LATAM", "", "", "Low pay: Latam"),
+                          ("Program Manager (Poland)", "Remote", "", "Low pay: Poland"), ("Program Manager", "Bengaluru", "", "Low pay: low-pay country"), ("Program Manager", "Remote", "Acme\nLocation: Pune, India\nWe build", "Low pay: low-pay country"),
+                          ("Site Reliability Engineer (AWS & GCP)", "Remote", "", "Too technical"), ("Cloud Operational Engineer Level 3", "", "", "Too technical"), ("Principal Solutions Architect, API's", "Remote", LONG, "Too technical: architect"),
+                          ("Principal Solutions Architect", "Remote", LONG + "You support the sales team with demos and RFPs.", ""), ("Principal Solutions Architect", "Remote", "", ""), ("Sales Engineer DACH", "Berlin, Germany", "", ""),
+                          ("Senior Sales Engineer", "Remote - EMEA", LONG, ""), ("Technical Program Manager, SRE", "Remote", LONG, ""), ("Director, Site Reliability Engineering", "Remote", "", ""), ("Head of Innovation", "Remote", "", ""),
+                          ("Presales Manager", "Munich", "", ""), ("Programme Director (6 month FTC)", "Remote", "", ""), ("Program Manager Germany and Poland", "Remote", "", ""), ("Project Manager, Indianapolis", "Indiana", "", ""),
+                          ("Projektleiter Infrastruktur", "Berlin", "", "")):
+        got = R(t, l, x)
+        ck(got.startswith(want) if want else got == "", "%s / %s -> %s" % (t, l or "-", want or "stays"), got)
     print("lowpay selftest: %d failure(s)" % len(fails))
     return 1 if fails else 0
 

@@ -435,7 +435,7 @@ def repair(owner: str, dry_run: bool = False) -> dict:
 # card). A job whose posting the server never read is RE-SCORED (fetched, the same rules, then the models) in a
 # parked run - nothing is sent until he presses Send. Untouched: applied jobs, rejections, his skips, a job
 # whose Submit was clicked (it may already be with the employer), cards he moved past Tailored.
-def lowpay_reject(owner: str, dry_run: bool = False) -> dict:
+def lowpay_reject(owner: str, dry_run: bool = False, rescore: bool = True) -> dict:
     from . import lowpay as _lp
     owner = str(owner or "").strip().lower()
     if not is_main(owner):
@@ -462,7 +462,7 @@ def lowpay_reject(owner: str, dry_run: bool = False) -> dict:
                                            "FROM items WHERE owner=? AND state IN ('queued','qualified','needs_human',"
                                            "'hold','failed')", (owner,))]
         active = {r["id"] for r in c.execute("SELECT id FROM campaigns WHERE state='active'")}
-        rej, rescore = [], []
+        rej, again = [], []
         for r in rows:
             why = str(r.get("why") or "")
             if why.startswith(("Skipped by you", "Paused by you", REJECTED_BY_YOU, DUPLICATE_OF)) or MAYBE_SENT.search(why):
@@ -471,11 +471,11 @@ def lowpay_reject(owner: str, dry_run: bool = False) -> dict:
             if cd and _t.canon_stage(cd.get("stage") or "tailored") not in ("tailored", ""):
                 continue                                   # he moved that card himself
             reason = _lp.reject(r.get("title") or "", r.get("location") or "", cd.get("jd_text") or "") \
-                or _les.title_reason(learned, r.get("title") or "")
+                or _les.title_reason(learned, r.get("title") or "", r.get("location") or "")
             if reason:
                 rej.append((r, reason))
             elif not cd.get("jd_text") and (r["state"] != "queued" or r.get("campaign") not in active):
-                rescore.append(r)
+                again.append(r)
         # Pipeline cards he tailored on the Tailor page (no queue item): the same rules on their stored posting
         held = {str(r["job_id"] or "") for r in c.execute("SELECT job_id FROM items WHERE owner=?", (owner,))}
         cards = []
@@ -487,16 +487,18 @@ def lowpay_reject(owner: str, dry_run: bool = False) -> dict:
                     continue
                 full = card(jid)
                 reason = _lp.reject(t.get("title") or "", t.get("location") or "", full.get("jd_text") or "") \
-                    or _les.title_reason(learned, t.get("title") or "")
+                    or _les.title_reason(learned, t.get("title") or "", t.get("location") or "")
                 if reason:
                     cards.append((jid, reason))
         except Exception as e:
             print("[autopilot] lowpay: pipeline unreadable (%s)" % type(e).__name__, flush=True)
+        again = again if rescore else []                       # the daily study cleans, it starts no run
+        n_tec = sum(1 for _, w in rej + cards if w.startswith("Too technical"))
         n_low = sum(1 for _, w in rej if w.startswith("Low pay")) + sum(1 for _, w in cards if w.startswith("Low pay"))
         n_hyb = sum(1 for _, w in rej if w.startswith("Hybrid")) + sum(1 for _, w in cards if w.startswith("Hybrid"))
-        n_les = sum(1 for _, w in rej + cards if w.startswith("Like a job you rejected"))
-        out = {"ok": True, "low_pay": n_low, "hybrid": n_hyb, "learned": n_les, "rejected": len(rej), "cards": len(cards),
-               "rescore": len(rescore), "campaign": "", "dry_run": dry_run,
+        n_les = sum(1 for _, w in rej + cards if w.startswith(("Like a job you rejected", "Not your role")))
+        out = {"ok": True, "low_pay": n_low, "hybrid": n_hyb, "technical": n_tec, "learned": n_les, "rejected": len(rej), "cards": len(cards),
+               "rescore": len(again), "campaign": "", "dry_run": dry_run,
                "examples": [{"title": r.get("title", ""), "why": w} for r, w in rej[:8]]}
         if dry_run:
             return out
@@ -515,18 +517,18 @@ def lowpay_reject(owner: str, dry_run: bool = False) -> dict:
                 _t.set_stage(r["job_id"], "rejected", note=reason)
         for jid, reason in cards:
             _t.set_stage(jid, "rejected", note=reason)
-        if rescore:
+        if again:
             cid = "ap-" + uuid.uuid4().hex[:10]
             c.execute("INSERT INTO campaigns VALUES (?,?,?,?,?,?)",
                       (cid, owner, now, "LOW PAY CHECK: re-score %d job(s) whose posting was never read - nothing is sent "
-                       "until you press Send" % len(rescore),
+                       "until you press Send" % len(again),
                        json.dumps({"retailor_only": True, "lowpay": True,
-                                   "from": {r["id"]: r.get("campaign") or "" for r in rescore}}), "active"))
-            for r in rescore:
+                                   "from": {r["id"]: r.get("campaign") or "" for r in again}}), "active"))
+            for r in again:
                 c.execute("UPDATE items SET campaign=?, state='queued', stage='', attempts=0, lease_until=0, worker='', "
                           "why='', handoff=0, updated=? WHERE id=?", (cid, now, r["id"]))
             out["campaign"] = cid
-    _log(evt="autopilot_lowpay", owner=owner, low_pay=n_low, hybrid=n_hyb, cards=len(cards), rescore=len(rescore))
+    _log(evt="autopilot_lowpay", owner=owner, low_pay=n_low, hybrid=n_hyb, cards=len(cards), rescore=len(again))
     return out
 
 
@@ -563,6 +565,8 @@ def send_all_repaired(owner: str) -> int:
 def retryable(state: str, why: str, score=None) -> bool:
     """PURE. Outcomes about OUR blindness - and a model rejection made by an OLDER qualifier version
     (2026-12-11: v1 called his banking-IT experience 'not cyber/cloud'). His own Skip never is."""
+    if str(why or "").startswith(("Emailed to", "Sent by email")):
+        return False                                 # the company has his papers: never a second time through the form
     if state in ("needs_human", "hold", "failed"):
         return True
     if state != "rejected":
@@ -656,6 +660,12 @@ def status(owner: str, events: int = 60, page: int = 0, state: str = "", track: 
         states = [state] if state in FINAL_VIEW else list(FINAL_VIEW)
         where = "owner=? AND state IN (%s)" % ",".join("?" * len(states))
         args = [owner] + states
+        # ALT EMAIL SENT (26 Dec 2026, his words): what went to the company by mail is a list of its own, whatever state the card is in
+        from . import mailapply as _ma
+        _ma._table(c)
+        mailed = "id IN (SELECT item FROM mail_apply WHERE state IN (%s))" % ",".join("'%s'" % x for x in _ma.SHOWN)
+        if state == "alt_email":
+            where, args = "owner=? AND " + mailed, [owner]         # in any state, or the number on the button is not the list
         # THE CONTRACT TRACK, SEPARATELY (2026-12-18): the qualifier stores the track it scored on in the
         # score JSON (json.dumps -> '"track": "contract"'); the filter is that exact key/value pair.
         if track in TRACKS:
@@ -667,14 +677,20 @@ def status(owner: str, events: int = 60, page: int = 0, state: str = "", track: 
         out["recent"] = [with_labels(dict(r)) for r in c.execute(
             "SELECT id, title, company, url, state, stage, why, score, job_id, updated FROM items WHERE " + where +
             " ORDER BY updated DESC LIMIT ? OFFSET ?", args + [RECENT_PAGE, page * RECENT_PAGE])]
+        tags = {r["item"]: _ma.tag(r) for r in c.execute("SELECT * FROM mail_apply WHERE item IN (%s)" % ",".join("?" * len(out["recent"])),
+                                                       [r["id"] for r in out["recent"]])} if out["recent"] else {}
+        for r in out["recent"]:
+            if tags.get(r["id"], {}).get("state") in _ma.SHOWN:
+                r["alt_email"] = tags[r["id"]]
         out["recent_track"] = track if track in TRACKS else ""
         out["track_counts"] = {t: c.execute("SELECT COUNT(*) FROM items WHERE owner=? AND score LIKE ?",
                                             (owner, '%%"track": "%s"%%' % t)).fetchone()[0] for t in TRACKS}
         out["recent_total"], out["recent_page"], out["recent_pages"] = total, page, pages
-        out["recent_state"] = state if state in FINAL_VIEW else ""
+        out["recent_state"] = state if state in FINAL_VIEW + ("alt_email",) else ""
         out["recent_counts"] = {st: n for st, n in c.execute(
             "SELECT state, COUNT(*) FROM items WHERE owner=? AND state IN (%s) GROUP BY state"
             % ",".join("?" * len(FINAL_VIEW)), [owner] + list(FINAL_VIEW))}
+        out["recent_counts"]["alt_email"] = c.execute("SELECT COUNT(*) FROM items WHERE owner=? AND " + mailed, (owner,)).fetchone()[0]
     return out
 
 
@@ -856,6 +872,8 @@ def fit_of(score, state: str = "", why: str = "") -> dict:
 
 
 _RESULT_RULES = (
+    (r"^emailed to", "Alt email sent"),
+    (r"^the email came back", "Email came back"),
     (r"site confirmed|confirmed the submission", "Confirmed"),
     (r"did not confirm|review page", "Not confirmed"),
     (r"captcha|human check|tick", "Captcha"),
@@ -1967,10 +1985,12 @@ LOG_KINDS = {
     "improve": "Self-improvement: every save -> learn -> continue cycle, what was missing, which tool or model filled it, what was learned",
     "improve_jobs": "Improvement per job: how many cycles each job took, runs, fields filled per tool, answers learned, result",
     "cost": "Run cost: what the last run cost - models by phase, the twin's hours, per job and per application",
+    "alt_email": "Alt email sent: every application that went to the company by email because its form could not be sent - to whom, when, came back or not, and why others got none",
+    "whyno": "What it learned: the daily study of the jobs you rejected - why, which new rules, what it took off your waiting list",
     "failures": "Failed forms: every job that was not sent - why, the recording of its form (questions, options, filled or empty; no answers) and the engine's last lines",
     "candidate": "candidate.md - the profile Electronic answers every form from, exactly as the twin uses it now",
 }
-COMPUTED_LOGS = ("llm", "models", "cost")
+COMPUTED_LOGS = ("llm", "models", "cost", "alt_email", "whyno")
 _OK_STATUS = ("ok", "stop", "length", "tool_calls", "200")
 
 
@@ -2288,6 +2308,12 @@ def _read_log(kind: str) -> bytes:
         return models_health_text().encode("utf-8")
     if kind == "cost":
         return run_cost_text().encode("utf-8")
+    if kind == "whyno":
+        from . import whyno as _w
+        return _w.log_text().encode("utf-8")
+    if kind == "alt_email":
+        from . import mailapply as _ma
+        return _ma.log_text().encode("utf-8")
     if kind not in LOG_KINDS:
         return b""
     try:

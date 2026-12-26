@@ -217,6 +217,11 @@
 # HIS WORDS, 2026-12-19 - printed by CODE as its own paragraph in EVERY cover letter for a US or CANADIAN job
 - us_cover_letter_note: "I have a US-based company, CyberGod LLC, registered in Delaware (16192 Coastal Highway, Lewes, DE 19958), and I have worked for many US companies before, among them AWS, Red Hat and NetApp, all Gartner Magic Quadrant leaders. I am based in Europe, in Germany, and work as a freelancer on a B2B contract basis, providing my services through CyberGod LLC. I can easily work US or Canadian hours. I am not based in the US and do not hold a US visa, and I do not need one: I have been working as a freelancer since 2019."
 
+## b2b_presence
+# HIS WORDS, 2026-12-26 - printed by CODE as its own paragraph in every cover letter for a job in the UK or another country outside the EU
+# (not US, Canada, Israel: they have their own). It replaces a sentence a model had written: "I do not hold UK right to work".
+- b2b_cover_letter_note: "I run my own companies and can start as a freelancer on a B2B contract through my Estonian company, Stars4Business OÜ, so no visa or sponsorship is needed on your side. The company has held contracts with many UK companies, among them Canonical, the maker of Ubuntu Linux, and Colt Technology Services. I work remotely from Germany and align my working hours with your team."
+
 ## il_presence
 # HIS RULE, 2026-12-12: for every job in ISRAEL - his Israeli address and phone.
 - il_address_line: Sivan 8
@@ -233,6 +238,11 @@
 - il_authorized_to_work: "Yes"             # Israeli citizen
 - il_requires_visa_sponsorship: "No"
 - il_residence_answer: Ashdod, Israel
+
+## job_focus
+# HIS WORDS, 2026-12-26 - put in front of every model that scores a job for him
+- wants: "innovation, project or programme management, presales management, sales engineering"
+- does_not_want: "very technical hands-on roles such as SRE, DevOps, software or security engineer; consultant; architect with many technical responsibilities; jobs in India, Latin America, Eastern Europe (Poland, Ukraine, Bulgaria and so on), they pay too little"
 
 ## logistics
 - salary_expectation: "120000"             # HIS WORDS 2026-12-14: Germany / EU, EUR gross BASE per year

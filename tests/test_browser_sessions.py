@@ -250,8 +250,11 @@ class P:
         return 0
 
 
-keepers = (w.subprocess.Popen, w.report, w.call_quiet, w.control, w.time.sleep)
-w.subprocess.Popen, w.report, w.call_quiet, w.control = P, lambda *a, **k: {}, lambda *a, **k: {}, lambda: ""
+# FOR THE WORKER ONLY: set on the subprocess module itself it also caught Playwright's own start, once the gate had a Playwright (26 Dec, the ship of 09:57)
+keepers = (w.subprocess, w.report, w.call_quiet, w.control, w.time.sleep)
+only_here = types.ModuleType("subprocess")
+only_here.__dict__.update(w.subprocess.__dict__, Popen=P)
+w.subprocess, w.report, w.call_quiet, w.control = only_here, lambda *a, **k: {}, lambda *a, **k: {}, lambda: ""
 real_sleep = time.sleep
 w.time.sleep = lambda s: real_sleep(0.1)
 try:
@@ -265,7 +268,7 @@ try:
     quiet(C.main, ["off"], TMP)
     w.apply(dict(IT, id="run-3"))
 finally:
-    w.subprocess.Popen, w.report, w.call_quiet, w.control, w.time.sleep = keepers
+    w.subprocess, w.report, w.call_quiet, w.control, w.time.sleep = keepers
     w._ROUTE["mode"] = "auto"
 r = C.rows(TMP)[-3]
 ck(res[0] == "applied" and len(C.rows(TMP)) == n + 3 and (r["item"], r["state"], r["steps"], r["check"], r["arm"]) == ("run-1", "applied", 4, True, "canary") and r["tick_s"] is not None,

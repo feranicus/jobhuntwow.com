@@ -200,7 +200,7 @@ def presence(profile_text: str, section: str = "us_presence") -> dict:
     m = re.search(r"^##\s*%s\s*$(.*?)(?=^##\s|\Z)" % re.escape(section), str(profile_text or ""), re.M | re.S)
     out = {}
     for ln in (m.group(1).splitlines() if m else []):
-        mm = re.match(r"\s*-\s*([a-z_]+):\s*(.*)$", ln)
+        mm = re.match(r"\s*-\s*([a-z0-9_]+):\s*(.*)$", ln)
         if not mm:
             continue
         v = mm.group(2).strip()

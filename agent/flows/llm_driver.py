@@ -180,6 +180,40 @@ def _login_mails() -> list:
     return [e.strip().strip("\"'") for e in m.group(1).split("#")[0].split(",") if "@" in e] if m else []
 
 
+def real_errors(errs: list, password) -> list:
+    """The page's complaints without the password RULES that our password meets (2026-12-25, SuccessFactors): "Password must be at least
+    8 characters long." always stands beside the box, was read as an error, and the box was filled again until the run gave up.
+    `password`: a function, asked only when a sentence is about a password."""
+    out, pw = [], None
+    for e in errs:
+        if isinstance(e, dict) and AC is not None and _PW_RX.search(str(e.get("msg") or "")):
+            pw = password() if pw is None else pw
+            if pw and AC.rule_broken(e["msg"], pw) is False:
+                continue
+        out.append(e)
+    return out
+
+
+def sign_in_form(els: list) -> bool:
+    """PURE. A page with a password box is the sign-in or sign-up page itself: 'Sign In' there is its submit, not a step bar."""
+    return any(str(e.get("type") or "").lower() == "password" for e in els or [] if isinstance(e, dict))
+
+
+ACCOUNT_JS = r"""() => (document.body ? document.body.innerText : '').split('\n').map(t => t.trim()).filter(t => t.length > 5 && t.length < 220 &&
+  /passw|kennwort|account|konto|registr|verif|privacy|datenschutz|captcha|locked|gesperrt|incorrect|invalid|ung\u00fcltig/i.test(t)).slice(0, 14)"""
+
+
+async def _say_account_page(page, els: list) -> None:
+    """A run that ends on a sign-in page leaves the page's own words in the log (the recording has only fields). Never raises."""
+    if not sign_in_form(els):
+        return
+    try:
+        said = [re.sub(r"[\w.+-]+@[\w.-]+", "***", str(t)) for t in (await page.evaluate(ACCOUNT_JS) or [])]
+        print("[llm_driver] the sign-in page says: " + " | ".join(said)[:900], flush=True)
+    except Exception as e:
+        print(f"[llm_driver] the sign-in page could not be read: {type(e).__name__}", flush=True)
+
+
 def _login_rule() -> str:
     emails = _login_mails()
     if not emails:
@@ -1732,7 +1766,7 @@ def _us_presence(path: str = "", section: str = "us_presence") -> dict:
     m = re.search(r"^##\s*%s\s*$(.*?)(?=^##\s|\Z)" % re.escape(section), txt, re.M | re.S)
     out = {}
     for ln in (m.group(1).splitlines() if m else []):
-        mm = re.match(r"\s*-\s*([a-z_]+):\s*(.*)$", ln)
+        mm = re.match(r"\s*-\s*([a-z0-9_]+):\s*(.*)$", ln)
         if not mm:
             continue
         v = mm.group(2).strip()
@@ -2649,6 +2683,8 @@ async def run(facts: str, resume_path: str = "",
                 if not r.get("_third"):
                     r["_third"] = True
                     print(f"[llm_driver] left out {len(_all) - len(els)} other-company sign-in button(s) (Indeed / SEEK / LinkedIn / Google)", flush=True)
+            if r.get("_still", 0) == STILL_N - 1:               # the last look before a dead end
+                await _say_account_page(page, els)
             _pp = page_print(snap)
             r["_still"] = r.get("_still", 0) + 1 if _pp == r.get("_pprint") else 0
             r["_pprint"] = _pp
@@ -2720,7 +2756,7 @@ async def run(facts: str, resume_path: str = "",
             # list that is demonstrably right, recorded on the run dict where _submit can see it.
             r["_missing"] = [m.get("label") for m in miss
                              if isinstance(m, dict) and m.get("label")]
-            errs = snap.get("errors") or []          # now [{msg,label,css,i,arr,val}, ...]
+            errs = real_errors(snap.get("errors") or [], lambda: _pw_for(getattr(page, "url", "") or ""))   # [{msg,label,css,i,arr,val}, ...]
             emsg = [e.get("msg") if isinstance(e, dict) else str(e) for e in errs]
             if snap.get("review") or r.pop("_ready", False):
                 # Same evidence rule as "done": landing on something that LOOKS like a review
@@ -3030,6 +3066,7 @@ async def run(facts: str, resume_path: str = "",
                     if r["_seen"][key] >= STUCK_N and os.getenv("JHW_AUTOPILOT", "") == "1" and (FA is None or r.get("_fa_stuck")):
                         # UNATTENDED: a page that will not move is parked with its reason, never a message to him
                         r["note"] = f"stuck on {_lbl!r}: refused {r['_seen'][key] - 1} times"
+                        await _say_account_page(page, els)
                         print(f"[llm_driver] GAVE UP: {r['note']} on {(snap.get('url') or url)[:90]}", flush=True)
                         break
                     if r["_seen"][key] >= STUCK_N:

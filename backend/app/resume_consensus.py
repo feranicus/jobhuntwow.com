@@ -46,6 +46,12 @@ import sys
 import time
 from typing import Any, Callable, Optional
 
+try:
+    from .coverguard import whole
+except ImportError:                              # read alone, outside the package
+    def whole(t, cap=0):
+        return str(t or "")[:cap or None]
+
 # --------------------------------------------------------------------------- the chain
 # MEASURED chain, four vendors. Order is EVIDENCE, not taste (see the sibling project's
 # compare_models.py / model_probe.py runs recorded in CLAUDE.md):
@@ -384,7 +390,7 @@ def normalise_cover(d: dict) -> dict:
             head, _sep, why = txt.partition(" - ") if " - " in txt else txt.partition(": ")
             head, why = head.strip(), why.strip()
         if head or why:
-            reasons.append({"headline": head[:160], "why": why[:600]})
+            reasons.append({"headline": head[:160], "why": whole(why, 600)})      # whole sentences: 600 characters ended at "four LLMs with"
     d["reasons"] = reasons
     d["opening"] = str(d.get("opening") or "").strip()
     d["close"] = str(d.get("close") or "").strip()
@@ -791,6 +797,8 @@ COVER_TOP5_RULES = (
     "   reasons, ONE closing sentence. Nothing else: no 'Roles I fit', no education, certificates,\n"
     "   languages, passport or contract-type lines, no sign-off text - code prints the rest. A letter he\n"
     "   wrote for another purpose in his baseline is NOT a template for this one.\n"
+    "7. NEVER volunteer what he lacks: no missing work permit, visa, certificate, skill or experience, no\n"
+    "   'although', no doubts about how he would be contracted. Code deletes such a sentence.\n"
 )
 
 
@@ -841,9 +849,9 @@ def region_rule(jd: dict) -> str:
     the model must not write its own version (or promise relocation)."""
     if not str((jd or {}).get("_region_note") or "").strip():
         return ""
-    return ("NORTH AMERICAN EMPLOYER: a fixed paragraph in the candidate's own words is printed after the five "
-            "reasons (his US company, where he works from, B2B freelance, US/Canadian hours, no visa needed). Do NOT "
-            "write about location, relocation, visas, work authorisation or time zones yourself.\n\n")
+    return ("A FIXED PARAGRAPH in the candidate's own words is printed after the five reasons (his own company, where he "
+            "works from, B2B freelance, working hours, no visa needed). Do NOT write about location, relocation, visas, "
+            "work authorisation, contract type or time zones yourself.\n\n")
 
 
 def cover_user(profile_txt: str, jd: dict, fmt: str = "letter") -> str:
