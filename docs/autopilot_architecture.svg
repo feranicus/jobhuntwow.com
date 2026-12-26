@@ -1,8 +1,10 @@
-<svg xmlns='http://www.w3.org/2000/svg' width='2640' height='2278' viewBox='0 0 2640 2278'>
+<svg xmlns='http://www.w3.org/2000/svg' width='2640' height='2278' viewBox='0 0 2640 2278' role='img' aria-labelledby='t d'>
+<title id='t'>jobhw.org and Electronic, the 24/7 application agent: architecture</title>
+<desc id='d'>Website and control plane on production, agent and browser on the twin, clients, outside systems, and the release road. Every label is text, taken from docs/onboarding/FACTS.md.</desc>
 <defs><marker id='ah' markerWidth='10' markerHeight='8' refX='9' refY='4' orient='auto'><path d='M0,0 L10,4 L0,8 z' fill='#c0392b'/></marker><marker id='ah_s' markerWidth='10' markerHeight='8' refX='1' refY='4' orient='auto'><path d='M10,0 L0,4 L10,8 z' fill='#c0392b'/></marker><pattern id='grid' width='20' height='20' patternUnits='userSpaceOnUse'><path d='M 20 0 L 0 0 0 20' fill='none' stroke='#eef2f6' stroke-width='1'/></pattern></defs>
 <rect width='2640' height='2278' fill='#ffffff'/><rect width='2640' height='2278' fill='url(#grid)'/>
 <text x='1320.0' y='42.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='28' font-weight='bold' fill='#1d2a3a' text-anchor='middle'>jobhw.org - ELECTRONIC: THE 24/7 JOB-APPLICATION AGENT (code name: autopilot)</text>
-<text x='1320.0' y='68.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='13' font-weight='normal' fill='#4a5d70' text-anchor='middle'>As built, 2026-12-24 (docs/onboarding/FACTS.md + the code) - website and control plane on the production droplet, Electronic's browsers on the staging twin, five LLM vendors + Jev on DigitalOcean Serverless Inference</text>
+<text x='1320.0' y='68.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='13' font-weight='normal' fill='#4a5d70' text-anchor='middle'>As built, 2026-12-26 (docs/onboarding/FACTS.md + the code) - website and control plane on the production droplet, Electronic's browsers on the staging twin, five LLM vendors + Jev on DigitalOcean Serverless Inference</text>
 <text x='1320.0' y='2240.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='12' font-weight='normal' fill='#4a5d70' text-anchor='middle'>Rules that hold everywhere: models advise, code decides every side effect | APPLIED only on the site's confirmation; Confirmed needs the employer's email | salary and self-declarations only from the user's own answer | never apply on a job board | a reply never claims an action that did not run | secrets never in git, a log or argv - the repo is PUBLIC | one home per value</text>
 <rect x='20.0' y='92.0' width='350.0' height='514.0' rx='6' fill='#ffffff' stroke='#2b4a6f' stroke-width='2.0'/>
 <rect x='20.0' y='92.0' width='350.0' height='62.0' rx='6' fill='#2b4a6f'/>
@@ -65,19 +67,18 @@
 <text x='41.0' y='1064.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>'reject &lt;job&gt;' -&gt; worker/skip-by-text; says</text>
 <text x='41.0' y='1079.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  'Skipped' only when it ran</text>
 <text x='41.0' y='1094.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>TICK NEEDED, READY FOR YOU, APPLIED</text>
-<rect x='20.0' y='1133.0' width='350.0' height='221.0' rx='6' fill='#ffffff' stroke='#5d6d7e' stroke-width='2.0'/>
+<rect x='20.0' y='1133.0' width='350.0' height='206.0' rx='6' fill='#ffffff' stroke='#5d6d7e' stroke-width='2.0'/>
 <rect x='20.0' y='1133.0' width='350.0' height='47.0' rx='6' fill='#5d6d7e'/>
 <rect x='20.0' y='1172.0' width='350.0' height='8.0' rx='0' fill='#5d6d7e'/>
 <text x='30.0' y='1152.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='14' font-weight='bold' fill='#ffffff' text-anchor='start'>HIS PC</text>
 <text x='30.0' y='1168.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#dbe7f5' text-anchor='start'>Windows; no Docker needed for the website</text>
-<rect x='32.0' y='1192.0' width='326.0' height='71.0' rx='6' fill='#f4f8fc' stroke='#5b7ea6' stroke-width='1.5'/>
+<rect x='32.0' y='1192.0' width='326.0' height='56.0' rx='6' fill='#f4f8fc' stroke='#5b7ea6' stroke-width='1.5'/>
 <text x='41.0' y='1218.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='13' font-weight='bold' fill='#1d2a3a' text-anchor='start'>python ship.py --autopilot</text>
-<text x='41.0' y='1237.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>the ONE command: tests, gates on the twin,</text>
-<text x='41.0' y='1252.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  deploy, verify, tag</text>
-<rect x='32.0' y='1271.0' width='326.0' height='71.0' rx='6' fill='#f4f8fc' stroke='#5b7ea6' stroke-width='1.5'/>
-<text x='41.0' y='1297.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='13' font-weight='bold' fill='#1d2a3a' text-anchor='start'>Tailscale exit node (home bridge)</text>
-<text x='41.0' y='1316.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>sites that block the server see his home IP (route</text>
-<text x='41.0' y='1331.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  auto / home)</text>
+<text x='41.0' y='1237.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>the ONE command: tests, pull request, then GitHub</text>
+<rect x='32.0' y='1256.0' width='326.0' height='71.0' rx='6' fill='#f4f8fc' stroke='#5b7ea6' stroke-width='1.5'/>
+<text x='41.0' y='1282.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='13' font-weight='bold' fill='#1d2a3a' text-anchor='start'>Tailscale exit node (home bridge)</text>
+<text x='41.0' y='1301.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>sites that block the server see his home IP (route</text>
+<text x='41.0' y='1316.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  auto / home)</text>
 <rect x='430.0' y='92.0' width='1560.0' height='1079.0' rx='6' fill='#ffffff' stroke='#2b4a6f' stroke-width='2.0'/>
 <rect x='430.0' y='92.0' width='1560.0' height='47.0' rx='6' fill='#2b4a6f'/>
 <rect x='430.0' y='131.0' width='1560.0' height='8.0' rx='0' fill='#2b4a6f'/>
@@ -351,19 +352,20 @@
 <text x='2071.0' y='1002.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>Jobicy, Himalayas, WTTJ, Indeed sign-in ... -&gt; board_redirect stops the run</text>
 <text x='2071.0' y='1017.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>the employer's own posting: our ATS index, then a DuckDuckGo X-ray (company + whole</text>
 <text x='2071.0' y='1032.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  title on the page) - else Board only</text>
-<rect x='2050.0' y='1071.0' width='570.0' height='202.0' rx='6' fill='#ffffff' stroke='#5d6d7e' stroke-width='2.0'/>
+<rect x='2050.0' y='1071.0' width='570.0' height='217.0' rx='6' fill='#ffffff' stroke='#5d6d7e' stroke-width='2.0'/>
 <rect x='2050.0' y='1071.0' width='570.0' height='47.0' rx='6' fill='#5d6d7e'/>
 <rect x='2050.0' y='1110.0' width='570.0' height='8.0' rx='0' fill='#5d6d7e'/>
 <text x='2060.0' y='1090.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='14' font-weight='bold' fill='#ffffff' text-anchor='start'>CI - .github/workflows (3)</text>
 <text x='2060.0' y='1106.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#dbe7f5' text-anchor='start'>GitHub holds the code; the PC deploy is direct</text>
-<rect x='2062.0' y='1130.0' width='546.0' height='131.0' rx='6' fill='#f4f8fc' stroke='#5b7ea6' stroke-width='1.5'/>
+<rect x='2062.0' y='1130.0' width='546.0' height='146.0' rx='6' fill='#f4f8fc' stroke='#5b7ea6' stroke-width='1.5'/>
 <text x='2071.0' y='1156.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='13' font-weight='bold' fill='#1d2a3a' text-anchor='start'>Workflows</text>
 <text x='2071.0' y='1175.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>ci.yml quality-and-secrets: python ship.py --test in Dockerfile.ci, no secrets, --network</text>
 <text x='2071.0' y='1190.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  none, read-only checkout</text>
-<text x='2071.0' y='1205.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>pipeline.yml: gate -&gt; build -&gt; scan (CRITICAL stops) -&gt; staging -&gt; production (approval +</text>
-<text x='2071.0' y='1220.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  teamlock)</text>
-<text x='2071.0' y='1235.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>web-deploy.yml: manual only</text>
-<text x='2071.0' y='1250.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>gitleaks allowlist 9 of 9; CLAUDE.md 39,951 of 40,000 bytes</text>
+<text x='2071.0' y='1205.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>pipeline.yml: gate + build -&gt; scan + signature -&gt; twin + reboot -&gt; the owner's yes -&gt;</text>
+<text x='2071.0' y='1220.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  production (goes back by itself)</text>
+<text x='2071.0' y='1235.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>ship.py on the PC opens the pull request and follows; it deploys nothing (--direct =</text>
+<text x='2071.0' y='1250.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  emergency)</text>
+<text x='2071.0' y='1265.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>gitleaks allowlist 9 of 9; CLAUDE.md 39,951 of 40,000 bytes</text>
 <rect x='430.0' y='1241.0' width='1560.0' height='782.0' rx='6' fill='#ffffff' stroke='#2b4a6f' stroke-width='2.0'/>
 <rect x='430.0' y='1241.0' width='1560.0' height='47.0' rx='6' fill='#2b4a6f'/>
 <rect x='430.0' y='1280.0' width='1560.0' height='8.0' rx='0' fill='#2b4a6f'/>
@@ -488,24 +490,24 @@
 <text x='1224.0' y='1970.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>jhw-ap-pool every 30 s (pool_agent.py): start leased slots, wipe released ones (measured), restart executor - each id once,</text>
 <text x='1224.0' y='1985.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  never the slots, never --remove-orphans</text>
 <text x='1224.0' y='2000.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>jhw-ap-build: the image build, detached per deploy</text>
-<rect x='20.0' y='1370.0' width='350.0' height='284.0' rx='6' fill='#ffffff' stroke='#5d6d7e' stroke-width='1.5'/>
-<text x='32.0' y='1394.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='14' font-weight='bold' fill='#2b4a6f' text-anchor='start'>FLOW</text>
-<text x='32.0' y='1416.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#1d2a3a' text-anchor='start'>1 He searches and presses Start (or tells the chat /</text>
-<text x='32.0' y='1431.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>    Telegram).</text>
-<text x='32.0' y='1446.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#1d2a3a' text-anchor='start'>2 The twin's worker claims one job at a time over the</text>
-<text x='32.0' y='1461.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>    Worker API; every decision is made on jobhw.org.</text>
-<text x='32.0' y='1476.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#1d2a3a' text-anchor='start'>3 Every model call goes through jobhw.org's metered</text>
-<text x='32.0' y='1491.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>    /v1 - the wallet gates it before it is made.</text>
-<text x='32.0' y='1506.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#1d2a3a' text-anchor='start'>4 The engine applies on the EMPLOYER's ATS in a real</text>
-<text x='32.0' y='1521.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>    Chrome; never on a job board.</text>
-<text x='32.0' y='1536.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#1d2a3a' text-anchor='start'>5 Only a question his file does not answer reaches</text>
-<text x='32.0' y='1551.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>    Telegram (his) or the site chat (everyone).</text>
-<text x='32.0' y='1566.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#1d2a3a' text-anchor='start'>6 He watches or finishes a job in the live browser</text>
-<text x='32.0' y='1581.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>    (noVNC, VPC only).</text>
-<text x='32.0' y='1596.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#1d2a3a' text-anchor='start'>7 Sites that block the server see his home IP through</text>
-<text x='32.0' y='1611.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>    Tailscale.</text>
-<text x='32.0' y='1626.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#1d2a3a' text-anchor='start'>8 Job feeds and the employers' replies (Gmail,</text>
-<text x='32.0' y='1641.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>    readonly) flow in.</text>
+<rect x='20.0' y='1355.0' width='350.0' height='284.0' rx='6' fill='#ffffff' stroke='#5d6d7e' stroke-width='1.5'/>
+<text x='32.0' y='1379.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='14' font-weight='bold' fill='#2b4a6f' text-anchor='start'>FLOW</text>
+<text x='32.0' y='1401.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#1d2a3a' text-anchor='start'>1 He searches and presses Start (or tells the chat /</text>
+<text x='32.0' y='1416.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>    Telegram).</text>
+<text x='32.0' y='1431.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#1d2a3a' text-anchor='start'>2 The twin's worker claims one job at a time over the</text>
+<text x='32.0' y='1446.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>    Worker API; every decision is made on jobhw.org.</text>
+<text x='32.0' y='1461.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#1d2a3a' text-anchor='start'>3 Every model call goes through jobhw.org's metered</text>
+<text x='32.0' y='1476.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>    /v1 - the wallet gates it before it is made.</text>
+<text x='32.0' y='1491.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#1d2a3a' text-anchor='start'>4 The engine applies on the EMPLOYER's ATS in a real</text>
+<text x='32.0' y='1506.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>    Chrome; never on a job board.</text>
+<text x='32.0' y='1521.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#1d2a3a' text-anchor='start'>5 Only a question his file does not answer reaches</text>
+<text x='32.0' y='1536.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>    Telegram (his) or the site chat (everyone).</text>
+<text x='32.0' y='1551.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#1d2a3a' text-anchor='start'>6 He watches or finishes a job in the live browser</text>
+<text x='32.0' y='1566.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>    (noVNC, VPC only).</text>
+<text x='32.0' y='1581.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#1d2a3a' text-anchor='start'>7 Sites that block the server see his home IP through</text>
+<text x='32.0' y='1596.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>    Tailscale.</text>
+<text x='32.0' y='1611.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#1d2a3a' text-anchor='start'>8 Job feeds and the employers' replies (Gmail,</text>
+<text x='32.0' y='1626.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>    readonly) flow in.</text>
 <rect x='430.0' y='2049.0' width='2190.0' height='159.0' rx='6' fill='#ffffff' stroke='#2b4a6f' stroke-width='2.0'/>
 <rect x='430.0' y='2049.0' width='2190.0' height='47.0' rx='6' fill='#2b4a6f'/>
 <rect x='430.0' y='2088.0' width='2190.0' height='8.0' rx='0' fill='#2b4a6f'/>
@@ -590,7 +592,7 @@
 <path d='M370.0,959.0 L416.0,959.0 L416.0,1551.5 L442.0,1551.5' fill='none' stroke='#c0392b' stroke-width='2' stroke-dasharray='6,4' marker-end='url(#ah)' marker-start='url(#ah_s)'/>
 <circle cx='416.0' cy='999.0' r='11' fill='#c0392b'/>
 <text x='416.0' y='1003.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='12' font-weight='bold' fill='#ffffff' text-anchor='middle'>5</text>
-<path d='M442.0,1645.5 L384.0,1645.5 L384.0,1306.5 L370.0,1306.5' fill='none' stroke='#c0392b' stroke-width='2' stroke-dasharray='6,4' marker-end='url(#ah)'/>
+<path d='M442.0,1645.5 L384.0,1645.5 L384.0,1291.5 L370.0,1291.5' fill='none' stroke='#c0392b' stroke-width='2' stroke-dasharray='6,4' marker-end='url(#ah)'/>
 <circle cx='384.0' cy='1619.5' r='11' fill='#c0392b'/>
 <text x='384.0' y='1623.5' font-family='DejaVu Sans, Arial, sans-serif' font-size='12' font-weight='bold' fill='#ffffff' text-anchor='middle'>7</text>
 </svg>

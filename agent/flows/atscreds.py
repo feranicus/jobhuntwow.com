@@ -88,7 +88,7 @@ def tenant_of(url: str) -> str:
     return host
 
 
-def generate_password(length: int = 20) -> str:
+def generate_password(length: int = 16) -> str:          # SuccessFactors refuses more than 18
     """A password that satisfies every ATS complexity rule we have met: >=1 upper, >=1
     lower, >=1 digit, >=1 symbol, no ambiguous glyphs. Shuffled with secrets, never random."""
     if length < 12:

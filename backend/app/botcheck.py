@@ -64,7 +64,10 @@ def numbers(now=None) -> dict:
             waiting = sum(c.execute("SELECT COUNT(*) FROM items WHERE campaign=? AND state='qualified'", (x,)).fetchone()[0] for x in ap._no_send_campaigns(c))
             why = c.execute("SELECT why, COUNT(*) n FROM items WHERE updated>=? AND state IN ('hold','failed','needs_human') GROUP BY substr(why,1,40) ORDER BY n DESC LIMIT 8",
                             (now - 86400,)).fetchall()
-        return {"confirmed": got.get("applied", 0), "stopped": sum(got.get(k, 0) for k in ("hold", "failed", "needs_human")), "waiting_for_send": waiting,
+        oc = ap.outcome_counts(1, now)
+        w = ap.outcome_counts(7, now)
+        tried = w["sent"] + sum(x for x, _ in w["kinds"])
+        return {"rate": "%d of %d applications confirmed by the site in 7 days (%d%%)" % (w["sent"], tried, round(100 * w["sent"] / tried)) if tried else "", "kinds": oc["kinds"], "braked": oc["braked"], "confirmed": got.get("applied", 0), "stopped": sum(got.get(k, 0) for k in ("hold", "failed", "needs_human")), "waiting_for_send": waiting,
                 "why": [(r[1], _MASK.sub("***", str(r[0] or ""))[:110]) for r in why]}
     except Exception as e:
         return {"confirmed": None, "stopped": None, "waiting_for_send": None, "why": [], "unread": type(e).__name__}
@@ -108,6 +111,11 @@ def report(errs: list, n: dict, forms=(), new=None) -> tuple:
         L.append("  %dx  %s  last %s%s" % (len(es), es[-1]["said"], es[-1]["ts"] or "?", ("  after you wrote: %s" % es[-1]["him"]) if es[-1]["him"] else ""))
     f = lambda x: "could not be read" if x is None else x  # noqa: E731
     L += ["", "Last 24 hours", "  confirmed by the site: %s" % f(n["confirmed"]), "  stopped before the end: %s" % f(n["stopped"]), "  waiting for your 'send': %s" % f(n["waiting_for_send"])]
+    if n.get("rate"):                                 # THE ONE NUMBER THAT COUNTS (26 Dec: 36 of 1,003 runs, and no report had ever said so)
+        L.insert(0, "RESULT: %s\n" % n["rate"])
+    if n.get("braked"):
+        L += ["", "BRAKE: sending is stopped, %s. The same fault hit several jobs in a row; repair it first." % ", ".join(n["braked"])]
+    L += ["", "Kinds of failure (jobs, kind)"] + ["  %dx  %s" % x for x in n["kinds"]] if n.get("kinds") else []
     L += ["", "Why applications stopped"] + ["  %dx  %s" % x for x in n["why"]] if n["why"] else []
     if forms:
         L += ["", "Failed forms still open: %d, new since the last mail: %d. [x] = filled, [ ] = empty when the run ended" % (len(forms), new), ""]

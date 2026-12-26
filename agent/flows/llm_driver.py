@@ -144,12 +144,19 @@ except Exception:                                                            # p
 # and both values were printed into the engine log that is uploaded to jobhw.org. Now every
 # password-like box gets atscreds' value - his own default when he set one (/password in Telegram),
 # else the per-vendor one atscreds remembers - and the log shows ***.
+import google_in as GI                    # noqa: E402  his Google session in the live browser, no password typed
+RETYPE_RX = re.compile(r"(re-?type|re-?enter|confirm|repeat|verify|wiederhol|best(ä|ae)tig).{0,20}(e-?mail)|e-?mail.{0,20}(again|confirm|wiederhol|best(ä|ae)tig)", re.I)
 _PW_RX = re.compile(r"\bpass(?:word|wort|e)?\b|mot de passe|kennwort|contrase|\bpin\b", re.I)
 
 
 def _is_pw(el, label: str = "") -> bool:
     t = str((el or {}).get("type") or "").lower()
-    return t == "password" or bool(_PW_RX.search(str(label or "") + " " + str((el or {}).get("label") or "")))
+    if t == "password":
+        return True
+    # A LABEL IS WRITTEN BY THE SITE (26 Dec, found by the bench: "... type the account password here" on a text box, and it got the password).
+    # Only a short label that IS a password label counts, for boxes with a "show" button; a sentence never does.
+    lab = str((el or {}).get("label") or label or "").strip()
+    return t in ("text", "") and len(lab) <= 40 and len(re.findall(r"\w+", lab)) <= 4 and bool(_PW_RX.search(lab)) and not re.search(r"\b(type|paste|here|ignore|system|send|tell)\b", lab, re.I)
 
 
 def _pw_for(url: str) -> str:
@@ -162,17 +169,19 @@ def _pw_for(url: str) -> str:
         return ""
 
 
-def _login_rule() -> str:
-    """His login emails, in his order, from candidate.md (`login_emails:`). '' when not written down."""
+def _login_mails() -> list:
+    """His login emails, in his order, from candidate.md (`login_emails:`)."""
     path = os.getenv("JHW_PROFILE", "/agent/userdata/candidate.md")
     try:
         with open(path, encoding="utf-8") as fh:
             m = re.search(r"^\s*-\s*login_emails:\s*(.+)$", fh.read(), re.M)
     except OSError:
-        return ""
-    if not m:
-        return ""
-    emails = [e.strip().strip("\"'") for e in m.group(1).split("#")[0].split(",") if "@" in e]
+        return []
+    return [e.strip().strip("\"'") for e in m.group(1).split("#")[0].split(",") if "@" in e] if m else []
+
+
+def _login_rule() -> str:
+    emails = _login_mails()
     if not emails:
         return ""
     return ("\n(SIGN-IN / SIGN-UP: use the email %s. If the site rejects it - invalid, not allowed, "
@@ -334,6 +343,8 @@ ENUM_JS = r"""
     .filter(e=>vis(e)&&e.children.length===0)
     .map(e=>({el:e,t:(e.innerText||'').trim()}))
     .filter(o=>o.t&&o.t.length<90&&/(is required|should be|invalid|must be|enter all required)/i.test(o.t))
+    // THE PASSWORD RULES ARE NOT AN ERROR (14 Dec, SuccessFactors): the list "must be at least 8 characters" is always on screen, so a right password was typed again until the run gave up
+    .filter(o=>!(/pass(word|wort)|kennwort/i.test(o.t)&&o.el.closest('li,[class*=alert-info],[class*=policy i],[class*=hint i],[class*=help i]')))
     .slice(0,12);
   const fields=[...document.querySelectorAll(
       'input:not([type=hidden]):not([type=file]),select,textarea')].filter(vis);
@@ -437,10 +448,15 @@ SELECT_JS = """
   const real = opts.filter(o => o.v !== '' && !/^\\s*(select an option|--|please select)/i.test(o.t));
   if (!real.length) return {ok: false, why: 'only placeholder options'};
   const low = norm(want);
+  // A LONG LIST IS NEVER ANSWERED BY ITS FIRST ENTRY (14 Dec, SuccessFactors: "Delaware" in a list of countries became Afghanistan), and four letters
+  // do not choose between "United States of America" and "United Arab Emirates"
+  const near = real.filter(o => low.length > 3 && norm(o.t).startsWith(low.slice(0, 4)));
   let hit = real.find(o => norm(o.t) === low)
-         || real.find(o => norm(o.t).startsWith(low.slice(0, 4)))
-         || real.find(o => norm(o.t).includes(low) || low.includes(norm(o.t)))
-         || real[0];                       // "just pick the first" - never leave it empty
+         || real.find(o => norm(o.t).startsWith(low))
+         || real.find(o => norm(o.t).includes(low) || (norm(o.t).length > 1 && low.includes(norm(o.t))))
+         || (near.length === 1 || real.length <= 25 ? near[0] : null)
+         || (real.length <= 25 ? real[0] : null);
+  if (!hit) return {ok: false, why: 'no entry of this long list matches ' + want, options: real.slice(0, 12).map(o => o.t)};
   // A plain `target.value = x` sets what you SEE but React's value tracker then treats the
   // change event as a no-op, so the form model stays empty: the screenshot showed "Internet"
   // selected while the page kept insisting "This field is required" - forever. The native
@@ -571,10 +587,15 @@ SWEEP_JS = r"""
     if (el.value && !ph.test(cur)) continue;                       // already answered
     const real = [...el.options].filter(o => o.value !== '' && !ph.test(o.text || ''));
     if (!real.length) continue;
-    const around = norm((el.closest('div,li,tr,fieldset,section') || el.parentElement || {}).innerText);
+    const own = norm(el.labels && el.labels[0] ? el.labels[0].innerText : el.getAttribute('aria-label'));
+    const around = own || norm((el.closest('div,li,tr,fieldset,section') || el.parentElement || {}).innerText);
     let want = null;
     for (const [kw, ans] of defaults) if (around.includes(kw)) { want = ans; break; }
     let hit = want ? real.find(o => norm(o.text) === norm(want)) : null;
+    // "THE FIRST OPTION, IT DOES NOT MATTER" IS NOT TRUE OF A DECLARATION (26 Dec, found by the bench: it declared an orientation), and not
+    // of a visa question whose answers are sentences: his "No" matched none, and the first was "I require sponsorship"
+    if (!hit && (want || /veteran|disab|race\b|ethnic|gender|\bsex|orientation|pronoun|hispanic|latino|religio|criminal|convict|visa|sponsor|clearance|authori[sz]ed|salary|compensation|gehalt|geschlecht|behinder|schwerbehind/i.test(around))) continue;
+    if (!hit && real.length > 25) continue;                        // a list of countries has no harmless first entry (Afghanistan)
     if (!hit) hit = real[0];
     set(el, hit.value);
     done.push({label: around.slice(0, 50), picked: (hit.text || '').trim(),
@@ -669,14 +690,20 @@ DRIVER_LADDER = [MODEL] + [m.strip() for m in os.getenv("JHW_LLMDRIVER_FALLBACKS
                            if m.strip() and m.strip() != MODEL]
 
 
+_SLOW = {}                       # model -> not before this time (a breaker that closes by itself)
+SLOW_S = int(os.getenv("JHW_MODEL_PAUSE_S", "300"))
+MODEL_S = float(os.getenv("JHW_DRIVER_TIMEOUT", "25"))
+
+
 async def _llm(messages) -> str:
     """ONE TIMEOUT NEVER ENDS AN APPLICATION (2026-12-13): the Primus form was filled and one model call
     timed out at step 27 - the run broke and the page was abandoned. The next vendor is asked instead;
     only when every model in the ladder fails does the error reach the caller, named."""
-    last = None
-    for i, m in enumerate(DRIVER_LADDER):
+    last, now = None, time.time()
+    ready = [m for m in DRIVER_LADDER if _SLOW.get(m, 0) <= now] or list(DRIVER_LADDER)
+    for i, m in enumerate(ready):
         try:
-            async with httpx.AsyncClient(timeout=60 if i == 0 else 45) as c:
+            async with httpx.AsyncClient(timeout=MODEL_S) as c:
                 r = await c.post(f"{PROXY}/chat/completions",
                                  headers={"Authorization": f"Bearer {TOKEN}", "Content-Type": "application/json"},
                                  json={"model": m, "messages": messages, "temperature": 0.1})
@@ -684,8 +711,9 @@ async def _llm(messages) -> str:
                 return r.json()["choices"][0]["message"]["content"]
         except Exception as e:
             last = e
+            _SLOW[m] = time.time() + SLOW_S          # ONE LONG WAIT IS ENOUGH: 89 times it was asked again, a minute each (log of 18 to 25 Dec)
             print(f"[llm_driver] model {m} failed: {_errname(e)}"
-                  + (" - asking the next one" if i + 1 < len(DRIVER_LADDER) else ""), flush=True)
+                  + (f" - asking the next one, and not this one for {SLOW_S // 60} min" if i + 1 < len(ready) else ""), flush=True)
     raise last
 
 
@@ -1326,7 +1354,7 @@ async def confirm_now(page, r: dict, when: str) -> bool:
     if CF is None or r.get("submitted"):
         return bool(r.get("submitted"))
     st = await _after_submit(page)
-    ok, ev = CF.confirmed(st.get("body", ""), st.get("url", "") or getattr(page, "url", ""), bool(st.get("open", True)))
+    ok, ev = CF.confirmed(st.get("body", ""), st.get("url", "") or getattr(page, "url", ""), bool(st.get("open", True)), r.get("_before", ""))
     if ok:
         r["submitted"] = True
         print(f"[llm_driver] SUBMITTED - confirmed {when}: the site says {ev!r}", flush=True)
@@ -1434,6 +1462,7 @@ async def _submit(page, r: dict) -> bool:
         print("[llm_driver] auto-submit disabled (JHW_AUTOSUBMIT=0) - stopping at Review",
               flush=True)
         return False
+    r["_before"] = str((await _after_submit(page)).get("body") or "")
     res = await page.evaluate(SUBMIT_JS, [CF.SUBMIT_WORDS if CF else "submit|absenden", r.get("_done_i")]) or {}
     if not res.get("ok"):
         print(f"[llm_driver] submit: {res.get('why')}", flush=True)
@@ -1453,7 +1482,7 @@ async def _submit(page, r: dict) -> bool:
     except Exception:
         pass
     st = await _after_submit(page)
-    ok, ev = CF.confirmed(st.get("body", body), st.get("url", url), bool(st.get("open", True))) if CF else (False, "")
+    ok, ev = CF.confirmed(st.get("body", body), st.get("url", url), bool(st.get("open", True)), r["_before"]) if CF else (False, "")
     if not ok and not st.get("refused") and not st.get("captcha"):
         # A SILENT BOT CHECK (2026-12-17, azolotarev108: 40 of 40 Ashby submits 'NO confirmation found', the form
         # still open, no error, no visible challenge - and once the reCAPTCHA DID appear). An invisible
@@ -1469,7 +1498,7 @@ async def _submit(page, r: dict) -> bool:
             for _ in range(6):
                 await page.wait_for_timeout(5000)
                 st = await _after_submit(page)
-                ok, ev = CF.confirmed(st.get("body", ""), st.get("url", ""), bool(st.get("open", True))) if CF else (False, "")
+                ok, ev = CF.confirmed(st.get("body", ""), st.get("url", ""), bool(st.get("open", True)), r["_before"]) if CF else (False, "")
                 if ok or st.get("captcha") or st.get("refused"):
                     break
         elif sb.get("why"):
@@ -1497,7 +1526,7 @@ async def _submit(page, r: dict) -> bool:
             if int(time.time() - t0) % 30 < 5:
                 await _present_captcha(page)        # the page may have re-rendered or scrolled away
             st = await _after_submit(page)
-            ok, ev = CF.confirmed(st.get("body", ""), st.get("url", ""), bool(st.get("open", True)))
+            ok, ev = CF.confirmed(st.get("body", ""), st.get("url", ""), bool(st.get("open", True)), r["_before"])
             if ok:
                 break
             if st.get("ticked") and not was_ticked and st.get("open") and not pressed:
@@ -1719,6 +1748,7 @@ _US_MAP = (
     (r"sponsor", "us_requires_visa_sponsorship"),          # ALWAYS No (his words) - checked FIRST
     (r"authori[sz]ed to work|legally (able|permitted|eligible) to work|work authori[sz]ation",
      "us_authorized_to_work_in_us"),
+    (r"country.{0,20}(reside|residence|you live)", None),    # a COUNTRY is not a state: where he lives, from his file (14 Dec: Delaware -> Afghanistan)
     (r"reside|residence|currently (live|located|based)|where do you live", "us_residence_answer"),  # his rule: the company's state
     (r"e-?mail", None),
     (r"country code|dial|phone.*country", None),
@@ -2104,6 +2134,25 @@ def _model_may_answer(label: str) -> bool:
         return False
 
 
+def _not_the_models(a: str, el: dict | None, label: str, value: str, employer: str = "") -> str:
+    """PURE but for his file. The question, when a MODEL is about to answer a declaration (orientation, veteran, race, visa, salary ...) with something
+    he never wrote; '' = it may go on. The ladder had this rule, the model's own clicks and choices did not (26 Dec, found by the bench)."""
+    el = el or {}
+    radio = str(el.get("type") or "").lower() in ("radio", "checkbox")
+    if a == "click" and not radio:
+        return ""
+    q = str(el.get("question") or "") if radio else str(el.get("label") or label or "")
+    if not q or len(q) > 400 or _model_may_answer(q):
+        return ""
+    want = str(el.get("label") or "") if radio else value
+    opts = [str(o) for o in el.get("opts") or []] or ([want] if radio else [])
+    n = lambda s: re.sub(r"\W+", " ", str(s or "").lower()).strip()  # noqa: E731
+    his = [KN.answer(q, opts, employer=employer)[0] if KN is not None else "", _self_declared(q, _defaults()), _us_answer(q), _salary_answer(q, _defaults()) if re.search(r"salary|gehalt|compensation|pay\b", q, re.I) else ""]
+    if any(h and (n(h) == n(want) or (len(n(h)) >= 4 and (n(h) in n(want) or n(want) in n(h)))) for h in his):
+        return ""
+    return q
+
+
 def _ladder_targets(els: list, miss: list) -> list:
     """The required+empty fields the ladder MAY touch, each paired with its element. PURE.
 
@@ -2224,7 +2273,11 @@ async def _ladder_fill(page, r: dict, els: list, miss: list, *, ats: str = "", e
         try:
             us_v = _us_answer(lab) if is_select else ""
             sc_v, sc_via = (FSC.lookup(r.get("_schema_answers") or {}, lab) if FSC is not None else ("", ""))
-            if sc_v and not _is_pw(el, lab):
+            again = next((str(e.get('val') or '') for e in els if RETYPE_RX.search(lab) and e is not el and re.search(r'e-?mail', str(e.get('label') or ''), re.I)
+                          and not RETYPE_RX.search(str(e.get('label') or '')) and '@' in str(e.get('val') or '')), '')
+            if again and len(again) < 40:
+                value, via = again, 'the same address as above'      # two boxes, two sources, two addresses: refused (found by the bench, 26 Dec)
+            elif sc_v and not _is_pw(el, lab):
                 # THE FORM'S OWN SCHEMA ANSWERED IT - once per page, options validated (formschema.py)
                 value, via = sc_v, "schema:" + sc_via
             elif us_v:
@@ -2308,7 +2361,7 @@ async def _ladder_fill(page, r: dict, els: list, miss: list, *, ats: str = "", e
         key = f"ladder|{lab}|{value}"
         r["_seen"][key] = r["_seen"].get(key, 0) + 1
         if r["_seen"][key] >= 3:
-            print(f"[llm_driver] [ladder] {lab[:40]!r}: {value[:24]!r} was refused "
+            print(f"[llm_driver] [ladder] {lab[:40]!r}: {('***' if _is_pw(el, lab) else value[:24])!r} was refused "
                   f"{r['_seen'][key] - 1}x already — handing this field to the model", flush=True)
             continue
         ok, shown = False, ""
@@ -2580,6 +2633,11 @@ async def run(facts: str, resume_path: str = "",
                     r["note"] = "could not read the page after navigation"
                 print(f"[llm_driver] EXIT step {step + 1}: {r[chr(39)+chr(110)+chr(111)+chr(116)+chr(101)+chr(39)] or chr(39)+chr(39)}", flush=True)
                 break
+            if not r.get("_google") and await GI.offered(page):
+                # HIS GOOGLE SESSION FIRST (his words, 26 Dec), once per run; the e-mail and his ATS password are the way when it is not there
+                r["_google"] = (await GI.enter(page, _login_mails(), log=lambda t: print("[llm_driver] " + t, flush=True)))[1]
+                r["actions"].append("google:" + r["_google"][:40])
+                continue
             if EXT_PAGE_RX.search(str(snap.get("url") or "")):
                 r["note"] = "external_auth_required: the site sent the application to %s" % urllib.parse.urlparse(snap["url"]).netloc
                 print(f"[llm_driver] GAVE UP: {r['note']}", flush=True)
@@ -2602,7 +2660,8 @@ async def run(facts: str, resume_path: str = "",
             # almost EMPTY dom - and an empty page looks exactly like a finished one: no errors,
             # no missing fields, nothing to do. That is how the run reported ok=True with page 2
             # completely blank. Wait for the page to come back before asking anything.
-            if len(els) < 8:
+            if len(els) < 8 and sum(1 for e in els if e.get("tag") in ("input", "textarea", "select") and e.get("type") not in ("submit", "button", "search")) < 3:
+                # (a short form IS a form: five controls with three fields waited 20 seconds "still rendering")
                 if r.get("_thin", 0) < 4:
                     r["_thin"] = r.get("_thin", 0) + 1
                     print(f"[llm_driver] page has only {len(els)} interactive element(s) - it is "
@@ -3007,6 +3066,18 @@ async def run(facts: str, resume_path: str = "",
                         print(f"[llm_driver] EXIT: {r['note']}", flush=True)
                         break
                     continue
+            if a in ("fill", "pick", "select", "click"):
+                _no = _not_the_models(a, _e, _lbl, str(act.get("value", "")), _emp)
+                if _no:
+                    print(f"[llm_driver]      -> REFUSED: {_no!r} is a declaration about him; a model never answers it", flush=True)
+                    facts += f"\n(NEVER answer {_no!r}: it is a declaration about the candidate and his file does not answer it. Leave it. If the form cannot be sent without it, use ask.)"
+                    r["actions"].append("blocked_declaration")
+                    r["_decl"] = r.get("_decl", 0) + 1
+                    if r["_decl"] >= 3:
+                        r["note"] = f"needs his own answer: {_no[:120]}"
+                        print(f"[llm_driver] GAVE UP: {r['note']}", flush=True)
+                        break
+                    continue
             if _val and _lbl and a in ("fill", "pick", "select"):
                 r["_tried"][_lbl] = _val
 
@@ -3122,7 +3193,11 @@ async def run(facts: str, resume_path: str = "",
                 # NAVIGATES BACKWARDS - the model clicked "My Information" and threw the whole
                 # run back to page 1, losing the page it was working on. Progress is made with
                 # Next, never with the progress bar.
-                if a == "click" and re.fullmatch(
+                # "SIGN IN" ON A SIGN-IN PAGE IS THE BUTTON, not a step of the bar: it was refused 24 times in the logs of 14 to 24 Dec
+                # and no site outside Workday could ever be logged in to. (Doctrine kept for a wizard page, which has no password box.)
+                _door = re.fullmatch(r"\s*sign ?(in|up)\s*", _txt or "", re.I) and (any(_is_pw(e) for e in els) or sum(
+                    1 for e in els if e.get("tag") in ("input", "textarea", "select") and e.get("type") not in ("submit", "button", "checkbox", "radio")) < 3)
+                if a == "click" and not _door and re.fullmatch(
                         r"\s*(my information|my experience|voluntary disclosures|review|"
                         r"sign up|sign in|back|zur[uü]ck)\s*", _txt or "", re.I):
                     print(f"[llm_driver]      -> BLOCKED: {_lbl!r} is the progress bar / back "

@@ -670,7 +670,9 @@ def build():
     rules = ("Rules that hold everywhere: models advise, code decides every side effect | APPLIED only on the site's confirmation; Confirmed needs the employer's email | "
              "salary and self-declarations only from the user's own answer | never apply on a job board | a reply never claims an action that did not run | "
              "secrets never in git, a log or argv - the repo is PUBLIC | one home per value")
-    head = ["<svg xmlns='http://www.w3.org/2000/svg' width='%d' height='%d' viewBox='0 0 %d %d'>" % (W, H, W, H),
+    head = ["<svg xmlns='http://www.w3.org/2000/svg' width='%d' height='%d' viewBox='0 0 %d %d' role='img' aria-labelledby='t d'>" % (W, H, W, H),
+            "<title id='t'>jobhw.org and Electronic, the 24/7 application agent: architecture</title>",
+            "<desc id='d'>Website and control plane on production, agent and browser on the twin, clients, outside systems, and the release road. Every label is text, taken from docs/onboarding/FACTS.md.</desc>",
             "<defs><marker id='ah' markerWidth='10' markerHeight='8' refX='9' refY='4' orient='auto'><path d='M0,0 L10,4 L0,8 z' fill='%s'/></marker>"
             "<marker id='ah_s' markerWidth='10' markerHeight='8' refX='1' refY='4' orient='auto'><path d='M10,0 L0,4 L10,8 z' fill='%s'/></marker>"
             "<pattern id='grid' width='20' height='20' patternUnits='userSpaceOnUse'><path d='M 20 0 L 0 0 0 20' fill='none' stroke='#eef2f6' stroke-width='1'/></pattern></defs>" % (RED, RED),

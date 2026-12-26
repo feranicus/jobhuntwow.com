@@ -197,7 +197,7 @@ async def record(url: str, title: str = "", out: str = "recordings", log=print) 
     base = os.path.join(out, name)
     r = {"mark": MARK, "url": url, "form": "", "stopped": "", "steps": [], "fields": [], "errors": [], "missing": []}
     async with async_playwright() as p:
-        b = await p.chromium.launch(headless=True, **({"executable_path": exe, "args": ["--headless=shell", "--no-sandbox", "--disable-gpu"]} if exe else {}))
+        b = await p.chromium.launch(headless=True, **({"executable_path": exe, "args": ["--headless=shell", "--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage"]} if exe else {}))
         ctx = await b.new_context(viewport={"width": 1280, "height": 900})
         ctx.set_default_timeout(10000)
         await ctx.add_init_script("(" + NO_SEND_JS + ")()")

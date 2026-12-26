@@ -407,6 +407,11 @@ def answer(question: str, options: list | None = None, employer: str = "", facts
         return out(fact("worked_for_company_before", "former_employee_of_company"), "not in his work history")
     if re.search(r"\b(sms|text messages?|text you)\b", q) and options and re.search(r"permission|consent|agree|opt|receive|may we", q):
         return out("No", "no text messages")          # refusing is always allowed; nobody gets his number for that unasked
+    if options and re.search(r"profile visible|visibility of (my|your) profile|who (can|may) (see|view|find) (my|your) profile", q):
+        only = [o for o in options if re.search(r"\bonly\b.{0,60}appl(y|ied)", norm(o))]
+        return (only[0], "his profile: the jobs he applies to") if len(only) == 1 else ("", "")
+    if re.search(r"country.{0,25}\b(residence|reside|you live)", q) and facts.get("country"):
+        return out(str(facts["country"]), "the country he lives in")      # also on a US form: a country is not his company's state
     if APPLIED.search(q):
         return out(fact("previously_applied"), "applied before")
     if GOV.search(q):

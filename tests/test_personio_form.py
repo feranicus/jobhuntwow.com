@@ -15,7 +15,7 @@ os.environ.update(DATA_DIR=TMP, JHW_OUT=TMP, EVENTS_LOG=os.path.join(TMP, "e.jso
                   JHW_JOB_TITLE="Technical Project Manager (all genders)")
 os.environ.pop("JHW_JOB_REGION", None)
 sys.path[:0] = [os.path.join(ROOT, "agent", "flows"), os.path.join(ROOT, "agent"), os.path.join(ROOT, "backend"), ROOT]
-CHROME = os.getenv("JHW_CHROMIUM", "")
+CHROME = os.getenv("JHW_CHROMIUM", "") if os.path.exists(os.getenv("JHW_CHROMIUM", "") or "-") else ""
 try:
     import playwright.async_api  # noqa: F401
 except Exception:
@@ -125,7 +125,7 @@ async def drive(port, mode):
     box = {}
 
     async def connect(pw):
-        b = await pw.chromium.launch(headless=True, executable_path=CHROME, args=["--headless=shell", "--no-sandbox", "--disable-gpu"])
+        b = await pw.chromium.launch(headless=True, executable_path=CHROME, args=["--headless=shell", "--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage"])
         ctx = await b.new_context()
         await ctx.route("**://challenges.cloudflare.com/**", lambda r: r.abort())
         box["page"] = await ctx.new_page()

@@ -790,6 +790,8 @@ class WorkerReq(BaseModel):
     profile: str = ""
     cover_format: str = "letter"
     fresh: bool = False                 # the first claim after the worker started
+    epoch: int = 0                      # which claim this report belongs to (fencing); 0 = an older worker
+    kind: str = ""                      # the kind of failure, decided by episodes.py on the worker
 
 
 def require_worker(request: Request) -> str:
@@ -818,7 +820,7 @@ def _ap_scoped(ident: str, item_id: str) -> dict:
 
 def _ap_item_held(req: "WorkerReq", ident: str = "main") -> dict:
     it = _ap_scoped(ident, req.item)
-    if it.get("state") != "working" or it.get("worker") != req.worker[:60]:
+    if it.get("state") != "working" or it.get("worker") != req.worker[:60] or (req.epoch and req.epoch != int(it.get("epoch") or 0)):
         raise HTTPException(status_code=409, detail="this worker does not hold that item")
     return it
 
@@ -1117,7 +1119,7 @@ def autopilot_resolve(req: WorkerReq, _w: str = Depends(require_worker)):
     """The employer's OWN posting for a job a board listed - from our ATS index (resolve.py)."""
     from . import resolve as _rs
     it = _ap_item_held(req, _w)
-    return _rs.employer_posting(it.get("title", ""), it.get("company", ""))
+    return _rs.employer_posting(it.get("title", ""), it.get("company", ""), location=it.get("location", ""))
 
 
 @app.post("/api/autopilot/worker/pause")
@@ -1190,7 +1192,7 @@ def autopilot_home(req: WorkerReq, _w: str = Depends(require_worker)):
 def autopilot_report(req: WorkerReq, _w: str = Depends(require_worker)):
     from . import autopilot as _ap
     _ap_scoped(_w, req.item)
-    return _ap.report(req.worker, req.item, req.state, req.stage, req.why, req.score, req.job_id, req.line)
+    return _ap.report(req.worker, req.item, req.state, req.stage, req.why, req.score, req.job_id, req.line, epoch=req.epoch, kind=req.kind)
 
 
 @app.post("/api/autopilot/worker/qualify")

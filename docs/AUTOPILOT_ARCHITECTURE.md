@@ -285,3 +285,29 @@ Other details:
 
 See `docs/FORM_FILLING_PLAN.md`.
 
+
+## Update 2026-12-26: replay, brake, fence, the employer's page
+
+From his paper "Form Automation RCA & Improved Architecture", checked against the logs first.
+
+Measured (12 to 26 Dec, his account): 1,003 engine runs, 36 confirmed by the site (3.6%); 281 different jobs, 34 confirmed (12%). 42% of the 1,546 jobs seen came
+from job boards (Himalayas alone 373), where nobody can apply.
+
+| Paper | What was built | Where |
+|---|---|---|
+| 5.4 replay and regression gate | 13 forms that once beat the engine, 5 of them traps, filled by the real drivers in a real browser, no internet, models replaced by silence or by a wrong one. In CI and on the twin (`ap_forms_replayed`): a wrong form stops the release and the old version comes back | `agent/flows/bench.py`, `tests/test_replay.py` |
+| 5.2 failure episodes | one record per failed run: kind (decided by code), step, page hash, open questions, slow models. No answers | `agent/flows/episodes.py` |
+| 4.1 lease fencing | `epoch` +1 at every claim, sent with every report; an old run is refused although the worker has the same name | `autopilot.report`, `main._ap_item_held` |
+| 5.4.5 auto stop | THE BRAKE: 3 jobs in a row with the same fault of ours stop the sending of that account until the next release, his Start or 12 h | `autopilot._outcome` |
+| 4.3 breaker | a driver model that timed out is not asked again for 5 min; one wait is 25 s, not 60 | `llm_driver._llm` |
+| 4.5 trace | `trace` = item + epoch in every episode | `episodes.build` |
+| 5.3 scheduled reflection | the hourly cloud task (Claude), propose only | `docs/SCHEDULED_BOT_CHECK.md` |
+| 4.6 SVG | `<title>` and `<desc>`; its labels were text already | `docs/build_architecture_svg.py` |
+
+Not taken over, and why:
+- "Route work authorization and visa questions to another model when Jev abstains": against his rule. A declaration comes from his file or from him.
+- 10% canary traffic for 24 h: at about ten applications a day that measures nothing. The replay before the release and the brake after it do the job.
+- A second reflection model on DigitalOcean every 6 h: the cloud task reads the same records and can write and test code.
+
+The employer's page: `resolve.live()` asks the public job lists of twelve ATS for a board with exactly the company's name, when our index does not know it. It runs when a
+job is READ, so the posting is also read there. Measured on 35 Himalayas jobs: 8 found. The rest is closed, on an ATS without a public list, or under another name.

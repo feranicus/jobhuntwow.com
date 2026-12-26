@@ -92,6 +92,10 @@ CREATE TABLE IF NOT EXISTS baselines(campaign TEXT, kind TEXT, name TEXT, text T
         c.execute("ALTER TABLE items ADD COLUMN improve INTEGER DEFAULT 0")   # phase-3 rounds used
     if "handoff" not in cols:
         c.execute("ALTER TABLE items ADD COLUMN handoff INTEGER DEFAULT 0")   # he finishes it in the live browser
+    if "epoch" not in cols:
+        c.execute("ALTER TABLE items ADD COLUMN epoch INTEGER DEFAULT 0")     # +1 at every claim: an old run's report is refused
+    c.execute("CREATE TABLE IF NOT EXISTS outcomes(ts REAL, item TEXT, owner TEXT, url TEXT, kind TEXT, sent INTEGER, build TEXT)")
+    c.execute("CREATE TABLE IF NOT EXISTS brake(owner TEXT PRIMARY KEY, ts REAL, kind TEXT, build TEXT)")
     c.execute("CREATE TABLE IF NOT EXISTS consents(owner TEXT, granted REAL, channel TEXT, words TEXT, revoked REAL DEFAULT 0, revoked_by TEXT DEFAULT '')")
     c.execute("CREATE TABLE IF NOT EXISTS handoffs(item TEXT PRIMARY KEY, outcome TEXT, ts REAL)")
     return c
@@ -213,6 +217,7 @@ def start(owner: str, jobs: list, query: str = "", params: dict | None = None) -
         return {"ok": False, "why": "the autopilot is not enabled for this account"}
     cid = "ap-" + uuid.uuid4().hex[:10]
     now = int(time.time())
+    release_brake(owner)                          # he pressed Start: his word opens it
     added, dup, bad, requeued, carried = 0, 0, 0, 0, 0
     with _lock, _con() as c:
         c.execute("INSERT INTO campaigns VALUES (?,?,?,?,?,?)",
@@ -545,6 +550,7 @@ def send_repaired(owner: str, cid: str) -> bool:
 def send_all_repaired(owner: str) -> int:
     """Every parked repair run of this account is released. -> qualified jobs that can go out now."""
     owner, n = str(owner or "").strip().lower(), 0
+    release_brake(owner)
     with _con() as c:
         mine = [cid for cid in _no_send_campaigns(c) if c.execute("SELECT 1 FROM campaigns WHERE id=? AND owner=?", (cid, owner)).fetchone()]
         for cid in mine:
@@ -1083,13 +1089,13 @@ def claim(worker: str, owners=None) -> dict:
                        " ORDER BY i.handoff=2, i.updated LIMIT 1", oargs).fetchone()
         if ho:
             auto = int(ho["handoff"] or 0) == 3        # 3 = "Finish it automatically": filled, SENT, and shown in the live browser
-            c.execute("UPDATE items SET state='working', worker=?, lease_until=?, attempts=1, handoff=?, updated=? WHERE id=?",
+            c.execute("UPDATE items SET state='working', worker=?, lease_until=?, attempts=1, handoff=?, updated=?, epoch=COALESCE(epoch,0)+1 WHERE id=?",
                       (str(worker)[:60], now + LEASE_S, 3 if auto else 1, now, ho["id"]))
             c.execute("DELETE FROM handoffs WHERE item=?", (ho["id"],))
             _event(c, ho["id"], ho["campaign"], ("AUTOMATIC: filling and sending %s - %s in the live browser" if auto else
                    "FINISH-IT-YOURSELF: refilling %s - %s in the live browser, then waiting for you") % (ho["title"], ho["company"]))
             d = dict(ho)
-            d.update(state="working", attempts=1, phase="handoff", session=int(ho["handoff"] or 0) in (2, 3), auto=auto)
+            d.update(state="working", attempts=1, epoch=int(ho["epoch"] or 0) + 1, phase="handoff", session=int(ho["handoff"] or 0) in (2, 3), auto=auto)
             d["route"] = _route(c, ho["owner"]) if is_main(ho["owner"]) else "server"
             return {"item": d}
         rows = c.execute("SELECT i.* FROM items i JOIN campaigns cp ON cp.id=i.campaign "
@@ -1104,23 +1110,23 @@ def claim(worker: str, owners=None) -> dict:
             untailored = [r for r in waiting if not r["job_id"] or r["stage"] == RETAILOR]
             # A REPAIR RUN SENDS NOTHING (2026-12-19): its jobs are re-tailored and parked until he presses Send
             parked = _no_send_campaigns(c)
-            sendable = [r for r in waiting if r["campaign"] not in parked]
+            sendable = [r for r in waiting if r["campaign"] not in parked and not braked(c, r["owner"], now)]
             # WHAT CAN GO OUT ALONE GOES FIRST (2026-12-23): a site whose recent forms all ended at a captcha is sent
             # after the others - never dropped, best score first within each group.
             slow = set() if untailored else captcha_hosts(c)
             rows = sorted(untailored or sendable, key=lambda r: (_host_of(r["url"]) in slow, -best_score(r["score"]), r["created"]))[:20]
         if not rows:
             imp = [r for r in _improve_candidates(c, now)
-                   if owners is None or str(r["owner"]).lower() in [str(o).lower() for o in owners]]
+                   if (owners is None or str(r["owner"]).lower() in [str(o).lower() for o in owners]) and not braked(c, r["owner"], now)]
             if imp:
                 r = imp[0]
                 rnd = int(r["improve"] or 0) + 1
-                c.execute("UPDATE items SET state='working', worker=?, lease_until=?, improve=?, attempts=0, updated=? WHERE id=?",
+                c.execute("UPDATE items SET state='working', worker=?, lease_until=?, improve=?, attempts=0, updated=?, epoch=COALESCE(epoch,0)+1 WHERE id=?",
                           (str(worker)[:60], now + LEASE_S, rnd, now, r["id"]))
                 _event(c, r["id"], r["campaign"], "IMPROVING (round %d of %d): %s - %s, last time: %s" % (
                     rnd, IMPROVE_ROUNDS, r["title"], r["company"], (r["why"] or "")[:160]))
                 d = dict(r)
-                d.update(state="working", attempts=1, improve=rnd, phase="improve")
+                d.update(state="working", attempts=1, epoch=int(r["epoch"] or 0) + 1, improve=rnd, phase="improve")
                 d["route"] = _route(c, r["owner"]) if is_main(r["owner"]) else "server"
                 return {"item": d}
         for r in rows:
@@ -1130,13 +1136,13 @@ def claim(worker: str, owners=None) -> dict:
                 _event(c, r["id"], r["campaign"], "FAILED after %d attempts: %s - %s" % (r["attempts"], r["title"], r["why"] or "no reason reported"))
                 continue
             resumed = r["state"] == "working"
-            c.execute("UPDATE items SET state='working', worker=?, lease_until=?, attempts=attempts+1, updated=? WHERE id=?",
+            c.execute("UPDATE items SET state='working', worker=?, lease_until=?, attempts=attempts+1, updated=?, epoch=COALESCE(epoch,0)+1 WHERE id=?",
                       (str(worker)[:60], now + LEASE_S, now, r["id"]))
             _event(c, r["id"], r["campaign"], "%s %s - %s (attempt %d)%s" % (
                 "RESUMED" if resumed else "claimed", r["title"], r["company"], r["attempts"] + 1,
                 (" from stage %s, the previous worker's lease expired" % r["stage"]) if resumed else ""))
             d = dict(r)
-            d.update(state="working", attempts=r["attempts"] + 1, phase=phase_for(r["state"], r["stage"], r["job_id"]),
+            d.update(state="working", attempts=r["attempts"] + 1, epoch=int(r["epoch"] or 0) + 1, phase=phase_for(r["state"], r["stage"], r["job_id"]),
                      retailor=(r["state"] == "qualified" and r["stage"] == RETAILOR))
             d["route"] = _route(c, r["owner"]) if is_main(r["owner"]) else "server"
             return {"item": d}
@@ -1165,7 +1171,8 @@ def _idle_reason(c, now) -> str:
         held = sum(n("i.state='qualified' AND i.campaign=?", cid) for cid in _no_send_campaigns(c))
         return ("active campaigns %d (paused %d); in them: queued %d, qualified %d, working with a live lease %d%s"
                 % (act, paused, n("i.state='queued'"), n("i.state='qualified'"),
-                   n("i.state='working' AND i.lease_until>=?", now), "; WAITING FOR YOUR SEND: %d repaired" % held if held else ""))
+                   n("i.state='working' AND i.lease_until>=?", now), "; WAITING FOR YOUR SEND: %d repaired" % held if held else "")
+                + "".join("; BRAKE: sending stopped, %s" % x["kind"] for x in c.execute("SELECT * FROM brake").fetchall() if braked(c, x["owner"], now)))
     except Exception as e:
         return "idle reason unreadable: %s" % type(e).__name__
 
@@ -1196,8 +1203,70 @@ def _moved_by_him(r) -> bool:
         return True
 
 
+# ------------------------------------------------------------------ THE BRAKE (2026-12-26)
+# 25 Dec: a check of mine was wrong and 23 applications in a row were refused for the same reason; nothing stopped it. Now: BRAKE_N different jobs in a
+# row that end with the same kind of failure of OURS (episodes.py names it) stop the sending for that account. Scoring and tailoring go on, a job he starts
+# himself goes on, and he is told once. It opens by itself with the next release, after BRAKE_S, or when he presses Start or writes 'send'.
+BRAKE_N, BRAKE_S = int(os.getenv("AUTOPILOT_BRAKE_N", "3")), int(os.getenv("AUTOPILOT_BRAKE_S", "43200"))
+BRAKE_KINDS = {"DOCUMENTS_REFUSED", "SITE_REFUSED", "FIELD_NOT_OPERATED", "PAGE_NOT_UNDERSTOOD", "TOO_SLOW", "UNKNOWN"}
+_BUILD = {"v": None}
+
+
+def build_id() -> str:
+    if _BUILD["v"] is None:
+        try:
+            with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "BUILD_STAMP"), encoding="utf-8") as fh:
+                _BUILD["v"] = fh.read().strip()[:80]
+        except OSError:
+            _BUILD["v"] = "unknown"
+    return _BUILD["v"]
+
+
+def _outcome(c, r, state: str, kind: str, now: float) -> str:
+    """One finished sending attempt. -> the kind that pulled the brake just now, or ''."""
+    if state not in ("applied", "hold", "failed", "needs_human") or not (state == "applied" or kind):
+        return ""
+    c.execute("INSERT INTO outcomes VALUES (?,?,?,?,?,?,?)", (now, r["id"], r["owner"], r["url"], kind, 1 if state == "applied" else 0, build_id()))
+    c.execute("DELETE FROM outcomes WHERE ts<?", (now - 90 * 86400,))
+    if state == "applied":
+        c.execute("DELETE FROM brake WHERE owner=?", (r["owner"],))
+        return ""
+    last = c.execute("SELECT item, kind, sent FROM outcomes WHERE owner=? AND build=? AND ts>? ORDER BY ts DESC LIMIT 40", (r["owner"], build_id(), now - 86400)).fetchall()
+    row = []
+    for x in last:                                    # the unbroken run of the same kind, each job once
+        if x["sent"] or x["kind"] != kind:
+            break
+        if x["item"] not in row:
+            row.append(x["item"])
+    if kind not in BRAKE_KINDS or len(row) < BRAKE_N or braked(c, r["owner"], now):
+        return ""
+    c.execute("INSERT OR REPLACE INTO brake VALUES (?,?,?,?)", (r["owner"], now, kind, build_id()))
+    return kind
+
+
+def braked(c, owner: str, now: float) -> str:
+    r = c.execute("SELECT ts, kind, build FROM brake WHERE owner=?", (owner,)).fetchone()
+    return r["kind"] if r and r["build"] == build_id() and now - r["ts"] < BRAKE_S else ""
+
+
+def release_brake(owner: str) -> None:
+    with _lock, _con() as c:
+        c.execute("DELETE FROM brake WHERE owner=?", (str(owner or "").strip().lower(),))
+        c.execute("DELETE FROM outcomes WHERE owner=? AND sent=0 AND ts>?", (str(owner or "").strip().lower(), time.time() - 86400))
+
+
+def outcome_counts(days: float = 1, now=None) -> dict:
+    """For the hourly mail: {'sent': n, 'kinds': [(jobs, kind)], 'braked': [kinds]}."""
+    now = now or time.time()
+    with _con() as c:
+        sent = c.execute("SELECT COUNT(DISTINCT item) FROM outcomes WHERE sent=1 AND ts>?", (now - days * 86400,)).fetchone()[0]
+        kinds = [(x[0], x[1]) for x in c.execute("SELECT COUNT(DISTINCT item) n, kind FROM outcomes WHERE sent=0 AND ts>? GROUP BY kind ORDER BY n DESC", (now - days * 86400,)).fetchall()]
+        held = [x["kind"] for x in c.execute("SELECT * FROM brake").fetchall() if x["build"] == build_id() and now - x["ts"] < BRAKE_S]
+    return {"sent": sent, "kinds": kinds, "braked": held}
+
+
 def report(worker: str, item_id: str, state: str = "working", stage: str = "", why: str = "",
-           score=None, job_id: str = "", line: str = "") -> dict:
+           score=None, job_id: str = "", line: str = "", epoch: int = 0, kind: str = "") -> dict:
     """One step of one item. Refuses a worker that does not hold the lease (a resumed item has a new
     holder), a state outside STATES, and any change to an item that is already final."""
     if state not in STATES or (stage and stage not in STAGES):
@@ -1209,7 +1278,9 @@ def report(worker: str, item_id: str, state: str = "working", stage: str = "", w
             return {"ok": False, "why": "no such item"}
         if r["state"] in FINAL:
             return {"ok": False, "why": "the item is already %s" % r["state"]}
-        if r["worker"] != str(worker)[:60] or r["state"] != "working":
+        # FENCING: a run that was given up (a restart, an expired lease) may still be alive and report into the NEW run of the same job - the worker's name is
+        # the same. The number it was handed at its claim is not.
+        if r["worker"] != str(worker)[:60] or r["state"] != "working" or (epoch and epoch != int(r["epoch"] or 0)):
             # 'go': False + a stop reason, so a worker still looping on it (a hand-off wait) ENDS instead of
             # waiting out its 45 minutes on an item that is no longer its own
             return {"ok": False, "go": False, "stop": "not_holder", "why": "this worker does not hold the item"}
@@ -1222,6 +1293,9 @@ def report(worker: str, item_id: str, state: str = "working", stage: str = "", w
                                               (" (%s)" % why) if why else ""))
         _event(c, item_id, r["campaign"], msg)
         owner, url, title, company, ats = r["owner"], r["url"], r["title"], r["company"], r["ats"]
+        pulled = _outcome(c, r, state, str(kind or "")[:40], time.time())
+        if pulled:
+            _event(c, item_id, r["campaign"], "BRAKE: %d jobs in a row ended the same way (%s). No more applications go out until this is repaired; press Start to go on anyway" % (BRAKE_N, pulled))
         # PAUSE AND SKIP MUST REACH THE ENGINE (2026-12-11: he pressed Pause and the agent kept
         # browsing Jobicy for 15 minutes). Every report the worker sends gets the answer "keep going?"
         cp = c.execute("SELECT state FROM campaigns WHERE id=?", (r["campaign"],)).fetchone()
@@ -1251,6 +1325,13 @@ def report(worker: str, item_id: str, state: str = "working", stage: str = "", w
         except Exception as e:
             _log(evt="autopilot_tracker_error", item=item_id, err="%s: %s" % (type(e).__name__, str(e)[:160]))
     _log(evt="autopilot_step", item=item_id, state=state, stage=stage, why=str(why)[:160])
+    if pulled:
+        _log(evt="autopilot_brake", owner=owner, kind=pulled, build=build_id())
+        try:
+            from . import notify
+            notify.telegram("BRAKE: %d applications in a row ended the same way (%s), last: %s - %s: %s. Nothing more is sent until it is repaired. 'Start' goes on anyway." % (BRAKE_N, pulled, title, company, str(why)[:200]))
+        except Exception as e:
+            _log(evt="autopilot_brake", result="not_told", err=type(e).__name__)
     return {"ok": True, "go": not stop, "stop": stop}
 
 

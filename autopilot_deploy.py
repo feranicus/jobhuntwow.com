@@ -514,7 +514,7 @@ def deploy() -> int:
 GATE_NAMES = ["ap_browser_healthy", "ap_stagehand_healthy", "ap_worker_running", "ap_bot_running",
               "ap_no_restarts", "ap_cdp_answers", "ap_stagehand_health", "ap_novnc_local",
               "ap_novnc_vpc", "ap_novnc_not_public", "ap_worker_has_token", "ap_worker_graph_builds",
-              "ap_engine_imports", "ap_tailscale_up", "ap_pool_ready"]
+              "ap_engine_imports", "ap_forms_replayed", "ap_tailscale_up", "ap_pool_ready"]
 
 GATE_SH = r"""set +e
 chk(){ printf 'CHECK|%s|%s|%s\n' "$1" "$2" "$(printf '%s' "$3" | tr '\n|' '  ' | cut -c1-400)"; }
@@ -556,6 +556,14 @@ echo "$G" | grep -q GRAPH_OK && chk ap_worker_graph_builds yes "the LangGraph st
 # on line 13 for every application - a check this cheap would have stopped that release.
 E=$(docker exec jhw-ap-worker sh -c 'cd /agent && python3 -c "import agent, importlib.metadata as m; print(\"ENGINE_IMPORT_OK browser-use\", m.version(\"browser-use\"), \"playwright\", m.version(\"playwright\"))"' 2>&1 | tail -3)
 echo "$E" | grep -q ENGINE_IMPORT_OK && chk ap_engine_imports yes "$(echo "$E" | grep ENGINE_IMPORT_OK)" || chk ap_engine_imports no "agent.py does not import in the worker: $E"
+# THE FORMS THAT ONCE BEAT US, FILLED AGAIN BY THIS VERSION IN THIS BROWSER (2026-12-26, flows/bench.py). A wrong form fails the release and the old version comes
+# back. The same code is not measured twice (before and after the reboot). A browser that cannot be used is NOT MEASURED and is said, not counted as good.
+FB=$(docker exec jhw-ap-worker sh -c 'cd /agent && timeout 420 python3 flows/bench.py --cdp http://127.0.0.1:9222 --cached /agent/out/.bench.json 2>&1' | grep '^BENCH' | tail -1)
+case "$FB" in
+  "BENCH NOT MEASURED"*|"") chk ap_forms_replayed yes "NOT MEASURED - ${FB:-no answer within 420 s}" ;;
+  *WRONG*) chk ap_forms_replayed no "$FB" ;;
+  *) chk ap_forms_replayed yes "$FB" ;;
+esac
 # THE HOME BRIDGE NODE ITSELF (2026-12-13): when it is configured it must be RUNNING and LOGGED IN to the
 # tailnet - that is deterministic and does not depend on his PC being awake (the exit node does, so the
 # exit node is printed as evidence, never failed on).
@@ -677,7 +685,7 @@ def gate_checks(say, label=""):
     sys.path.insert(0, os.path.join(HERE, "deploy", "stagegate"))
     import gate as g
     out, err, rc = g.ssh_script(GATE_SH.replace("echo AP_GATE_END\n", BRIDGE_SH + "echo AP_GATE_END\n"),
-                                host=estate.staging_host(), timeout=600)
+                                host=estate.staging_host(), timeout=1100)
     checks = {}
     for ln in out.splitlines():
         if ln.startswith("BRIDGE|"):

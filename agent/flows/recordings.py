@@ -470,18 +470,18 @@ page1.get_by_role("textbox", name="Phone Number").fill("15785541545")
        f"only the ACCEPTED value survives: {kb2['fields']['Phone Number']['value']!r}")
 
     print("\n[3] a credential in a recording NEVER reaches the knowledge file")
-    os.environ["GOOGLE_PASSWORD"] = "w@m6(}--@~j)xDpj"
+    os.environ["GOOGLE_PASSWORD"] = "Invented-Only-1!"
     try:
-        ck(redact("Enter your password", "w@m6(}--@~j)xDpj").startswith("<redacted"),
+        ck(redact("Enter your password", "Invented-Only-1!").startswith("<redacted"),
            "redacted by LABEL")
-        ck(redact("some other box", "w@m6(}--@~j)xDpj").startswith("<redacted"),
+        ck(redact("some other box", "Invented-Only-1!").startswith("<redacted"),
            "redacted because it MATCHES THE LIVE ENV even under an innocent label")
         ck(redact("anything", "Xk9#mQ2$vLp8!wZr").startswith("<redacted"),
            "redacted by SHAPE — a password we have never seen is still refused")
         src3 = ('page1.goto("https://x.wd103.myworkdayjobs.com/a/apply")\n'
                 'page1.get_by_role("textbox", name="Enter your password").fill'
-                '("w@m6(}--@~j)xDpj")\n')
-        ck("w@m6" not in json.dumps(parse(src3)), "no trace of it anywhere in the parsed output")
+                '("Invented-Only-1!")\n')
+        ck("Invented-Only" not in json.dumps(parse(src3)), "no trace of it anywhere in the parsed output")
     finally:
         del os.environ["GOOGLE_PASSWORD"]
 
