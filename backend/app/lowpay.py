@@ -79,6 +79,54 @@ def too_technical(title: str, text: str = "") -> str:
     return ""
 
 
+# THE POSTING'S LANGUAGE (26 Dec 2026, "Project Manager - CDI Paris", all of it in French and "Squarely"). The worker's rule (agent/flows/standing.py) runs once, when a job is
+# scored; a job scored before its text could be read was never looked at again. Here the same question is asked at every clean-up, for every language he does not speak.
+SPEAKS = ("English", "German", "Russian", "Hebrew")           # candidate.md ## languages; a test keeps them equal
+_SMALL = {
+    "English": "the and of to for with you your our we is are will be this that as on have from or an",
+    "German": "und der die das mit f\u00fcr wir du sie ist oder eine einen zu bei auf den dem des im deine unsere als auch",
+    "French": "le la les des du et vous nous pour avec une dans est sur au aux votre notre qui que en \u00eatre sont chez tu ton tes ses nos un par plus",
+    "Spanish": "el los las del y con para una por que en es su nuestro nuestra como m\u00e1s al un se tu experiencia de",
+    "Italian": "il lo gli del della dei e con per una che di \u00e8 nel nella sono come pi\u00f9 al un si tuo nostro anche",
+    "Portuguese": "o os as do da dos das e com para uma por que em \u00e9 seu nossa como mais ao um se voc\u00ea n\u00e3o",
+    "Dutch": "de het een en van voor met je jij wij ons onze is zijn op aan dat die bij als ook naar",
+    "Polish": "i w z na do oraz jest si\u0119 dla od przez jako twoje nasz naszym lub \u017ce praca mi\u0119dzy",
+    "Swedish": "och att det som en f\u00f6r med \u00e4r av p\u00e5 du vi till din v\u00e5r inom eller har dig \u00e4ven",
+    "Danish": "og at det som en for med er af p\u00e5 du vi til din vores inden eller har dig ogs\u00e5 blive",
+    "Norwegian": "og at det som en for med er av p\u00e5 du vi til din v\u00e5r innen eller har deg ogs\u00e5 ikke",
+    "Finnish": "ja on ett\u00e4 sek\u00e4 tai olet sinulla meill\u00e4 kanssa ovat my\u00f6s kuin ty\u00f6 osaat haemme",
+    "Czech": "a v na se je pro s z do jako nebo na\u0161e v\u00e1s jsme tak\u00e9 kter\u00e9 pr\u00e1ce bude",
+}
+_SMALL = {k: set(v.split()) for k, v in _SMALL.items()}
+# the French one is the worker's own list (standing.FR_TITLE)
+TITLE_LANG = (("French", re.compile(r"(\b[hf]\s*/\s*[fh]\b|\bchef(fe)? de (projet|programme|produit)\b|\bcharg(\u00e9|e)e? (de|d')|\bresponsable (de|d'|du|des)\b|\bing(\u00e9|e)nieur\b|\bdirect(eur|rice) de\b|\bgestionnaire de\b|"
+                                 r"(?-i:\b(CDI|CDD)\b)(?!.*(?:java|clinical|documentation|developer|nurse|specialist))|\ben alternance\b)", re.I)),
+              ("Spanish", re.compile(r"\b(jef[ea] de proyectos?|gestor(a)? de proyectos?|director(a)? de proyectos?|responsable de proyectos?)\b", re.I)), ("Italian", re.compile(r"\b(capo ?progetto|responsabile (di|del|dei)|gestione progetti)\b", re.I)),
+              ("Portuguese", re.compile(r"\b(gerente|gestor(a)?|coordenador(a)?) de projetos?\b", re.I)), ("Dutch", re.compile(r"\b(projectleider|projectmanager|programmamanager)\b", re.I)),
+              ("Polish", re.compile(r"\bkierownik\w* projekt\w*", re.I)), ("Swedish", re.compile(r"\b(projektledare|programledare)\b", re.I)), ("Danish or Norwegian", re.compile(r"\b(projektleder|prosjektleder)\b", re.I)),
+              ("Finnish", re.compile(r"projektip\u00e4\u00e4llikk\u00f6", re.I)), ("Czech", re.compile(r"\b(projektov\u00fd mana\u017eer|vedouc\u00ed projekt\w*)", re.I)))
+
+
+def written_in(text: str) -> str:
+    """The language a posting is WRITTEN in, by its small words, or ''. Short, mixed or bilingual texts give ''."""
+    w = re.findall(r"[^\W\d_]+", own_part(text).lower())[:4000]
+    if len(w) < 60:
+        return ""
+    n = sorted(((sum(1 for x in w if x in s), k) for k, s in _SMALL.items()), reverse=True)
+    english = next(c for c, k in n if k == "English")
+    return n[0][1] if n[0][0] >= 0.13 * len(w) and (n[0][1] == "English" or n[0][0] > 2.5 * english) else ""
+
+
+def foreign(title: str, text: str = "") -> str:
+    """'' or 'Posting in French': written in, or titled in, a language he does not speak."""
+    lang = written_in(text)
+    if lang and lang not in SPEAKS:
+        return "Posting in %s" % lang
+    if lang in SPEAKS and lang:                              # the text is one he reads: a "H/F" in the title does not matter
+        return ""
+    return next(("Posting in %s" % k for k, rx in TITLE_LANG if rx.search(str(title or ""))), "")
+
+
 def in_title(title: str) -> str:
     """A low-pay country in the job's NAME: "Principal Security Engineer (India)". Not when the title names another place beside it."""
     t = _NOT.sub(" ", str(title or ""))
@@ -223,6 +271,9 @@ def hybrid(title: str, location: str, text: str) -> str:
 def reject(title: str = "", location: str = "", text: str = "") -> str:
     """'' or 'Low pay: ...' / 'Hybrid: ...'. Never raises."""
     try:
+        fl = foreign(title, text)
+        if fl:
+            return fl
         if CONSULTANT.search(str(title or "")):
             return "Low pay: consultant role"
         rg = _region(location)
@@ -314,6 +365,18 @@ def _selftest() -> int:
         got = R(title, loc, t)
         ck(got.startswith("Hybrid:") == hy, "hybrid %r / %r / %r -> %s" % (loc, title, t[:30], hy), got)
     ck(R(None, None, None) == "", "None in, '' out")
+    FR = ("Tes missions : Nous intervenons toujours en \u00e9quipe sur nos projets. En tant que Project Manager, tu auras un objectif : la satisfaction client. Pour y r\u00e9pondre au mieux, tu es responsable de trois volets. "
+          "Aider le client \u00e0 comprendre ses enjeux, construire et piloter la roadmap du projet, coacher les \u00e9quipes sur la m\u00e9thode agile pour livrer \u00e0 temps et identifier les probl\u00e8mes rapidement avec le client. ") * 2
+    EN = "You will lead projects for our clients and work with the teams in Paris. We are looking for a project manager with experience in cloud. You have a good command of English and your work is on time. " * 3
+    ES = "Buscamos una persona para liderar los proyectos de la empresa con el equipo de Madrid. Se requiere experiencia en la gesti\u00f3n de proyectos y el trabajo con los clientes para que todo salga bien en el plazo. " * 3
+    DE = "Du leitest Projekte f\u00fcr unsere Kunden und arbeitest mit dem Team in Berlin. Wir suchen eine Person mit Erfahrung in der Cloud und du hast Freude an der Arbeit mit den Kunden und im Team auf der Baustelle. " * 3
+    NL = "Wij zoeken een projectmanager voor ons team in Utrecht. Je werkt met de klanten van het bedrijf en je bent verantwoordelijk voor het resultaat dat wij aan de klant leveren en ook voor de planning van het team. " * 3
+    for t, x, want in (("Project Manager - CDI Paris - Theodo Cloud", "", "Posting in French"), ("Project Manager - CDI Paris - Theodo Cloud", FR, "Posting in French"), ("Project Manager", FR, "Posting in French"),
+                       ("Project Manager Paris", EN, ""), ("Project Manager H/F", EN, ""), ("Project Manager", ES, "Posting in Spanish"), ("Projektleiter", DE, ""), ("Project Manager", NL, "Posting in Dutch"),
+                       ("Project Manager", EN + FR, ""), ("CDI Specialist, Clinical Documentation", "", ""), ("Jefe de Proyecto IT", "", "Posting in Spanish"), ("Projectleider ICT", "", "Posting in Dutch"), ("Projektledare IT", "", "Posting in Swedish"),
+                       ("Project Manager", "short text", "")):
+        got = foreign(t, x)
+        ck(got == want, "language: %s + %s -> %s" % (t, (x[:18] or "no text"), want or "fine"), got)
     # 26 December 2026, the jobs on his screen
     LONG = "You own the reference architecture, write Terraform and Go, review code, run Kubernetes clusters and are on call. " * 9
     for t, l, x, want in (("Principal Security Engineer, Detection & Response (India)", "", "", "Low pay: India"), ("GSI Partner Sales Engineer - India", "Remote", "", "Low pay: India"), ("Project Manager - LATAM", "", "", "Low pay: Latam"),

@@ -14,7 +14,7 @@ os.environ.update(DATA_DIR=TMP, JHW_OUT=TMP, JHW_ATS_ACCOUNTS=os.path.join(TMP, 
                   JHW_ASK_DIR=os.path.join(TMP, "asks"), JHW_PROFILE=os.path.join(TMP, "none.md"), JHW_AUTOPILOT="1", JHW_VAULT_REMOTE="0")
 for k in ("JHW_ATS_PASSWORD", "JHW_RESUME_TAB", "JHW_JOB_REGION", "JHW_JOB_TITLE", "JHW_FILL_PLAN", "JHW_BROWSER_PROXY", "JHW_SLOT"):
     os.environ.pop(k, None)
-CHROME = os.getenv("JHW_CHROMIUM", "")
+CHROME = os.getenv("JHW_CHROMIUM", "") if os.path.exists(os.getenv("JHW_CHROMIUM", "") or "-") else ""      # a setting is not a browser (the ship of 11:39)
 sys.path[:0] = [os.path.join(ROOT, "agent", "flows"), os.path.join(ROOT, "agent"), os.path.join(ROOT, "backend"), ROOT]
 try:
     import playwright.async_api  # noqa: F401
@@ -200,7 +200,7 @@ async def real_browser():
         return await route.fulfill(status=200, content_type="text/html; charset=utf-8", body=SIGNUP) if route.request.is_navigation_request() else await route.abort()
 
     async def connect(pw):
-        b = await pw.chromium.launch(headless=True, executable_path=CHROME, args=["--no-sandbox", "--disable-gpu"])
+        b = await pw.chromium.launch(headless=True, executable_path=CHROME, args=["--headless=shell", "--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage"])
         ctx = await b.new_context()
         await ctx.route("**/*", serve)
         return b, ctx, await ctx.new_page()

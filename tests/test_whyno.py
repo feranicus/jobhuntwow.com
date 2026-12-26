@@ -74,6 +74,8 @@ put("w-turkey", "Program Manager", "qualified", loc="Izmir, Turkey")
 put("w-pm", "Senior Product Manager", "qualified")
 put("w-good", "Program Manager Cloud", "qualified", loc="Berlin, Germany")
 put("w-closed", "Presales Manager", "qualified")
+put("w-fr", "Project Manager", "qualified")
+put("w-cdi", "Project Manager - CDI Paris - Acme Cloud", "qualified")
 put("w-404", "Innovation Manager", "qualified")
 put("w-dark", "Project Manager SAP rollout", "qualified")
 opened, prompts = [], []
@@ -87,6 +89,8 @@ async def look(u):
         return {"status": "ok", "text": "This position has been filled."}
     if k == "w-404":
         return {"status": "needs_paste", "note": "The page returned HTTP 404."}
+    if k == "w-fr":
+        return {"status": "ok", "text": "Nous cherchons une personne pour piloter les projets de nos clients avec une \u00e9quipe \u00e0 Paris et tu seras responsable de la roadmap et du budget sur tous les projets. " * 4}
     if k == "w-dark":
         raise TimeoutError
     return {"status": "ok", "text": TEXT, "location": ""}
@@ -101,7 +105,7 @@ now = time.time()
 r = asyncio.run(W.study(ME, look=look, ask=ask, now=now))
 ck({(x["kind"], x["value"]) for x in r["new"]} == {("country", "turkey"), ("role", "product manager")}, "the rules are stored as new", r["new"])
 ck(len([u for u in opened if "/r" in u]) == len(rej) and not any("/m1" in u for u in opened), "the link of every job HE rejected is opened, not those of the models", opened)
-for i, want in (("w-india", "rejected"), ("w-turkey", "rejected"), ("w-pm", "rejected"), ("w-closed", "rejected"), ("w-good", "qualified"), ("w-404", "qualified"), ("w-dark", "qualified")):
+for i, want in (("w-india", "rejected"), ("w-turkey", "rejected"), ("w-pm", "rejected"), ("w-closed", "rejected"), ("w-fr", "rejected"), ("w-cdi", "rejected"), ("w-good", "qualified"), ("w-404", "qualified"), ("w-dark", "qualified")):
     ck(st(i)[0] == want, "%s: %s" % (i, want), st(i))
 ck("Turkey (you rejected 2 jobs there)" in st("w-turkey")[1] and "India in the job title" in st("w-india")[1] and "no longer online" in st("w-closed")[1], "each with its reason", [st(x) for x in ("w-turkey", "w-india", "w-closed")])
 ev = W.evidence_for(ME)
@@ -112,7 +116,7 @@ ck(not [u for u in opened[n:] if "/r" in u] and st("w-404")[0] == "qualified" an
 asyncio.run(W.study(ME, look=look, ask=ask, now=now + 86400))
 ck(st("w-404")[0] == "rejected", "the next day, still 404: closed", st("w-404"))
 t = ap.read_log("whyno").decode()
-ck("NEW RULE: country turkey" in t and "3 job no longer online" in t and "closed: Presales Manager" in t, "the log says all of it", t[-1500:])
+ck("NEW RULE: country turkey" in t and "3 job no longer online" in t and "Presales Manager - Acme: Job closed" in t and "Project Manager - Acme: Posting in French" in t, "the log says all of it", t[-1500:])
 print("[5] the next job")
 asked = []
 
@@ -140,6 +144,9 @@ print("[6] what he looks for now")
 prof = open(os.path.join(ROOT, "agent", "userdata", "candidate.md"), encoding="utf-8").read()
 from app import main as M  # noqa: E402
 b = M._focus(prof, {"block": "X"})["block"]
+from app import lowpay as LP  # noqa: E402
+spoken = sorted(k.capitalize() for k, v in US.presence(prof.replace("- English", "- english").replace("- German", "- german").replace("- Russian", "- russian").replace("- Hebrew", "- hebrew").replace("- French", "- french"), "languages").items() if v.lower() != "none")
+ck(spoken == sorted(LP.SPEAKS), "the languages are those of his file", spoken)
 ck("sales engineering" in b and "SRE" in b and "OVERRIDES" in b and b.endswith("X") and M._focus("no such section", {"avoid": []}) == {"avoid": []}, "his words are in front of every scoring model", b[:300])
 src = open(os.path.join(ROOT, "backend", "app", "main.py"), encoding="utf-8").read()
 sc = open(os.path.join(ROOT, "frontend", "src", "pages", "Scout.jsx"), encoding="utf-8").read()

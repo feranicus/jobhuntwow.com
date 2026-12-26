@@ -253,8 +253,8 @@ async def study(owner: str, look=None, ask=None, now=None, clean: bool = True) -
     L += ["NEW RULE: %s %s, from %d jobs, for example: %s" % (r["kind"], r["value"], r["n"], "; ".join(r["examples"])) for r in fresh] or ["No new rule today."]
     L += ["Posting says: \"%s\"  (%s, you: %s)" % (n["evidence"], n["title"], n["reason"]) for n in new if n["evidence"]][:15]
     if clean:
-        L.append("Taken off your waiting list: %d by your rules, %d because the posting is closed." % (int(swept.get("rejected") or 0) + int(swept.get("cards") or 0), len(gone)))
-        L += ["  %s: %s" % (e["title"], e["why"]) for e in swept.get("examples") or []] + ["  closed: %s" % g for g in gone[:20]]
+        L.append("Taken off your waiting list: %d by your rules, %d after opening the posting." % (int(swept.get("rejected") or 0) + int(swept.get("cards") or 0), len(gone)))
+        L += ["  %s: %s" % (e["title"], e["why"]) for e in swept.get("examples") or []] + ["  %s" % g for g in gone[:40]]
     text = "\n".join(L)
     with _les._lock, _les._con() as c:
         c.execute("INSERT INTO runs VALUES (?,?,?)", (owner, now, text))
@@ -268,9 +268,13 @@ async def _closed_waiting(owner: str, wait: list, look, now: float) -> list:
     for i in range(0, len(wait), 6):
         for r, page in zip(wait[i:i + 6], await asyncio.gather(*[_look(r["url"], look) for r in wait[i:i + 6]])):
             st = closed(page)
+            why = "Job closed: the posting is no longer online" if st else ""
+            if not st and page.get("status") == "ok":          # the page is open here, so his rules read it too: language, place, pay
+                from . import lowpay as _lp
+                why = _lp.reject(r["title"], str(page.get("location") or r["location"] or ""), str(page.get("text") or ""))
             with _les._lock, _les._con() as c:
                 first = c.execute("SELECT first FROM missing WHERE owner=? AND item=?", (owner, r["id"])).fetchone()
-                if not st:
+                if not st and not why:
                     if page.get("status") == "ok":
                         c.execute("DELETE FROM missing WHERE owner=? AND item=?", (owner, r["id"]))
                     continue
@@ -278,13 +282,12 @@ async def _closed_waiting(owner: str, wait: list, look, now: float) -> list:
                     if not first:
                         c.execute("INSERT INTO missing VALUES (?,?,?)", (owner, r["id"], now))
                     continue
-            why = "Job closed: the posting is no longer online"
             with _ap._lock, _ap._con() as c:
                 n = c.execute("UPDATE items SET state='rejected', why=?, lease_until=0, worker='', handoff=0, updated=? WHERE id=? AND state='qualified'", (why, int(now), r["id"])).rowcount
                 if n:
                     _ap._event(c, r["id"], r.get("campaign") or "", "REJECTED: %s (%s)" % (why, r["title"]))
             if n:
-                out.append("%s - %s" % (r["title"], r["company"]))
+                out.append("%s - %s: %s" % (r["title"], r["company"], why))
                 try:
                     if r.get("job_id") and _t.get(r["job_id"]):
                         _t.set_stage(r["job_id"], "rejected", note=why)

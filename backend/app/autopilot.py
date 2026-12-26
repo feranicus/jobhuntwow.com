@@ -494,10 +494,11 @@ def lowpay_reject(owner: str, dry_run: bool = False, rescore: bool = True) -> di
             print("[autopilot] lowpay: pipeline unreadable (%s)" % type(e).__name__, flush=True)
         again = again if rescore else []                       # the daily study cleans, it starts no run
         n_tec = sum(1 for _, w in rej + cards if w.startswith("Too technical"))
+        n_lng = sum(1 for _, w in rej + cards if w.startswith("Posting in "))
         n_low = sum(1 for _, w in rej if w.startswith("Low pay")) + sum(1 for _, w in cards if w.startswith("Low pay"))
         n_hyb = sum(1 for _, w in rej if w.startswith("Hybrid")) + sum(1 for _, w in cards if w.startswith("Hybrid"))
         n_les = sum(1 for _, w in rej + cards if w.startswith(("Like a job you rejected", "Not your role")))
-        out = {"ok": True, "low_pay": n_low, "hybrid": n_hyb, "technical": n_tec, "learned": n_les, "rejected": len(rej), "cards": len(cards),
+        out = {"ok": True, "low_pay": n_low, "hybrid": n_hyb, "technical": n_tec, "language": n_lng, "learned": n_les, "rejected": len(rej), "cards": len(cards),
                "rescore": len(again), "campaign": "", "dry_run": dry_run,
                "examples": [{"title": r.get("title", ""), "why": w} for r, w in rej[:8]]}
         if dry_run:

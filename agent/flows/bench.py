@@ -354,7 +354,8 @@ def main(argv=None) -> int:
             pass
     tmp = tempfile.mkdtemp(prefix="jhw_bench_")
     os.environ.update(JHW_OUT=tmp, JHW_OUT_DIR=tmp, JHW_MEMORY=os.path.join(tmp, "memory.sqlite"), JHW_AUTOPILOT="1", JHW_SUBMIT_WAIT_S="2", JHW_AUTOSUBMIT="1", JHW_KEEP_DIR="", JHW_BROWSER_PROXY="", JHW_FILL_PLAN="",
-                      JHW_ASK_DIR=os.path.join(tmp, "asks"), JHW_ITEM_ID="", AGENT_PROXY_TOKEN="none", JHW_PROXY_BASE="http://127.0.0.1:9/v1", JHW_ATS_EMAIL="eva@example.org")
+                      JHW_ASK_DIR=os.path.join(tmp, "asks"), JHW_ITEM_ID="", JHW_VAULT_REMOTE="0", JHW_ATS_ACCOUNTS=os.path.join(tmp, "accounts.json"), JHW_ATS_PASSWORD="Bench-only-1!", JHW_STAGEHAND_URL="http://127.0.0.1:9",      # on the twin these are HIS vault, HIS password
+                      AGENT_PROXY_TOKEN="none", JHW_PROXY_BASE="http://127.0.0.1:9/v1", JHW_ATS_EMAIL="eva@example.org")
     for k in ("TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID"):
         os.environ.pop(k, None)
     with open(os.path.join(tmp, "candidate.md"), "w", encoding="utf-8") as fh:

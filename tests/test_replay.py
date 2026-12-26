@@ -30,9 +30,16 @@ gate = open(os.path.join(ROOT, "autopilot_deploy.py"), encoding="utf-8").read()
 ck('"ap_forms_replayed"' in gate and "bench.py --cdp" in gate and "*WRONG*) chk ap_forms_replayed no" in gate, "a wrong form stops the release on the twin")
 
 print("[2] the forms")
+# A SETTING IS NOT A BROWSER (26 Dec 2026, the ship of 11:39): GitHub's container had JHW_CHROMIUM set and no browser behind it, and one test believed the setting
+for _f in sorted(os.listdir(os.path.join(ROOT, "tests"))):
+    if _f.endswith(".py"):
+        with open(os.path.join(ROOT, "tests", _f), encoding="utf-8") as _fh:
+            _s = _fh.read()
+        if "launch(" in _s and "JHW_CHROMIUM" in _s and _f != "test_replay.py":
+            ck("os.path.exists(" in _s and "--disable-dev-shm-usage" in _s, "%s looks whether the browser is really there" % _f)
 exe = os.getenv("JHW_CHROMIUM", "")
 if not os.path.exists(exe or "-"):
-    print("  NOT MEASURED: no browser on this machine (set JHW_CHROMIUM); GitHub and the twin measure it")
+    print("  NOT MEASURED: no browser on this machine (set JHW_CHROMIUM); the twin measures it before every release")
 else:
     p = subprocess.run([sys.executable, os.path.join(ROOT, "agent", "flows", "bench.py")], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=900)
     L = [x for x in p.stdout.splitlines() if x.startswith(("[bench]", "BENCH"))]

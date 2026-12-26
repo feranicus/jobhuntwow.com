@@ -377,12 +377,12 @@ function AutopilotPanel({ runId, count, sourcesButton }) {
       const p = await postJSON("/api/autopilot/lowpay?dry_run=true", {});
       const ex = (p.examples || []).slice(0, 6).map((e) => `- ${txt(e.title)}: ${txt(e.why)}`).join("\n");
       if (!(Number(p.rejected) || Number(p.cards) || Number(p.rescore))) { setMsg("Low Pay Reject: nothing to reject or re-score"); return; }
-      if (!confirm(`Low Pay Reject:\n${Number(p.low_pay)} rejected as LOW PAY, ${Number(p.hybrid)} as HYBRID, ${Number(p.technical) || 0} as TOO TECHNICAL, ${Number(p.learned) || 0} as LIKE A JOB YOU REJECTED`
+      if (!confirm(`Low Pay Reject:\n${Number(p.low_pay)} rejected as LOW PAY, ${Number(p.hybrid)} as HYBRID, ${Number(p.technical) || 0} as TOO TECHNICAL, ${Number(p.language) || 0} in a LANGUAGE you do not speak, ${Number(p.learned) || 0} as LIKE A JOB YOU REJECTED`
         + ` (${Number(p.cards)} of them Pipeline cards from the Tailor page).\n`
         + `${Number(p.rescore)} job(s) whose posting was never read are re-scored with the same rules (nothing is sent).`
         + (ex ? `\n\nFor example:\n${ex}` : ""))) return;
       const r = await postJSON("/api/autopilot/lowpay", {});
-      setMsg(`Low Pay Reject: ${Number(r.low_pay)} low pay, ${Number(r.hybrid)} hybrid, ${Number(r.technical) || 0} too technical, ${Number(r.learned) || 0} like a job you rejected; ${Number(r.rescore)} re-scored.`);
+      setMsg(`Low Pay Reject: ${Number(r.low_pay)} low pay, ${Number(r.hybrid)} hybrid, ${Number(r.technical) || 0} too technical, ${Number(r.language) || 0} in a language you do not speak, ${Number(r.learned) || 0} like a job you rejected; ${Number(r.rescore)} re-scored.`);
       setS(await getJSON(statusUrl()));
     } catch (e) { setMsg(txt(e?.message || e)); }
   };
