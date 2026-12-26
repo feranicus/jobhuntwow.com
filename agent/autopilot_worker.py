@@ -61,6 +61,7 @@ AGENT = os.getenv("JHW_AGENT_PY", "/agent/agent.py")
 APPLY_TIMEOUT_S = int(os.getenv("AUTOPILOT_APPLY_TIMEOUT_S", "1800"))
 STALL_S = int(os.getenv("AUTOPILOT_STALL_S", "420"))
 APPLY_TRIES = int(os.getenv("AUTOPILOT_APPLY_TRIES", "2"))
+MAX_ATTEMPTS = int(os.getenv("AUTOPILOT_MAX_ATTEMPTS", "3"))      # the website fails a job after this many (backend/app/autopilot.py)
 CDP = os.getenv("JHW_CDP_URL", "http://127.0.0.1:9222")
 GRAPH_DB = os.getenv("AUTOPILOT_GRAPH_DB", os.path.join(OUT, "autopilot_graph.sqlite"))
 # A LONG-LIVED CHROME LEAKS (the architecture doc's main cause of 600-job runs dying). Every
@@ -106,9 +107,25 @@ def call(path: str, body: dict | None = None, timeout: int = 60, raw: bool = Fal
     return data if raw else json.loads(data or b"{}")
 
 
+_EPOCH = {}                     # item -> the number of the claim this worker holds (autopilot.report refuses an older one)
+_KIND = {}                      # item -> the kind of failure of its last run (flows/episodes.py)
+
+
+def _kind_of(why: str) -> str:
+    try:
+        _flows()
+        import episodes as EP
+        return EP.kind_of(why)
+    except Exception as e:
+        log("[warn] kind of failure: %s" % type(e).__name__)
+        return ""
+
+
 def report(item: str, state: str = "working", stage: str = "", why: str = "", **k):
     try:
-        return call("/api/autopilot/worker/report", dict(worker=NAME, item=item, state=state, stage=stage, why=why, **k))
+        if state in ("hold", "failed", "needs_human") and (stage in ("applying", "tailoring") or _KIND.get(item)):
+            k.setdefault("kind", _KIND.pop(item, "") or _kind_of(why))
+        return call("/api/autopilot/worker/report", dict(worker=NAME, item=item, state=state, stage=stage, why=why, epoch=_EPOCH.get(item, 0), **k))
     except Exception as e:
         log("[warn] report failed:", type(e).__name__, str(e)[:120])
         return {}
@@ -320,9 +337,11 @@ def board_exit(item: dict, board: str = "", open_=None) -> tuple:
     if not is_board(board) or any(x in host for x in WALLED):
         return "", "%s shows the employer only after a sign-in" % host
     try:
-        url, text = (open_ or _press_apply)(board, bool(item.get("via_home")))
+        url, text = open_(board, bool(item.get("via_home"))) if open_ else _press_apply(board, bool(item.get("via_home")), keep_sign_in=bool(item.get("session")))
     except Exception as e:
         return "", "the Apply link on %s could not be opened (%s)" % (host, type(e).__name__)
+    if url and is_board(url) and SIGN_IN.search(url):
+        return "", "sign in to %s once in the live browser (https://jobhw.org/novnc/live), then press the button again: its Apply button works only for people who are signed in" % host
     if not url or is_board(url):
         return "", "%s has no Apply link that leaves the board" % host
     if not confirms(text, item.get("title", ""), item.get("company", "")):
@@ -330,56 +349,84 @@ def board_exit(item: dict, board: str = "", open_=None) -> tuple:
     return url.split("#")[0], "the board's own Apply link"
 
 
-def _press_apply(board: str, via_home: bool) -> tuple:
+# Boards where he has an account: signed in ONCE in the live browser, their Apply button leads to the employer (his way through Himalayas, 26 Dec 2026)
+SIGNED_IN = ("himalayas.app",)
+ONLY_HE = re.compile(r"sign in to \S+ once")
+SIGN_IN = re.compile(r"/(sign-?up|sign-?in|log-?in|register|auth)\b", re.I)
+NEXT_JS = r"""(done) => { const v = e => { const r = e.getBoundingClientRect(), s = getComputedStyle(e); return r.width > 2 && r.height > 2 && s.visibility !== 'hidden' && s.display !== 'none' && !e.closest('[inert]'); };
+  const T = e => (e.innerText || '').replace(/\s+/g, ' ').trim(); const box = [...document.querySelectorAll('[role=dialog],[aria-modal=true],dialog[open]')].filter(v).pop();
+  const a = [...(box || document).querySelectorAll('a[href],button')].filter(e => v(e) && !/sponsored/.test(e.rel || '') && !done.includes(T(e)))
+    .find(e => /^(i.?m ready to apply|ready to apply|continue( to .{3,40})?|apply (now|on|at|externally)\b.{0,40}|go to (the )?(application|company|employer).{0,20}|proceed.{0,30}|visit .{2,40}site)$/i.test(T(e)) && !/\bai\b|generate|upgrade|premium|auto.?apply|with (indeed|linkedin)/i.test(T(e)));
+  document.querySelectorAll('[data-jhw-exit]').forEach(e => e.removeAttribute('data-jhw-exit')); if (!a) return ''; a.setAttribute('data-jhw-exit', '1'); return T(a).slice(0, 60); }"""
+
+
+def press_through(ctx, board: str, presses: int = 3, keep_sign_in: bool = False) -> tuple:
+    """-> (where the board's Apply leads, its text). Pressed like a person does: Apply now, then the button of the pop-up that opens, until the board is left.
+    Tabs opened here are closed here - except the board's sign-in page when he is the one who has to use it."""
+    old, done, to = list(ctx.pages), [], None
+    try:
+        to = pg = ctx.new_page()
+        pg.goto(board, timeout=45000, wait_until="domcontentloaded")
+        pg.wait_for_timeout(2500)
+        for n in range(presses):
+            name = to.evaluate(BOARD_APPLY_JS) if n == 0 else to.evaluate(NEXT_JS, done)
+            if not name:
+                break
+            done.append(name)
+            had, was = list(ctx.pages), to.url
+            to.click("[data-jhw-exit]", timeout=8000)
+            for k in range(24):
+                new = [x for x in ctx.pages if x not in had]
+                to = new[-1] if new else to
+                if to.url.startswith("http") and (not is_board(to.url) or SIGN_IN.search(to.url)):
+                    break
+                if k >= 5 and not new and to.url == was and to.evaluate(NEXT_JS, done):
+                    break                                  # a pop-up is waiting with the next button
+                to.wait_for_timeout(500)
+            log("[board] pressed %r -> %s" % (name, to.url[:120]))
+            if not is_board(to.url) or SIGN_IN.search(to.url):
+                break
+        to.wait_for_load_state("domcontentloaded", timeout=20000)
+        text = ""
+        for _ in range(8 if not is_board(to.url) else 1):
+            text = to.inner_text("body") or ""
+            if len(text) >= 600:
+                break
+            to.wait_for_timeout(1000)
+        return to.url, to.title() + " " + urllib.parse.urlparse(to.url).netloc.replace("-", " ").replace(".", " ") + " " + text
+    finally:
+        stay = to if keep_sign_in and to is not None and is_board(to.url) and SIGN_IN.search(to.url) else None
+        for x in [x for x in ctx.pages if x not in old and x is not stay]:
+            try:
+                x.close()
+            except Exception:
+                log("[board] a tab could not be closed")
+
+
+def _press_apply(board: str, via_home: bool, keep_sign_in: bool = False) -> tuple:
     from playwright.sync_api import sync_playwright
     with sync_playwright() as p:
         b = p.chromium.connect_over_cdp(CDP)
-        own = route_home(via_home) and not chrome_is_home()
+        # his sign-in lives in the live browser's own profile, never in a private window
+        own = route_home(via_home) and not chrome_is_home() and not any(h in board for h in SIGNED_IN)
         ctx = b.new_context(proxy={"server": HOME_PROXY}) if own else (b.contexts[0] if b.contexts else b.new_context())
-        old, pg = list(ctx.pages), None
         try:
-            pg = ctx.new_page()
-            pg.goto(board, timeout=45000, wait_until="domcontentloaded")
-            pg.wait_for_timeout(2500)
-            if not pg.evaluate(BOARD_APPLY_JS):
-                return "", ""
-            had = list(ctx.pages)
-            pg.click("[data-jhw-exit]", timeout=8000)
-            to = pg
-            for _ in range(40):
-                new = [x for x in ctx.pages if x not in had]
-                to = new[-1] if new else pg
-                if to.url.startswith("http") and not is_board(to.url):
-                    break
-                pg.wait_for_timeout(500)
-            to.wait_for_load_state("domcontentloaded", timeout=20000)
-            text = ""
-            for _ in range(8):
-                text = to.inner_text("body") or ""
-                if len(text) >= 600:
-                    break
-                to.wait_for_timeout(1000)
-            return to.url, to.title() + " " + urllib.parse.urlparse(to.url).netloc.replace("-", " ").replace(".", " ") + " " + text
+            return press_through(ctx, board, keep_sign_in=keep_sign_in)
         finally:
-            for x in [x for x in ctx.pages if x not in old]:
-                try:
-                    x.close()
-                except Exception:
-                    log("[board] a tab could not be closed")
             if own:
                 ctx.close()
 
 
-def employer_posting(item: dict) -> tuple:
+def employer_posting(item: dict, press: bool = True) -> tuple:
     """-> (url, how). Our own ATS index first (jobhw.org), then the board's own Apply link, then the web X-ray. ('', why) = none."""
     try:
         r = call("/api/autopilot/worker/resolve", {"worker": NAME, "item": item["id"]}, timeout=60)
         if r.get("url"):
-            return r["url"], "our ATS index"
+            return r["url"], "our ATS index" if "index" in str(r.get("why") or "index") else str(r["why"])
         why = r.get("why", "")
     except Exception as e:
         why = "index lookup failed (%s)" % type(e).__name__
-    if is_board(item.get("url", "")):
+    if press and is_board(item.get("url", "")):
         u, said = board_exit(item)
         log("[board] %s -> %s" % (item.get("url", "")[:90], u or said))
         if u:
@@ -1129,6 +1176,11 @@ def apply(item: dict) -> tuple:
         _flows()
         import failures as FAIL
         FAIL.add(item, res[0], res[1], redact(out), OUT, LOGS, since=t0)
+        if res[0] not in ("applied", "skipped", "paused", "lost"):
+            import episodes as EP
+            ep = EP.build(item, res[0], res[1], redact(out), FAIL.form_of(str(item.get("id") or ""), OUT, t0))
+            EP.write(ep, OUT)
+            _KIND[str(item.get("id") or "")] = ep["kind"]
     except Exception as e:
         log("[warn] failed-forms file: %s" % type(e).__name__)
     _improve(item, "run", state=res[0], why=res[1], tools=_tally(out), **{"continue": bool(item.get("resume_tab"))})
@@ -1373,6 +1425,17 @@ def n_fetch(s):
     report(it["id"], "working", "fetching")
     jd = fetch_jd(it["url"])
     target = _APPLY_TARGET.get(it["url"], "")
+    if not target and is_board(it["url"]):
+        # A BOARD IS NOT WHERE HE APPLIES: find the employer's posting NOW, before anything is written for it - and read the job there when the board is thin
+        u, how = employer_posting(it, press=False)
+        if u:
+            target = _APPLY_TARGET[it["url"]] = u
+            report(it["id"], "working", "fetching", line="the employer's own posting (%s): %s" % (how, u[:160]))
+            if len(jd) < 1200:
+                own = fetch_jd(u)
+                jd = own if len(own) > len(jd) else jd
+        else:
+            report(it["id"], "working", "fetching", line="only on %s so far: %s" % (urllib.parse.urlparse(it["url"]).netloc, how))
     # AN UNREADABLE PAGE IS NOT A JOB FOR HIM (2026-12-11, his words: "I don't want to be bothered").
     # It goes on with whatever text there is: the qualifier judges a thin posting on its title, and
     # the ENGINE opens the page itself - it never needed our scrape to fill the form.
@@ -1488,9 +1551,9 @@ def n_apply(s):
         return {"outcome": stop if stop in ("skipped", "paused") else "paused",
                 "outcome_why": "Skipped by you" if stop == "skipped" else "Paused by you"}
     if s.get("blocked"):
-        return {"outcome": "blocked", "apply_tries": s.get("apply_tries", 0) + 1,
-                "outcome_why": "Blocked: %s refuses this server's address (403) - your documents are on the card, "
-                               "apply from your own browser" % s["blocked"]}
+        st_, why_ = by_email(it, "blocked", "Blocked: %s refuses this server's address (403) - your documents are on the card, "
+                             "apply from your own browser" % s["blocked"], s.get("jd", ""), s.get("apply_url") or it["url"])
+        return {"outcome": st_, "apply_tries": s.get("apply_tries", 0) + 1, "outcome_why": why_}
     target = s.get("apply_url") or it["url"]
     # NEVER APPLY ON A JOB BOARD (2026-12-11, his rule after 17 minutes on Jobicy's sign-up wall):
     # a board page is where the job was LISTED. The engine goes to the employer's own posting, or
@@ -1500,6 +1563,8 @@ def n_apply(s):
         remember_job(it, u)                      # his own click on that page is recognised as this job
         if not u:
             host = urllib.parse.urlparse(target).netloc
+            if ONLY_HE.search(how):                    # the form is one sign-in away: no mail to a guessed address instead
+                return {"outcome": "board_only", "apply_tries": s.get("apply_tries", 0) + 1, "outcome_why": "Waiting for you: " + how}
             st_, why_ = by_email(it, "board_only", "Skipped: only listed on %s - the employer's own posting was not found (%s)" % (host, how),
                                  s.get("jd", ""), target)
             return {"outcome": st_, "apply_tries": s.get("apply_tries", 0) + 1, "outcome_why": why_}
@@ -1516,7 +1581,7 @@ def n_apply(s):
         save_state(job, state, why)
     if state == "applied" and job.get("fill_plan"):
         learn_from_plan(job)
-    if state in PLAN_B_STATES:
+    if state in MAIL_STATES and last_try(it, state, s.get("apply_tries", 0) + 1):
         state, why = by_email(it, state, why, s.get("jd", ""), target)
     return {"outcome": state, "outcome_why": why, "apply_tries": s.get("apply_tries", 0) + 1}
 
@@ -1525,6 +1590,14 @@ def n_apply(s):
 # 1 the same job on the employer's own site, 2 a mail to the employer. A form that was SUBMITTED but not confirmed gets
 # neither: it may have arrived, and two applications are worse than one.
 PLAN_B_STATES = ("captcha", "stuck", "board_only")
+# A MAIL FOR EVERY FORM THAT CANNOT BE SENT (26 Dec 2026): it was reached on the automatic road only, and he presses "Finish it automatically": in two days
+# not one mail left. by_email itself refuses when Submit was pressed, and says so.
+MAIL_STATES = PLAN_B_STATES + ("blocked", "needs_human", "failed_attempt")
+
+
+def last_try(it: dict, state: str, tries: int) -> bool:
+    """A failed attempt gets its mail only when no other attempt follows."""
+    return state != "failed_attempt" or (tries >= APPLY_TRIES and int(it.get("attempts") or 0) >= MAX_ATTEMPTS)
 
 
 def _pressed_submit(item_id: str) -> bool:
@@ -1560,8 +1633,14 @@ def own_site(it: dict, job: dict, state: str, why: str, find=None, run=None) -> 
 
 def by_email(it: dict, state: str, why: str, jd: str, target: str = "", find=None, post=None) -> tuple:
     """-> (state, why): 'applied' for an address the posting gives, 'emailed' for a guessed one, else unchanged."""
-    if SLOT or os.getenv("AUTOPILOT_EMAIL_APPLY", "1") != "1" or (state == "captcha" and he_is_here()) or _pressed_submit(it["id"]):
+    if SLOT or os.getenv("AUTOPILOT_EMAIL_APPLY", "1") != "1":
         return state, why
+
+    def no(reason):                                      # every "no" is a line in the live window and in the "Alt email sent" log
+        report(it["id"], "working", "applying", line="ALT EMAIL not sent: %s" % reason)
+        return state, why
+    if _pressed_submit(it["id"]):
+        return no("Submit was pressed on the form, so it may have arrived; two applications are worse than one")
     try:
         _flows()
         import employer_mail as EM
@@ -1574,20 +1653,19 @@ def by_email(it: dict, state: str, why: str, jd: str, target: str = "", find=Non
                 log("[i] posting not read again for an address: %s" % type(e).__name__)
         got = (find or EM.find)(it.get("company", ""), jd or "", page, url)
         if not got.get("to"):
-            report(it["id"], "working", "applying", line="no email address: %s" % got.get("why", ""))
-            return state, why
+            return no("no address found, %s" % got.get("why", ""))
         facts = KN.load()[0]
         r = (post or call)("/api/autopilot/worker/email", {"worker": NAME, "item": it["id"], "to": got["to"], "guessed": bool(got.get("guessed")),
                                                          "name": str(facts.get("full_name") or ""), "phone": str(facts.get("phone") or "")}) or {}
         if not r.get("ok"):
-            report(it["id"], "working", "applying", line="not emailed: %s" % r.get("why", "no answer"))
-            return state, why
+            return no(r.get("why", "no answer from jobhw.org"))
         to = ", ".join(r.get("to") or got["to"])
         if got.get("guessed"):
             return "emailed", "Emailed to %s (guessed from the company's website, delivery not confirmed). The form: %s" % (to, why[:160])
         return "applied", "Sent by email to %s, the address in the posting (Gmail took it, id %s)" % (to, r.get("id", ""))
     except Exception as e:
         log("[warn] by email: %s: %s" % (type(e).__name__, str(e)[:120]))
+        report(it["id"], "working", "applying", line="ALT EMAIL not known if sent: %s" % type(e).__name__)
         return state, why
 
 
@@ -2326,6 +2404,8 @@ def live_confirm(pages=None, confirm=None) -> int:
         ok = (confirm or (lambda item, why: call_quiet("/api/autopilot/worker/confirm",
                                                        {"worker": NAME, "item": item, "why": why}).get("ok")))(
             iid, "the site confirmed it on the live page (you finished it in the browser): %s" % ev[:100])
+        if not ok:
+            _LIVE["done"].add(iid) if hasattr(_LIVE["done"], "add") else None      # said once: it stood 285 times in the log
         log("[live] %s: the open page shows the site's confirmation (%s) -> %s" % (
             iid, ev[:80], "APPLIED" if ok else "not moved (the server refused - already final?)"))
         if ok:
@@ -2382,8 +2462,11 @@ def handoff(item: dict, wait_s: int = 0, sleep=None, pages=None, run=None, resum
         u, _how = employer_posting(dict(item, via_home=v.get("via_home", "")))
         if not u and item.get("session"):        # his button: say it now, do not wander about on a board for eight minutes
             why = "Not sent: only listed on %s - %s" % (urllib.parse.urlparse(target).netloc, _how)
-            report(item["id"], "hold", "applying", why=why)
-            tell("NOT SENT: %s - %s\n%s" % (item.get("title", ""), item.get("company", ""), why))
+            st_, why = ("board_only", why) if ONLY_HE.search(_how) else by_email(item, "board_only", why, str(v.get("jd") or ""), target)       # his order of 24 Dec: no form = a mail to the employer
+            report(item["id"], "applied" if st_ == "applied" else "hold", "applying", why=why)
+            tell("%s: %s - %s\n%s" % ({"applied": "SENT BY EMAIL", "emailed": "EMAILED"}.get(st_, "NOT SENT"), item.get("title", ""), item.get("company", ""), why))
+            if st_ == "applied":
+                return "applied", why
             log("[handoff] %s: %s" % (item["id"], why))
             return "board_only", why
         if u:
@@ -2395,9 +2478,11 @@ def handoff(item: dict, wait_s: int = 0, sleep=None, pages=None, run=None, resum
         # it knows (his CV included - a saved page cannot give a file back), presses Submit, holds the captcha for his
         # tick and reads the site's answer. He ticks; nothing else.
         state, why = (run or apply)(dict(item, url=target, region=v.get("region", ""), via_home=v.get("via_home", ""), session=True))
+        if state in MAIL_STATES:     # his button too, and a human check nobody ticked (his order, 26 Dec): what cannot be sent goes out as a mail
+            state, why = by_email(item, state, why, str(v.get("jd") or ""), target)
         log("[%s] %s: %s - %s" % ("auto" if item.get("auto") else "ticks", item["id"], state, why))
         if item.get("auto"):                     # his button: he pressed it, so he hears how it ended
-            tell("%s: %s - %s\n%s" % ({"applied": "SENT", "captcha": "NOT SENT, the human check was not ticked"}.get(state, "NOT SENT"),
+            tell("%s: %s - %s\n%s" % ({"applied": "SENT BY EMAIL" if why.startswith("Sent by email") else "SENT", "emailed": "EMAILED", "captcha": "NOT SENT, the human check was not ticked"}.get(state, "NOT SENT"),
                                       item.get("title", ""), item.get("company", ""), why))
         if state == "applied":
             report(item["id"], "applied", "applying", why=why)
@@ -2881,6 +2966,8 @@ def loop() -> None:
             backoff = min(backoff * 2, BACKOFF_MAX_S)
             continue
         item = got.get("item")
+        if item:
+            _EPOCH[item["id"]] = int(item.get("epoch") or 0)
         if item:
             ask_baseline_once(item)
         _rt = (item or got).get("route")

@@ -158,12 +158,12 @@ async def _vis(loc, t: int = 2500) -> bool:
         return False
 
 
-async def _fill_exact(page, name: str, value: str, role: str = "textbox") -> bool:
+async def _fill_exact(page, name: str, value: str, role: str = "textbox", loose: bool = True) -> bool:
     """Fill by EXACT accessible name. Exact, because `First Name` is a prefix of
     `Preferred First Name` and `.first` would silently take whichever the DOM lists first."""
     if not value:
         return False
-    for exact in (True, False):
+    for exact in ((True, False) if loose else (True,)):
         try:
             loc = page.get_by_role(role, name=name, exact=exact)
             if await loc.count() == 0:
@@ -774,7 +774,8 @@ async def drive(data: dict, resume_path: str = "", ats_url: str = "", answer_fn=
         r["stage"] = "details"
         for nm, key in (("Website", "website"), ("LinkedIn Profile", "linkedin")):
             v = _answer(nm, data, employer)
-            if v and await _fill_exact(page, nm, v):
+            # "Website/Portfolio/Github Link" is its own question (his portfolio page), answered below
+            if v and await _fill_exact(page, nm, v, loose=nm != "Website"):
                 r["filled"].append(key)
 
         # ---- WHATEVER IS LEFT. Every still-empty visible textbox gets one deterministic attempt
@@ -794,6 +795,7 @@ async def drive(data: dict, resume_path: str = "", ats_url: str = "", answer_fn=
                     if not await el.is_visible() or (await el.input_value() or "").strip():
                         continue
                     lab = ((await el.get_attribute("aria-label"))
+                           or (await el.evaluate("e => (e.getAttribute('role') !== 'combobox' && e.labels && e.labels[0] && e.labels[0].innerText || '').replace(/\\s+/g, ' ').trim()"))
                            or (await el.get_attribute("placeholder")) or "").strip()
                     if not lab:
                         continue
@@ -989,6 +991,7 @@ async def drive(data: dict, resume_path: str = "", ats_url: str = "", answer_fn=
                 r["ok"] = True
                 r["note"] = "no Submit button found; the form is filled and waiting in noVNC."
                 return r
+            before = ((await page.inner_text("body")) or "")[:4000]
             await sb.first.click(timeout=ACTION_TIMEOUT)
             _log("    clicked Submit application")
         except Exception as e:
@@ -1012,7 +1015,7 @@ async def drive(data: dict, resume_path: str = "", ats_url: str = "", answer_fn=
             still = bool(await sb.count()) and await sb.first.is_visible()
         except Exception:
             still = True
-        if CF.confirmed(body, url, still)[0]:
+        if CF.confirmed(body, url, still, before)[0]:
             r["ok"] = True
             r["stage"] = "submitted"
             r["note"] = "SUBMITTED — the site confirmed it."

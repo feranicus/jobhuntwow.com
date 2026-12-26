@@ -337,6 +337,13 @@ _f12 = lambda c, to=300: (1, "Error: no such container")  # noqa: E731
 _posts12.clear()
 ck(pa.do_restart({"id": "r4", "what": "worker"}, {}, run=_f12, post=_post12, done_path=_done12) == ("restart", "worker", False)
    and _posts12[-1][1]["ok"] is False and "no such container" in _posts12[-1][1]["out"], "a failed restart is reported as failed, with docker's words")
+_u12 = []
+_slow12 = lambda c, to=300: _u12.append(c) or ((1, "dependency failed to start: container jhw-ap-browser is unhealthy") if len(_u12) == 1 else (0, "up\n"))  # noqa: E731
+ck(pa.do_restart({"id": "r6", "what": "all"}, {}, run=_slow12, post=_post12, done_path=_done12) == ("restart", "all", True)
+   and _u12[1] == ["docker", "restart", "jhw-ap-browser"] and _u12[2][-2:] == ["up", "-d"], "a slow browser: it alone once more, then what is not up yet", _u12)
+_u12.clear()
+_dead12 = lambda c, to=300: _u12.append(c) or (1, "container jhw-ap-browser is unhealthy")  # noqa: E731
+ck(pa.do_restart({"id": "r7", "what": "all"}, {}, run=_dead12, post=_post12, done_path=_done12) == ("restart", "all", False) and len(_u12) == 3, "a dead one is reported as failed, after one retry", _u12)
 ck(pa.do_restart({"id": "r5", "what": "rm -rf"}, {}, run=_run12, post=_post12, done_path=_done12) == ("restart", "rm -rf", False)
    and pa.do_restart(None, {}, run=_run12, post=_post12, done_path=_done12) is None,
    "an unknown 'what' runs nothing; no request does nothing")

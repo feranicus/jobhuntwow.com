@@ -332,6 +332,9 @@ def restore(cdp: str, snap: dict, fill_js: str = "", select_js: str = "", connec
     return res
 
 
+_PASSWORD = re.compile(r"passwor[dt]|kennwort|mot de passe", re.I)      # the engine's own to fill, never a question for him
+
+
 def plan(facts: dict, route=None) -> dict:
     """LEARN, step 1 - PURE apart from `route` (intents.route bound to his answers).
     -> {'answerable': {label: value}, 'ask': [labels his stored answers do not cover]}"""
@@ -344,7 +347,8 @@ def plan(facts: dict, route=None) -> dict:
         except Exception as e:
             print("[snapshot] routing failed: %s" % type(e).__name__, flush=True)
     answerable = {k: (v[0] if isinstance(v, (tuple, list)) else v) for k, v in routed.items()}
-    return {"answerable": answerable, "ask": [m["label"] for m in missing if m["label"] not in answerable]}
+    return {"answerable": answerable, "ask": [m["label"] for m in missing if m["label"] not in answerable
+                                             and str(m.get("type") or "") != "password" and not _PASSWORD.search(m["label"])]}
 
 
 def question_text(job: str, labels: list) -> str:

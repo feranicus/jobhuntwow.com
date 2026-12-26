@@ -41,11 +41,15 @@ SUBMIT_RX = re.compile(r"^\s*(?:%s)\s*[!.›>]*\s*$" % SUBMIT_WORDS, re.I)
 WEAK_MAX_CHARS = 1200
 
 
-def confirmed(text: str, url: str = "", form_open: bool = True) -> tuple:
-    """PURE. (True, evidence) only on the SITE's own words. form_open = the page still shows a submit
+def confirmed(text: str, url: str = "", form_open: bool = True, before: str = "") -> tuple:
+    """`before` = the page's text before Submit was pressed. WORDS THAT STOOD THERE ALREADY SAY NOTHING (26 Dec 2026, found by the bench:
+    "Thank you for applying at Acme! Fill in the form" above an open form was called submitted).
+    PURE. (True, evidence) only on the SITE's own words. form_open = the page still shows a submit
     button or required inputs - then only a STRONG phrase or a confirmation URL counts."""
     t = " ".join(str(text or "").split())
     m = STRONG.search(t)
+    if m and form_open and STRONG.search(" ".join(str(before or "").split())):
+        m = None
     if m:
         return True, m.group(0)
     if url and URL_OK.search(url):
@@ -101,6 +105,8 @@ def _selftest() -> int:
     ck("a bare 'Vielen Dank für Ihr Interesse' on the job page is NOT a confirmation",
        not confirmed("Vielen Dank für Ihr Interesse an dieser Stelle. Bewerbung senden", form_open=True)[0])
     ck("...but 'Thank you!' with the form GONE is", confirmed("Thank you! We will be in touch.", form_open=False)[0])
+    ck("words that stood above the form before Submit are no answer to it", not confirmed("Thank you for applying at Acme! First name", form_open=True, before="Thank you for applying at Acme! First name")[0]
+       and confirmed("Thank you for applying!", form_open=False, before="Thank you for applying at Acme!")[0] and confirmed("First name. Application submitted", form_open=True, before="First name")[0])
     ck("a confirmation URL counts", confirmed("", "https://x.jobs.personio.com/job/1/apply/success")[0]
        and confirmed("", "https://wd5.myworkdayjobs.com/x?Job_Application_ID=123")[0])
     ck("an apply URL does not", not confirmed("", "https://apply.workable.com/thrive-7/j/6C3DDB1570/apply/")[0])

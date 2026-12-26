@@ -71,9 +71,9 @@ for loc, want in (("Austin, TX", "US"), ("Remote - United States", "US"), ("Toro
     ck(m["region"] == want and m["region_note_used"], "%s is a %s job and the paragraph is used" % (loc, want), m["region"])
     ck(NOTE in t, "%s: HER paragraph is in the letter, word for word" % loc)
     ck(t.index("Reason 5.") < t.index("CyberGod LLC") < t.index("THE CLOSE LINE."), "%s: after the five reasons, before the close" % loc)
-    ck("NORTH AMERICAN EMPLOYER" in seen[-1], "%s: the writer is told not to write its own version" % loc)
+    ck("A FIXED PARAGRAPH" in seen[-1], "%s: the writer is told not to write its own version" % loc)
 m, t = letter("Berlin, Germany")
-ck(m["region"] == "" and "CyberGod" not in t and "NORTH AMERICAN" not in seen[-1], "a European job gets no US paragraph")
+ck(m["region"] == "" and "CyberGod" not in t and "A FIXED PARAGRAPH" not in seen[-1], "a European job gets no US paragraph")
 
 # --- HIS MASABI JOB (2026-12-20): Ashby said "US - East Coast"; the letter had no paragraph, both headers his
 # German address. Now: the US paragraph AND CyberGod LLC's address + US phone on BOTH documents, read from the DOCX.

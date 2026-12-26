@@ -779,6 +779,38 @@ async def posting_location(location: str, url: str, lookup=None, title: str = ""
     return loc
 
 
+def legal_name(answer: dict) -> str:
+    """PURE. Workday's hiringOrganization ("Williams Lea Limited", "0042 Acme GmbH") as one writes it in a letter, or ''."""
+    org = (answer or {}).get("hiringOrganization") or {}
+    n = _clean(org.get("name") if isinstance(org, dict) else org)
+    n = re.sub(r"^[A-Z]{0,3}\d+[\s_-]+", "", n)
+    n = re.sub(r"[\s,]+(limited|ltd|llc|inc|incorporated|plc|gmbh|ag|s\.?a\.?|b\.?v\.?|corp(oration)?|co)\.?$", "", n, flags=re.I).strip(" ,.-")
+    return n if re.search(r"[A-Za-z]{3}", n) and len(n) <= 60 else ""
+
+
+async def employer_name(company: str, url: str, client=None) -> str:
+    """A WORKDAY LINK NAMES A TENANT, NOT AN EMPLOYER (26 Dec 2026): "Dear WLT Hiring Team" went into a letter to Williams Lea. Only when the
+    company we hold is that tenant word, the posting's own record is asked. Never raises; no answer = what we had."""
+    m = _RE_WD.search(str(url or ""))
+    slug = lambda s: re.sub(r"[^a-z0-9]", "", str(s or "").lower())  # noqa: E731
+    if not m or slug(company) not in ("", slug(m.group("host").split(".")[0])):
+        return company
+    import os as _os
+    if client is None and _os.environ.get("JHW_EGRESS_LOOKUP") == "0":          # the test suites never reach the net
+        return company
+    api = "https://%s/wday/cxs/%s/%s/job/%s" % (m.group("host"), m.group("host").split(".")[0], m.group("site"), m.group("path").split("?")[0].strip("/"))
+    try:
+        if client is not None:
+            r = await client.get(api, headers={"User-Agent": UA, "Accept": "application/json"})
+        else:
+            async with httpx.AsyncClient(timeout=12) as c:
+                r = await c.get(api, headers={"User-Agent": UA, "Accept": "application/json"})
+        return (legal_name(r.json()) if r.status_code == 200 else "") or company
+    except Exception as e:
+        print("[jd] employer name not read: %s" % type(e).__name__, flush=True)
+        return company
+
+
 async def _workday(client, url: str):
     """Workday CXS JSON. Public for most tenants, but a tenant can disable it - so a
     failure here is reported honestly, never patched over with a guess."""
@@ -799,12 +831,13 @@ async def _workday(client, url: str):
                       "Workday CXS endpoint returned HTTP %s for tenant '%s' - this tenant does "
                       "not expose the public JSON. Paste the JD text." % (r.status_code, tenant))
     try:
-        d = (r.json() or {}).get("jobPostingInfo") or {}
+        whole_answer = r.json() or {}
+        d = whole_answer.get("jobPostingInfo") or {}
     except Exception:
-        d = {}
+        whole_answer, d = {}, {}
     body = html_to_text(d.get("jobDescription") or "")
     return {"status": "ok" if body else "needs_paste", "source": "workday", "url": url,
-            "title": _clean(d.get("title")), "company": _clean(tenant.replace("-", " ").title()),
+            "title": _clean(d.get("title")), "company": legal_name(whole_answer) or _clean(tenant.replace("-", " ").title()),
             "location": _clean(d.get("location")), "text": body[:MAX_TEXT],
             "note": "Workday CXS public JSON."}
 

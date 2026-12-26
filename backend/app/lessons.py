@@ -35,6 +35,9 @@ EMPLOYER_OUTCOME = re.compile(
     r"(?i)\b(employer|recruiter|they|company|hr)\b.{0,30}\b(reject|declin|turn(ed)? me down|said no|ghost)|"
     r"\brejected me\b|\bno (answer|reply|response|feedback)\b|\bghost(ed|ing)?\b|\b(position|role|job) "
     r"(was |is |got )?(filled|closed|cancel+ed|withdrawn|on hold)\b|\bnot selected\b|\bdid not get\b")
+# the same words as whyno.GONE (a test keeps them equal); written here so that this file runs alone
+_GONE = (r"(?i)^\W*no (such )?(job|position|posting|vacancy)\W*(any ?(more|longer).*|there.*|found.*)?$|\bno\s?(longer|logner|more)\b[^.]{0,20}\b(exist\w*|present|available|open|there|online|active|valid)|"
+         r"\b(does|do|did)\s?(not|n'?t) exist|\bexpired\b|\b404\b|\b(dead|broken) link\b|\b(job|position|posting|vacancy|link)\b[^.]{0,15}\b(closed|removed|gone|taken down|deleted|offline)\b")
 # "I do not know SAP", "don't know SAP", "no SAP experience", "never worked with Salesforce", "can't do Java"
 _NEG = re.compile(
     r"(?i)\b(?:do\s*n[o']?t|don'?t|dont|never|cannot|can'?t|no|without)\s+(?:really\s+|even\s+)?"
@@ -97,7 +100,8 @@ def _has_word(term: str, text: str) -> bool:
 def is_fit_reason(reason: str) -> bool:
     """A reason about the JOB (teachable), not the employer's answer and not empty."""
     r = str(reason or "").strip()
-    return len(r) >= 3 and not EMPLOYER_OUTCOME.search(r)
+    from_gone = __import__("re").search(_GONE, r)       # "No Job" = the posting was offline: it taught the models that good project jobs do not fit him
+    return len(r) >= 3 and not from_gone and not EMPLOYER_OUTCOME.search(r)
 
 
 def avoid_terms(reason: str, title: str, jd: str = "") -> list:
@@ -157,24 +161,37 @@ def forget(owner: str, key: str) -> bool:
 
 def for_owner(owner: str) -> dict:
     """What the qualifier needs: {'avoid': [(term, reason, title)], 'block': prompt text}. Never raises."""
-    rows = list_for(owner)
+    rows = [r for r in list_for(owner) if is_fit_reason(r["reason"])]        # also the ones stored before 26 Dec
+    rules, seen = [], {}
+    try:
+        from . import whyno as _w
+        rules, seen = _w.rules_for(owner), _w.evidence_for(owner)
+    except ImportError:
+        pass                                                   # run alone
+    for r in rows:
+        r["evidence"] = seen.get(str(r["title"]).lower(), "")
     avoid = [(t, r["reason"], r["title"]) for r in rows for t in r["terms"]]
-    return {"avoid": avoid, "block": prompt_block(rows[:PROMPT_MAX])}
+    return {"avoid": avoid, "block": prompt_block(rows[:PROMPT_MAX]), **({"rules": rules} if rules else {})}
 
 
 def prompt_block(rows: list) -> str:
     if not rows:
         return ""
-    lines = ["- %s%s: \"%s\"" % (r["title"], (" at " + r["company"]) if r.get("company") else "", r["reason"])
-             for r in rows]
+    lines = ["- %s%s: \"%s\"%s" % (r["title"], (" at " + r["company"]) if r.get("company") else "", r["reason"],
+                                     (" - the posting said: \"%s\"" % r["evidence"]) if r.get("evidence") else "") for r in rows]
     return ("\n\nHIS OWN REJECTIONS - he turned these jobs down himself, in his words. They OVERRIDE the "
             "calibration above: a posting that resembles one of them FOR THE SAME REASON (the same skill he "
             "lacks, the same kind of role, the same problem) scores 3 or lower, and `why` says which. A "
             "posting that only shares an industry or a word with them is judged on its own.\n" + "\n".join(lines))
 
 
-def title_reason(lessons: dict | None, title: str) -> str:
-    """The deterministic half: his avoid term in the new job's TITLE -> his own words, else ''."""
+def title_reason(lessons: dict | None, title: str, location: str = "") -> str:
+    """The deterministic half: his avoid term in the new job's TITLE, or a rule of the daily study (whyno.py) -> his own words, else ''."""
+    if (lessons or {}).get("rules"):
+        from . import whyno as _w
+        why = _w.rule_reason(lessons["rules"], title, location)
+        if why:
+            return why
     for term, reason, was in (lessons or {}).get("avoid") or []:
         if _has_word(term, title):
             return ("Like a job you rejected (%s): %s" % (term.upper() if len(term) <= 5 else term, reason))[:160]

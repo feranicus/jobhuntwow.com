@@ -34,6 +34,14 @@ RUN grep -E '^langgraph(-checkpoint-sqlite)?==' /tmp/agent-requirements.txt > /t
  && test "$(wc -l < /tmp/gate-agent.txt)" -eq 2 \
  && pip install --no-cache-dir -r /tmp/gate-agent.txt
 
+# A REAL BROWSER FOR THE FORM REPLAY (2026-12-26, tests/test_replay.py + agent/flows/bench.py): the forms that once beat the engine are filled again, offline.
+# Best effort on purpose: if Playwright's download is down, the gate still runs and the replay says NOT MEASURED; the twin measures it again with its own Chrome.
+ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright JHW_CHROMIUM=/usr/local/bin/jhw-chromium
+RUN pip install --no-cache-dir "$(grep -E '^playwright==' /tmp/agent-requirements.txt)" \
+ && { python -m playwright install --with-deps --only-shell chromium \
+      && ln -s "$(find /ms-playwright -type f \( -name 'chrome-headless-shell' -o -name 'headless_shell' \) | head -1)" "$JHW_CHROMIUM" \
+      && chmod -R a+rX /ms-playwright && "$JHW_CHROMIUM" --version || echo "NO BROWSER IN THIS IMAGE: the form replay will say NOT MEASURED"; }
+
 # NON-ROOT, and the gate works on a COPY it owns.
 # `py_compile` writes `__pycache__` beside the source. The checkout is mounted read-only (it is
 # the runner's, and a gate that mutates its own input is not measuring the input), so compiling

@@ -366,6 +366,27 @@ sent.clear()
 w.n_finish({"item": dict(IT), "outcome": "emailed", "outcome_why": "Emailed to jobs@acme.test", "job_id": "j"})
 ck(reps[-1][0] == "hold" and sent and sent[-1].startswith("EMAILED"), "the card is not 'Applied'", (reps, sent))
 
+print("[6b] his button \"Finish it automatically\": in two days not one mail left, because only the automatic road sent any")
+import employer_mail as EM  # noqa: E402
+keep = (w.graph, w._language_veto, w.is_board, w.fresh_documents, w.call, EM.fetch, EM.find)
+w.graph = lambda: types.SimpleNamespace(get_state=lambda c: types.SimpleNamespace(values={"jd": "text"}))
+w._language_veto, w.is_board, w.fresh_documents = (lambda *a: ""), (lambda u: False), (lambda *a, **k: {"ok": True, "files": []})
+w.call, EM.fetch, EM.find = post, (lambda u: ""), (lambda *a, **k: {"to": ["jobs@acme.test", "info@acme.test"], "guessed": True})
+for n, (state, mails, says) in enumerate((("stuck", 1, "hold"), ("failed_attempt", 1, "hold"), ("needs_human", 1, "hold"), ("applied", 0, "applied"), ("captcha", 1, "hold"), ("skipped", 0, "rejected"))):
+    k = len(MAILS)
+    reps.clear()
+    r = w.handoff(dict(IT, id="it-s%d" % n, session=True, auto=True), run=lambda j: (state, "why"))
+    sent_ = [m for m in MAILS[k:] if m[0].endswith("/worker/email")]
+    ck(len(sent_) == mails and reps[-1][0] == says and (not mails or "Emailed to jobs@acme.test" in str(reps[-1])), "%s: %s" % (state, "one mail, the card says so" if mails else "no mail"), (len(sent_), reps[-1:]))
+with open(os.path.join(TMP, "autopilot-it-s9.log"), "w") as fh:
+    fh.write("[llm_driver] clicking 'Submit' ...\n")
+k = len(MAILS)
+reps.clear()
+w.handoff(dict(IT, id="it-s9", session=True, auto=True), run=lambda j: ("needs_human", "not confirmed"))
+ck(len(MAILS) == k and "ALT EMAIL not sent: Submit was pressed" in str(reps), "Submit was pressed: no second application, and the live window says why", reps)
+ck(not w.last_try({"attempts": 1}, "failed_attempt", 2) and w.last_try({"attempts": 3}, "failed_attempt", 2) and w.last_try({}, "stuck", 1), "a failed attempt is mailed only when no other attempt follows")
+w.graph, w._language_veto, w.is_board, w.fresh_documents, w.call, EM.fetch, EM.find = keep
+
 from app import autopilot as ap, mailapply as MA  # noqa: E402
 
 
@@ -384,10 +405,23 @@ a = MA.send(row("a"), ["jobs@acme.test", "info@acme.test"], True, name="Eva Exam
 ck(a["ok"] and a["id"] == "gm-1" and b"resume_acme.pdf" in raws[0] and b"cover_letter_acme.pdf" in raws[0] and b"To: jobs@acme.test, info@acme.test" in raws[0],
    "one mail, both documents of this job", a)
 ck(not MA.send(row("a"), ["jobs@acme.test"], True, name="E", mail=mail, docs=docs)["ok"] and len(raws) == 1, "never twice for one job")
+import email  # noqa: E402
+import email.policy  # noqa: E402
+ck(email.message_from_bytes(raws[0], policy=email.policy.default)["Subject"] == "Bewerbung als PM a bei Acme: https://jobs.acme.test/a", "the subject he asked for: position, company, link", email.message_from_bytes(raws[0], policy=email.policy.default)["Subject"])
+docs2 = lambda o, j: (docs(o, j)[0], {"lang": "en", "jd": {"company": "Acme Lea"}})  # noqa: E731
+MA.send(dict(row("long"), url="https://wlt.wd3.myworkdayjobs.com/wl_careers/job/Remote-Work-From-Home-GBR/Implementation-Manager_R261001200-1"), ["jobs@acmelea.test"], True, name="E", mail=mail, docs=docs2)
+ck(email.message_from_bytes(raws[-1], policy=email.policy.default)["Subject"] == "Application to position of PM long at Acme Lea: https://wlt.wd3.myworkdayjobs.com/wl_careers/job/Remote-Work-From-Home-GBR/Implementation-Manager_R261001200-1",
+   "a long link stays whole, and the company is the one the letter greets", email.message_from_bytes(raws[-1], policy=email.policy.default)["Subject"])
+with ap._lock, ap._con() as c:
+    c.execute("DELETE FROM mail_apply WHERE item='long'")
+    c.execute("DELETE FROM items WHERE id='long'")
+ck(not ap.retryable("hold", "Emailed to jobs@acme.test (guessed)") and ap.retryable("hold", "Waiting for your tick: x"), "an emailed job never goes through the form afterwards")
 ck(not MA.send(row("b", "other@acme.test"), ["jobs@acme.test"], True, name="E", mail=mail, docs=docs)["ok"], "never for another account")
 ck(not MA.send(row("c"), ["ceo@acme.test"], True, name="E", mail=mail, docs=docs)["ok"], "a guess is jobs@ or info@, not a person")
+MA.COMPANY_MAX = 2
 ck(MA.send(row("d"), ["jobs@acme.test"], True, name="E", mail=mail, docs=docs)["ok"] and "this week" in MA.send(row("e"), ["jobs@acme.test"], True, name="E", mail=mail, docs=docs)["why"],
-   "two mails a week to one company, no more")
+   "a limit per company works when he sets one")
+MA.COMPANY_MAX = 0
 
 
 def nodocs(o, j):
@@ -409,6 +443,21 @@ with ap._lock, ap._con() as c:
 back = {"from": "Mail Delivery Subsystem <mailer-daemon@googlemail.com>", "subject": "Delivery Status Notification (Failure)", "body": "hr@gone.test could not be found"}
 ck(MA.bounce(back) == "h" and ap.item_owner("h")["state"] == "hold", "a mail that comes back takes the word 'Applied' back", ap.item_owner("h")["why"])
 ck(MA.bounce({"from": "HR <hr@gone.test>", "subject": "failure", "body": "hr@gone.test"}) == "", "an ordinary mail never does")
+print("[6c] the page and the logs")
+with ap._lock, ap._con() as c:
+    ap._event(c, "a", "c1", "ALT EMAIL not sent: no address found, x")
+ap.is_main = lambda o: o == "me@acme.test"
+s = ap.status("me@acme.test", state="alt_email")
+got = {r["id"]: r["alt_email"] for r in s["recent"]}
+ck(set(got) == {"a", "d", "h"} and s["recent_counts"]["alt_email"] == 3 and s["recent_state"] == "alt_email", "'alt email sent' lists what Gmail took and what came back, not what is only maybe sent", (got, s["recent_counts"]))
+ck(got["a"]["to"] == "jobs@acme.test, info@acme.test" and got["a"]["guessed"] and got["h"]["state"] == "bounced", "with the addresses and the state", got)
+ck(any("ALT EMAIL SENT to jobs@acme.test, info@acme.test (guessed address): PM a - Acme" in e["line"] for e in s["events"]), "the live window has the line", [e["line"] for e in s["events"]][:6])
+t = ap.read_log("alt_email").decode()
+ck("sent 3, came back 1" in t and "SENT" in t and "CAME BACK" in t and "NOT KNOWN IF SENT" in t and "no address found, x" in t and "https://jobs.acme.test/a" in t, "the download has every mail and every 'no' with its reason", t)
+ck("alt_email" not in ap.USER_LOG_KINDS and "alt_email" not in str(ap.status("other@acme.test").get("recent_counts", {}).get("alt_email") or ""), "his mails are nobody else's")
+ck(ap.result_of("hold", "Emailed to jobs@acme.test (guessed)")["short"] == "Alt email sent" and ap.result_of("hold", "The email came back: x")["short"] == "Email came back", "two words on the row")
+sc = open(os.path.join(ROOT, "frontend", "src", "pages", "Scout.jsx"), encoding="utf-8").read()
+ck('["alt_email", "Alt email sent"' in sc and '["alt_email", "alt email sent"]' in sc and "r.alt_email" in sc, "the button, the download and the tag are on the page")
 with ap._lock, ap._con() as c:
     c.execute("DELETE FROM items")
 row("p1", state="qualified")

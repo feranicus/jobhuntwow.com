@@ -71,7 +71,7 @@ asyncio.run(Q.qualify("Cloud Migration Programme Manager", "Acme", "Migrate to A
                       lessons=L.for_owner("other@x.org")))
 ck(prompts and "I do not know SAP" not in prompts[0], "another account's qualifier never sees HIS lessons")
 main = open(os.path.join(ROOT, "backend", "app", "main.py"), encoding="utf-8").read()
-ck("lessons=_lessons_for(it.get(\"owner\", \"\"))" in main.split("async def autopilot_qualify")[1][:2500],
+ck("lessons=_focus(prof, _lessons_for(it.get(\"owner\", \"\")))" in main.split("async def autopilot_qualify")[1][:2500],
    "WIRED: the worker's qualify route passes the ITEM OWNER's lessons")
 ck("def autopilot_lessons(user: str = Depends(require_user))" in main
    and "def autopilot_lessons_forget(req: LessonForgetReq, user: str = Depends(require_user))" in main,

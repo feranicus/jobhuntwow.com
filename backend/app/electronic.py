@@ -373,7 +373,7 @@ def cover_shape(path: str, name: str, lang: str = "en", region_note: str = "") -
     after = txt[i + 1 + len(nums):]
     if region_note:
         if not after or not after[0].startswith(region_note[:60]):
-            out.append("his US/Canada paragraph does not follow the five reasons")
+            out.append("his own paragraph (US/Canada or his company) does not follow the five reasons")
         else:
             after = after[1:]
     expect_tail = [L["closing"], str(name or "").strip()]
@@ -1052,12 +1052,22 @@ async def generate(req: GenerateReq, _user: str = Depends(require_user)):
     # A US OR CANADIAN JOB (his rule, 2026-12-19): his own paragraph - CyberGod LLC in Delaware, the US
     # companies he worked for, based in Germany, B2B freelancer since 2019, US/Canadian hours, no visa needed -
     # is PRINTED BY CODE in the letter, word for word from candidate.md `## us_presence` (us_cover_letter_note).
-    from . import usjob as _us
+    from . import usjob as _us, coverguard as _cg, jd_ingest as _ji
+    _was = str(jd.get("company") or "")
+    jd["company"] = await _ji.employer_name(_was, str(jd.get("url") or ""))
+    if jd["company"] != _was:
+        runlog.line(rid, "[employer] the posting names %s (the link said only %r)" % (jd["company"], _was))
     na = _us.north_america(str(jd.get("location") or ""), str(jd.get("text") or ""), str(jd.get("title") or ""))
     region_note = (_us.presence(ptxt).get("us_cover_letter_note", "") if na else "").strip()
     if na:
         runlog.line(rid, "[region] %s job - %s" % (na, "his US/Canada paragraph is printed in the letter" if region_note
                                                        else "NO us_cover_letter_note in the profile - nothing printed"))
+    # OUTSIDE THE EU HE WORKS THROUGH HIS OWN COMPANY (26 Dec 2026): his paragraph, by code. A model had written "I do not hold UK right to work" instead.
+    b2b = "" if na or not lang.startswith("en") else _cg.b2b(str(jd.get("location") or ""), str(jd.get("text") or ""), str(jd.get("title") or ""))
+    if b2b:
+        region_note = _us.presence(ptxt, "b2b_presence").get("b2b_cover_letter_note", "").strip()
+        runlog.line(rid, "[region] %s job - %s" % (b2b, "his paragraph about his own company is printed in the letter" if region_note
+                                                        else "NO b2b_cover_letter_note in the profile - nothing printed"))
     jd_for_models = dict(jd, _lang=lang, _signature=sig, _signature_translate=sig_translate, _region_note=region_note)
     con = await RC.tailor(ptxt, jd_for_models, cover_format=req.cover_format, on_event=_chain_event)
     runlog.progress(rid, 70, "documents drafted, audited and revised")
@@ -1066,6 +1076,9 @@ async def generate(req: GenerateReq, _user: str = Depends(require_user)):
     sig_pair = doclang.split_reason(sig) if (sig and not sig_translate) else None
     if sig_pair:
         cover = fix_first_reason(cover, sig_pair)
+    cover, _gone = _cg.clean(cover, lang, first_is_his=bool(sig_pair))
+    for _g in _gone:
+        runlog.line(rid, "[letter] taken out or ended properly: %s" % _g)
 
     errors = dict(con["errors"])
     if not con["resume"] and not con["cover"]:
@@ -1236,6 +1249,8 @@ async def generate(req: GenerateReq, _user: str = Depends(require_user)):
         "language": lang,
         "region": na,
         "region_note_used": bool(region_note),
+        "b2b": b2b,
+        "cover_clean": 1,             # coverguard.clean has read this letter
         "baseline_sha": bl_sha,
         "baseline_roles": bl_roles_n,
         "region_contact": us_contact.get("location", ""),

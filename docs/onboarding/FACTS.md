@@ -359,7 +359,7 @@ Before the yes the owner's PC sends new `.env` lines and runs phase 7 below when
 
 Gate checks (website, 28): container_running, container_healthy, restart_count, no_published_ports, runs_as_nonroot, secret_not_baked_into_image, api_health, api_auth, app_served, spa_shell, spa_assets_served, html_nocache, api_404_is_json, datadir_writable, data_persists, chat_stream_delivers, job_session_minted, job_completes, job_artifacts_rendered, auditor_not_author, engine_fresh, image_is_current, frontend_fresh, events_written, probe_paths_are_refused, security_alert_fires, disk, memory.
 
-Gate checks (agent, 15): ap_browser_healthy, ap_stagehand_healthy, ap_worker_running, ap_bot_running, ap_no_restarts, ap_cdp_answers, ap_stagehand_health, ap_novnc_local, ap_novnc_vpc, ap_novnc_not_public, ap_worker_has_token, ap_worker_graph_builds, ap_engine_imports, ap_tailscale_up, ap_pool_ready.
+Gate checks (agent, 16): ap_browser_healthy, ap_stagehand_healthy, ap_worker_running, ap_bot_running, ap_no_restarts, ap_cdp_answers, ap_stagehand_health, ap_novnc_local, ap_novnc_vpc, ap_novnc_not_public, ap_worker_has_token, ap_worker_graph_builds, ap_engine_imports, ap_forms_replayed, ap_tailscale_up, ap_pool_ready.
 
 ### 8.2 The test battery
 

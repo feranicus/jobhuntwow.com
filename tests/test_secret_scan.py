@@ -353,6 +353,42 @@ check(not sweep,
 
 # ---- 5. the real secrets are NOT tracked ------------------------------------------------------
 NEVER = ("gmail_sa.json", ".env", "agent/.env", "userdata/atscreds.json")
+# HIS REAL MAILBOX PASSWORD STOOD IN A SELFTEST OF A PUBLIC REPO FOR FOUR MONTHS (found 26 Dec 2026): no scanner knows what HIS secrets look like, his own .env does.
+# Runs where the .env is, on his PC, before anything is pushed; new files count too. Only names are printed.
+def env_secrets(text: str) -> dict:
+    out = {}
+    for ln in text.splitlines():
+        k, _, v = ln.partition("=")
+        k, v = k.strip(), v.strip().strip("\"'")
+        if not k.startswith("#") and re.search(r"PASS|TOKEN|SECRET|KEY", k) and len(v) >= 8 and " " not in v:
+            out[k] = v
+    return out
+
+
+def env_leaks(secrets: dict, paths: list, read) -> list:
+    return sorted("%s in %s" % (k, f) for f in paths for body in [read(f)] for k, v in secrets.items() if v.encode() in body)
+
+
+def _bytes(f: str) -> bytes:
+    try:
+        with open(os.path.join(ROOT, f), "rb") as fh:
+            return fh.read()
+    except OSError:
+        return b""
+
+
+_s = env_secrets("A_PASS='Not-real-77'\nX=1\n#B_TOKEN=commented1\nC_KEY=short")
+check(_s == {"A_PASS": "Not-real-77"}, "the .env reader takes secrets only", str(sorted(_s)))
+check(env_leaks(_s, ["a", "b"], lambda f: b"x Not-real-77 y" if f == "b" else b"") == ["A_PASS in b"], "and a leaked value is found, by name")
+_mine = {}
+for _f in (".env", os.path.join("agent", ".env")):
+    _mine.update(env_secrets(_bytes(_f).decode("utf-8", "replace")))
+if _mine:
+    _new = subprocess.run(["git", "ls-files", "-z", "-o", "--exclude-standard"], cwd=ROOT, capture_output=True).stdout.decode("utf-8", "replace").split("\0")
+    _hit = env_leaks(_mine, sorted(set(list(files) + [x for x in _new if x])), _bytes)
+    check(not _hit, "no value of his own .env stands in a file that goes to GitHub (%d values)" % len(_mine), "; ".join(_hit))
+else:
+    print("  --   his own .env is not in this checkout: NOT MEASURED here, it is measured on his PC before the push")
 leaked = [f for f in files if os.path.basename(f) in NEVER or f.endswith("/.env")]
 check(not leaked, "no real credential file is tracked by git", leaked or "none")
 

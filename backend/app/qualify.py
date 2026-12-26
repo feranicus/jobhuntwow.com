@@ -265,7 +265,7 @@ async def qualify(title: str, company: str, jd: str, profile: str, ask=None, jev
     # WHAT HE TAUGHT IT BY REJECTING (2026-12-20, lessons.py, every account its own): a skill he said he
     # lacks ("I do not know SAP") in the new TITLE -> rejected in his words, by code, before any model.
     from . import lessons as _les
-    lr = _les.title_reason(lessons, title)
+    lr = _les.title_reason(lessons, title, location)
     if lr:
         return dict(tag, verdict="rejected", why=lr, rule="his lesson: " + lr, votes=[], domain=[], qv=QUALIFIER_V)
     # HIS STANDING RULES (2026-12-20, his account only): consultant roles, Eastern Europe and LATAM, a stated

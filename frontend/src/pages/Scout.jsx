@@ -176,6 +176,8 @@ const AP_STATE = { qualified: "#0d9488", applied: "#16a34a", rejected: "#64748b"
 // ONE BUTTON PER LOG (2026-12-11, his order): the server keeps each file; nothing here is parsed.
 const AP_LOGS = [
   ["failures", "Failed forms", "every job that was not sent: why, a recording of its form (what it asks, what stayed empty) and the engine's last lines"],
+  ["alt_email", "Alt email sent", "every application that went to the company by email because its form could not be sent: to whom, when, came back or not - and why the others got none"],
+  ["whyno", "What it learned", "the daily study of the jobs you rejected: why, which new rules, what it took off your waiting list"],
   ["candidate", "candidate.md", "your profile exactly as Electronic uses it on every form right now - every answer it learned is in it"],
   ["answers", "Learned answers", "everything you answered on Telegram, remembered for every future form (candidate.md stays yours)"],
   ["cost", "Run cost", "what the last run cost: models by phase, the twin droplet's hours, per job and per application"],
@@ -375,12 +377,12 @@ function AutopilotPanel({ runId, count, sourcesButton }) {
       const p = await postJSON("/api/autopilot/lowpay?dry_run=true", {});
       const ex = (p.examples || []).slice(0, 6).map((e) => `- ${txt(e.title)}: ${txt(e.why)}`).join("\n");
       if (!(Number(p.rejected) || Number(p.cards) || Number(p.rescore))) { setMsg("Low Pay Reject: nothing to reject or re-score"); return; }
-      if (!confirm(`Low Pay Reject:\n${Number(p.low_pay)} rejected as LOW PAY, ${Number(p.hybrid)} as HYBRID, ${Number(p.learned) || 0} as LIKE A JOB YOU REJECTED`
+      if (!confirm(`Low Pay Reject:\n${Number(p.low_pay)} rejected as LOW PAY, ${Number(p.hybrid)} as HYBRID, ${Number(p.technical) || 0} as TOO TECHNICAL, ${Number(p.language) || 0} in a LANGUAGE you do not speak, ${Number(p.learned) || 0} as LIKE A JOB YOU REJECTED`
         + ` (${Number(p.cards)} of them Pipeline cards from the Tailor page).\n`
         + `${Number(p.rescore)} job(s) whose posting was never read are re-scored with the same rules (nothing is sent).`
         + (ex ? `\n\nFor example:\n${ex}` : ""))) return;
       const r = await postJSON("/api/autopilot/lowpay", {});
-      setMsg(`Low Pay Reject: ${Number(r.low_pay)} low pay, ${Number(r.hybrid)} hybrid, ${Number(r.learned) || 0} like a job you rejected; ${Number(r.rescore)} re-scored.`);
+      setMsg(`Low Pay Reject: ${Number(r.low_pay)} low pay, ${Number(r.hybrid)} hybrid, ${Number(r.technical) || 0} too technical, ${Number(r.language) || 0} in a language you do not speak, ${Number(r.learned) || 0} like a job you rejected; ${Number(r.rescore)} re-scored.`);
       setS(await getJSON(statusUrl()));
     } catch (e) { setMsg(txt(e?.message || e)); }
   };
@@ -523,7 +525,7 @@ function AutopilotPanel({ runId, count, sourcesButton }) {
               : txt(viewText)}</pre>
           <div className="row" style={{ gap: 6, flexWrap: "wrap", alignItems: "center", margin: "10px 0 4px" }}>
             <span className="page-sub" style={{ margin: 0 }}>Results:</span>
-            {[["", "all"], ["qualified", "qualified, waiting"], ["applied", "applied"], ["needs_human", "needs you"], ["hold", "on hold"], ["failed", "failed"], ["rejected", "rejected"]].map(([k, label]) => (
+            {[["", "all"], ["qualified", "qualified, waiting"], ["applied", "applied"], ["needs_human", "needs you"], ["hold", "on hold"], ["failed", "failed"], ["rejected", "rejected"], ...(s.main ? [["alt_email", "alt email sent"]] : [])].map(([k, label]) => (
               <button key={k || "all"} className={`btn sm ${filter === k ? "" : "ghost"}`} onClick={() => { setFilter(k); setPage(0); }}>
                 {label}{k ? ` (${Number((s.recent_counts || {})[k]) || 0})` : ""}</button>))}
             {/* TWO TRACKS (2026-12-18): contracts are scored on their own rubric and bar - see them apart */}
@@ -546,7 +548,10 @@ function AutopilotPanel({ runId, count, sourcesButton }) {
                 return (
                 <tr key={txt(r.id)} style={{ borderTop: "1px solid #e2e8f0" }}>
                   <td><a href={/^https?:\/\//.test(txt(r.url)) ? txt(r.url) : "#"} target="_blank" rel="noopener noreferrer">{txt(r.title)}</a> - {txt(r.company)}
-                    {txt(f.track) === "contract" || txt(f.region) ? <span className="tag" title={txt(f.region) ? "a North American job: scored as remote B2B work from Germany through CyberGod LLC" : "scored on the contract track"} style={{ marginLeft: 6 }}>{txt(f.label) || "Contract"}</span> : null}</td>
+                    {txt(f.track) === "contract" || txt(f.region) ? <span className="tag" title={txt(f.region) ? "a North American job: scored as remote B2B work from Germany through CyberGod LLC" : "scored on the contract track"} style={{ marginLeft: 6 }}>{txt(f.label) || "Contract"}</span> : null}
+                    {r.alt_email ? <span className="tag" style={{ marginLeft: 6, color: txt(r.alt_email.state) === "bounced" ? "#b91c1c" : "#0d9488" }}
+                      title={`sent ${new Date(Number(r.alt_email.ts) * 1000).toLocaleString()}, ${r.alt_email.guessed ? "guessed address" : "address in the posting"}`}>
+                      {txt(r.alt_email.state) === "bounced" ? "email came back" : "alt email"}: {txt(r.alt_email.to)}</span> : null}</td>
                   <td style={{ whiteSpace: "nowrap" }}><Label color={fitColor(f)} word={txt(f.short) || "-"}
                     tip={txt(f.why)} onClick={() => openJob(r.id)} /></td>
                   <td style={{ whiteSpace: "nowrap" }}><Label color={resColor(res, r.state)} word={txt(res.short) || "-"}
@@ -1033,9 +1038,10 @@ function ContractTerms() {
 // skill terms code now rejects on, and a Forget button - a lesson he cannot see or undo is not his.
 function Lessons() {
   const [rows, setRows] = useState(null);
+  const [rules, setRules] = useState([]);
   const [msg, setMsg] = useState("");
   const load = async () => {
-    try { const r = await getJSON("/api/autopilot/lessons"); setRows(Array.isArray(r.lessons) ? r.lessons : []); }
+    try { const r = await getJSON("/api/autopilot/lessons"); setRows(Array.isArray(r.lessons) ? r.lessons : []); setRules(Array.isArray(r.rules) ? r.rules : []); }
     catch (e) { setMsg(txt(e?.message || e)); }
   };
   useEffect(() => { load(); }, []);
@@ -1043,11 +1049,25 @@ function Lessons() {
     try { await postJSON("/api/autopilot/lessons/forget", { key: txt(k) }); await load(); setMsg("forgotten"); }
     catch (e) { setMsg(txt(e?.message || e)); }
   };
+  const study = async () => {
+    try { const r = await postJSON("/api/autopilot/lessons/study", {}); setMsg(r.ok ? "Started. It opens the links of your rejected jobs; the result is in the log \"What it learned\" in a few minutes." : txt(r.why)); }
+    catch (e) { setMsg(txt(e?.message || e)); }
+  };
+  const flip = async (r) => {
+    try { await postJSON("/api/autopilot/lessons/rule", { kind: txt(r.kind), value: txt(r.value), off: !r.off }); await load(); }
+    catch (e) { setMsg(txt(e?.message || e)); }
+  };
   if (!rows) return <div className="card" style={{ marginBottom: 14 }}>{msg || "loading what Electronic learned…"}</div>;
   return (
     <div className="card" style={{ marginBottom: 14 }}>
       <b>What Electronic learned from your rejections ({rows.length})</b>
       <p className="page-sub" style={{ margin: "4px 0 10px" }}>Reject a job with a reason (Pipeline, the job screen, the chat or Telegram) and it is learned. A skill you say you do not have ("I do not know SAP") rejects new jobs with that word in the TITLE, by code. Every reason is also shown to the scoring models, so similar jobs score low. "The employer rejected me" teaches nothing - that is their answer, not your fit.</p>
+      <button className="btn sm" onClick={study} title="runs by itself every day at 03:40 UTC">Study my rejections now</button>
+      {rules.map((r) => (
+        <div key={`${txt(r.kind)}-${txt(r.value)}`} className="row" style={{ gap: 10, alignItems: "center", padding: "4px 0", opacity: r.off ? 0.5 : 1 }}>
+          <span style={{ flex: 1 }}><b>Rule: no {txt(r.value)}</b> · from {Number(r.n) || 0} jobs you rejected, for example {(r.examples || []).map(txt).join("; ")}</span>
+          <button className="btn sm ghost" onClick={() => flip(r)}>{r.off ? "Switch on" : "Switch off"}</button>
+        </div>))}
       {rows.length === 0 && <p className="page-sub">Nothing yet.</p>}
       {rows.map((r) => (
         <div key={txt(r.key)} className="row" style={{ gap: 10, alignItems: "center", padding: "4px 0", borderTop: "1px solid var(--line, #eee)" }}>

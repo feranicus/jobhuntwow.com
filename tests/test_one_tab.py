@@ -182,7 +182,7 @@ def boom(u, h):
 
 ck(w.board_exit(IT, open_=boom)[0] == "", "a broken page is no answer, never an exception")
 w.call = lambda *a, **k: {"url": "", "why": "not in our ATS index"}
-w._press_apply, w.xray = (lambda u, h: (FORM, "Acme " + PM)), (lambda *a, **k: "wrong")
+w._press_apply, w.xray = (lambda u, h, **k: (FORM, "Acme " + PM)), (lambda *a, **k: "wrong")
 ck(w.employer_posting(IT)[0] == FORM, "tried before the web search")
 w.employer_posting, w._language_veto = (lambda it: ("", "nothing found")), (lambda *a: "")
 rep, ran = [], []

@@ -254,6 +254,14 @@ try:
     async def _start_application_digest():
         import asyncio as _aio
         _aio.create_task(_digest.scheduler())
+
+    # WHY HE SAID NO (26 Dec 2026): once a day, 03:40 UTC, his rejections are studied (whyno.py)
+    from . import whyno as _whyno
+
+    @app.on_event("startup")
+    async def _start_whyno():
+        import asyncio as _aio
+        _aio.create_task(_whyno.scheduler())
 except Exception as _e:      # observability must NEVER stop the app from booting
     print('{"evt":"telemetry_init","result":"error","err":"%s"}' % repr(_e)[:160], flush=True)
 
@@ -790,6 +798,8 @@ class WorkerReq(BaseModel):
     profile: str = ""
     cover_format: str = "letter"
     fresh: bool = False                 # the first claim after the worker started
+    epoch: int = 0                      # which claim this report belongs to (fencing); 0 = an older worker
+    kind: str = ""                      # the kind of failure, decided by episodes.py on the worker
 
 
 def require_worker(request: Request) -> str:
@@ -818,7 +828,7 @@ def _ap_scoped(ident: str, item_id: str) -> dict:
 
 def _ap_item_held(req: "WorkerReq", ident: str = "main") -> dict:
     it = _ap_scoped(ident, req.item)
-    if it.get("state") != "working" or it.get("worker") != req.worker[:60]:
+    if it.get("state") != "working" or it.get("worker") != req.worker[:60] or (req.epoch and req.epoch != int(it.get("epoch") or 0)):
         raise HTTPException(status_code=409, detail="this worker does not hold that item")
     return it
 
@@ -1117,7 +1127,7 @@ def autopilot_resolve(req: WorkerReq, _w: str = Depends(require_worker)):
     """The employer's OWN posting for a job a board listed - from our ATS index (resolve.py)."""
     from . import resolve as _rs
     it = _ap_item_held(req, _w)
-    return _rs.employer_posting(it.get("title", ""), it.get("company", ""))
+    return _rs.employer_posting(it.get("title", ""), it.get("company", ""), location=it.get("location", ""))
 
 
 @app.post("/api/autopilot/worker/pause")
@@ -1190,7 +1200,7 @@ def autopilot_home(req: WorkerReq, _w: str = Depends(require_worker)):
 def autopilot_report(req: WorkerReq, _w: str = Depends(require_worker)):
     from . import autopilot as _ap
     _ap_scoped(_w, req.item)
-    return _ap.report(req.worker, req.item, req.state, req.stage, req.why, req.score, req.job_id, req.line)
+    return _ap.report(req.worker, req.item, req.state, req.stage, req.why, req.score, req.job_id, req.line, epoch=req.epoch, kind=req.kind)
 
 
 @app.post("/api/autopilot/worker/qualify")
@@ -1211,7 +1221,17 @@ async def autopilot_qualify(req: WorkerReq, _w: str = Depends(require_worker)):
     return await _q.qualify(it.get("title", ""), it.get("company", ""), req.jd_text, prof,
                             engagement_mode=mode, location=it.get("location", ""),
                             owner_rules=_ap.is_main(it.get("owner", "")),
-                            lessons=_lessons_for(it.get("owner", "")))
+                            lessons=_focus(prof, _lessons_for(it.get("owner", ""))))
+
+
+def _focus(prof: str, lessons: dict) -> dict:
+    """What he looks for NOW (candidate.md ## job_focus), in front of every scoring model."""
+    from . import usjob as _us
+    f = _us.presence(prof, "job_focus")
+    if not f:
+        return lessons
+    return dict(lessons or {}, block="\n\nWHAT HE LOOKS FOR NOW, in his words. It OVERRIDES the calibration above. WANTS: %s. DOES NOT WANT (score 3 or lower): %s." % (
+        f.get("wants", "-"), f.get("does_not_want", "-")) + str((lessons or {}).get("block") or ""))
 
 
 def _lessons_for(owner: str) -> dict:
@@ -1282,7 +1302,38 @@ def electronic_rebuild_log(user: str = Depends(require_user)):
 def autopilot_lessons(user: str = Depends(require_user)):
     """What Electronic learned from HIS rejections (each account sees only its own)."""
     from . import lessons as _les
-    return {"lessons": _les.list_for(user)}
+    from . import whyno as _w
+    return {"lessons": _les.list_for(user), "rules": _w.rules_for(user, off=True)}
+
+
+class RuleReq(BaseModel):
+    kind: str
+    value: str
+    off: bool = True
+
+
+@app.post("/api/autopilot/lessons/rule")
+def autopilot_lessons_rule(req: RuleReq, user: str = Depends(require_user)):
+    """He switches one learned rule off or on (each account only its own)."""
+    from . import whyno as _w
+    return {"ok": _w.switch(user, req.kind[:20], req.value[:80], req.off)}
+
+
+@app.post("/api/autopilot/lessons/study")
+async def autopilot_lessons_study(user: str = Depends(require_user)):
+    """The daily study of his rejections, now. His account only; it runs in the background and writes the log "What it learned"."""
+    import asyncio as _aio
+    from . import autopilot as _ap, whyno as _w
+    if not _ap.is_main(user):
+        raise HTTPException(status_code=403, detail="the study runs on the main account")
+    if _w._BUSY.locked():
+        return {"ok": False, "why": "a study is running already"}
+    _STUDY.append(_aio.create_task(_w.run()))
+    del _STUDY[:-3]
+    return {"ok": True}
+
+
+_STUDY: list = []                # a task nobody holds can be collected while it runs
 
 
 @app.post("/api/autopilot/lessons/forget")

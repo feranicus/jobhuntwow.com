@@ -21,7 +21,7 @@ def ck(c, m, d=""):
 
 try:
     import playwright.async_api  # noqa: F401
-    HAVE = bool(os.getenv("JHW_CHROMIUM"))
+    HAVE = os.path.exists(os.getenv("JHW_CHROMIUM", "") or "-")
 except Exception:
     HAVE = False
     a_, b_ = types.ModuleType("playwright"), types.ModuleType("playwright.async_api")

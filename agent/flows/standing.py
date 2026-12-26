@@ -111,7 +111,9 @@ def written_in(text: str, lang: str = "french") -> bool:
 # the title never NAMED the language. French postings carry the gender marker H/F or F/H and French role words.
 FR_TITLE = re.compile(r"(?i)(\(?\b[hf]\s*/\s*[fh](\s*/\s*x)?\b\)?|\bchef(fe)? de (projet|programme|produit)\b|"
                       r"\bcharg(é|e)e? (de|d')|\bconfirm(é|e)e?\b|\bresponsable (de|d'|du|des)\b|\bing(é|e)nieur\b|"
-                      r"\bdirect(eur|rice) de\b|\bgestionnaire de\b|\bstage\b.*\bh/f\b)")
+                      r"\bdirect(eur|rice) de\b|\bgestionnaire de\b|\bstage\b.*\bh/f\b|"
+                      # "Project Manager - CDI Paris" (26 Dec 2026): CDI / CDD are the French contract kinds; CDI is also a Java and a hospital word
+                      r"(?-i:\b(CDI|CDD)\b)(?!.*(?:java|clinical|documentation|developer|nurse|specialist))|\ben alternance\b)")
 
 
 def title_in_french(title: str) -> bool:
@@ -403,6 +405,8 @@ def _selftest() -> int:
        "his Tomco job (2026-12-14, page unreadable): a French TITLE is a French posting")
     ck(language_veto("Chef de projet Salesforce H/F", "", ["french"]) and language_veto("Stage Project manager Flexibilité - Data & Analytics H/F", "", ["french"]),
        "H/F and 'Chef de projet' titles are French postings")
+    ck(language_veto("Project Manager - CDI Paris - Theodo Cloud", "", ["french"]) == "Posting in French" and language_veto("CDI Specialist, Clinical Documentation", "", ["french"]) == "",
+       "CDI is a French contract, not a hospital")
     ck(language_veto("Technical Project Manager", "", ["french"]) == "" and language_veto("Chef de projet IT", "", []) == "",
        "an English title passes; with French not avoided a French title passes too")
     ck(mentioned_languages("this job should be rejected its in French") == ["french"], "his complaint names French")

@@ -149,7 +149,7 @@ _EXACT = [
     (r"(title|salutation|anrede|prefix|title / salutation)", ("title_salutation",)),
     (r"preferred (first )?name|(preferred |nick)?name you go by|rufname", ("preferred_first_name",)),
     (r"preferred (last|family) ?name", ("preferred_last_name",)),
-    (r"(confirm|re-?enter|repeat|verify)( your)? e-?mail( address)?|e-?mail( address)? (confirmation|again)|e-?mail bestätigen", ("email",)),
+    (r"(confirm|re-?enter|re-?type|repeat|verify)( your)? e-?mail( address)?|e-?mail( address)? (confirmation|again)|e-?mail( ?-?adresse)? (bestätigen|wiederholen|erneut eingeben)", ("email",)),
     (r"(date of birth|birth ?date|geburtsdatum|dob)( \(.*\))?", ("date_of_birth",)),
     (r"((highest|latest) )?(level of )?(degree|education)( level| obtained| completed| type)?|(highest|höchster) .{0,30}(education|degree|abschluss)", ("highest_degree",)),
     (r"(school|university|college|institution)( ?(/|or) ?(school|university|college|institution))*( name)?|name of (school|university|institution)|hochschule|universität", ("school",)),
@@ -173,7 +173,7 @@ _EXACT = [
     (r"(city|town|current city|city of residence|wohnort|stadt|ort)", ("city",)),
     (r"county", ("county",)),
     (r"(state|province|state ?/ ?province|state or province|region|bundesland|administrative area)", ("state_region",)),
-    (r"(country|country of residence|land|current country|country/region|which country do you (live|reside) in)", ("country",)),
+    (r"(country|country of residence|land|land/region|land / region|current country|country/region|which country do you (live|reside) in)", ("country",)),
     (r"(zip|postal)( ?/? ?(code|zip|postal))*|plz|postleitzahl", ("postal_code",)),
     (r"(street )?address( line)?( 1)?|street( and (house )?number)?|straße( und hausnummer)?|anschrift", ("address_line",)),
     (r"(location|current location|location \(city\)|where are you (currently )?(located|based))", ("city",)),
@@ -407,6 +407,11 @@ def answer(question: str, options: list | None = None, employer: str = "", facts
         return out(fact("worked_for_company_before", "former_employee_of_company"), "not in his work history")
     if re.search(r"\b(sms|text messages?|text you)\b", q) and options and re.search(r"permission|consent|agree|opt|receive|may we", q):
         return out("No", "no text messages")          # refusing is always allowed; nobody gets his number for that unasked
+    if options and re.search(r"profile visible|visibility of (my|your) profile|who (can|may) (see|view|find) (my|your) profile", q):
+        only = [o for o in options if re.search(r"\bonly\b.{0,60}appl(y|ied)", norm(o))]
+        return (only[0], "his profile: the jobs he applies to") if len(only) == 1 else ("", "")
+    if re.search(r"country.{0,25}\b(residence|reside|you live)", q) and facts.get("country"):
+        return out(str(facts["country"]), "the country he lives in")      # also on a US form: a country is not his company's state
     if APPLIED.search(q):
         return out(fact("previously_applied"), "applied before")
     if GOV.search(q):

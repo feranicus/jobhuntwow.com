@@ -118,9 +118,39 @@ def stale_reasons(manifest: dict, card: dict) -> list:
         na = ""
     if not na and m.get("region") == "US" and m.get("region_contact"):
         out.append("made with his US address, but this is not a US job")
+    if not na and card.get("_b2b_note") and not m.get("region_note_used") and str(m.get("language") or "en").startswith("en"):
+        from . import coverguard as _cg
+        far = _cg.b2b(loc, str(card.get("jd_text") or ""), str(card.get("title") or jd.get("title") or ""))
+        if far:
+            out.append("a %s job without his paragraph about his own company" % far)
+    out += [x for x in card.get("_letter") or []]
     if na and m.get("region_check") != "ok":
         out.append("a %s job without his US paragraph and US address" % na)
     return out
+
+
+_READ: dict = {}                 # (file, mtime) -> what is wrong with that letter
+
+
+def letter_defects(owner: str, job_id: str, m: dict, his: list) -> list:
+    """A LETTER WRITTEN BEFORE 26 DEC 2026 was never checked for what it says against him: its own file is read, once."""
+    from . import coverguard as _cg, electronic as _el
+    if (m or {}).get("cover_clean"):
+        return []
+    try:
+        d = _el.job_dir(owner, job_id)
+        f = next((x for x in m.get("files") or [] if str(x).startswith("cover_letter") and str(x).endswith(".docx")), "")
+        if not f:
+            return []
+        p = os.path.join(d, os.path.basename(f))
+        k = (p, os.path.getmtime(p))
+        if k not in _READ:
+            from docx import Document
+            _READ[k] = _cg.defects([x.text for x in Document(p).paragraphs], his=his)
+        return _READ[k]
+    except Exception as e:
+        _log(evt="rebuild_letter", result="not read", err=type(e).__name__)
+        return []
 
 
 def nameless(m: dict) -> bool:
@@ -332,6 +362,13 @@ def plan(owner: str) -> list:
     from . import baseline as _bl
     bsha = (_bl.info(owner) or {}).get("sha") or ""      # a NEW baseline makes every unsent card old
     out = []
+    try:
+        from . import usjob as _us
+        prof = profile_for(owner)
+        note, us_note = _us.presence(prof, "b2b_presence").get("b2b_cover_letter_note", ""), _us.presence(prof).get("us_cover_letter_note", "")
+    except Exception as e:
+        _log(evt="rebuild_notes", result="error", err=type(e).__name__)
+        note, us_note = "", ""
     for row in _t.rows(email=owner, limit=20000):
         jid = str(row.get("job_id") or "")
         if not jid or int(row.get("sent_ts") or 0) > 0 or _t.canon_stage(row.get("stage") or "tailored") != "tailored":
@@ -342,7 +379,8 @@ def plan(owner: str) -> list:
         m = _manifest(owner, jid)
         if _ap.MAYBE_SENT.search(str(it.get("why") or "")) and not (nameless(m) and "is not headed" in wrong_heading(owner, jid)):
             continue                                  # Submit was clicked: it may already be with the employer
-        card = dict(_t.get(jid) or row, _baseline_sha=bsha)
+        card = dict(_t.get(jid) or row, _baseline_sha=bsha, _b2b_note=note)
+        card["_letter"] = letter_defects(owner, jid, m, [note, us_note])
         why = stale_reasons(m, card)
         if why:
             out.append({"job_id": jid, "title": row.get("title") or "", "company": row.get("employer") or "",

@@ -2681,6 +2681,26 @@ async def _google_signin(page) -> bool:
         return False
 
 
+async def _google_session(page, mails: list) -> bool:
+    """HIS GOOGLE SESSION (26 Dec 2026): when e-mail and password did not get us in and the tenant has a Google button. No password is typed."""
+    if _GOOGLE_DEAD[0] or not await _has_role(page, "button", r"(sign in|continue) with google"):
+        return False
+    import google_in as GI
+    more = []
+    try:
+        import llm_driver as LD
+        more = LD._login_mails()
+    except Exception as e:
+        _log(f"    his other addresses could not be read ({type(e).__name__})")
+    ok, why = await GI.enter(page, [m for m in mails if m] + more, log=lambda t: _log("    " + t))
+    if not ok:
+        _GOOGLE_DEAD[0] = "live browser" in why or "refuses" in why or _GOOGLE_DEAD[0]
+        return False
+    if not await _through_gate(page):
+        await _regate(page)
+    return await _through_gate(page)
+
+
 async def _through_gate(page) -> bool:
     """Past the gate — and if we are AUTHENTICATED but on the wrong page, get back to the wizard.
 
@@ -2864,7 +2884,11 @@ async def _fill_auth_fields(page, email: str, password: str, verify=None) -> dic
             el = loc.first
             if not await el.is_visible():
                 return False
-            await el.click(timeout=ACTION_TIMEOUT)
+            # A BANNER OVER THE BOX took the click, 6 seconds each, eight times, twice: "email=False password=True" (wlt, 18 Dec). Focus needs no free sight.
+            try:
+                await el.click(timeout=1500)
+            except Exception:
+                await el.focus(timeout=1500)
             # Clear: Ctrl+A then Backspace (works on React better than fill(""))
             try:
                 await el.press("Control+a")
@@ -2907,6 +2931,11 @@ async def _fill_auth_fields(page, email: str, password: str, verify=None) -> dic
         except Exception:
             return False
 
+    # Strategy 0: Workday's own names, measured on the live sign-in page (26 Dec 2026)
+    for key, val, aid, secret in (("email", email, "email", False), ("password", password, "password", True), ("verify", verify, "verifyPassword", True)):
+        if val and await _write(page.locator("input[data-automation-id='%s']" % aid), val, secret=secret):
+            result[key] = True
+
     # Strategy 1: get_by_label
     pairs = [
         ("email", email, r"Email Address|E-?mail|User(name)?", False),
@@ -2915,6 +2944,8 @@ async def _fill_auth_fields(page, email: str, password: str, verify=None) -> dic
     if verify is not None:
         pairs.append(("verify", verify, r"Verify New Password|Confirm Password|Re-?enter|Verify Password", True))
     for key, val, rx, secret in pairs:
+        if result[key]:
+            continue
         try:
             if await _write(page.get_by_label(re.compile(rx, re.I)), val, secret=secret):
                 result[key] = True
@@ -3162,6 +3193,8 @@ async def _account(page, host, email, proposed_pw, filled) -> bool:
     # or MFA challenge we back out rather than typing GOOGLE_PASSWORD -- see _leave_idp().
     _google_only = (await _has_role(page, "button", r"sign in with google")
                     and not await _has_role(page, "button", r"sign in with email"))
+    if _google_only and await _google_session(page, [email, login_email, alt_email]):
+        filled.append("account:google-session"); return True
     if _google_only:
         _log("    this gate offers Google ONLY — trying the persisted session")
         await _click_role(page, "button", r"sign in with google", 2500)
@@ -3365,6 +3398,8 @@ async def _account(page, host, email, proposed_pw, filled) -> bool:
                     _save_account(host, email, proposed_pw)
                     filled.append("account:verified"); return True
 
+    if await _google_session(page, [email, login_email, alt_email]):
+        filled.append("account:google-session"); return True
     # RUNG 2 OF THE LADDER, BEFORE RUNG 3. Every deterministic path above has failed, so this is a
     # genuine stall -- exactly where a panel is cheap and a human is expensive. The three vendors see
     # the page INCLUDING the sign-in MODAL that owns it (the candidate's screenshot: a dialog over the

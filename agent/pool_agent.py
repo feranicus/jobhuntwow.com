@@ -235,6 +235,12 @@ def do_restart(req, env: dict, run=sh, post=None, done_path: str = "") -> tuple:
     ok, out = bool(cmds), "" if cmds else "unknown restart '%s' - nothing run" % what
     for c in cmds:
         rc, o = run(c, 300)
+        if rc != 0 and "unhealthy" in o and c[:2] == ["docker", "compose"]:
+            # ONE SLOW CHROME LEFT THE WHOLE STACK DOWN (26 Dec 2026, "container jhw-ap-browser is unhealthy"): the worker waits for a healthy browser,
+            # compose gave up, and nothing tried again. The browser alone once more, then everything that is not up yet.
+            run(["docker", "restart", next(("jhw-ap-" + x[4:] for x in c if x.startswith("jhw-slot") and x.endswith("-browser")), "jhw-ap-browser")], 120)
+            rc, o = run([x for x in c if x != "--force-recreate"], 300)
+            o = "the browser was slow, tried once more: " + o
         out += o
         ok = ok and rc == 0
         if rc != 0:
