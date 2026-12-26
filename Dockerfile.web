@@ -8,7 +8,7 @@
 # port here — the shared Caddy reaches this container by name over the shared network.
 
 # ------------------------------------------------------------------ stage 1: build the SPA
-FROM node:20-slim AS fe
+FROM node:26-slim AS fe
 WORKDIR /fe
 # THE COMMITTED LOCKFILE IS WHAT IS BUILT (2026-12-20): `npm ci` installs exactly package-lock.json and fails if
 # it disagrees with package.json - `npm install` could resolve something nobody audited. tests/test_vuln_floors.py
