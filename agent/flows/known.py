@@ -331,7 +331,7 @@ def _declared(q: str, facts: dict, options: list) -> str:
     if re.search(r"sexual|orientation|transgender", q):
         return ""
     if not options:                             # the one declaration that is plain text on many forms, in his words
-        return str(facts.get("pronouns") or facts.get("pronoun") or "") if re.search(r"pronoun", q) and "gender" not in q else ""
+        return str(facts.get("pronouns") or facts.get("pronoun") or "") if re.search(r"pronoun|pronomen", q) and "gender" not in q else ""
     for rx, keys in _DECL:
         if re.search(rx, q):
             v = next((str(facts[k]) for k in keys if facts.get(k)), "")

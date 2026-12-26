@@ -138,7 +138,7 @@ _CODEGEN_SIG = re.compile(
 
 
 def _is_codegen(txt: str) -> bool:
-    return bool(_CODEGEN_SIG.search(txt or ""))
+    return bool(_CODEGEN_SIG.search(txt or "")) and "JHW-INVENTED-VALUES" not in (txt or "")      # recorder.py: an invented person's answers
 
 
 def _unesc(s: str) -> str:

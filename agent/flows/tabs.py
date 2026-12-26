@@ -23,7 +23,7 @@ def other_job(want: str, heads: list) -> str:
     """PURE. The headline that names a DIFFERENT job, or ''. Only a headline that reads like a job title and shares less than half of
     his job's words counts; "Apply now", the company's name or no headline at all say nothing."""
     w = set(words(want))
-    if not w:
+    if len(w) < 2:                               # "PM", "Projektleiter": one word is no evidence against a page
         return ""
     jobs = [h for h in heads or [] if ROLE_RX.search(h) and len(h) <= 120]
     if not jobs or any(len(w & set(words(h))) * 2 >= len(w) for h in jobs):
@@ -71,7 +71,10 @@ async def follow(ctx, page, before, label: str, title: str, filled: bool, log=pr
         note = "it opened an information page; the form is on this page"
     else:
         o = other_job(title, await _heads(tab))
-        if o:
+        # HIS OWN POSTING'S APPLY LINK IS RIGHT, whatever the employer calls the job there ("Projektleiter" -> "Project Manager")
+        w = set(words(title))
+        ours = any(len(w & set(words(h))) * 2 >= len(w) for h in await _heads(page)) if w else False
+        if o and not (ours and APPLY_RX.search(label or "")):
             note = "it opened ANOTHER JOB (%s)" % o[:80]
     if note:
         await _close(tab, log)

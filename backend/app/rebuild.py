@@ -116,6 +116,8 @@ def stale_reasons(manifest: dict, card: dict) -> list:
         na = _us.north_america(loc, str(card.get("jd_text") or ""), str(card.get("title") or jd.get("title") or ""))
     except Exception:
         na = ""
+    if not na and m.get("region") == "US" and m.get("region_contact"):
+        out.append("made with his US address, but this is not a US job")
     if na and m.get("region_check") != "ok":
         out.append("a %s job without his US paragraph and US address" % na)
     return out
@@ -143,7 +145,33 @@ def headed(top: str, name: str) -> bool:
     when they are little more than the name: a sentence that mentions him is no heading."""
     flat = lambda s: re.sub(r"\W+", "", str(s).lower())  # noqa: E731
     n, lines = flat(name), [flat(x) for x in str(top or "").splitlines() if flat(x)][:4]
-    return bool(n) and any(x.startswith(n) and (k == 0 or len(x) <= len(n) + 40) for k, x in enumerate(lines))
+    if n and any(x.startswith(n) and (k == 0 or len(x) <= len(n) + 40) for k, x in enumerate(lines)):
+        return True
+    # "Example Eva", "EXAMPLE, Eva Maria": every part of the name opens the page, in any order
+    parts = [flat(w) for w in str(name or "").split() if len(flat(w)) >= 3]
+    return len(parts) >= 2 and bool(lines) and all(w in lines[0][:len(n) + 12] for w in parts)
+
+
+NOT_A_NAME = re.compile(r"\d|@|certif|practition|candidate|expertise|summary|experience|profile|resume|curriculum|skills|manager|engineer|professional|"
+                        r"consultant|developer|architect|director|specialist|application|letter", re.I)
+
+
+def names_of(owner: str, job_id: str) -> list:
+    """Every spelling of this person's name we hold: the profile, the baseline CV, this search's own CV, and what the Tailor wrote on this
+    card when it reads like a person. 26 Dec: 23 applications were refused because only the first one counted."""
+    from . import electronic as _el, baseline as _bl, autopilot as _ap
+    out = [his_name(owner)]
+    try:
+        texts = [(_bl.get(owner) or {}).get("text") or ""]
+        with _ap._con() as c:
+            for r in c.execute("SELECT DISTINCT id, campaign FROM items WHERE job_id=? AND owner=? LIMIT 3", (job_id, owner)).fetchall():
+                texts.append(str(((_ap.baseline_of(_ap.baseline_campaign(r["campaign"], r["id"])) or {}).get("resume") or {}).get("text") or ""))
+        out += [str(_el._basics(t).get("name") or "") for t in texts if t]
+    except Exception as e:
+        _log(evt="rebuild_name", result="error", err="%s: %s" % (type(e).__name__, str(e)[:120]))
+    h = _manifest(owner, job_id).get("header")
+    out.append(str(h.get("name") or "") if isinstance(h, dict) else "")
+    return [n for k, n in enumerate(out) if n.strip() and n not in out[:k] and (k == 0 or (2 <= len(n.split()) <= 5 and not NOT_A_NAME.search(n)))]
 
 
 def wrong_heading(owner: str, job_id: str, name: str = "") -> str:
@@ -151,11 +179,11 @@ def wrong_heading(owner: str, job_id: str, name: str = "") -> str:
     not proof: Planet got a CV headed "AWS Certified Cloud Practitioner" six days after that fault was "fixed"."""
     from . import electronic as _el
     from pypdf import PdfReader
-    name = name or his_name(owner)
-    if not name:
+    known = [name] if name else (names_of(owner, job_id) if his_name(owner) else [])
+    if not known:
         return "his name is not known here, so the documents cannot be checked"
     d = _el.job_dir(owner, job_id)
-    names = sorted(os.listdir(d)) if os.path.isdir(d) else []
+    names = _files(owner, job_id)
     for kind in ("resume", "cover_letter"):
         hit = [f for f in names if f.startswith(kind) and f.endswith(".pdf")]
         if not hit:
@@ -165,15 +193,38 @@ def wrong_heading(owner: str, job_id: str, name: str = "") -> str:
                 top = PdfReader(os.path.join(d, f)).pages[0].extract_text() or ""
             except Exception as e:
                 return "%s cannot be read (%s)" % (f, type(e).__name__)
-            if not headed(top, name):
-                return "%s is not headed with his name but with '%s'" % (f, " ".join(top.split())[:60])
+            if not any(headed(top, n) for n in known):
+                return "'%s' is where his name belongs: %s is not headed with his name" % (" ".join(top.split())[:60], f)
     return ""
 
 
 def _files(owner: str, job_id: str) -> list:
     from . import electronic as _el
     d = _el.job_dir(owner, job_id)
-    return sorted(f for f in (os.listdir(d) if os.path.isdir(d) else []) if f.endswith((".pdf", ".docx")))
+    got = sorted(f for f in (os.listdir(d) if os.path.isdir(d) else []) if f.endswith((".pdf", ".docx")))
+    # THE CARD'S OWN FILES: an older numbered copy left beside them was checked, and could have been the one that is sent
+    mine = [f for f in got if f in {os.path.basename(str(x)) for x in _manifest(owner, job_id).get("files") or []}]
+    return mine if all(any(f.startswith(k) and f.endswith(".pdf") for f in mine) for k in ("resume", "cover_letter")) else got
+
+
+REFUSED = re.compile(r"documents are not right \(.*(not headed|name is not known)", re.I)
+
+
+def release_refused(now=None) -> int:
+    """A JOB MY CHECK STOPPED GOES ON BY ITSELF once the check reads its files as right. Every account; sent and moved cards never."""
+    from . import autopilot as _ap, tracker as _t
+    n = 0
+    with _ap._con() as c:
+        rows = [dict(r) for r in c.execute("SELECT id, owner, job_id, why FROM items WHERE state='hold' AND job_id<>'' AND why LIKE '%documents are not right%'").fetchall()]
+    for r in rows:
+        card = _t.get(r["job_id"]) or {}
+        if not REFUSED.search(r["why"] or "") or int(card.get("sent_ts") or 0) or _t.canon_stage(card.get("stage") or "tailored") != "tailored":
+            continue
+        if wrong_heading(r["owner"], r["job_id"]) == "" and _ap.requeue("server", r["id"], "its documents are right - the check that stopped it was wrong"):
+            n += 1
+    if rows:
+        _log(evt="refused_released", held=len(rows), released=n)
+    return n
 
 
 def _put_aside(owner: str, job_id: str) -> None:
@@ -350,6 +401,24 @@ async def backfill_locations(owner: str) -> int:
         say(owner, "=== posting locations checked for %d card(s) that said only 'Remote' or nothing: %d now name a place"
             % (len(todo), changed))
     return changed
+
+
+def undo_wrong_us(owner: str) -> int:
+    """CARDS I CALLED AMERICAN BY MISTAKE (25 and 26 Dec): "United States" was written on a card that had said only "Remote", because the posting
+    mentions the USA. Where the posting is clearly from elsewhere the card says "Remote" again, and its US documents are redone. Unsent cards only."""
+    from . import tracker as _t, usjob as _us
+    n = 0
+    for row in _t.rows(email=owner, limit=20000):
+        jid = str(row.get("job_id") or "")
+        if str(row.get("location") or "").strip() != "United States" or int(row.get("sent_ts") or 0) or _t.canon_stage(row.get("stage") or "tailored") != "tailored":
+            continue
+        c = _t.get(jid) or row
+        if _us.elsewhere(str(c.get("jd_text") or ""), str(c.get("title") or "")) and not _us.us_host(str(c.get("jd_url") or "")):
+            _t.set_location(jid, "Remote")
+            _located.add(jid)
+            n += 1
+            say(owner, "      %s - %s is not a US job: the card says 'Remote' again" % (c.get("title", ""), c.get("employer", "")))
+    return n
 
 
 async def _read_posting(card: dict) -> tuple:
@@ -564,10 +633,12 @@ async def scheduler():
     while True:
         try:
             from . import autopilot as _ap
+            await asyncio.to_thread(release_refused)
             owners = set(_ap.USERS) | {o for o, s in _state.items() if s.get("requested")}
             for o in sorted(owners):
                 if o in _running:
                     continue
+                await asyncio.to_thread(undo_wrong_us, o)
                 await backfill_locations(o)          # a 'Remote' card may be a US job: ask its posting first
                 await asyncio.to_thread(refresh_names, o)     # a web address that is gone leaves the unsent documents
                 await asyncio.to_thread(report_nameless, o)
