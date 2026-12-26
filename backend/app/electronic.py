@@ -672,6 +672,104 @@ def baseline_get(_user: str = Depends(require_user)):
     return _bl.info(_user) or {}
 
 
+def _company_of(owner: str, job_id: str) -> tuple:
+    """(row, manifest, cover) of one card of THIS account. 404 for anybody else's, never a hint that it exists."""
+    from . import tracker as _tk
+    d, row = job_dir(owner, job_id), _tk.get(job_id) or {}
+    if row and str(row.get("email") or "").strip().lower() != str(owner or "").strip().lower():
+        row = {}
+    man, cover = {}, {}
+    for name in ("job.json", "tailored.json"):
+        try:
+            with open(os.path.join(d, name), encoding="utf-8") as fh:
+                got = json.load(fh) or {}
+        except (OSError, ValueError):
+            got = {}
+        if name == "job.json":
+            man = got
+        else:
+            cover = got.get("cover") or {}
+    if not row and not man:
+        raise HTTPException(404, "No such job for this account.")
+    return row, man, cover
+
+
+@router.get("/prepare/{job_id}")
+def prepare(job_id: str, _user: str = Depends(require_user)):
+    """The page to read before a call or an interview, and whom he knows there (approach.py, network.py)."""
+    from . import approach as _apr, network as _net
+    row, man, cover = _company_of(_user, job_id)
+    jd = man.get("jd") or {}
+    title, company = str(row.get("title") or jd.get("title") or ""), str(row.get("employer") or jd.get("company") or "")
+    text, url = str(row.get("jd_text") or ""), str(row.get("jd_url") or jd.get("url") or "")
+    lang = man.get("language") or doclang.detect(text)
+    known = _net.at(_net.load(_user).get("people") or [], company)
+    out = _apr.sheet(title, company, text, man, cover, lang, known)
+    me = str((cover.get("basics") or {}).get("name") or "")
+    out["known"] = [dict(p, **_net.texts(p, title, company, url, me, lang, out["task"])) for p in known[:8]]
+    return dict(out, language=lang)
+
+
+@router.get("/contacts")
+def contacts_get(_user: str = Depends(require_user)):
+    """How many contacts are stored for this account, and which open cards are at a company where he knows somebody."""
+    from . import network as _net, tracker as _tk
+    d = _net.load(_user)
+    people, cards = d.get("people") or [], []
+    if people:
+        for r in _tk.rows(email=_user, limit=2000):
+            hit = _net.at(people, r.get("employer") or "") if r.get("stage") in ("tailored", "applied") else []
+            if hit:
+                cards.append({"job_id": r["job_id"], "title": r.get("title"), "company": r.get("employer"), "stage": r.get("stage"),
+                              "people": [{"name": p["name"], "position": p["position"]} for p in hit[:3]], "n": len(hit)})
+    return {"count": len(people), "ts": d.get("ts"), "error": d.get("error", ""), "cards": cards[:100]}
+
+
+@router.post("/contacts")
+async def contacts_upload(file: UploadFile = File(...), _user: str = Depends(require_user)):
+    """LinkedIn's Connections.csv, or the ZIP it comes in."""
+    import io
+    import zipfile
+    from . import network as _net
+    blob = await file.read()
+    if len(blob) > 20 * 1024 * 1024:
+        raise HTTPException(400, "File is larger than 20 MB.")
+    if blob[:2] == b"PK":
+        try:
+            with zipfile.ZipFile(io.BytesIO(blob)) as z:
+                hit = next((i for i in z.infolist() if re.search(r"(^|/)connections\.csv$", i.filename, re.I)), None)
+                if not hit or hit.file_size > 20 * 1024 * 1024:
+                    raise HTTPException(400, "There is no Connections.csv in this ZIP. In LinkedIn choose 'Connections' when you ask for your data.")
+                blob = z.read(hit)
+        except zipfile.BadZipFile:
+            raise HTTPException(400, "The ZIP could not be opened.")
+    people = _net.parse(blob.decode("utf-8", "replace"))
+    if not people:
+        raise HTTPException(400, "No contacts found. The file needs a name and a company per line, like LinkedIn's Connections.csv.")
+    n = _net.save(_user, people)
+    from . import works as _wk
+    _wk._CACHE.pop(str(_user).lower(), None)
+    return {"ok": True, "count": n}
+
+
+@router.post("/contacts/forget")
+def contacts_forget(_user: str = Depends(require_user)):
+    from . import network as _net, works as _wk
+    _wk._CACHE.pop(str(_user).lower(), None)
+    return {"ok": _net.forget(_user)}
+
+
+@router.get("/works")
+def what_works(_user: str = Depends(require_user)):
+    """Which of his applications brought an interview, by group (works.py)."""
+    from . import works as _wk
+    try:
+        return dict(_wk.measure(str(_user).lower()), ok=True)
+    except Exception as e:
+        print("[works] %s: %s" % (type(e).__name__, e), file=sys.stderr)
+        return {"ok": False, "why": "The numbers could not be read (%s). This does not mean zero." % type(e).__name__}
+
+
 @router.post("/baseline")
 async def baseline_upload(file: UploadFile = File(...), _user: str = Depends(require_user)):
     """THE BASELINE RESUME FOR EVERY JOB (2026-12-20): PDF / DOCX / TXT in, stored for this account."""
@@ -1068,7 +1166,14 @@ async def generate(req: GenerateReq, _user: str = Depends(require_user)):
         region_note = _us.presence(ptxt, "b2b_presence").get("b2b_cover_letter_note", "").strip()
         runlog.line(rid, "[region] %s job - %s" % (b2b, "his paragraph about his own company is printed in the letter" if region_note
                                                         else "NO b2b_cover_letter_note in the profile - nothing printed"))
-    jd_for_models = dict(jd, _lang=lang, _signature=sig, _signature_translate=sig_translate, _region_note=region_note)
+    # THEIR TASK FIRST (26 Dec 2026, approach.py): code reads the tasks out of the posting, a model may point at one.
+    from . import approach as _apr
+    _found = _apr.tasks(str(jd.get("text") or ""), str(jd.get("title") or ""))
+    main_task = await _apr.choose(_found, str(jd.get("title") or ""))
+    runlog.line(rid, "[task] %s" % ('their main task (picked by %s of %d): "%s"' % (main_task["by"], len(_found), main_task["quote"]) if main_task else
+                                    "the posting names no clear task - the letter opens as before"))
+    jd_for_models = dict(jd, _lang=lang, _signature=sig, _signature_translate=sig_translate, _region_note=region_note,
+                         _main_task=main_task.get("quote", ""))
     con = await RC.tailor(ptxt, jd_for_models, cover_format=req.cover_format, on_event=_chain_event)
     runlog.progress(rid, 70, "documents drafted, audited and revised")
     tailored = con["resume"] or {}
@@ -1079,6 +1184,11 @@ async def generate(req: GenerateReq, _user: str = Depends(require_user)):
     cover, _gone = _cg.clean(cover, lang, first_is_his=bool(sig_pair))
     for _g in _gone:
         runlog.line(rid, "[letter] taken out or ended properly: %s" % _g)
+
+    approach_rec = {}
+    if main_task:
+        approach_rec = {"task": main_task["quote"], "by": main_task["by"], "opening_ok": _apr.opens_with(cover.get("opening", ""), main_task["quote"])}
+        runlog.line(rid, "[task] the letter %s" % ("opens with their task" if approach_rec["opening_ok"] else "does NOT open with their task (the writer chose another first sentence)"))
 
     errors = dict(con["errors"])
     if not con["resume"] and not con["cover"]:
@@ -1249,6 +1359,7 @@ async def generate(req: GenerateReq, _user: str = Depends(require_user)):
         "language": lang,
         "region": na,
         "region_note_used": bool(region_note),
+        "approach": approach_rec,
         "b2b": b2b,
         "cover_clean": 1,             # coverguard.clean has read this letter
         "baseline_sha": bl_sha,

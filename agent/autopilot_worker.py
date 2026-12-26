@@ -1631,7 +1631,27 @@ def own_site(it: dict, job: dict, state: str, why: str, find=None, run=None) -> 
         return job, state, why
 
 
-def by_email(it: dict, state: str, why: str, jd: str, target: str = "", find=None, post=None) -> tuple:
+def to_people(it: dict, domain: str, jd: str, facts: dict, find=None, post=None) -> int:
+    """THREE LETTERS MORE: VP or Head, Head of HR, the manager. After the general mail, never instead of it. A fault here costs nothing."""
+    if os.getenv("AUTOPILOT_EMAIL_PEOPLE", "1") != "1" or not domain:
+        return 0
+    try:
+        import people_mail as PM
+        where = str(it.get("location") or "")
+        country = re.sub(r"(?i)\b(remote|hybrid|on-?site|anywhere|worldwide)\b|[()]", " ", where).split(",")[-1].strip(" -/")
+        got = (find or PM.find)(it.get("company", ""), domain, it.get("title", ""), country, ask=lambda q: panel_ask("jhw-answer", q), log=log)
+        r = (post or call)("/api/autopilot/worker/email-people", {"worker": NAME, "item": it["id"], "people": got.get("people") or [], "nobody": got.get("why") or {},
+                                                                "name": str(facts.get("full_name") or ""), "phone": str(facts.get("phone") or "")}) or {}
+        if r.get("why"):
+            report(it["id"], "working", "applying", line="ALT EMAIL not sent to people: %s" % r["why"])
+        return int(r.get("sent") or 0)
+    except Exception as e:
+        log("[warn] letters to people: %s: %s" % (type(e).__name__, str(e)[:120]))
+        report(it["id"], "working", "applying", line="ALT EMAIL not sent to people: %s" % type(e).__name__)
+        return 0
+
+
+def by_email(it: dict, state: str, why: str, jd: str, target: str = "", find=None, post=None, people=None) -> tuple:
     """-> (state, why): 'applied' for an address the posting gives, 'emailed' for a guessed one, else unchanged."""
     if SLOT or os.getenv("AUTOPILOT_EMAIL_APPLY", "1") != "1":
         return state, why
@@ -1657,6 +1677,10 @@ def by_email(it: dict, state: str, why: str, jd: str, target: str = "", find=Non
         facts = KN.load()[0]
         r = (post or call)("/api/autopilot/worker/email", {"worker": NAME, "item": it["id"], "to": got["to"], "guessed": bool(got.get("guessed")),
                                                          "name": str(facts.get("full_name") or ""), "phone": str(facts.get("phone") or "")}) or {}
+        if r.get("ok") or str(r.get("why") or "").startswith("already emailed"):
+            n = to_people(it, str(got.get("domain") or ""), jd, facts, people, post)
+            if n and not r.get("ok"):
+                return "emailed", "Emailed to %d more people of %s; the general address had it before. The form: %s" % (n, it.get("company", ""), why[:160])
         if not r.get("ok"):
             return no(r.get("why", "no answer from jobhw.org"))
         to = ", ".join(r.get("to") or got["to"])

@@ -42,6 +42,9 @@ NOT_US_RX = re.compile(r"\b(excl\.?|excluding|except|outside( of)?|not in|non-?)
 
 # WHAT ONLY A US EMPLOYER WRITES (2026-12-25, Planet Depos: "Remote", dollars and a 401(k) - and he got German documents). A posting that is
 # also open to Europe or the world keeps his German ones.
+# a US posting without the word: two of these signs together (US salary range, US benefits, US law), 26 Dec 2026
+US_HINTS = tuple(re.compile(x, re.I) for x in (r"\$\s?\d{2,3}(,\d{3}|k)\b[^\n]{0,40}(-|\u2013|\u2014|to)\s*\$?\s?\d{2,3}(,\d{3}|k)\b", r"\b(medical|health),? (dental|vision)\b|\bdental,? (and |& )?vision\b", r"\bpaid time off\b|\bPTO\b", r"\be-?verify\b",
+                                                r"\bprotected veteran|\bveteran status\b", r"\bamericans with disabilities\b|\bADA\b", r"\bfair chance\b|\bpay transparency\b", r"\b(FSA|HSA|FMLA)\b", r"\bat-?will\b", r"\bsocial security number\b|\bbackground check\b"))
 US_SIGN_RX = re.compile(r"\b401\s?\(?k\)?|\bw-?2 (employee|position|only)\b|\bEOE\b|\bequal employment opportunity commission\b|\bFLSA\b|\bunited states only\b|\bus only\b", re.I)
 WIDER_RX = re.compile(r"\b(worldwide|anywhere in the world|work from anywhere|emea|europe(an)?|europa|germany|deutschland|united kingdom|international applicants)\b|(?-i:\bEU\b)", re.I)
 # A POSTING FROM SOMEWHERE ELSE THAT MENTIONS THE US (26 Dec, envelio in Cologne: "three months a year from anywhere in the EU or the USA" in the
@@ -107,7 +110,7 @@ def is_us(location: str = "", text: str = "", title: str = "") -> bool:
     if len(_NO_PLACE.sub("", str(location or ""))) >= 3 or elsewhere(text, title):
         return False
     whole = str(text or "")[:20000]
-    if US_SIGN_RX.search(whole) and not WIDER_RX.search(whole) and not CA_RX.search(whole) and not IL_RX.search(whole):
+    if (US_SIGN_RX.search(whole) or sum(bool(x.search(whole)) for x in US_HINTS) >= 2) and not WIDER_RX.search(whole) and not CA_RX.search(whole) and not IL_RX.search(whole):
         return True
     t = str(text or "")[:4000]
     if re.search(r"\b(u\.s\. based|us-based|based in the (us|united states|usa)|within the (us|united states)|authori[sz]ed to work in the (us|united states))\b", t, re.I) or US_TEXT_RX.search(t):
