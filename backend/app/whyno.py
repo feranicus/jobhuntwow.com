@@ -105,7 +105,7 @@ def rule_reason(rules: list, title: str, location: str = "") -> str:
 def closed(out: dict) -> str:
     """PURE. 'yes' the page says it, '404' the address is gone, '' open or not known."""
     note, text = str((out or {}).get("note") or ""), str((out or {}).get("text") or "")
-    if len(text) < 1500 and CLOSED.search(text):
+    if len(text) < 1500 and CLOSED.search(text) or "the job no longer exists" in note:
         return "yes"
     return "404" if (out or {}).get("status") != "ok" and re.search(r"\bHTTP (404|410)\b", note) else ""
 
@@ -272,6 +272,10 @@ async def _closed_waiting(owner: str, wait: list, look, now: float) -> list:
             if not st and page.get("status") == "ok":          # the page is open here, so his rules read it too: language, place, pay
                 from . import lowpay as _lp
                 why = _lp.reject(r["title"], str(page.get("location") or r["location"] or ""), str(page.get("text") or ""))
+                from . import usjob as _us
+                loc = str(page.get("location") or "")
+                if not why and loc and not _us.place_unknown(loc) and r.get("job_id") and _us.place_unknown((_t.get(r["job_id"]) or {}).get("location")):
+                    _t.set_location(r["job_id"], loc)          # now a US job is known as one, and its letter is written again
             with _les._lock, _les._con() as c:
                 first = c.execute("SELECT first FROM missing WHERE owner=? AND item=?", (owner, r["id"])).fetchone()
                 if not st and not why:

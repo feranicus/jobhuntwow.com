@@ -858,14 +858,16 @@ def cover_user(profile_txt: str, jd: dict, fmt: str = "letter") -> str:
     """The cover-letter prompt. `fmt` is "letter" (prose) or "top5" (five ranked reasons)."""
     jd = jd or {}
     if str(fmt or "").lower() in ("top5", "top-5", "top_5"):
-        return lang_rule(jd) + signature_rule(jd) + region_rule(jd) + (
+        from . import approach as _apr
+        _task = _apr.rule(jd)                       # their main task leads the letter (26 Dec 2026)
+        return lang_rule(jd) + signature_rule(jd) + region_rule(jd) + _task + (
             "CANDIDATE PROFILE AND PROJECT PORTFOLIO (the ONLY permitted source of facts):\n%s\n\n"
             "TARGET JOB\ntitle: %s\ncompany: %s\nlocation: %s\ndescription:\n%s\n\n"
             "Write the cover letter as TOP 5 REASONS TO HIRE THIS CANDIDATE FOR THIS ROLE.\n"
             "Return JSON with EXACTLY this shape:\n"
             "{\n"
             '  "salutation": "Hiring Team, or a named person if the JD gives one",\n'
-            '  "opening": "ONE sentence: the essence of what he has delivered that this role needs.",\n'
+            '  "opening": "ONE sentence: %s",\n'
             '  "reasons": [\n'
             '    {"headline": "a few words naming the reason or the past PROJECT, ending with a full stop",\n'
             '     "why": "1-2 sentences of proof from the profile or portfolio: what he did, where, the result '
@@ -877,7 +879,9 @@ def cover_user(profile_txt: str, jd: dict, fmt: str = "letter") -> str:
             "}\n"
             "No sentence may contain a fact absent from the profile."
             % (fit_profile(profile_txt, 14000), jd.get("title", ""), jd.get("company", ""),
-               jd.get("location", ""), (jd.get("text") or "")[:6000])) + COVER_TOP5_RULES
+               jd.get("location", ""), (jd.get("text") or "")[:6000],
+               "their main task (above) and that he has handled this kind of work." if _task else
+               "the essence of what he has delivered that this role needs.")) + COVER_TOP5_RULES
     return (
         "CANDIDATE PROFILE (the ONLY permitted source of facts):\n%s\n\n"
         "TARGET JOB\ntitle: %s\ncompany: %s\nlocation: %s\ndescription:\n%s\n\n"

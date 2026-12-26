@@ -549,9 +549,7 @@ function AutopilotPanel({ runId, count, sourcesButton }) {
                 <tr key={txt(r.id)} style={{ borderTop: "1px solid #e2e8f0" }}>
                   <td><a href={/^https?:\/\//.test(txt(r.url)) ? txt(r.url) : "#"} target="_blank" rel="noopener noreferrer">{txt(r.title)}</a> - {txt(r.company)}
                     {txt(f.track) === "contract" || txt(f.region) ? <span className="tag" title={txt(f.region) ? "a North American job: scored as remote B2B work from Germany through CyberGod LLC" : "scored on the contract track"} style={{ marginLeft: 6 }}>{txt(f.label) || "Contract"}</span> : null}
-                    {r.alt_email ? <span className="tag" style={{ marginLeft: 6, color: txt(r.alt_email.state) === "bounced" ? "#b91c1c" : "#0d9488" }}
-                      title={`sent ${new Date(Number(r.alt_email.ts) * 1000).toLocaleString()}, ${r.alt_email.guessed ? "guessed address" : "address in the posting"}`}>
-                      {txt(r.alt_email.state) === "bounced" ? "email came back" : "alt email"}: {txt(r.alt_email.to)}</span> : null}</td>
+                    {r.alt_email ? <Mails list={r.alt_email.mails} /> : null}</td>
                   <td style={{ whiteSpace: "nowrap" }}><Label color={fitColor(f)} word={txt(f.short) || "-"}
                     tip={txt(f.why)} onClick={() => openJob(r.id)} /></td>
                   <td style={{ whiteSpace: "nowrap" }}><Label color={resColor(res, r.state)} word={txt(res.short) || "-"}
@@ -574,6 +572,16 @@ function Label({ color, word, tip, onClick }) {
   return (
     <button type="button" className="tag" title={tip ? tip + " - click for the details" : "click for the details"} onClick={onClick}
       style={{ color: "#fff", background: color || "#94a3b8", border: 0, cursor: "pointer" }}>{word}</button>);
+}
+
+// EVERY MAIL OF A JOB (26 Dec 2026): jobs@, info@, email2VP or email2Head, email2HR, email2Manager. Green = Gmail took it, red = it came back, grey = nobody was written to.
+const MAIL_STATE = { sent: ["#0d9488", "sent"], bounced: ["#b91c1c", "came back"], failed: ["#b91c1c", "not sent"], unknown: ["#b45309", "not known if sent"], sending: ["#b45309", "not known if sent"], waiting: ["#b45309", "next spelling"], skipped: ["#64748b", "not sent"], nobody: ["#64748b", "nobody found"] };
+function Mails({ list, full }) {
+  return (<span style={{ display: full ? "block" : "inline" }}>
+    {(Array.isArray(list) ? list : []).map((m, i) => { const [color, word] = MAIL_STATE[txt(m.state)] || ["#64748b", txt(m.state)]; return (
+      <span key={i} className="tag" style={{ marginLeft: full ? 0 : 6, marginRight: full ? 6 : 0, color, display: full ? "inline-block" : undefined }}
+        title={[txt(m.name), txt(m.to), txt(m.why)].filter(Boolean).join(" · ")}>{txt(m.label)}: {word}{full && (m.name || m.to) ? ` · ${[txt(m.name), txt(m.to)].filter(Boolean).join(" · ")}` : ""}</span>); })}
+  </span>);
 }
 
 // ONE JOB, IN FULL: what the two words stand for - each model's vote, the rule, and the job's own log
@@ -652,6 +660,7 @@ function JobDetail({ id, onBack }) {
             <tr key={i} style={{ borderTop: "1px solid #e2e8f0" }}><td>{txt(v.model)}</td><td>{txt(v.score)}</td><td>{txt(v.why)}</td></tr>))}</tbody>
         </table>)}
       <h4 style={{ margin: "14px 0 4px" }}>Result: <Label color={resColor(res, d.state)} word={txt(res.short) || "-"} /></h4>
+      {(d.mails || []).length > 0 && <div style={{ margin: "4px 0 8px" }}><Mails list={d.mails} full /></div>}
       <div>{txt(res.why) || txt(d.why) || "-"}</div>
       <div className="row" style={{ gap: 8, flexWrap: "wrap", alignItems: "center", margin: "12px 0 4px" }}>
         {/* THE REAL HAND-OFF STATE (2026-12-14: it said 'Queued: the live browser refills it next' while the worker

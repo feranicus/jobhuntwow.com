@@ -61,7 +61,10 @@ def get(owner: str) -> dict:
 
 def info(owner: str) -> dict:
     b = get(owner)
-    return {k: b.get(k) for k in ("name", "sha", "ts", "roles")} if b else {}
+    if not b:
+        return {}
+    from . import approach
+    return dict({k: b.get(k) for k in ("name", "sha", "ts", "roles")}, gaps=approach.gaps(parse_roles(b.get("text", ""))))
 
 
 _LETTER = re.compile(r"(?ms)^Dear [^\n]*\n.*?^(?:Kind regards|Best regards|Sincerely|Mit freundlichen Gr\S+)[^\n]*\n[^\n]*\n?")

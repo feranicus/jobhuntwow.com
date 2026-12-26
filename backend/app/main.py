@@ -1572,6 +1572,26 @@ def autopilot_worker_email(req: WorkerMailReq, _w: str = Depends(require_worker)
     return _ma.send(it, [str(x)[:200] for x in req.to[:4]], bool(req.guessed), name=req.name[:80], phone=req.phone[:40])
 
 
+class WorkerPeopleReq(BaseModel):
+    worker: str = "twin"
+    item: str
+    people: list[dict] = []
+    nobody: dict = {}
+    name: str = ""
+    phone: str = ""
+
+
+@app.post("/api/autopilot/worker/email-people")
+def autopilot_worker_email_people(req: WorkerPeopleReq, _w: str = Depends(require_worker)):
+    """The three letters to people (VP or Head, HR, manager) of a job whose general mail went out. His worker only."""
+    _main_worker_only(_w)
+    from . import mailapply as _ma
+    it = _ap_scoped(_w, req.item)
+    if it.get("state") != "working" or it.get("worker") != req.worker[:60]:
+        raise HTTPException(status_code=409, detail="this worker does not hold that item")
+    return _ma.send_people(it, req.people[:3], {str(k)[:10]: str(v) for k, v in list(req.nobody.items())[:3]}, name=req.name[:80], phone=req.phone[:40])
+
+
 @app.post("/api/autopilot/worker/send-repaired")
 def autopilot_worker_send_repaired(_w: str = Depends(require_worker)):
     """'send' typed on Telegram: the repaired applications that wait for his word go out. -> how many jobs that is."""

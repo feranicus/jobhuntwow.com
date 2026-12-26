@@ -435,6 +435,21 @@ def repair(owner: str, dry_run: bool = False) -> dict:
 # card). A job whose posting the server never read is RE-SCORED (fetched, the same rules, then the models) in a
 # parked run - nothing is sent until he presses Send. Untouched: applied jobs, rejections, his skips, a job
 # whose Submit was clicked (it may already be with the employer), cards he moved past Tailored.
+def his_no(item: dict) -> str:
+    """'' or the reason HIS rules refuse this job (country, pay, language, role, what he taught it). Asked again before anything is sent: a job is scored once
+    and the rules change. The posting's text is the one on its Pipeline card. His account only; a rule that cannot be read refuses nothing."""
+    owner = str(item.get("owner") or "").lower()
+    if not is_main(owner):
+        return ""
+    try:
+        from . import lowpay as _lp, lessons as _les, tracker as _t
+        jd = str((_t.get(item["job_id"]) or {}).get("jd_text") or "") if item.get("job_id") else ""
+        return _lp.reject(item.get("title") or "", item.get("location") or "", jd) or _les.title_reason(_les.for_owner(owner), item.get("title") or "", item.get("location") or "")
+    except Exception as e:
+        _log(evt="his_no", result="error", err="%s: %s" % (type(e).__name__, str(e)[:120]))
+        return ""
+
+
 def lowpay_reject(owner: str, dry_run: bool = False, rescore: bool = True) -> dict:
     from . import lowpay as _lp
     owner = str(owner or "").strip().lower()
@@ -682,7 +697,9 @@ def status(owner: str, events: int = 60, page: int = 0, state: str = "", track: 
                                                        [r["id"] for r in out["recent"]])} if out["recent"] else {}
         for r in out["recent"]:
             if tags.get(r["id"], {}).get("state") in _ma.SHOWN:
-                r["alt_email"] = tags[r["id"]]
+                r["alt_email"] = dict(tags[r["id"]], **_ma.status_of(c, r["id"]))
+                if r["state"] in ("hold", "needs_human", "failed") and r["alt_email"]["sent"]:      # "Not confirmed" about the form hid that the mails are out
+                    r["result"] = {"state": r["state"], "short": "Emailed %d of 4" % r["alt_email"]["sent"], "tone": "ok", "why": "sent by email because the form did not take it. The form: %s" % (r.get("why") or "")}
         out["recent_track"] = track if track in TRACKS else ""
         out["track_counts"] = {t: c.execute("SELECT COUNT(*) FROM items WHERE owner=? AND score LIKE ?",
                                             (owner, '%%"track": "%s"%%' % t)).fetchone()[0] for t in TRACKS}
@@ -971,9 +988,11 @@ def item_detail(owner: str, item_id: str) -> dict:
             sc = {}
         ev = [dict(e) for e in c.execute("SELECT ts, line FROM events WHERE item=? ORDER BY ts DESC LIMIT 80", (str(item_id),))]
         hs = handoff_state(d, c)
+        from . import mailapply as _ma
+        mails = _ma.status_of(c, str(item_id))
     keep = {k: d.get(k) for k in ("id", "title", "company", "url", "state", "stage", "why", "attempts",
                                   "job_id", "created", "updated", "improve", "handoff") if k in d}
-    return dict(keep, known=True, handoff_state=hs["state"], handoff_note=hs["note"], fit=fit_of(sc, d.get("state", ""), d.get("why", "")),
+    return dict(keep, known=True, mails=mails["mails"], handoff_state=hs["state"], handoff_note=hs["note"], fit=fit_of(sc, d.get("state", ""), d.get("why", "")),
                 result=result_of(d.get("state", ""), d.get("why", ""), d.get("stage", ""),
                                  mail_proof(d.get("job_id", "")) if d.get("state") == "applied" else None),
                 votes=[{"model": str(v.get("model", "")), "score": v.get("score"), "why": str(v.get("why", ""))}
@@ -1093,6 +1112,9 @@ def claim(worker: str, owners=None) -> dict:
     # WHOSE JOBS (2026-12-13, the standby pool): his worker claims only his accounts' jobs, a slot worker
     # only its leaseholder's - decided HERE, by the route that knows which token called, never by the worker.
     osql, oargs = _owner_sql(owners)
+    # WHAT BROUGHT HIM INTERVIEWS GOES FIRST (26 Dec 2026, works.py): points for the ORDER only, no job is refused by them
+    from . import works as _wk
+    points = _wk.order(owners)
     with _lock, _con() as c:
         # A HOLD ABOUT OUR CAPACITY RETRIES BY ITSELF (2026-12-15): 'Models unavailable' / the AI allowance
         # are not facts about the job. After RETRY_HOLD_S they go back in the queue - no Start needed.
@@ -1133,7 +1155,7 @@ def claim(worker: str, owners=None) -> dict:
             # WHAT CAN GO OUT ALONE GOES FIRST (2026-12-23): a site whose recent forms all ended at a captcha is sent
             # after the others - never dropped, best score first within each group.
             slow = set() if untailored else captcha_hosts(c)
-            rows = sorted(untailored or sendable, key=lambda r: (_host_of(r["url"]) in slow, -best_score(r["score"]), r["created"]))[:20]
+            rows = sorted(untailored or sendable, key=lambda r: (_host_of(r["url"]) in slow, -(best_score(r["score"]) + points.get(r["id"], (0,))[0]), r["created"]))[:20]
         if not rows:
             imp = [r for r in _improve_candidates(c, now)
                    if (owners is None or str(r["owner"]).lower() in [str(o).lower() for o in owners]) and not braked(c, r["owner"], now)]
@@ -1149,6 +1171,11 @@ def claim(worker: str, owners=None) -> dict:
                 d["route"] = _route(c, r["owner"]) if is_main(r["owner"]) else "server"
                 return {"item": d}
         for r in rows:
+            no = his_no(dict(r)) if r["state"] == "qualified" and not int(r["handoff"] or 0) else ""
+            if no:                                          # scored under older rules: it is not sent, and nobody gets a mail about it
+                c.execute("UPDATE items SET state='rejected', why=?, updated=? WHERE id=?", (no, now, r["id"]))
+                _event(c, r["id"], r["campaign"], "REJECTED by your rules before sending: %s - %s" % (r["title"], no))
+                continue
             # an ABANDONED job first: it was already in progress, and it may be half-applied
             if r["attempts"] >= MAX_ATTEMPTS:
                 c.execute("UPDATE items SET state='failed', updated=? WHERE id=?", (now, r["id"]))
@@ -1159,7 +1186,8 @@ def claim(worker: str, owners=None) -> dict:
                       (str(worker)[:60], now + LEASE_S, now, r["id"]))
             _event(c, r["id"], r["campaign"], "%s %s - %s (attempt %d)%s" % (
                 "RESUMED" if resumed else "claimed", r["title"], r["company"], r["attempts"] + 1,
-                (" from stage %s, the previous worker's lease expired" % r["stage"]) if resumed else ""))
+                (" from stage %s, the previous worker's lease expired" % r["stage"]) if resumed else
+                "  [order: %s]" % points[r["id"]][1] if points.get(r["id"], (0, ""))[1] else ""))
             d = dict(r)
             d.update(state="working", attempts=r["attempts"] + 1, epoch=int(r["epoch"] or 0) + 1, phase=phase_for(r["state"], r["stage"], r["job_id"]),
                      retailor=(r["state"] == "qualified" and r["stage"] == RETAILOR))

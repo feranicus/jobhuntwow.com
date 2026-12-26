@@ -396,6 +396,8 @@ export default function Pipeline() {
               <span>record</span><b><code>{txt(open.job_id)}</code></b>
             </div>
 
+            <Prepare key={txt(open.job_id)} id={txt(open.job_id)} />
+
             <h4>Correct the details</h4>
             <div className="jedit">
               <input value={draft.employer} placeholder="employer"
@@ -590,6 +592,8 @@ function Rebuild() {
       {last && <div className="muted">last: {txt(last.title) || "(no title)"} - {txt(last.company) || "(no employer)"}: {last.ok ? "rebuilt" : "NOT rebuilt - " + txt(last.why)}</div>}
       {Number(s.skipped) > 0 && !s.running && <div className="muted">{Number(s.skipped)} card(s) failed before and are skipped by the automatic rounds - "Rebuild them now" tries them again.</div>}
       <Baseline />
+      <Contacts />
+      <Works />
       <div className="row" style={{ gap: 10, marginTop: 6 }}>
         <button className="btn sm ghost" onClick={() => setShowLog(!showLog)}>{showLog ? "Hide" : "Show"} the rebuild log</button>
         <a className="btn sm ghost" href="/api/electronic/rebuild/log">Download the log</a>
@@ -626,6 +630,97 @@ function Baseline() {
       <label style={{ cursor: "pointer", textDecoration: "underline" }}>{b && b.name ? "replace" : "upload"}
         <input type="file" accept=".pdf,.docx,.txt,.md" onChange={up} style={{ display: "none" }} /></label>
       {msg && <span> · {msg}</span>}
+      {b && Array.isArray(b.gaps) && b.gaps.length > 0 && <div style={{ color: "#b45309" }}>Your resume does not say what you did from {b.gaps.map(txt).join(", ")}. A recruiter will ask: add one line about it.</div>}
+    </div>
+  );
+}
+
+// ONE PAGE BEFORE THE CALL AND THE INTERVIEW (2026-12-26, approach.py): what they need, what to ask, his case, and whom he knows there.
+function Prepare({ id }) {
+  const [d, setD] = useState(null);
+  const [msg, setMsg] = useState("");
+  const load = async () => {
+    setMsg("reading…");
+    try { setD(await getJSON("/api/electronic/prepare/" + encodeURIComponent(id))); setMsg(""); } catch (e) { setMsg(txt(e?.message || e)); }
+  };
+  const copy = async (t) => { try { await navigator.clipboard.writeText(t); setMsg("copied"); } catch (e) { setMsg("could not copy: select the text and copy it yourself"); } };
+  if (!d) return <p><button className="btn" onClick={load}>Prepare for the call or interview</button> <span className="muted">{msg}</span></p>;
+  return (
+    <div>
+      <h4>Prepare for the call or interview</h4>
+      {(d.sections || []).map((s) => (
+        <div key={txt(s.head)} style={{ marginBottom: 10 }}>
+          <b>{txt(s.head)}</b>
+          {s.note && <div className="muted" style={{ fontSize: 12 }}>{txt(s.note)}</div>}
+          <ul style={{ margin: "4px 0 0 18px", padding: 0 }}>{(s.lines || []).map((l, i) => <li key={i}>{txt(l)}</li>)}</ul>
+        </div>))}
+      {(d.known || []).map((k) => (
+        <details key={txt(k.name) + txt(k.position)} style={{ marginBottom: 8 }}>
+          <summary><b>Write to {txt(k.name)}</b>{k.position ? `, ${txt(k.position)}` : ""}{k.url && <> · <a href={txt(k.url)} target="_blank" rel="noreferrer">profile</a></>}</summary>
+          <div className="muted" style={{ fontSize: 12 }}>1. Ask first:</div>
+          <pre className="jdtext" style={{ whiteSpace: "pre-wrap" }}>{txt(k.ask)}</pre><button className="btn sm ghost" onClick={() => copy(txt(k.ask))}>Copy</button>
+          <div className="muted" style={{ fontSize: 12, marginTop: 6 }}>2. After a yes, send this at once. It only has to be forwarded:</div>
+          <pre className="jdtext" style={{ whiteSpace: "pre-wrap" }}>{txt(k.forward)}</pre><button className="btn sm ghost" onClick={() => copy(txt(k.forward))}>Copy</button>
+        </details>))}
+      {msg && <p className="muted">{msg}</p>}
+    </div>
+  );
+}
+
+// WHO HE KNOWS (2026-12-26, network.py): LinkedIn's own export of his contacts. The site writes to nobody in it.
+function Contacts() {
+  const [c, setC] = useState(null);
+  const [msg, setMsg] = useState("");
+  const load = async () => { try { setC(await getJSON("/api/electronic/contacts")); } catch (e) { setC({}); } };
+  useEffect(() => { load(); }, []);
+  const up = async (ev) => {
+    const f = ev.target.files && ev.target.files[0];
+    if (!f) return;
+    setMsg("reading " + f.name + "…");
+    const fd = new FormData(); fd.append("file", f);
+    try {
+      const r = await fetch("/api/electronic/contacts", { method: "POST", credentials: "include", body: fd });
+      const j = await r.json();
+      if (!r.ok) { setMsg(txt(j.detail || "upload failed")); return; }
+      setMsg(`${Number(j.count) || 0} contacts stored`); load();
+    } catch (e) { setMsg(txt(e?.message || e)); }
+  };
+  const forget = async () => {
+    if (!confirm("Delete the stored contact list?")) return;
+    try { await postJSON("/api/electronic/contacts/forget", {}); setMsg("deleted"); load(); } catch (e) { setMsg(txt(e?.message || e)); }
+  };
+  const cards = (c && Array.isArray(c.cards)) ? c.cards : [];
+  return (
+    <div className="muted" style={{ marginTop: 6 }}>
+      People you know: {c && c.count ? <b>{Number(c.count)} contacts</b> : <i>none yet</i>} ·{" "}
+      <label style={{ cursor: "pointer", textDecoration: "underline" }} title="LinkedIn: Settings, Data privacy, Get a copy of your data, Connections. LinkedIn mails you a ZIP or a Connections.csv.">upload your LinkedIn contacts (Connections.csv or the ZIP)
+        <input type="file" accept=".csv,.zip" onChange={up} style={{ display: "none" }} /></label>
+      {c && c.count ? <> · <a role="button" tabIndex={0} style={{ cursor: "pointer" }} onClick={forget}>delete</a></> : null}
+      {msg && <span> · {msg}</span>}
+      {c && c.error && <div style={{ color: "#b91c1c" }}>{txt(c.error)}</div>}
+      {cards.length > 0 && <details><summary><b>{cards.length}</b> of your cards are at a company where you know somebody</summary>
+        {cards.map((k) => <div key={txt(k.job_id)}>{txt(k.company)} · {txt(k.title)}: {(k.people || []).map((p) => `${txt(p.name)}${p.position ? ` (${txt(p.position)})` : ""}`).join(", ")}{Number(k.n) > 3 ? ` and ${Number(k.n) - 3} more` : ""}</div>)}
+        <div>Open the card and press "Prepare": the two texts to send are there.</div></details>}
+    </div>
+  );
+}
+
+// WHAT WORKS (2026-12-26, works.py): which applications brought an interview. Unread numbers are said to be unread, never shown as zero.
+function Works() {
+  const [w, setW] = useState(null);
+  const [on, setOn] = useState(false);
+  useEffect(() => { if (on && !w) getJSON("/api/electronic/works").then(setW).catch((e) => setW({ ok: false, why: txt(e?.message || e) })); }, [on]);
+  return (
+    <div className="muted" style={{ marginTop: 6 }}>
+      <a role="button" tabIndex={0} style={{ cursor: "pointer", textDecoration: "underline" }} onClick={() => setOn(!on)}>What works: which applications bring you interviews</a>
+      {on && !w && <span> · counting…</span>}
+      {on && w && !w.ok && <div style={{ color: "#b91c1c" }}>{txt(w.why)}</div>}
+      {on && w && w.ok && <div>
+        <div>{Number(w.sent)} sent, {Number(w.answers)} answered, <b>{Number(w.interviews)} interviews</b>.{" "}
+          {(w.winners || []).length ? <>Sent first from now on: <b>{w.winners.map((g) => `${txt(g.by)}: ${txt(g.name)}`).join("; ")}</b>.</> : <>No group is proven yet: {txt(w.rule)}.</>}</div>
+        <table style={{ fontSize: 12, marginTop: 4 }}><thead><tr><th align="left">Group</th><th>sent</th><th>answers</th><th>interviews</th><th>%</th></tr></thead>
+          <tbody>{(w.groups || []).map((g) => <tr key={txt(g.by) + txt(g.name)}><td>{txt(g.by)}: {txt(g.name)}</td><td align="right">{Number(g.sent)}</td><td align="right">{Number(g.answers)}</td><td align="right">{Number(g.interviews)}</td><td align="right">{Number(g.rate)}</td></tr>)}</tbody></table>
+      </div>}
     </div>
   );
 }

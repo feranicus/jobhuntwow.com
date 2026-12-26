@@ -38,6 +38,7 @@ ENV_FROM_AGENT = ["TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID", "JHW_WORKDAY_EMAIL",
                   "JHW_ATS_PASSWORD",    # his one ATS-account password -> atscreds' default (never in git)
                   # THE HOME BRIDGE (2026-12-12): a Tailscale node on the twin whose HTTP proxy leaves
                   # through HIS PC (the exit node), for the sites that refuse a datacenter address
+                  "BRAVE_SEARCH_KEY",    # optional: the search for the people an application goes to (flows/people_mail.py)
                   "TS_AUTHKEY", "JHW_EXIT_NODE",
                   "JHW_PERSISTENT_PROFILE"]   # 1 = kept browser sessions always, 0 = never, absent = only in a canary
 

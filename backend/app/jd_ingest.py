@@ -165,6 +165,13 @@ def _addr(node: Any) -> str:
     return ", ".join(flat)
 
 
+def _named(node: Any) -> Any:
+    """applicantLocationRequirements: [{"name": "United States"}] as a place _addr can read. Several countries = no single place."""
+    n = node if isinstance(node, list) else [node] if node else []
+    names = [str(x.get("name") or "") for x in n if isinstance(x, dict) and x.get("name")]
+    return names[0] if len(names) == 1 else ""
+
+
 def _host(url: str) -> str:
     try:
         return (urlsplit(url).hostname or "").lower()
@@ -656,6 +663,10 @@ async def _workable(client, url: str):
     which no description carries - so the job was never seen as a US job. Workable's public job JSON has the
     location (city, region, country), the workplace and the salary."""
     m = _RE_WORKABLE.search(url)
+    if not m and re.search(r"apply\.workable\.com/j/[A-Za-z0-9]+", url):
+        # THE SHORT LINK NAMES NO ACCOUNT, so the record that says "United States" was never read (Omilia, 26 Dec 2026). It answers with the long one.
+        r = await _get(client, url)
+        m = _RE_WORKABLE.search(str(r.headers.get("location") or "")) or _RE_WORKABLE.search(str(getattr(r, "text", "") or "")[:200000])
     if not m:
         return None
     api = "https://apply.workable.com/api/v1/accounts/%s/jobs/%s" % (m.group("acc"), m.group("sc"))
@@ -855,10 +866,10 @@ async def _generic_html(client, url: str) -> dict:
         same = _host(loc) == _host(url) if loc.startswith("http") else True
         return _blank("needs_paste", "html", url,
                       "The page redirected (HTTP %s -> %s). We do not follow redirects off-host; "
-                      "paste the JD text instead." % (r.status_code, loc[:120])) if not same else \
+                      "paste the JD text instead." % (r.status_code, loc[:120])) if not same and "missing-job" not in loc else \
             _blank("needs_local_fetch", "html", url,
-                   "The page redirected on-host (HTTP %s). Open it in your browser and paste the "
-                   "final job description text." % r.status_code)
+                   "The page redirected on-host (HTTP %s%s). Open it in your browser and paste the "
+                   "final job description text." % (r.status_code, ", the job no longer exists" if "missing-job" in loc else ""))
     if r.status_code >= 400:
         return _blank("needs_paste", "html", url,
                       "The page returned HTTP %s. Many career sites block server-side fetches - "
@@ -873,7 +884,7 @@ async def _generic_html(client, url: str) -> dict:
         if body and len(body) > 200:
             return {"status": "ok", "source": "html", "url": url,
                     "title": _clean(ld.get("title")), "company": company,
-                    "location": _addr(ld.get("jobLocation")),
+                    "location": _addr(ld.get("jobLocation")) or _addr(_named(ld.get("applicantLocationRequirements"))),
                     "text": body[:MAX_TEXT],
                     "note": "schema.org JobPosting (JSON-LD) found on the page."}
 

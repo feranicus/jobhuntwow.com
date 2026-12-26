@@ -99,8 +99,10 @@ _SMALL = {
 }
 _SMALL = {k: set(v.split()) for k, v in _SMALL.items()}
 # the French one is the worker's own list (standing.FR_TITLE)
-TITLE_LANG = (("French", re.compile(r"(\b[hf]\s*/\s*[fh]\b|\bchef(fe)? de (projet|programme|produit)\b|\bcharg(\u00e9|e)e? (de|d')|\bresponsable (de|d'|du|des)\b|\bing(\u00e9|e)nieur\b|\bdirect(eur|rice) de\b|\bgestionnaire de\b|"
-                                 r"(?-i:\b(CDI|CDD)\b)(?!.*(?:java|clinical|documentation|developer|nurse|specialist))|\ben alternance\b)", re.I)),
+TITLE_LANG = (("French", re.compile(r"(\b[hf]\s*/\s*[fh]\b|\bchef(\W{0,3}(fe|ffe))?(\s*/\s*chef(fe)?)? de (projets?|programmes?|produits?)\b|\bcharg(\u00e9|e)e? (de|d')|\bresponsable (de|d'|du|des)\b|\bing(\u00e9|e)nieur\b|\bdirect(eur|rice) de\b|\bgestionnaire de\b|"
+                                 r"(?-i:\b(CDI|CDD)\b)(?!.*(?:java|clinical|documentation|developer|nurse|specialist))|\ben alternance\b|"
+                                 # words no English or German title has ("CHEF.FE DE PROJET SYST\u00c8ME D'INFORMATION M\u00c9TIERS", 26 Dec 2026)
+                                 r"\b(projets?|m\u00e9tiers?|d[\u2019']information|ing\u00e9nieure?|d\u00e9veloppeu(r|se)|r\u00e9seaux?|s\u00e9curit\u00e9|syst\u00e8mes?|charg\u00e9e?|int\u00e9gration|qualit\u00e9|donn\u00e9es)\b)", re.I)),
               ("Spanish", re.compile(r"\b(jef[ea] de proyectos?|gestor(a)? de proyectos?|director(a)? de proyectos?|responsable de proyectos?)\b", re.I)), ("Italian", re.compile(r"\b(capo ?progetto|responsabile (di|del|dei)|gestione progetti)\b", re.I)),
               ("Portuguese", re.compile(r"\b(gerente|gestor(a)?|coordenador(a)?) de projetos?\b", re.I)), ("Dutch", re.compile(r"\b(projectleider|projectmanager|programmamanager)\b", re.I)),
               ("Polish", re.compile(r"\bkierownik\w* projekt\w*", re.I)), ("Swedish", re.compile(r"\b(projektledare|programledare)\b", re.I)), ("Danish or Norwegian", re.compile(r"\b(projektleder|prosjektleder)\b", re.I)),
@@ -283,6 +285,7 @@ def reject(title: str = "", location: str = "", text: str = "") -> str:
         if nm:
             return "Low pay: %s in the job title" % nm.title()
         ln = re.search(r"(?im)^\W*(?:job |work )?location\W{1,4}([^\n]{3,60})$", str(text or "")[:3000]) if not str(location or "").strip() or re.fullmatch(r"\W*remote\W*", str(location), re.I) else None
+        ln = ln or re.search(r"(?m)^\W*([A-Z][A-Za-z ,&]{3,60}?) only\W*$", str(text or "")[:4000])      # a job board: "Mexico only"
         rg = _region(ln.group(1)) if ln else ""             # "Remote" on the board, "Location: Bangalore, India" in the posting
         if rg:
             return "Low pay: %s" % rg
@@ -371,6 +374,11 @@ def _selftest() -> int:
     ES = "Buscamos una persona para liderar los proyectos de la empresa con el equipo de Madrid. Se requiere experiencia en la gesti\u00f3n de proyectos y el trabajo con los clientes para que todo salga bien en el plazo. " * 3
     DE = "Du leitest Projekte f\u00fcr unsere Kunden und arbeitest mit dem Team in Berlin. Wir suchen eine Person mit Erfahrung in der Cloud und du hast Freude an der Arbeit mit den Kunden und im Team auf der Baustelle. " * 3
     NL = "Wij zoeken een projectmanager voor ons team in Utrecht. Je werkt met de klanten van het bedrijf en je bent verantwoordelijk voor het resultaat dat wij aan de klant leveren en ook voor de planning van het team. " * 3
+    for t in ("CHEF.FE DE PROJET SYST\u00c8ME D'INFORMATION M\u00c9TIERS (BMS / DATA)", "Chef/fe de projet IT", "Cheffe/Chef de projets senior", "Chef\u00b7fe de projet", "Ing\u00e9nieure r\u00e9seau"):
+        ck(foreign(t) == "Posting in French", "language: " + t, foreign(t))
+    for t in ("Project Manager", "Chef de Cuisine", "Projektmanager Integration", "Security System Lead", "Program Manager, Information Security"):
+        ck(foreign(t) == "", "not French: " + t, foreign(t))
+    ck(reject("Product Lead", "Remote", "Applaudo\nMexico only\nWe build").startswith("Low pay: LATAM") and reject("Product Lead", "Remote", "Heard\nUnited States only\n") == "", "a board's 'Mexico only' is a place")
     for t, x, want in (("Project Manager - CDI Paris - Theodo Cloud", "", "Posting in French"), ("Project Manager - CDI Paris - Theodo Cloud", FR, "Posting in French"), ("Project Manager", FR, "Posting in French"),
                        ("Project Manager Paris", EN, ""), ("Project Manager H/F", EN, ""), ("Project Manager", ES, "Posting in Spanish"), ("Projektleiter", DE, ""), ("Project Manager", NL, "Posting in Dutch"),
                        ("Project Manager", EN + FR, ""), ("CDI Specialist, Clinical Documentation", "", ""), ("Jefe de Proyecto IT", "", "Posting in Spanish"), ("Projectleider ICT", "", "Posting in Dutch"), ("Projektledare IT", "", "Posting in Swedish"),
