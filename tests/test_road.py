@@ -421,6 +421,16 @@ with put((ship, "git", lambda *a: (sent.append(a), ("x" if a[0] in ("status", "r
 ck(("commit", "-m", "m [direct]") in sent and ("push", "origin", "HEAD:main") in sent, "the emergency commit is marked and lands on main", sent)
 ck(ship.do_stage.__code__.co_consts and "NO-GO" in str(ship.do_stage.__code__.co_consts), "a staging gate that crashes is a no")
 
+print("[what is committed is what was tested]")
+for marks, want, n in ((["a", "a"], True, 1), (["a", "b", "b", "b"], True, 2), (list("abcdef"), False, 3)):
+    runs = []
+    with put((ship, "tree_mark", lambda m=marks: m.pop(0)), (ship, "do_tests", lambda: runs.append(1) or True)):
+        rc, out = said(ship.tested)
+    ck(rc is want and len(runs) == n, "edited during the tests: tested again, never committed untested (%d run)" % n, (rc, runs))
+if os.path.isdir(os.path.join(ROOT, ".git")):
+    m0 = ship.tree_mark()
+    ck(len(m0) == 64 and ship.tree_mark() == m0, "the mark of an untouched tree stays the same")
+
 print("[aftercare]")
 did = []
 

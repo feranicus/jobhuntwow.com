@@ -415,6 +415,11 @@ ck(not _jb._applied("I have applied before", post=lambda b: 1 / 0), "an OPEN for
 ck(_jb._applied("I applied to Nimbus Ltd myself", post=lambda b: {"matched": [], "applied": None, "why": "no job of yours matches"})
    and "Nothing was changed" in _sent[-1], "...'myself' is unmistakable even then; no match says nothing changed")
 
+print("[the jobs of a search stay in sight]")
+_sc = open(os.path.join(ROOT, "frontend", "src", "pages", "Scout.jsx"), encoding="utf-8").read()
+ck(0 < _sc.index('id="found-jobs"') < _sc.index("<AutopilotPanel runId="), "the found jobs stand under the search, not below the whole Electronic panel (27 Dec: 'I can't see those new JOBS')")
+ck("!st.running && (found" in _sc and "Show the ${found" in _sc, "the button that shows them is there when the search has FINISHED, not only while it runs")
+
 print("-" * 78)
 print("%d check(s) failed" % len(FAILS))
 sys.exit(1 if FAILS else 0)

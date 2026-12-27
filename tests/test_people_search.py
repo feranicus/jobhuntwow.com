@@ -176,7 +176,6 @@ MR.finish("twin", "b", "nothing", "")
 with ap._lock, ap._con() as c:
     ck(c.execute("SELECT state FROM mail_run WHERE item='b'").fetchone()[0] == "done" and not MR.take(c, "twin", None, time.time() + 99), "no address: it is done, it does not go round for ever")
     c.execute("DELETE FROM mail_run")
-import asyncio  # noqa: E402
 PS._set_off("")
 
 

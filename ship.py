@@ -634,6 +634,39 @@ def agent_is_live() -> None:
         say("  [!] could not note which agent is live (%s) - the next ship deploys it again" % type(e).__name__)
 
 
+def tree_mark() -> str:
+    """A mark of every file git would commit, except his profile and the build stamp, which a ship writes itself."""
+    import hashlib
+    h = hashlib.sha256()
+    try:
+        names = subprocess.run(["git", "ls-files", "-co", "--exclude-standard", "-z"], cwd=HERE, capture_output=True, timeout=60).stdout.split(b"\0")
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    for n in sorted(set(x for x in names if x)):
+        p = n.decode("utf-8", "replace")
+        if p.startswith("agent/userdata/") or p.endswith("BUILD_STAMP"):
+            continue
+        try:
+            with open(os.path.join(HERE, p), "rb") as fh:
+                h.update(n + b"\0" + hashlib.sha256(fh.read()).digest())
+        except OSError:
+            h.update(n + b" missing")
+    return h.hexdigest()
+
+
+def tested() -> bool:
+    """WHAT IS COMMITTED IS WHAT WAS TESTED (2026-12-27: files were edited during the six minutes of tests; the PC was green, GitHub red). Changed meanwhile = tested again, twice at most."""
+    for _ in range(3):
+        mark = tree_mark()
+        if not do_tests():
+            return False
+        if tree_mark() == mark:
+            return True
+        say("\n  [!] files were changed while the tests ran (somebody is still editing). The tests start again with the new files.")
+    say("\n[X] the files keep changing. Wait until the work is finished, then again: python ship.py")
+    return False
+
+
 def pack_fingerprint() -> str:
     """sha256 over the EXACT file set deploy_direct ships, using ITS OWN filter.
 
@@ -1189,7 +1222,7 @@ def main() -> int:
 
     if a.no_local_tests and not (a.test or a.direct):
         say("  tests: not here (--no-local-tests). GitHub runs the same ones and merges nothing red.")
-    elif not do_tests():
+    elif not (do_tests() if a.test else tested()):
         say("\n[X] TESTS FAILED - nothing was committed, pushed or deployed.")
         return 1
     if a.test:
