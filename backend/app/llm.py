@@ -40,6 +40,11 @@ DEFAULT_MODELS = {
     "answer2":  "mistral-3-14B",     # backup (diff vendor)
     "answer3":  "kimi-k2.6",         # 3rd (diff vendor). Was llama-4-maverick,
                                      # RETIRED by DigitalOcean 9 Nov 2026.
+    # THE SEARCH FOR PEOPLE (people_search.py, 27 Dec 2026): the platform's web search tool needs a model that calls tools; three vendors, their order is measured on real jobs.
+    "search":   "deepseek-v4.1-flash-1214",
+    "search2":  "nemotron-3.5-super-vl",
+    "search3":  "kimi-k2.6",
+    "confirm":  "mistral-3-14B",             # proves or refuses what another vendor found
     "driver":   "deepseek-v4.1-flash-1214",  # generic DOM driver (main)
     "driver2":  "mistral-3-14B",
     "driver3":  "kimi-k2.6",         # was llama-4-maverick, retired 9 Nov 2026

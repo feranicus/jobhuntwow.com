@@ -49,7 +49,7 @@ DB_PATH = (os.environ.get("JHW_METER_DB")
 # 600 an hour would have refused the autopilot before it spent a dollar.
 # 2026-12-15: $10 -> $20 and 2000 -> 2500 calls/hour, so HIS run plus the two pool slots at their full Electronic
 # allowance fit under it at the same time ($10 + 2 x $5; 1500 + 2 x 450). It is still the service-wide ceiling.
-DAILY_USD = float(os.environ.get("JHW_DAILY_USD", "20.00"))
+DAILY_USD = float(os.environ.get("JHW_DAILY_USD", "34.00"))
 USER_DAILY_USD = float(os.environ.get("JHW_USER_DAILY_USD", "0.75"))
 USER_CALLS_PER_HOUR = int(os.environ.get("JHW_USER_CALLS_PER_HOUR", "120"))
 CALLS_PER_HOUR = int(os.environ.get("JHW_CALLS_PER_HOUR", "2500"))
@@ -76,9 +76,17 @@ ELECTRONIC_DAILY_USD = float(os.environ.get("JHW_ELECTRONIC_DAILY_USD", "5.00"))
 ELECTRONIC_CALLS_PER_HOUR = int(os.environ.get("JHW_ELECTRONIC_CALLS_PER_HOUR", "450"))
 
 
+# THE SEARCH FOR PEOPLE HAS ITS OWN PURSE (27 Dec 2026, his order: 1,000 searches a day, $10 for the search alone). $14 = 1,000 searches at $0.01 and about $4 of tokens; it takes nothing from
+# the $10 his scoring and tailoring have. The number of searches itself is counted in people_search.py.
+PEOPLE_ID = "people-search"
+PEOPLE_DAILY_USD = float(os.environ.get("JHW_PEOPLE_DAILY_USD", "14.00"))
+
+
 def caps_for(user, lane=None):
     """(daily_usd, calls_per_hour) for ONE identity. One home for 'who may spend how much'.
     lane None = the current request's lane (set_current_user)."""
+    if user == PEOPLE_ID:
+        return PEOPLE_DAILY_USD, AUTOPILOT_CALLS_PER_HOUR
     if str(user or "").strip().lower() in AUTOPILOT_IDENTITIES:
         return AUTOPILOT_DAILY_USD, AUTOPILOT_CALLS_PER_HOUR
     if (current_lane() if lane is None else lane) == "electronic":
@@ -316,7 +324,7 @@ def refuse(user="", model="", caller="", reason="", ip=""):
         pass
 
 
-def record(caller, model, usage_dict, *, ms=0, status="ok", user=""):
+def record(caller, model, usage_dict, *, ms=0, status="ok", user="", extra_usd=0.0):
     """Write one row AFTER the call. Returns the day's new global total, or None on a fault.
 
     `usage_dict` is the vendor's own dict. Anything else means the tokens are UNKNOWN, which is
@@ -333,7 +341,8 @@ def record(caller, model, usage_dict, *, ms=0, status="ok", user=""):
         ti = int(u.get("prompt_tokens") or u.get("input_tokens") or 0)
         to = int(u.get("completion_tokens") or u.get("output_tokens") or 0)
         usd = llm_events.cost_of(model, ti, to) if known else 0.0
-        charged = usd if known else UNKNOWN_CALL_USD
+        usd += max(0.0, float(extra_usd or 0.0))            # a tool the platform ran for the model (web search), billed per use
+        charged = usd if known else UNKNOWN_CALL_USD + usd
         if _broken[0]:
             return None
         with _connect() as c:

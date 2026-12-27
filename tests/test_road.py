@@ -421,18 +421,32 @@ with put((ship, "git", lambda *a: (sent.append(a), ("x" if a[0] in ("status", "r
 ck(("commit", "-m", "m [direct]") in sent and ("push", "origin", "HEAD:main") in sent, "the emergency commit is marked and lands on main", sent)
 ck(ship.do_stage.__code__.co_consts and "NO-GO" in str(ship.do_stage.__code__.co_consts), "a staging gate that crashes is a no")
 
+print("[what is committed is what was tested]")
+for marks, want, n in ((["a", "a"], True, 1), (["a", "b", "b", "b"], True, 2), (list("abcdef"), False, 3)):
+    runs = []
+    with put((ship, "tree_mark", lambda m=marks: m.pop(0)), (ship, "do_tests", lambda: runs.append(1) or True)):
+        rc, out = said(ship.tested)
+    ck(rc is want and len(runs) == n, "edited during the tests: tested again, never committed untested (%d run)" % n, (rc, runs))
+if os.path.isdir(os.path.join(ROOT, ".git")):
+    m0 = ship.tree_mark()
+    ck(len(m0) == 64 and ship.tree_mark() == m0, "the mark of an untouched tree stays the same")
+
 print("[aftercare]")
 did = []
 
 
 class Ssh:
     PIPE, STDOUT, SubprocessError = subprocess.PIPE, subprocess.STDOUT, subprocess.SubprocessError
-    run = staticmethod(lambda *a, **k: R(b"CVE jhw-web critical=1 high=2\nCVE ever-jobs critical=0 high=0\n"))
+    run = staticmethod(lambda *a, **k: R(b"CVE jhw-web critical=1 high=2\nCVE ever-jobs critical=0 high=0\nSEARCH works (m, 2.0 s, 3 pages cited)\n"))
 
 
 with put((ship, "tag_known_good", lambda: did.append("tag") or "good-1"), (ship, "_pages", lambda: [("/x", "500")]), (ship, "subprocess", Ssh)):
     rc, out = said(ship.aftercare)
 ck(rc == 0 and did == ["tag"] and out.count("TO REPAIR:") == 2 and "the page /x" in out, "the safe point, the pages and the findings; repairs are named and do not fail a live release", out)
+ck("web search for people: works" in out, "the paid web search is asked one real question", out)
+with put((ship, "tag_known_good", lambda: "g"), (ship, "_pages", lambda: []), (ship, "subprocess", type("S", (Ssh,), {"run": staticmethod(lambda *a, **k: R(b"SEARCH DOES NOT WORK: x\n"))}))):
+    rc, out = said(ship.aftercare)
+ck(rc == 0 and "TO REPAIR: web search for people: DOES NOT WORK" in out, "refused: said in the release window", out)
 import urllib.request  # noqa: E402
 with put((urllib.request, "urlopen", lambda *a, **k: (_ for _ in ()).throw(OSError("x")))):
     bad, out = said(ship._pages)

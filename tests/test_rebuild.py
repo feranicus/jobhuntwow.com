@@ -298,5 +298,26 @@ ck("<Rebuild />" in pj and "/api/electronic/rebuild" in pj and "/api/electronic/
    "the Pipeline shows how many cards are old, the button, progress, the LIVE log and its download")
 src = open(os.path.join(ROOT, "backend", "app", "rebuild.py"), encoding="utf-8").read()
 ck('os.environ.get("JHW_BOARDS_SWEEP") == "0"' in src, "never on the staging twin (no synthetic rebuilds paid for)")
+# --- a card he opens himself (27 Dec 2026: a rejected card of 12 Dec showed an old CV and said nothing) ----------
+card("j-rej", "Senior IT Project Manager", "Planet Example", "Berlin", OLD, stage="rejected")
+E_DIR = E.job_dir(HIM, "j-rej")
+open(os.path.join(E_DIR, "resume_a.pdf"), "wb").write(b"%PDF-1")
+_files, RB._files = RB._files, lambda o, j: ["resume_a.pdf"]
+ck("j-rej" not in [x["job_id"] for x in RB.plan(HIM)], "a rejected card is not redone by itself")
+d_ = tracker.detail("j-rej")
+ck(d_["old_papers"]["why"] and not d_["old_papers"]["sent"], "but it says that its papers are old", d_.get("old_papers"))
+ck(RB.old_papers(HIM, "j-rej") != [], "and they are never mailed")
+
+
+async def press(who, gen):
+    ok = RB.redo(who, "j-rej", generate=gen)
+    for t in list(RB._tasks):
+        await t
+    return ok
+ck(asyncio.run(press("other@x.org", fake_gen)) is False, "only his own card")
+ck(asyncio.run(press(HIM, fake_gen)) is True and tracker.detail("j-rej")["old_papers"] == {} and tracker.get("j-rej")["stage"] == "rejected", "his button writes them again, the card stays rejected", tracker.detail("j-rej").get("old_papers"))
+tracker.record_sent("j-rej", email=HIM)
+ck(asyncio.run(press(HIM, fake_gen)) is False, "what an employer got is never replaced")
+RB._files = _files
 print("test_rebuild: %d failure(s)" % len(FAILS))
 sys.exit(1 if FAILS else 0)

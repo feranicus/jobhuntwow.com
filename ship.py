@@ -409,7 +409,7 @@ def do_tests() -> bool:
                 "backend/app/spend_watch.py", "tests/test_security_console.py", "tests/test_admin_users.py", "tests/test_scout_run.py", "tests/test_boards_sweep.py", "tests/test_data_status.py", "tests/test_startup_db.py", "tests/test_careers_pages.py", "tests/test_techmap.py", "tests/test_credits.py", "tests/test_stapply.py", "tests/test_titles_and_resume.py", "tests/test_fixtures_tracked.py", "tests/test_twin_lock.py", "tests/test_road.py", "tests/test_browser_sessions.py", "tests/test_auto_send.py", "tests/test_handoff_resume.py", "tests/test_ashby_form.py", "tests/test_planet_form.py", "tests/test_fresh_documents.py", "tests/test_us_job.py", "tests/test_one_tab.py", "tests/test_recorder.py", "tests/test_personio_form.py", "tests/test_replay.py", "tests/test_brake.py", "tests/test_board_button.py", "tests/test_workday_login.py", "tests/test_google_in.py", "tests/test_account_page.py", "tests/test_autopilot.py", "tests/test_pool.py", "tests/test_electronic_chat.py", "tests/test_electronic_actions.py", "tests/test_fleet.py", "tests/test_electronic_allowance.py", "tests/test_duplicates.py", "tests/test_vault.py", "tests/test_session_stable.py", "backend/app/engagement.py", "tests/test_engagement.py", "backend/app/doclang.py", "tests/test_tailor_format.py", "tests/test_repair.py", "tests/test_north_america.py", "backend/app/lowpay.py", "tests/test_lowpay.py", "tests/test_lessons.py", "tests/test_rebuild.py", "tests/test_baseline.py", "tests/test_cover_layout.py", "tests/test_hooks_order.py", "tests/test_vuln_floors.py", "tests/test_profiles.py", "tests/test_no_recorded_passwords.py", "release_log.py",
                 # the ATS's OWN published form schema (Greenhouse API / Ashby GraphQL / Rippling page
                 # data, fixtures captured live) and the one ad/tracker list the apply browser aborts
-                "agent/flows/formschema.py", "agent/flows/adblock.py", "agent/flows/intents.py", "agent/flows/jevstep.py", "agent/flows/snapshot.py", "agent/flows/docstore.py", "agent/flows/improve.py", "agent/flows/confirm.py", "agent/flows/fixplan.py", "agent/flows/standing.py", "agent/flows/deepdom.py", "agent/flows/known.py", "agent/flows/formagent.py", "agent/flows/answerbook.py", "tests/test_known_and_formagent.py", "tests/test_tick_queue.py", "tests/test_captcha_session.py", "tests/test_plan_b.py", "agent/flows/employer_mail.py", "agent/flows/people_mail.py", "tests/test_four_emails.py", "tests/test_mailrun.py", "tests/test_approach.py", "backend/app/mailapply.py", "backend/app/coverguard.py", "tests/test_cover_guard.py", "tests/test_whyno.py",
+                "agent/flows/formschema.py", "agent/flows/adblock.py", "agent/flows/intents.py", "agent/flows/jevstep.py", "agent/flows/snapshot.py", "agent/flows/docstore.py", "agent/flows/improve.py", "agent/flows/confirm.py", "agent/flows/fixplan.py", "agent/flows/standing.py", "agent/flows/deepdom.py", "agent/flows/known.py", "agent/flows/formagent.py", "agent/flows/answerbook.py", "tests/test_known_and_formagent.py", "tests/test_tick_queue.py", "tests/test_captcha_session.py", "tests/test_plan_b.py", "agent/flows/employer_mail.py", "agent/flows/people_mail.py", "tests/test_four_emails.py", "tests/test_mailrun.py", "tests/test_people_search.py", "agent/flows/gone.py", "tests/test_gone.py", "tests/test_two_windows.py", "tests/test_approach.py", "backend/app/mailapply.py", "backend/app/coverguard.py", "tests/test_cover_guard.py", "tests/test_whyno.py",
                 # The project portfolio (his projects, picked per posting by arithmetic) and the
                 # TOP-5 cover letter he asked for by name: the five must BE five, must survive the
                 # audit round, and must reach the rendered file.
@@ -435,7 +435,7 @@ def do_tests() -> bool:
             ok = False
             failed.append("%s is MISSING" % rel)
             continue
-        if run([sys.executable, p], timeout=900, env=dict(os.environ, JHW_OUT=tempfile.mkdtemp(prefix="jhw_out_"))) != 0:
+        if run([sys.executable, p], timeout=900, env=dict(os.environ, JHW_OUT=tempfile.mkdtemp(prefix="jhw_out_"), JHW_GONE_LOOK="0")) != 0:
             say("  [X] FAILED: %s" % rel)
             ok = False
             failed.append(rel)
@@ -632,6 +632,39 @@ def agent_is_live() -> None:
             _j.dump({"fp": agent_fingerprint(), "ts": int(time.time())}, fh)
     except Exception as e:
         say("  [!] could not note which agent is live (%s) - the next ship deploys it again" % type(e).__name__)
+
+
+def tree_mark() -> str:
+    """A mark of every file git would commit, except his profile and the build stamp, which a ship writes itself."""
+    import hashlib
+    h = hashlib.sha256()
+    try:
+        names = subprocess.run(["git", "ls-files", "-co", "--exclude-standard", "-z"], cwd=HERE, capture_output=True, timeout=60).stdout.split(b"\0")
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    for n in sorted(set(x for x in names if x)):
+        p = n.decode("utf-8", "replace")
+        if p.startswith("agent/userdata/") or p.endswith("BUILD_STAMP"):
+            continue
+        try:
+            with open(os.path.join(HERE, p), "rb") as fh:
+                h.update(n + b"\0" + hashlib.sha256(fh.read()).digest())
+        except OSError:
+            h.update(n + b" missing")
+    return h.hexdigest()
+
+
+def tested() -> bool:
+    """WHAT IS COMMITTED IS WHAT WAS TESTED (2026-12-27: files were edited during the six minutes of tests; the PC was green, GitHub red). Changed meanwhile = tested again, twice at most."""
+    for _ in range(3):
+        mark = tree_mark()
+        if not do_tests():
+            return False
+        if tree_mark() == mark:
+            return True
+        say("\n  [!] files were changed while the tests ran (somebody is still editing). The tests start again with the new files.")
+    say("\n[X] the files keep changing. Wait until the work is finished, then again: python ship.py")
+    return False
 
 
 def pack_fingerprint() -> str:
@@ -1090,6 +1123,13 @@ def aftercare() -> int:
         say("  %s" % ln)
         if "critical=" in ln and "critical=0 " not in ln:
             say("  [!] TO REPAIR: a CRITICAL finding in %s - herkos.net's critfix repairs it" % ln.split()[0])
+    try:                                     # one real question to the paid web search: a refusal is seen here, not after 200 jobs
+        r = subprocess.run(dd.SSH + [dd.TGT, "docker exec jhw-web python -m app.people_search"], capture_output=True, timeout=150)
+        got = [ln[7:] for ln in r.stdout.decode("utf-8", "replace").splitlines() if ln.startswith("SEARCH ")]
+    except (OSError, subprocess.SubprocessError):
+        got = []
+    word = got[-1] if got else "could not be asked"
+    say("  web search for people: %s" % word if word.startswith("works") else "  [!] TO REPAIR: web search for people: %s" % word)
     say("  DONE")
     return 0
 
@@ -1182,7 +1222,7 @@ def main() -> int:
 
     if a.no_local_tests and not (a.test or a.direct):
         say("  tests: not here (--no-local-tests). GitHub runs the same ones and merges nothing red.")
-    elif not do_tests():
+    elif not (do_tests() if a.test else tested()):
         say("\n[X] TESTS FAILED - nothing was committed, pushed or deployed.")
         return 1
     if a.test:

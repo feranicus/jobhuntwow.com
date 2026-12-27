@@ -199,6 +199,22 @@ async def _bridge(question: str, timeout: int) -> str:
     return ""
 
 
+def site_out(text: str, **k) -> bool:
+    """The same line for the chat on jobhw.org (27 Dec 2026): a file in out/site_out, which the bot carries over. No bot, no folder, nothing written."""
+    d = os.path.join(os.path.dirname(ASK_DIR.rstrip("/")), "site_out")
+    if not os.path.isdir(d):
+        return False
+    try:
+        uid = "%d-%d" % (time.time_ns(), os.getpid())
+        with open(os.path.join(d, uid + ".part"), "w", encoding="utf-8") as fh:
+            json.dump(dict({"uid": uid, "text": str(text)[:3900]}, **k), fh)
+        os.replace(os.path.join(d, uid + ".part"), os.path.join(d, uid + ".json"))
+        return True
+    except OSError as e:
+        print("[notify] not passed to the site: %s" % type(e).__name__, flush=True)
+        return False
+
+
 async def notify(message: str) -> None:
     """Fire-and-forget alert to the candidate (no waiting for a reply). Used whenever the driver
        stops, pauses, or gets stuck — so the human ALWAYS hears about it."""
@@ -210,6 +226,7 @@ async def notify(message: str) -> None:
     # whenever a token+chat are configured, so EVERY notification (paused, stuck, finished) was
     # printed to the console and never sent. Sending is safe on any channel: only getUpdates may
     # have a single consumer, sendMessage has no such limit.
+    site_out(message)
     if ch not in ("telegram", "bridge") or not (TG_TOKEN and TG_CHAT):
         return
     base = f"https://api.telegram.org/bot{TG_TOKEN}"

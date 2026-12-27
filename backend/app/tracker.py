@@ -714,6 +714,12 @@ def detail(job_id: str) -> dict:
                             "why": "could not read the mailbox state: %s" % repr(e)[:120]}
     r["notes"] = notes_for(job_id)
     r["attachments"] = attachments_for(job_id)
+    try:                                     # are its documents from an old CV? The card says so itself
+        from . import rebuild as _rb
+        r["old_papers"] = _rb.card_state(r)
+        r["redo_failed"] = ((_rb._state.get(str(r.get("email") or "").lower()) or {}).get("last") or {}).get(job_id, "")
+    except Exception as e:
+        _log(evt="tracker_error", where="old_papers", err=repr(e)[:180])
     return r
 
 

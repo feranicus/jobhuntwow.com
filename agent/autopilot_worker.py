@@ -168,10 +168,11 @@ def said_before(text: str, now=None) -> bool:
 
 def tell(text: str) -> None:
     """One Telegram line per finished job (applied / needs you). Best-effort: never stops the run."""
-    if SLOT:
-        return                                   # HIS Telegram: never a pool user's job, never his business
     if said_before(text):
         log("[i] not sent twice: %s" % str(text)[:100].replace("\n", " / "))
+        return
+    if SLOT:                                     # HIS Telegram: never a pool user's job. That user reads it in the chat on the site
+        call_quiet("/api/electronic-chat/worker/say", {"text": text[:3000], "uid": "%d" % time.time_ns()})
         return
     try:
         import asyncio
@@ -555,6 +556,35 @@ def report_home() -> None:
     call_quiet("/api/autopilot/worker/home", {"worker": NAME, "home": st})
 
 
+_SEEN, _TITLE, _GONE = {}, {}, {}      # url -> what the site answered / the job's title / why there is no job
+
+
+def _gone():
+    """flows/gone.py is the ONE home for "there is no job behind this link"."""
+    _flows()
+    import gone
+    return gone
+
+
+def no_job(url: str, title: str) -> str:
+    """'' or why. One quick request before something expensive (tailoring, a form). A fault here never stops a job."""
+    if os.getenv("JHW_GONE_LOOK", "1") != "1" or not str(url).startswith("http"):
+        return ""
+    try:
+        G = _gone()
+        return G.himalayas(url, title, "")[1] if "himalayas.app/" in url else G.look(url, title)
+    except Exception as e:
+        log("[warn] is the job still there: %s: %s" % (type(e).__name__, str(e)[:80]))
+        return ""
+
+
+def close_job(item: dict, why: str, job_id: str = "", post=None) -> str:
+    """The job does not exist: no form, no model. jobhw.org decides: papers there and it fits = the letters go out, else it is rejected. -> 'letters' / 'rejected'."""
+    r = (post or call_quiet)("/api/autopilot/worker/gone", {"worker": NAME, "item": item["id"], "why": why, "job_id": job_id or ""}) or {}
+    log("[gone] %s - %s: %s -> %s" % (item.get("title", ""), item.get("company", ""), why, r.get("did") or "not recorded"))
+    return str(r.get("did") or "")
+
+
 def render_posting(url: str, wait_s: int = 20) -> tuple:
     """The real browser (CDP), waiting until the page has actually rendered its text - a fixed 3 s
     after DOMContentLoaded returned 0 characters for Workday, Workable, Ashby and Welcome to the
@@ -568,15 +598,16 @@ def render_posting(url: str, wait_s: int = 20) -> tuple:
             ab.install_sync(ctx)
         pg = ctx.new_page()
         try:
-            pg.goto(url, timeout=45000, wait_until="domcontentloaded")
+            r = pg.goto(url, timeout=45000, wait_until="domcontentloaded")
             text, t0 = "", time.time()
             while time.time() - t0 < wait_s:
                 try:
                     text = re.sub(r"\s+", " ", pg.inner_text("body") or "")
                 except Exception:
                     text = ""
-                if len(text) >= 1200 or BLOCK_RX.search(text):
-                    break           # a WAF page never grows into a posting - 20 s of waiting for nothing
+                _SEEN[url] = {"status": int(r.status) if r else 0, "final": pg.url}
+                if len(text) >= 1200 or BLOCK_RX.search(text) or (len(text) > 60 and time.time() - t0 > 2 and _gone().verdict(_SEEN[url]["status"], pg.url, text, _TITLE.get(url, ""))):
+                    break           # a WAF page, or one that says there is no job, never grows into a posting - 20 s of waiting for nothing
                 pg.wait_for_timeout(1500)
             return text, pg.content()
         finally:
@@ -786,8 +817,11 @@ def fetch_jd(url: str, opener=None) -> str:
             raw = r.read(3_000_000).decode("utf-8", "replace")
             text = page_text(raw)
         how.append("http %d chars" % len(text))
+        _SEEN[url] = {"status": 200, "final": url}
     except Exception as e:
-        how.append("http failed (%s)" % type(e).__name__)
+        code = e.code if isinstance(e, urllib.error.HTTPError) else 0
+        how.append("http failed (%s%s)" % (type(e).__name__, " %d" % code if code else ""))
+        _SEEN[url] = {"status": code, "final": url}      # the 404 was thrown away here (27 Dec 2026, Delinea)
     host = urllib.parse.urlparse(url).netloc.lower()
     board = any(b in host for b in BOARD_HOSTS)
     target = ats_link_in(raw, url)
@@ -824,6 +858,18 @@ def fetch_jd(url: str, opener=None) -> str:
             how.append("home bridge failed (%s)" % type(e).__name__)
     if not _VIA_HOME.get(url) and (BLOCK_RX.search(text or "") or BLOCK_RX.search(raw or "")):
         _BLOCKED[url] = urllib.parse.urlparse(url).netloc
+    _GONE.pop(url, None)
+    G, title = _gone(), _TITLE.get(url, "")
+    if "himalayas.app/" in url and len(text) < 1200 and os.getenv("JHW_GONE_LOOK", "1") == "1":       # it refuses this server's reader, not its own public search
+        t3, no = G.himalayas(url, title, "")
+        text, how = t3 or text, how + ["its own search: %s" % (no or "%d chars" % len(t3))]
+    else:
+        seen = _SEEN.get(url) or {}
+        no = "" if _BLOCKED.get(url) else G.verdict(int(seen.get("status") or 0), seen.get("final") or url, text, title)
+    if no:
+        _GONE[url] = no
+    if len(text) < 400:
+        how.append("the page says: %r" % text[:160])
     log("[fetch]", url[:110], "->", ", ".join(how), "| apply target:", target or "this page")
     return text[:20000]
 
@@ -1421,9 +1467,14 @@ def n_fetch(s):
     c = s.get("cached") or {}
     if len(c.get("jd") or "") >= 400:         # 40 characters is a page title, not a posting: read it again
         report(it["id"], "working", "fetching", line="reusing the posting read on the previous attempt (%d chars)" % len(c["jd"]))
+        no = no_job(c.get("apply_url") or it["url"], it.get("title", ""))
+        if no:
+            return {"jd": c["jd"], "outcome": "gone", "outcome_why": no, "job_id": c.get("job_id", "")}
         return {"jd": c["jd"], "apply_url": c.get("apply_url", ""), "blocked": c.get("blocked", ""), "via_home": c.get("via_home", "")}
     report(it["id"], "working", "fetching")
+    _TITLE[it["url"]] = it.get("title", "")
     jd = fetch_jd(it["url"])
+    no = _GONE.pop(it["url"], "")
     target = _APPLY_TARGET.get(it["url"], "")
     if not target and is_board(it["url"]):
         # A BOARD IS NOT WHERE HE APPLIES: find the employer's posting NOW, before anything is written for it - and read the job there when the board is thin
@@ -1432,8 +1483,12 @@ def n_fetch(s):
             target = _APPLY_TARGET[it["url"]] = u
             report(it["id"], "working", "fetching", line="the employer's own posting (%s): %s" % (how, u[:160]))
             if len(jd) < 1200:
+                _TITLE[u] = it.get("title", "")
                 own = fetch_jd(u)
+                no = _GONE.pop(u, "")                    # the employer's own page decides, not the board's
                 jd = own if len(own) > len(jd) else jd
+            else:
+                no = ""
         else:
             report(it["id"], "working", "fetching", line="only on %s so far: %s" % (urllib.parse.urlparse(it["url"]).netloc, how))
     # AN UNREADABLE PAGE IS NOT A JOB FOR HIM (2026-12-11, his words: "I don't want to be bothered").
@@ -1441,6 +1496,10 @@ def n_fetch(s):
     # the ENGINE opens the page itself - it never needed our scrape to fill the form.
     report(it["id"], "working", "fetching",
            line="read %d chars%s" % (len(jd), ("; apply target " + target[:120]) if target else ""))
+    if not no and len(jd) < 900 and it["url"] not in _BLOCKED and os.getenv("JHW_GONE_LOOK", "1") == "1":
+        no = _gone().ask_model(jd, it.get("title", ""), it.get("company", ""), lambda q: panel_ask("jhw-fast2", q))      # another language, another site: a model reads it, its quote must stand there
+    if no:
+        return {"jd": c.get("jd") or "", "outcome": "gone", "outcome_why": no, "job_id": c.get("job_id", "")}
     blocked = _BLOCKED.pop(it["url"], "")
     via_home = bool(_VIA_HOME.pop(it["url"], False))
     if via_home:
@@ -1570,6 +1629,9 @@ def n_apply(s):
             return {"outcome": st_, "apply_tries": s.get("apply_tries", 0) + 1, "outcome_why": why_}
         report(it["id"], "working", "applying", line="employer's own posting (%s): %s" % (how, u[:160]))
         target = u
+    no = no_job(target, it.get("title", ""))
+    if no:                                       # tailored hours ago, closed since
+        return {"outcome": "gone", "outcome_why": no}
     job = dict(it, url=target, region=s.get("region", ""), via_home=s.get("via_home", ""),
                resume_tab=bool(it.get("resume_tab")))
     state, why = apply(job)
@@ -1636,12 +1698,16 @@ def to_people(it: dict, domain: str, jd: str, facts: dict, find=None, post=None)
     if os.getenv("AUTOPILOT_EMAIL_PEOPLE", "1") != "1" or not domain:
         return 0
     try:
-        import people_mail as PM
         where = str(it.get("location") or "")
         country = re.sub(r"(?i)\b(remote|hybrid|on-?site|anywhere|worldwide)\b|[()]", " ", where).split(",")[-1].strip(" -/")
-        got = (find or PM.find)(it.get("company", ""), domain, it.get("title", ""), country, ask=lambda q: panel_ask("jhw-answer", q), log=log)
+        ask_ = lambda q: panel_ask("jhw-answer", q)  # noqa: E731
+        if find is not None:
+            got = find(it.get("company", ""), domain, it.get("title", ""), country, ask=ask_, log=log)
+        else:                                            # 27 Dec 2026: the AI search with proof and retries; DuckDuckGo's page never answered this server
+            import people_graph as PG
+            got = PG.find(it.get("company", ""), domain, it.get("title", ""), country, jd=jd or "", item=it["id"], api=lambda p, b: call(p, b, timeout=150), ask=ask_, log=log)
         r = (post or call)("/api/autopilot/worker/email-people", {"worker": NAME, "item": it["id"], "people": got.get("people") or [], "nobody": got.get("why") or {},
-                                                                "name": str(facts.get("full_name") or ""), "phone": str(facts.get("phone") or "")}) or {}
+                                                                "name": str(facts.get("full_name") or ""), "phone": str(facts.get("phone") or ""), "gone": bool(it.get("gone"))}) or {}
         if r.get("why"):
             report(it["id"], "working", "applying", line="ALT EMAIL not sent to people: %s" % r["why"])
         return int(r.get("sent") or 0)
@@ -1676,7 +1742,7 @@ def by_email(it: dict, state: str, why: str, jd: str, target: str = "", find=Non
             return no("no address found, %s" % got.get("why", ""))
         facts = KN.load()[0]
         r = (post or call)("/api/autopilot/worker/email", {"worker": NAME, "item": it["id"], "to": got["to"], "guessed": bool(got.get("guessed")),
-                                                         "name": str(facts.get("full_name") or ""), "phone": str(facts.get("phone") or "")}) or {}
+                                                         "name": str(facts.get("full_name") or ""), "phone": str(facts.get("phone") or ""), "gone": bool(it.get("gone"))}) or {}
         if r.get("ok") or str(r.get("why") or "").startswith("already emailed"):
             n = to_people(it, str(got.get("domain") or ""), jd, facts, people, post)
             if n and not r.get("ok"):
@@ -1696,7 +1762,12 @@ def by_email(it: dict, state: str, why: str, jd: str, target: str = "", find=Non
 def letters(item: dict, post=None) -> str:
     """ONE JOB OF HIS "RESTART ALT EMAIL": no form, no browser, only the letters. The server keeps the job's own state."""
     try:
-        st, why = by_email(item, "nothing", "", str(item.get("jd") or ""), item.get("url", ""))
+        if str(item.get("why") or "").startswith(_gone().PREFIX) or no_job(item.get("url", ""), item.get("title", "")):
+            item["gone"] = True                              # the letter says so: he knows it, and asks for this or a similar job
+        now = fresh_documents(item, []) if item.get("job_id") else {"ok": True}
+        if not now["ok"]:                                    # an old CV is never mailed (27 Dec 2026): redone first, or not sent
+            report(item["id"], "working", "applying", line="ALT EMAIL not sent: its documents are old and could not be redone (%s)" % str(now["why"])[:160])
+        st, why = ("nothing", "") if not now["ok"] else by_email(item, "nothing", "", str(item.get("jd") or ""), item.get("url", ""))
         why = re.sub(r" ?The form: ?$", "", why)
     except Exception as e:
         st, why = "nothing", type(e).__name__
@@ -2222,6 +2293,9 @@ def n_finish(s):
         return {}
     if out == "lost":
         return {}
+    if out == "gone":
+        close_job(it, why, s.get("job_id", ""))
+        return {}
     if out == "tailored":
         report(it["id"], "qualified", "tailoring", why, score=s.get("score"), job_id=s.get("job_id", ""),
                line="TAILORED - resume and cover letter on its Pipeline card (sending starts when every qualified "
@@ -2482,6 +2556,15 @@ def handoff(item: dict, wait_s: int = 0, sleep=None, pages=None, run=None, resum
     except Exception as e:
         log("[warn] handoff: no earlier state for this job (%s)" % type(e).__name__)
     v = dict(getattr(st, "values", None) or {}) if st else {}
+    def shut(no):
+        did = close_job(item, no)
+        tell("NO LONGER ONLINE: %s - %s\n%s.%s" % (item.get("title", ""), item.get("company", ""), no, " The company gets your letters instead." if did == "letters" else ""))
+        return "gone", no
+
+    first = v.get("apply_url") or item["url"]
+    no = no_job(first, item.get("title", ""))            # before any document is written again
+    if no:
+        return shut(no)
     report(item["id"], "working", "applying", line="FINISH-IT-YOURSELF: putting this job's documents back and refilling the form")
     now = fresh_documents(item, v.get("files") or [])
     if not now["ok"]:
@@ -2508,6 +2591,9 @@ def handoff(item: dict, wait_s: int = 0, sleep=None, pages=None, run=None, resum
         if u:
             report(item["id"], "working", "applying", line="employer's own posting (%s): %s" % (_how, u[:160]))
         target = u or target
+    no = no_job(target, item.get("title", "")) if target != first else ""
+    if no:
+        return shut(no)
     remember_job(item, target)
     if item.get("session"):
         # A TICK SESSION IS A NORMAL RUN WITH HIM WATCHING (2026-12-23): the engine fills the form again with everything

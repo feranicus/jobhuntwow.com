@@ -581,7 +581,7 @@ def send_all_repaired(owner: str) -> int:
 def retryable(state: str, why: str, score=None) -> bool:
     """PURE. Outcomes about OUR blindness - and a model rejection made by an OLDER qualifier version
     (2026-12-11: v1 called his banking-IT experience 'not cyber/cloud'). His own Skip never is."""
-    if str(why or "").startswith(("Emailed to", "Sent by email")):
+    if str(why or "").startswith(("Emailed to", "Sent by email", "No longer online")):
         return False                                 # the company has his papers: never a second time through the form
     if state in ("needs_human", "hold", "failed"):
         return True
@@ -894,6 +894,7 @@ def fit_of(score, state: str = "", why: str = "") -> dict:
 
 _RESULT_RULES = (
     (r"^emailed to", "Alt email sent"),
+    (r"^no longer online", "Job is gone"),
     (r"^the email came back", "Email came back"),
     (r"site confirmed|confirmed the submission", "Confirmed"),
     (r"did not confirm|review page", "Not confirmed"),
@@ -1393,8 +1394,10 @@ def report(worker: str, item_id: str, state: str = "working", stage: str = "", w
     if pulled:
         _log(evt="autopilot_brake", owner=owner, kind=pulled, build=build_id())
         try:
-            from . import notify
-            notify.telegram("BRAKE: %d applications in a row ended the same way (%s), last: %s - %s: %s. Nothing more is sent until it is repaired. 'Start' goes on anyway." % (BRAKE_N, pulled, title, company, str(why)[:200]))
+            from . import electronic_chat, notify
+            text = "BRAKE: %d applications in a row ended the same way (%s), last: %s - %s: %s. Nothing more is sent until it is repaired. 'Start' goes on anyway." % (BRAKE_N, pulled, title, company, str(why)[:200])
+            electronic_chat.chat_add(owner, "assistant", text)
+            notify.telegram(text)
         except Exception as e:
             _log(evt="autopilot_brake", result="not_told", err=type(e).__name__)
     return {"ok": True, "go": not stop, "stop": stop}
@@ -2039,7 +2042,8 @@ LOG_KINDS = {
     "failures": "Failed forms: every job that was not sent - why, the recording of its form (questions, options, filled or empty; no answers) and the engine's last lines",
     "candidate": "candidate.md - the profile Electronic answers every form from, exactly as the twin uses it now",
 }
-COMPUTED_LOGS = ("llm", "models", "cost", "alt_email", "whyno")
+LOG_KINDS["people"] = "Search for people: who gets email2VP, email2Head, email2HR and email2Manager - every search, model, retry, proof and refusal, per job"
+COMPUTED_LOGS = ("llm", "models", "cost", "alt_email", "whyno", "people")
 _OK_STATUS = ("ok", "stop", "length", "tool_calls", "200")
 
 
@@ -2360,6 +2364,9 @@ def _read_log(kind: str) -> bytes:
     if kind == "whyno":
         from . import whyno as _w
         return _w.log_text().encode("utf-8")
+    if kind == "people":
+        from . import people_search as _ps
+        return _ps.log_text().encode("utf-8")
     if kind == "alt_email":
         from . import mailapply as _ma
         return _ma.log_text().encode("utf-8")

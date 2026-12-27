@@ -177,6 +177,7 @@ const AP_STATE = { qualified: "#0d9488", applied: "#16a34a", rejected: "#64748b"
 const AP_LOGS = [
   ["failures", "Failed forms", "every job that was not sent: why, a recording of its form (what it asks, what stayed empty) and the engine's last lines"],
   ["alt_email", "Alt email sent", "every application that went to the company by email because its form could not be sent: to whom, when, came back or not - and why the others got none"],
+  ["people", "Search for people", "how the VP or Head, HR and the manager were looked for: every search, model, retry, proof and refusal, per job"],
   ["whyno", "What it learned", "the daily study of the jobs you rejected: why, which new rules, what it took off your waiting list"],
   ["candidate", "candidate.md", "your profile exactly as Electronic uses it on every form right now - every answer it learned is in it"],
   ["answers", "Learned answers", "everything you answered on Telegram, remembered for every future form (candidate.md stays yours)"],
@@ -444,6 +445,7 @@ function AutopilotPanel({ runId, count, sourcesButton }) {
         <button className="btn sm ghost" onClick={repair} title="every unsent job whose documents are older than the header fix is re-scored and re-tailored in place; every 'Models disagree / unavailable' job is re-scored. Nothing is sent until you press Send.">Repair: re-score + re-tailor unsent jobs</button>
         {s.main && <button className="btn sm ghost" onClick={altEmail}
           title="letters to jobs@ or info@, email2VP or email2Head, email2HR and email2Manager for every job on failed and on hold, and for every job whose company got only the general mail. Jobs without a verdict (Models down) are scored again first.">Restart alt email</button>}
+        {s.main && <a className="btn sm ghost" href="/api/autopilot/logs/people" download title="every search for the people a letter goes to: which model, what it asked, what it found, what was proven or refused, and why somebody is missing">⬇ Email search log</a>}
         {s.main && Number((s.mail_run || {}).left) > 0 && <button className="btn sm ghost" onClick={stopAltEmail}>Stop the letters</button>}
         <button className="btn sm ghost" onClick={() => setShowLessons(!showLessons)}
           title="every job you reject WITH a reason teaches Electronic: a skill you say you do not have is rejected by code next time, and the scoring models read your reasons">{showLessons ? "Hide" : "What Electronic learned"}</button>
@@ -874,12 +876,14 @@ export default function Scout() {
   const [runId, setRunId] = useState(KEEP.runId || "");
   const [lines, setLines] = useState([]);
   const [st, setSt] = useState(null);
+  const [open, setOpen] = useState(KEEP.open !== false);
+  const listRef = useRef(null);
   const pollRef = useRef(null);
   const logRef = useRef(null);
   const stopPolling = () => { if (pollRef.current) { clearInterval(pollRef.current); pollRef.current = null; } };
   useEffect(() => () => stopPolling(), []);
   useEffect(() => { if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight; }, [lines]);
-  useEffect(() => { KEEP.f = f; KEEP.res = res; KEEP.page = page; KEEP.runId = runId; }, [f, res, page, runId]);
+  useEffect(() => { KEEP.f = f; KEEP.res = res; KEEP.page = page; KEEP.runId = runId; KEEP.open = open; }, [f, res, page, runId, open]);
   const loadResults = async (rid, keepPage = false) => {
     try { const r = await getJSON(`/api/scout/run/${encodeURIComponent(rid)}/results`);
       if (r && r.known === false) return;              // the server restarted: keep what is on screen
@@ -917,7 +921,7 @@ export default function Scout() {
     return () => { gone = true; };
   }, []);
   const run = async () => {
-    setBusy(true); setErr(""); setRes(null); setLines([]); setSt(null);
+    setBusy(true); setErr(""); setRes(null); setLines([]); setSt(null); setOpen(true);
     try {
       const r = await postJSON("/api/scout/run", {
         query: f.query, company: f.company, location: f.location, include: f.include, exclude: f.exclude,
@@ -941,6 +945,13 @@ export default function Scout() {
   const safeUrl = (u) => (/^https?:\/\//i.test(txt(u)) ? txt(u) : "");
   const field = { display: "flex", flexDirection: "column", gap: 4, flex: "1 1 220px" };
   const onKey = (e) => { if (e.key === "Enter") run(); };
+  const found = res?.jobs?.length || 0;
+  const showJobs = async () => {
+    if (open) { setOpen(false); return; }
+    if (!found && runId) await loadResults(runId);
+    setOpen(true);
+    setTimeout(() => listRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
+  };
 
   return (
     <>
@@ -990,7 +1001,8 @@ export default function Scout() {
           <div className="bar"><div className="bar-fill" style={{ width: `${Number(st?.pct) || 0}%` }} /></div>
           <div className="row" style={{ gap: 8, margin: "8px 0" }}>
             {st?.running && <button className="btn sm ghost" onClick={stopRun}>Stop and show what was found</button>}
-            {st?.running && <button className="btn sm ghost" onClick={() => loadResults(runId)}>Show results so far</button>}
+            {st?.running && <button className="btn sm ghost" onClick={() => { setOpen(true); loadResults(runId); }}>Show results so far</button>}
+            {st && !st.running && (found || Number(st.jobs) || 0) > 0 && <button className="btn" onClick={showJobs}>{open ? "Hide the jobs" : `Show the ${found || Number(st.jobs)} jobs`}</button>}
             {st && !st.running && Number(st.boards_left) > 0 && (
               <button className="btn sm" onClick={continueRun}>Continue: {Number(st.boards_left)} board(s) not searched yet (up to 3 more minutes)</button>)}
           </div>
@@ -999,14 +1011,13 @@ export default function Scout() {
             wordBreak: "break-word", margin: 0 }}>{lines.join("\n")}</pre>
         </div>
       )}
-      <AutopilotPanel runId={res && res.jobs && res.jobs.length ? runId : ""} count={res?.jobs?.length || 0}
-        sourcesButton={<button className="btn sm ghost" onClick={openSources}>{showSrc ? "Hide sources" : "Where do these jobs come from?"}</button>} />
-      {showSrc && <SourcesPanel s={src} />}
+      {/* THE JOBS STAND RIGHT UNDER THE SEARCH (27 Dec 2026, "I can't see those new JOBS"): they were drawn below the whole Electronic panel, and the only button for them existed while the search ran */}
+      {open && res && <div ref={listRef} id="found-jobs" style={{ maxHeight: "75vh", overflowY: "auto", marginBottom: 14, scrollMarginTop: 12 }}>
       {res && res.engagement_counts && <p className="page-sub" style={{ margin: "0 0 4px" }}>By engagement: {Object.entries(res.engagement_counts)
         .sort((a, b) => Number(b[1]) - Number(a[1])).map(([k, n]) => `${k === "unknown" ? "not stated" : k.replace(/_/g, " ")} ${Number(n) || 0}`).join(" · ")}</p>}
-      {res && <p className="page-sub">{txt(res.count)} job(s){Number(res.index_total) > 1000 ? ` (the index had ${txt(res.index_total)} matches; the first 1000 are loaded - narrow the search to see the rest)` : ""} · page {page + 1} of {Math.max(1, Math.ceil((res.jobs?.length || 0) / PER))} · <span className="tag">{txt(res.note)}</span></p>}
-      {res && (res.jobs?.length || 0) > PER && <Pager page={page} setPage={setPage} n={Math.ceil(res.jobs.length / PER)} />}
-      {res?.jobs?.slice(page * PER, page * PER + PER).map(j => (
+        {res && <p className="page-sub">{txt(res.count)} job(s){Number(res.index_total) > 1000 ? ` (the index had ${txt(res.index_total)} matches; the first 1000 are loaded - narrow the search to see the rest)` : ""} · page {page + 1} of {Math.max(1, Math.ceil((res.jobs?.length || 0) / PER))} · <span className="tag">{txt(res.note)}</span></p>}
+        {res && (res.jobs?.length || 0) > PER && <Pager page={page} setPage={setPage} n={Math.ceil(res.jobs.length / PER)} />}
+        {res?.jobs?.slice(page * PER, page * PER + PER).map(j => (
         <div key={txt(j.id)} className="jobrow">
           <div>
             <b>{txt(j.role)}</b> <span className="tag">{txt(j.ats)}</span>
@@ -1024,7 +1035,11 @@ export default function Scout() {
           </div>
         </div>
       ))}
-      {res && (res.jobs?.length || 0) > PER && <Pager page={page} setPage={setPage} n={Math.ceil(res.jobs.length / PER)} />}
+        {res && (res.jobs?.length || 0) > PER && <Pager page={page} setPage={setPage} n={Math.ceil(res.jobs.length / PER)} />}
+      </div>}
+      <AutopilotPanel runId={res && res.jobs && res.jobs.length ? runId : ""} count={res?.jobs?.length || 0}
+        sourcesButton={<button className="btn sm ghost" onClick={openSources}>{showSrc ? "Hide sources" : "Where do these jobs come from?"}</button>} />
+      {showSrc && <SourcesPanel s={src} />}
       {applyLog && (
         <div className="card" style={{ marginTop: 14 }}>
           <h3>✅ {txt(applyLog.status)} — {txt(applyLog.job_id)}</h3>

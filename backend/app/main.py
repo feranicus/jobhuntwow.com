@@ -1288,6 +1288,16 @@ async def electronic_rebuild_start(user: str = Depends(require_user)):
     return _rb.status(user)
 
 
+@app.post("/api/electronic/rebuild/card/{job_id}")
+async def electronic_rebuild_card(job_id: str, user: str = Depends(require_user)):
+    """One card of his, written again from today's CV. Nothing is sent, the card stays in its column."""
+    import asyncio as _aio
+    from . import rebuild as _rb
+    ok = _rb.redo(user, job_id)
+    await _aio.sleep(0)
+    return {"ok": ok}
+
+
 @app.get("/api/electronic/rebuild/log")
 def electronic_rebuild_log(user: str = Depends(require_user)):
     """The rebuild's whole log for THIS account, as a download."""
@@ -1346,7 +1356,8 @@ def autopilot_lessons_forget(req: LessonForgetReq, user: str = Depends(require_u
 async def autopilot_fresh_docs(req: WorkerReq, _w: str = Depends(require_worker)):
     """The last question before a job is sent: are its documents today's and headed with the person's name? Redone here if not."""
     from . import rebuild as _rb
-    it = _ap_item_held(req, _w)
+    from . import mailrun as _mr
+    it = _ap_scoped(_w, req.item) if _mr.is_mine(req.worker, req.item) else _ap_item_held(req, _w)      # a letters job is held in its own table
     return await _rb.fresh(it["owner"], it)
 
 
@@ -1559,6 +1570,7 @@ class WorkerMailReq(BaseModel):
     guessed: bool = True
     name: str = ""
     phone: str = ""
+    gone: bool = False
 
 
 @app.post("/api/autopilot/worker/email")
@@ -1570,7 +1582,11 @@ def autopilot_worker_email(req: WorkerMailReq, _w: str = Depends(require_worker)
     from . import mailrun as _mr
     if (it.get("state") != "working" or it.get("worker") != req.worker[:60]) and not _mr.is_mine(req.worker, req.item):
         raise HTTPException(status_code=409, detail="this worker does not hold that item")
-    return _ma.send(it, [str(x)[:200] for x in req.to[:4]], bool(req.guessed), name=req.name[:80], phone=req.phone[:40])
+    from . import rebuild as _rb
+    old = _rb.old_papers(str(it.get("owner") or "").lower(), it.get("job_id") or "")
+    if old:
+        return {"ok": False, "why": "its documents are from an old CV (%s)" % old[0]}
+    return _ma.send(dict(it, gone=req.gone), [str(x)[:200] for x in req.to[:4]], bool(req.guessed), name=req.name[:80], phone=req.phone[:40])
 
 
 class WorkerPeopleReq(BaseModel):
@@ -1580,6 +1596,7 @@ class WorkerPeopleReq(BaseModel):
     nobody: dict = {}
     name: str = ""
     phone: str = ""
+    gone: bool = False
 
 
 @app.post("/api/autopilot/worker/email-people")
@@ -1591,7 +1608,57 @@ def autopilot_worker_email_people(req: WorkerPeopleReq, _w: str = Depends(requir
     from . import mailrun as _mr
     if (it.get("state") != "working" or it.get("worker") != req.worker[:60]) and not _mr.is_mine(req.worker, req.item):
         raise HTTPException(status_code=409, detail="this worker does not hold that item")
-    return _ma.send_people(it, req.people[:3], {str(k)[:10]: str(v) for k, v in list(req.nobody.items())[:3]}, name=req.name[:80], phone=req.phone[:40])
+    return _ma.send_people(dict(it, gone=req.gone), req.people[:3], {str(k)[:10]: str(v) for k, v in list(req.nobody.items())[:3]}, name=req.name[:80], phone=req.phone[:40])
+
+
+class PeopleReq(BaseModel):
+    item: str = ""
+    kind: str = "search"
+    round: int = 0
+    uses: int = 3
+    prompt: str = ""
+    not_model: str = ""
+    key: str = ""
+    result: dict = {}
+    by: dict = {}
+    lines: list[str] = []
+
+
+@app.post("/api/autopilot/worker/people-search")
+async def autopilot_people_search(req: PeopleReq, _w: str = Depends(require_worker)):
+    """One AI web search for the people a letter goes to (people_search.py). His worker only: it is paid."""
+    _main_worker_only(_w)
+    from . import llm_meter as _lm, people_search as _ps
+    it = _ap_scoped(_w, req.item)
+    _lm.set_current_user(it.get("owner", ""), lane="electronic")
+    try:
+        return await _ps.ask(req.model_dump())
+    except _lm.BudgetExceeded as e:
+        raise HTTPException(status_code=429, detail=str(e), headers={"Retry-After": "3600"})
+
+
+@app.post("/api/autopilot/worker/people-cache")
+def autopilot_people_cache(req: PeopleReq, _w: str = Depends(require_worker)):
+    _main_worker_only(_w)
+    from . import people_search as _ps
+    return _ps.cache_get(req.key)
+
+
+@app.post("/api/autopilot/worker/people-done")
+def autopilot_people_done(req: PeopleReq, _w: str = Depends(require_worker)):
+    _main_worker_only(_w)
+    from . import people_search as _ps
+    _ap_scoped(_w, req.item)
+    _ps.finished(req.item, req.key, req.result, req.by, req.lines)
+    return {"ok": True}
+
+
+@app.post("/api/autopilot/worker/gone")
+def autopilot_worker_gone(req: WorkerReq, _w: str = Depends(require_worker)):
+    """There is no job behind the link any more (flows/gone.py). -> {did: letters | rejected}"""
+    from . import mailrun as _mr
+    _ap_item_held(req, _w)
+    return {"did": _mr.gone(req.worker, req.item, req.why, req.job_id)}
 
 
 @app.post("/api/autopilot/worker/mail-done")

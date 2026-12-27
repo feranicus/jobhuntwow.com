@@ -14,7 +14,7 @@ separate local container that only READS the artifacts this bot produces.
 Stdlib + httpx only. Single Telegram poller.
 """
 from __future__ import annotations
-import os, re, json, time, glob, traceback
+import os, re, json, time, glob, traceback, base64, queue, threading
 import httpx
 import sys as _sys
 _sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "flows"))
@@ -75,6 +75,32 @@ def _llm(messages: list, max_tokens: int = MAXTOK) -> str:
     return f"⚠ Model unavailable (tried {', '.join(MODELS)}). Last: {last}"
 
 
+# ONE CONVERSATION, TWO WINDOWS (2026-12-27, his order: the chat on jobhw.org can do what Telegram can). _CH.owner is set while a message from the
+# SITE is handled: the answer then goes to the site only (his phone does not ring for what he does on the PC). Everything else goes to Telegram AND to the site.
+_CH = threading.local()
+_HANDLE = threading.RLock()              # one message at a time, whichever window it came from
+_TODO: "queue.Queue" = queue.Queue()
+_SEEN, _DONE = set(), []
+
+
+def _site_out(text: str = "", role: str = "assistant", file: str = "", via: str = "") -> None:
+    """A line for the chat on the site: a file in out/site_out, carried over by site_sync. Written only when that folder exists (site_loop makes it)."""
+    d = os.path.join(OUT, "site_out")
+    if not os.path.isdir(d):
+        return
+    uid = "%d-b" % time.time_ns()
+    row = {"uid": uid, "text": str(text)[:3900], "role": role, "to": getattr(_CH, "owner", ""), "via": via}
+    try:
+        if file and os.path.getsize(file) < 8_000_000:
+            with open(file, "rb") as fh:
+                row["file"] = {"name": os.path.basename(file), "b64": base64.b64encode(fh.read()).decode()}
+        with open(os.path.join(d, uid + ".part"), "w", encoding="utf-8") as fh:
+            json.dump(row, fh)
+        os.replace(os.path.join(d, uid + ".part"), os.path.join(d, uid + ".json"))
+    except OSError as e:
+        print("[bot] not passed to the site: %s" % type(e).__name__, flush=True)
+
+
 def _send(text: str) -> None:
     # THE CONVERSATION IS THE LOG (2026-12-13, "I do not think we have this log from the jhw telegram bot"):
     # every message out is printed (redacted), so the Telegram button shows what he was told.
@@ -82,6 +108,9 @@ def _send(text: str) -> None:
         print("[chat] bot -> you: %s" % _mask_secrets(str(text)).replace("\n", " / ")[:600], flush=True)
     except Exception:
         pass
+    _site_out(text)
+    if getattr(_CH, "owner", ""):
+        return
     for i in range(0, max(len(text), 1), 3900):
         try:
             with httpx.Client(timeout=25) as c:
@@ -92,6 +121,9 @@ def _send(text: str) -> None:
 
 def _send_doc(path: str, caption: str = "") -> None:
     """Deliver an artifact to the candidate as a real file."""
+    _site_out(caption, file=path)
+    if getattr(_CH, "owner", ""):
+        return
     try:
         with httpx.Client(timeout=60) as c:
             with open(path, "rb") as fh:
@@ -740,7 +772,7 @@ def _set_password(pw: str, message_id=None) -> None:
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as fh:
         fh.write(pw)
-    _send("🔑 Saved. Every NEW account on an ATS uses it from now on (I deleted your message). "
+    _send("🔑 Saved. Every NEW account on an ATS uses it from now on (" + ("the chat does not keep it" if message_id is None else "I deleted your message") + "). "
           "Accounts that already exist keep the password they were made with.")
 
 
@@ -1117,9 +1149,13 @@ def main() -> None:
     else:
         print("[bot] online banner throttled (last sent %ds ago)" % int(time.time() - _last),
               flush=True)
+    if os.getenv("AUTOPILOT_TOKEN", ""):
+        threading.Thread(target=site_loop, daemon=True).start()
+        threading.Thread(target=site_worker, daemon=True).start()
     while True:
         try:
-            _pump_asks()                 # relay apply-engine questions before waiting for input
+            with _HANDLE:
+                _pump_asks()             # relay apply-engine questions before waiting for input
             # 25s of long-polling meant a question written just after a pump waited up to 25s
             # before reaching the phone, which reads as "the bot never asked me".
             with httpx.Client(timeout=25) as c:
@@ -1131,16 +1167,14 @@ def main() -> None:
             m = u.get("message") or u.get("edited_message") or {}
             if str(m.get("chat", {}).get("id")) != CHAT:
                 continue
-            try:                                   # he is at his phone: the worker holds a captcha page for him now
-                with open(os.path.join(OUT, ".he_is_here"), "w", encoding="utf-8") as fh:
-                    fh.write(str(int(time.time())))
-            except OSError as e:
-                print("[bot] presence not written: %s" % type(e).__name__, flush=True)
+            here()
             if m.get("document") or m.get("photo"):
                 try:
                     got = _tg_file(m)
                     if got:
-                        print("[bot] file from him: %s -> %s" % (got[0], on_file(*got)), flush=True)
+                        _site_out("📎 " + got[0] + (("\n" + got[2]) if got[2] else ""), role="user", via="Telegram")
+                        with _HANDLE:
+                            print("[bot] file from him: %s -> %s" % (got[0], on_file(*got)), flush=True)
                 except Exception as e:
                     print("[bot] file download failed: %s: %s" % (type(e).__name__, str(e)[:120]), flush=True)
                     _send("⚠ I could not download that file (%s). Please send it again." % type(e).__name__)
@@ -1148,86 +1182,205 @@ def main() -> None:
             txt = m.get("text")
             if not txt:
                 continue
+            _site_out(txt if not _looks_secret(txt) else "***", role="user", via="Telegram")
+            with _HANDLE:
+                on_text(txt, m.get("message_id"))
+
+
+def here() -> None:
+    """He is at his phone or at the site chat: the worker holds a captcha page for him now."""
+    try:
+        with open(os.path.join(OUT, ".he_is_here"), "w", encoding="utf-8") as fh:
+            fh.write(str(int(time.time())))
+    except OSError as e:
+        print("[bot] presence not written: %s" % type(e).__name__, flush=True)
+
+
+def on_text(txt: str, message_id=None) -> None:
+    """ONE message of his, from Telegram or from the site: the same rules in the same order. Never raises."""
+    try:
+        shown = _mask_secrets(str(txt))
+        shown = "***" if shown == str(txt) and _looks_secret(shown) else shown            # a bare password stood readable in the log
+        print("[chat] you -> bot: %s" % shown.replace("\n", " / ")[:600], flush=True)
+    except Exception:
+        pass
+    try:
+        t = txt.strip()
+        if SEND_RX.match(t):
+            _send(send_repaired())
+            return
+        _au = auto_send(t)
+        if _au:
+            _send(_au)
+            return
+        if TICKS_RX.match(t):
+            _send(start_ticks())
+            return
+        if t == "/cancel":
+            for p_, d_ in _asks():
+                d_["answered"], d_["answer"] = True, ""
+                json.dump(d_, open(p_, "w", encoding="utf-8"))
+            _send("Dropped any pending apply questions.")
+            return
+        # HE CAN STEER THE AUTOPILOT FROM THE CHAT (2026-12-11: "Next job" was handed to the engine
+        # as an ANSWER, and the model went browsing Jobicy for other jobs). These words are
+        # COMMANDS, checked before any open question can swallow them.
+        if t.lower().startswith("/password"):
+            _set_password(t[len("/password"):].strip(), message_id)
+            return
+        # the answer to "Why reject it?" / "reject them all?" - before anything can swallow it
+        if not t.startswith("/") and _pending_reject(t):
+            return
+        cmd = _control_word(t)
+        if cmd:
+            _control(cmd)
+            return
+        # A REJECT ("reject 87seconds", "this job should be rejected its in French") is acted on -
+        # never handed to the form agent as guidance (it was, 2026-12-14)
+        # "I applied to X / I applied it myself" - he did it himself; mark it APPLIED (2026-12-14)
+        if not t.startswith("/") and _applied(t):
+            return
+        if not t.startswith("/") and _reject(t):
+            return
+        # a STANDING RULE ("never apply to French jobs") is stored and enforced - never handed to
+        # the form agent as guidance, never answered by a chat model's promise
+        if not t.startswith("/") and _standing_rule(t):
+            return
+        # An open apply question owns the next reply — no magic word needed.
+        if not t.startswith("/") and _answer_ask(t):
+            return
+        # AN APPLICATION IS RUNNING: what he writes is FOR THE AGENT - an instruction it acts on
+        # at its next step, and a question it answers - never the generic chat model.
+        if not t.startswith("/") and _current() and not _looks_secret(t):
+            if not t.rstrip().endswith("?"):
+                _to_agent(t)
+            _converse(t)
+            return
+        # THE FOLLOW-UP WINDOW. An answer that arrives in pieces is still an answer: it
+        # belongs to the apply engine, never to the chat model.
+        if not t.startswith("/") and time.time() - _LAST_ANSWER[0] < _FOLLOWUP_S:
+            _vol_add(t)
+            _send("✅ Noted for the application"
+                  + (" (credential — kept out of chat, never sent to a model)."
+                     if _looks_secret(t) else "."))
+            return
+        # A CREDENTIAL NEVER REACHES THE CHAT MODEL. That endpoint is a third party and its
+        # reply is logged in this chat; the transcript already shows the assistant
+        # discussing a pasted password back at him.
+        if not t.startswith("/") and _looks_secret(t):
+            _vol_add(t)
+            print(f"[bot] refused to chat about a credential-shaped message "
+                  f"({_redact(t)})", flush=True)
+            _send("🔒 That looks like a credential, so I have NOT sent it to any model.\n"
+                  "I have kept it for the next thing the apply engine asks. To store it "
+                  "permanently in the vault instead:\n"
+                  "python jhw.py atspw <host> '<password>' <login-email>")
+            return
+        _handle(txt)
+    except Exception:
+        print("[bot] handler error:\n" + traceback.format_exc(), flush=True)
+        _send("⚠ internal error — logged.")
+
+
+def _chat_api(path: str, body=None) -> dict:
+    """The site chat's own routes, with the worker token."""
+    url, h = os.getenv("JHW_AUTOPILOT_API", "https://jobhw.org").rstrip("/") + "/api/electronic-chat/" + path, {"Authorization": "Bearer " + os.getenv("AUTOPILOT_TOKEN", "")}
+    r = httpx.get(url, headers=h, timeout=60) if body is None else httpx.post(url, json=body, headers=h, timeout=60)
+    r.raise_for_status()
+    return r.json() or {}
+
+
+def site_sync(api=None) -> int:
+    """One round with jobhw.org: my lines and the open questions go there, his messages and answers come back. -> new messages of his. Raises when the site is away: nothing is lost then."""
+    d, out, size = os.path.join(OUT, "site_out"), [], 0
+    names = sorted(f for f in os.listdir(d) if f.endswith(".json"))[:20]
+    for f in names:
+        try:
+            with open(os.path.join(d, f), encoding="utf-8") as fh:
+                raw = fh.read()
+            if out and size + len(raw) > 9_000_000:
+                break
+            size += len(raw)
+            out.append((f, json.loads(raw)))
+        except (OSError, ValueError):
+            out.append((f, {}))
+    cur = _current()
+    asks = [{"key": os.path.basename(p)[:-5], "item": str(q.get("item") or cur.get("item") or ""), "question": str(q.get("q") or ""), "options": q.get("options") or [],
+             "job": str(q.get("job") or "%s at %s" % (cur.get("title", ""), cur.get("company", "")) if cur or q.get("job") else "")} for p, q in _asks() if q.get("q") and not q.get("later") and not q.get("expired")]
+    done = list(_DONE)
+    try:
+        r = (api or _chat_api)("bot/sync", {"out": [x for _, x in out if x], "asks": asks, "done": done})
+    except httpx.HTTPStatusError as e:
+        if out and getattr(e.response, "status_code", 0) in (400, 413, 422):      # a line the site can not take must not stop the others for ever
+            print("[bot] %d line(s) refused by the site (%d), dropped" % (len(out), e.response.status_code), flush=True)
+            for f, _ in out:
+                os.remove(os.path.join(d, f))
+        raise
+    for f, _ in out:
+        try:
+            os.remove(os.path.join(d, f))
+        except OSError:
+            pass
+    del _DONE[:len(done)]
+    for a in r.get("answers") or []:
+        path = os.path.join(ASK_DIR, os.path.basename(str(a.get("key") or "")) + ".json")
+        with _HANDLE:
             try:
-                print("[chat] you -> bot: %s" % _mask_secrets(str(txt)).replace("\n", " / ")[:600], flush=True)
-            except Exception:
-                pass
-            try:
-                t = txt.strip()
-                if SEND_RX.match(t):
-                    _send(send_repaired())
-                    continue
-                _au = auto_send(t)
-                if _au:
-                    _send(_au)
-                    continue
-                if TICKS_RX.match(t):
-                    _send(start_ticks())
-                    continue
-                if t == "/cancel":
-                    for p_, d_ in _asks():
-                        d_["answered"], d_["answer"] = True, ""
-                        json.dump(d_, open(p_, "w", encoding="utf-8"))
-                    _send("Dropped any pending apply questions.")
-                    continue
-                # HE CAN STEER THE AUTOPILOT FROM THE CHAT (2026-12-11: "Next job" was handed to the engine
-                # as an ANSWER, and the model went browsing Jobicy for other jobs). These words are
-                # COMMANDS, checked before any open question can swallow them.
-                if t.lower().startswith("/password"):
-                    _set_password(t[len("/password"):].strip(), m.get("message_id"))
-                    continue
-                # the answer to "Why reject it?" / "reject them all?" - before anything can swallow it
-                if not t.startswith("/") and _pending_reject(t):
-                    continue
-                cmd = _control_word(t)
-                if cmd:
-                    _control(cmd)
-                    continue
-                # A REJECT ("reject 87seconds", "this job should be rejected its in French") is acted on -
-                # never handed to the form agent as guidance (it was, 2026-12-14)
-                # "I applied to X / I applied it myself" - he did it himself; mark it APPLIED (2026-12-14)
-                if not t.startswith("/") and _applied(t):
-                    continue
-                if not t.startswith("/") and _reject(t):
-                    continue
-                # a STANDING RULE ("never apply to French jobs") is stored and enforced - never handed to
-                # the form agent as guidance, never answered by a chat model's promise
-                if not t.startswith("/") and _standing_rule(t):
-                    continue
-                # An open apply question owns the next reply — no magic word needed.
-                if not t.startswith("/") and _answer_ask(t):
-                    continue
-                # AN APPLICATION IS RUNNING: what he writes is FOR THE AGENT - an instruction it acts on
-                # at its next step, and a question it answers - never the generic chat model.
-                if not t.startswith("/") and _current() and not _looks_secret(t):
-                    if not t.rstrip().endswith("?"):
-                        _to_agent(t)
-                    _converse(t)
-                    continue
-                # THE FOLLOW-UP WINDOW. An answer that arrives in pieces is still an answer: it
-                # belongs to the apply engine, never to the chat model.
-                if not t.startswith("/") and time.time() - _LAST_ANSWER[0] < _FOLLOWUP_S:
-                    _vol_add(t)
-                    _send("✅ Noted for the application"
-                          + (" (credential — kept out of chat, never sent to a model)."
-                             if _looks_secret(t) else "."))
-                    continue
-                # A CREDENTIAL NEVER REACHES THE CHAT MODEL. That endpoint is a third party and its
-                # reply is logged in this chat; the transcript already shows the assistant
-                # discussing a pasted password back at him.
-                if not t.startswith("/") and _looks_secret(t):
-                    _vol_add(t)
-                    print(f"[bot] refused to chat about a credential-shaped message "
-                          f"({_redact(t)})", flush=True)
-                    _send("🔒 That looks like a credential, so I have NOT sent it to any model.\n"
-                          "I have kept it for the next thing the apply engine asks. To store it "
-                          "permanently in the vault instead:\n"
-                          "python jhw.py atspw <host> '<password>' <login-email>")
-                    continue
-                _handle(txt)
-            except Exception:
-                print("[bot] handler error:\n" + traceback.format_exc(), flush=True)
-                _send("⚠ internal error — logged.")
+                with open(path, encoding="utf-8") as fh:
+                    q = json.load(fh)
+                if not q.get("answered") and str(a.get("answer") or "").strip():         # first answer wins
+                    q.update(answer=str(a["answer"]).strip(), answered=True, via="web", sent=True)
+                    with open(path, "w", encoding="utf-8") as fh:
+                        json.dump(q, fh)
+                    print("[bot] answer from the site passed on (%s)" % a["key"], flush=True)
+            except (OSError, ValueError) as e:
+                print("[bot] answer from the site not written: %s" % type(e).__name__, flush=True)
+    n = 0
+    for m in r.get("in") or []:
+        if m.get("id") not in _SEEN:
+            _SEEN.add(m["id"])
+            _TODO.put(m)
+            n += 1
+    return n
+
+
+def site_one(m: dict, api=None) -> None:
+    """One message he wrote on the site, handled like one from Telegram; the answer goes to the site. Always marked as done: a message that breaks something is not repeated for ever."""
+    with _HANDLE:
+        _CH.owner = str(m.get("owner") or "")
+        try:
+            here()
+            if m.get("file"):
+                f = (api or _chat_api)("bot/file/" + str(m["file"]))
+                print("[bot] file from the site: %s -> %s" % (f["name"], on_file(f["name"], base64.b64decode(f["b64"]), str(m.get("text") or ""))), flush=True)
+            elif str(m.get("text") or "").strip():
+                on_text(str(m["text"]))
+        except Exception as e:
+            print("[bot] site message failed: %s: %s" % (type(e).__name__, str(e)[:120]), flush=True)
+            _send("⚠ That did not work (%s). Please send it again." % type(e).__name__)
+        finally:
+            _CH.owner = ""
+            _DONE.append(m.get("id"))
+
+
+def site_worker() -> None:
+    while True:
+        site_one(_TODO.get())
+
+
+def site_loop() -> None:
+    os.makedirs(os.path.join(OUT, "site_out"), exist_ok=True)
+    was = ""
+    while True:
+        try:
+            site_sync()
+            now = ""
+        except Exception as e:
+            now = type(e).__name__
+        if now != was:                                 # said when it changes, never every three seconds
+            print("[bot] the chat on jobhw.org: %s" % ("connected again" if not now else "not reachable (%s), my lines wait" % now), flush=True)
+            was = now
+        time.sleep(3 if not now else 15)
 
 
 def _selftest() -> int:
