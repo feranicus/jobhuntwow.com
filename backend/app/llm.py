@@ -44,7 +44,7 @@ DEFAULT_MODELS = {
     "search":   "deepseek-v4.1-flash-1214",
     "search2":  "nemotron-3.5-super-vl",
     "search3":  "kimi-k2.6",
-    "confirm":  "mistral-3-14B",             # proves or refuses what another vendor found
+    "confirm":  "kimi-k2.6",                 # proves or refuses what another vendor found. NOT mistral-3-14B: DigitalOcean answers its tool calls with HTTP 400 "function.strict" (his log, 27 Dec 2026)
     "driver":   "deepseek-v4.1-flash-1214",  # generic DOM driver (main)
     "driver2":  "mistral-3-14B",
     "driver3":  "kimi-k2.6",         # was llama-4-maverick, retired 9 Nov 2026

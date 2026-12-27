@@ -35,6 +35,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 HERE = os.path.abspath(os.path.dirname(__file__))
@@ -634,6 +635,57 @@ def agent_is_live() -> None:
         say("  [!] could not note which agent is live (%s) - the next ship deploys it again" % type(e).__name__)
 
 
+def search_works() -> bool:
+    """THE REAL SEARCH FOR PEOPLE, BEFORE EVERY RELEASE, for his two companies, Nvidia and Microsoft (27 Dec 2026: every offline test was green and 88 of 90 real searches gave nothing). Here, because only this PC has the
+    key. When the search itself changed, the best way to ask each model is measured first, and nobody found stops the release. When it did not change, a bad day at DigitalOcean is said loudly and stops nothing."""
+    files = ["backend/app/people_search.py", "agent/flows/people_graph.py", "agent/flows/people_mail.py", "backend/app/llm.py"]
+    try:
+        r = subprocess.run(["git", "diff", "--name-only", "origin/main", "--"] + files, cwd=HERE, capture_output=True, timeout=60)
+        changed = r.stdout.strip() if r.returncode == 0 else b"unknown"
+    except (OSError, subprocess.SubprocessError):
+        changed = b"unknown"
+    kept = os.path.join(HERE, "backend", "app", "people_ways.json")
+    fresh = os.path.exists(kept) and all(os.path.getmtime(kept) > os.path.getmtime(os.path.join(HERE, f)) for f in files)
+    try:
+        with open(os.path.join(HERE, ".env"), encoding="utf-8", errors="replace") as fh:
+            env = dict(ln.strip().split("=", 1) for ln in fh if ln.strip() and not ln.lstrip().startswith("#") and "=" in ln)
+    except OSError:
+        env = {}
+    key = env.get("DO_INFERENCE_KEY", "").strip().strip("'\"")
+    if not key:
+        say("  live search test: NOT MEASURED, no DO_INFERENCE_KEY in .env")
+        return True
+    hr("LIVE SEARCH TEST   (real searches at DigitalOcean for Nvidia and Microsoft, 1 to 4 minutes, up to $1)")
+    tmp = tempfile.mkdtemp(prefix="jhw_trial_")
+    os.makedirs(os.path.join(HERE, "release-logs"), exist_ok=True)
+    e = dict(os.environ, DO_INFERENCE_KEY=key, DATA_DIR=tmp, AUTOPILOT_DB=os.path.join(tmp, "a.sqlite"), JHW_METER_DB=os.path.join(tmp, "m.sqlite"), EVENTS_LOG=os.path.join(tmp, "e.jsonl"), ALERTS_ENABLED="0", ALERT_DELIVERY="0",
+             PYTHONIOENCODING="utf-8", JHW_TRIAL_RAW=os.path.join(HERE, "release-logs", "search-trial.json"))
+    if env.get("DO_INFERENCE_BASE_URL"):
+        e["DO_INFERENCE_BASE_URL"] = env["DO_INFERENCE_BASE_URL"].strip().strip("'\"")
+    try:
+        t0 = time.time()
+        with subprocess.Popen([sys.executable, "-u", "-m", "app.people_search", "--trial"] + (["--measure"] if changed and not fresh else []), cwd=os.path.join(HERE, "backend"), env=e, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                              encoding="utf-8", errors="replace") as r:
+            stop = threading.Timer(900, r.kill)
+            stop.start()
+            for ln in r.stdout:                             # each line when it happens, with the seconds: he sees that it works
+                if ln.strip() and not ln.startswith("{"):
+                    say("%4ds %s" % (time.time() - t0, ln.rstrip()))
+            r.wait()
+            stop.cancel()
+        good = r.returncode == 0
+    except (OSError, subprocess.SubprocessError) as x:
+        say("  the live search test did not finish: %s" % type(x).__name__)
+        good = False
+    if good:
+        return True
+    if changed:
+        say("\n[X] THE SEARCH DID NOT FIND ENOUGH PEOPLE. Nothing was released. The full answers are in release-logs/search-trial.json")
+        return False
+    say("\n[!] TO REPAIR: the search for people did not find enough people today. It did not change in this release, so the release goes on.")
+    return True
+
+
 def tree_mark() -> str:
     """A mark of every file git would commit, except his profile and the build stamp, which a ship writes itself."""
     import hashlib
@@ -1220,6 +1272,8 @@ def main() -> int:
     # browser, and only this command can tell them apart.
     say(unshipped_summary())
 
+    if not (a.test or a.direct) and not search_works():       # first: it takes a minute, the tests take six; and it writes a file the tests must see
+        return 2
     if a.no_local_tests and not (a.test or a.direct):
         say("  tests: not here (--no-local-tests). GitHub runs the same ones and merges nothing red.")
     elif not (do_tests() if a.test else tested()):
