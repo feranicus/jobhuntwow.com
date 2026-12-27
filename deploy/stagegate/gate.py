@@ -800,7 +800,7 @@ def _audit_said(m):
 _q = m.get("quality") if isinstance(m.get("quality"), dict) else {}
 _thin = [k for k in ("resume_thin", "cover_thin") if _q.get(k) is not False]
 out("job_completes", code == "200" and len(files) >= 4 and not _thin,
-    "HTTP %s, %d rendered file(s) %s, elapsed %sms, job_id=%s, warnings=%d %s, quality=%s"
+    "HTTP %s, %d rendered file(s) %s, elapsed %sms, job_id=%s, notes the app shows the applicant: %d (not part of this verdict) %s, quality=%s"
     % (code, len(files), files[:6], m.get("elapsed_ms"), m.get("job_id"),
        len(m.get("warnings") or []),
        # WHAT the warning SAYS, not only how many (the panel, 2026-12-09) - QUOTED in << >> so the

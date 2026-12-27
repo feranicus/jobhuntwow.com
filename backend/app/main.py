@@ -1177,7 +1177,7 @@ def autopilot_claim(req: WorkerReq, _w: str = Depends(require_worker)):
     if req.fresh:
         _ap.release_own(name)
     owners = sorted(_ap.USERS) if _w == "main" else [o for o in [_pool.owner_for(_w)] if o]
-    return _ap.claim(name, owners=owners)
+    return _ap.claim(name, owners=owners, mail=_w == "main" and req.note == "letters")
 
 
 @app.post("/api/autopilot/worker/heartbeat")
@@ -1567,7 +1567,8 @@ def autopilot_worker_email(req: WorkerMailReq, _w: str = Depends(require_worker)
     _main_worker_only(_w)
     from . import mailapply as _ma
     it = _ap_scoped(_w, req.item)
-    if it.get("state") != "working" or it.get("worker") != req.worker[:60]:
+    from . import mailrun as _mr
+    if (it.get("state") != "working" or it.get("worker") != req.worker[:60]) and not _mr.is_mine(req.worker, req.item):
         raise HTTPException(status_code=409, detail="this worker does not hold that item")
     return _ma.send(it, [str(x)[:200] for x in req.to[:4]], bool(req.guessed), name=req.name[:80], phone=req.phone[:40])
 
@@ -1587,9 +1588,30 @@ def autopilot_worker_email_people(req: WorkerPeopleReq, _w: str = Depends(requir
     _main_worker_only(_w)
     from . import mailapply as _ma
     it = _ap_scoped(_w, req.item)
-    if it.get("state") != "working" or it.get("worker") != req.worker[:60]:
+    from . import mailrun as _mr
+    if (it.get("state") != "working" or it.get("worker") != req.worker[:60]) and not _mr.is_mine(req.worker, req.item):
         raise HTTPException(status_code=409, detail="this worker does not hold that item")
     return _ma.send_people(it, req.people[:3], {str(k)[:10]: str(v) for k, v in list(req.nobody.items())[:3]}, name=req.name[:80], phone=req.phone[:40])
+
+
+@app.post("/api/autopilot/worker/mail-done")
+def autopilot_worker_mail_done(req: WorkerReq, _w: str = Depends(require_worker)):
+    """One job of a letters run is finished (mailrun.py). His worker only."""
+    _main_worker_only(_w)
+    from . import mailrun as _mr
+    _ap_scoped(_w, req.item)
+    return {"ok": _mr.finish(req.worker, req.item, req.state, req.why)}
+
+
+@app.post("/api/autopilot/alt-email/{action}")
+def autopilot_alt_email(action: str, user: str = Depends(require_user)):
+    """His button 'Restart alt email': preview (numbers only), start, stop."""
+    from . import autopilot as _ap, mailrun as _mr
+    if not _ap.is_main(user):
+        raise HTTPException(status_code=403, detail="letters go out from the owner's mailbox only")
+    if action not in ("preview", "start", "stop"):
+        raise HTTPException(status_code=404, detail="unknown action")
+    return _mr.stop(user) if action == "stop" else _mr.start(user, dry=action == "preview")
 
 
 @app.post("/api/autopilot/worker/send-repaired")

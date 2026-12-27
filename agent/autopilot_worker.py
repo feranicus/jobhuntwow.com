@@ -1693,6 +1693,18 @@ def by_email(it: dict, state: str, why: str, jd: str, target: str = "", find=Non
         return state, why
 
 
+def letters(item: dict, post=None) -> str:
+    """ONE JOB OF HIS "RESTART ALT EMAIL": no form, no browser, only the letters. The server keeps the job's own state."""
+    try:
+        st, why = by_email(item, "nothing", "", str(item.get("jd") or ""), item.get("url", ""))
+        why = re.sub(r" ?The form: ?$", "", why)
+    except Exception as e:
+        st, why = "nothing", type(e).__name__
+    (post or call_quiet)("/api/autopilot/worker/mail-done", {"worker": NAME, "item": item["id"], "state": st, "why": why})
+    log("[letters] %s: %s %s" % (item["id"], st, why))
+    return st
+
+
 # ------------------------------------------------------------------- SAVE -> LEARN -> CONTINUE
 # (2026-12-12, his order: store the bad form, learn what is missing, continue it - fully automated.)
 FOLLOWUP_STATES = ("needs_human", "failed_attempt", "stuck")
@@ -2977,7 +2989,7 @@ def loop() -> None:
         except Exception as e:
             log("[warn] the question list: %s: %s" % (type(e).__name__, str(e)[:100]))
         try:
-            got = call("/api/autopilot/worker/claim", {"worker": NAME, "fresh": bool(t_start)})
+            got = call("/api/autopilot/worker/claim", {"worker": NAME, "fresh": bool(t_start), "note": "letters"})
             backoff = IDLE_S
             if t_start:
                 log("[i] first claim reached jobhw.org %.0fs after the worker started" % (time.time() - t_start))
@@ -2992,7 +3004,7 @@ def loop() -> None:
         item = got.get("item")
         if item:
             _EPOCH[item["id"]] = int(item.get("epoch") or 0)
-        if item:
+        if item and item.get("phase") != "mail":
             ask_baseline_once(item)
         _rt = (item or got).get("route")
         if _rt in ("auto", "home", "server") and _rt != _ROUTE["mode"]:
@@ -3024,6 +3036,9 @@ def loop() -> None:
         last_idle = None
         _TICK["in_job"] = True
         try:
+            if item.get("phase") == "mail":
+                letters(item)
+                continue
             if item.get("phase") == "handoff":
                 if handoff(item)[0] != "needs_human" or not item.get("session"):   # his own finish, or his tick
                     tick_done(item["id"])
