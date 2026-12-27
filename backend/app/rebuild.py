@@ -129,6 +129,46 @@ def stale_reasons(manifest: dict, card: dict) -> list:
     return out
 
 
+def old_papers(owner: str, job_id: str) -> list:
+    """The hard signs only: these papers show an old CV. Never mailed, and the card says so (27 Dec 2026, his words on a card of 12 Dec: "this is super old resume")."""
+    from . import baseline as _bl
+    if not job_id or not _files(owner, job_id):
+        return []
+    sha = (_bl.info(owner) or {}).get("sha") or ""
+    return [w for w in stale_reasons(_manifest(owner, job_id), {"_baseline_sha": sha}) if re.search(r"header|baseline", w)]
+
+
+def card_state(row: dict) -> dict:
+    """For the card on his screen: {why, sent, redoing}. Empty = today's papers. A rejected card is not redone by itself (it costs a tailoring each); his button does one."""
+    owner, jid = str(row.get("email") or "").strip().lower(), str(row.get("job_id") or "")
+    if jid in _busy:
+        return {"why": ["being written now"], "sent": False, "redoing": True}
+    why = old_papers(owner, jid)
+    return {"why": why, "sent": bool(int(row.get("sent_ts") or 0)), "redoing": False} if why else {}
+
+
+def redo(owner: str, job_id: str, generate=None) -> bool:
+    """HIS BUTTON on one card, whatever its stage. Nothing is sent and the stage stays. A card that was SENT keeps what the employer got."""
+    from . import tracker as _t, baseline as _bl
+    owner, card = str(owner or "").strip().lower(), _t.get(job_id) or {}
+    if str(card.get("email") or "").strip().lower() != owner or int(card.get("sent_ts") or 0) or job_id in _busy:
+        return False
+    job = {"job_id": job_id, "item": "", "campaign": "", "baseline_sha": (_bl.info(owner) or {}).get("sha") or ""}
+
+    async def go():
+        say(owner, "=== your button: %s - %s is written again" % (card.get("title", ""), card.get("employer", "")))
+        try:
+            ok, why = await rebuild_one(owner, job, profile_for(owner), generate=generate)
+        except Exception as e:
+            ok, why = False, "%s: %s" % (type(e).__name__, str(e)[:200])
+        _state.setdefault(owner, {}).setdefault("last", {})[job_id] = "" if ok else why
+        say(owner, "      %s: %s" % ("REBUILT" if ok else "FAILED", why))
+    t = asyncio.get_running_loop().create_task(go())
+    _tasks.add(t)
+    t.add_done_callback(_tasks.discard)
+    return True
+
+
 _READ: dict = {}                 # (file, mtime) -> what is wrong with that letter
 
 

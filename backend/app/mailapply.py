@@ -80,6 +80,9 @@ def _case(app: dict, de: bool) -> str:
     t, p = str((app or {}).get("task") or ""), str((app or {}).get("proof") or "")
     if not t or not p:
         return ""
+    if (app or {}).get("gone"):
+        return ("in Ihrer Anzeige, die nicht mehr online ist, stand eine Aufgabe, die ich gut kenne: \"%s\"\n\nWas ich daf\u00fcr mitbringe: %s\n\n" if de else
+                "Your posting, which is no longer online, named a task I know well: \"%s\"\n\nWhat I bring for it: %s\n\n") % (t, p)
     return ("in Ihrer Anzeige steht eine Aufgabe, die mir am wichtigsten erscheint: \"%s\"\n\nWas ich daf\u00fcr mitbringe: %s\n\n" if de else
             "One task in your posting looks like the most important one to me: \"%s\"\n\nWhat I bring for it: %s\n\n") % (t, p)
 
@@ -87,18 +90,20 @@ def _case(app: dict, de: bool) -> str:
 def compose(title: str, company: str, url: str, name: str, lang: str = "en", phone: str = "", app: dict | None = None) -> tuple:
     """PURE. (subject, body). Short on purpose: the cover letter is attached."""
     case = _case(app or {}, str(lang or "").lower().startswith("de"))
+    late = "" if not (app or {}).get("gone") else (" Die Anzeige ist nicht mehr online. Ich freue mich, wenn Sie mich f\u00fcr diese oder eine \u00e4hnliche Position ber\u00fccksichtigen." if str(lang or "").lower().startswith("de") else
+                                                   " The posting is no longer online. I would be glad to be considered for this position or a similar one.")
     ref = job_ref(url, title)
     subject = lambda s: s + ": " + url if url and len(s) + len(url) + 2 <= SUBJECT_MAX else s  # noqa: E731  a cut link is no link
     end = name + ("\n" + phone if phone else "")
     if str(lang or "").lower().startswith("de"):
         return (subject("Bewerbung als %s%s" % (title, " bei %s" % company if company else "")),
-                "Guten Tag,\n\n%s bewerbe ich mich auf die Position \"%s\"%s%s.\n\nMein Lebenslauf und mein Anschreiben liegen bei. "
+                "Guten Tag,\n\n%s bewerbe ich mich auf die Position \"%s\"%s%s.%s\n\nMein Lebenslauf und mein Anschreiben liegen bei. "
                 "Die Stellenanzeige: %s\n\nIch freue mich auf Ihre Rückmeldung. Falls Sie nicht zuständig sind, leiten Sie diese E-Mail bitte an "
-                "die Personalabteilung weiter.\n\nMit freundlichen Grüßen\n%s" % (case + "Deshalb" if case else "hiermit", title, " bei %s" % company if company else "", " (Referenz %s)" % ref if ref else "", url, end))
+                "die Personalabteilung weiter.\n\nMit freundlichen Grüßen\n%s" % (case + "Deshalb" if case else "hiermit", title, " bei %s" % company if company else "", " (Referenz %s)" % ref if ref else "", late, url, end))
     return (subject("Application to position of %s%s" % (title, " at %s" % company if company else "")),
-            "Dear Hiring Manager,\n\n%sI would like to apply for the position of %s%s%s.\n\nMy resume and my cover letter are attached. "
+            "Dear Hiring Manager,\n\n%sI would like to apply for the position of %s%s%s.%s\n\nMy resume and my cover letter are attached. "
             "The job posting: %s\n\nI look forward to hearing from you. If you are not the right contact, please forward this email to "
-            "your recruiting team.\n\nKind regards\n%s" % (case, title, " at %s" % company if company else "", " (ref. %s)" % ref if ref else "", url, end))
+            "your recruiting team.\n\nKind regards\n%s" % (case, title, " at %s" % company if company else "", " (ref. %s)" % ref if ref else "", late, url, end))
 
 
 def compose_person(title: str, company: str, url: str, name: str, who: str, role: str, slot: str, lang: str = "en", phone: str = "", app: dict | None = None) -> tuple:
@@ -107,6 +112,8 @@ def compose_person(title: str, company: str, url: str, name: str, who: str, role
     case = _case(app or {}, de)
     ask = "" if not case else (("Woran messen Sie nach einem Jahr, dass die Besetzung ein Erfolg war?" if slot == "HR" else "Ist das die gr\u00f6\u00dfte Herausforderung dieser Position, oder dr\u00e4ngt etwas anderes mehr?") + " Eine Zeile gen\u00fcgt, dann antworte ich genau darauf.\n\n" if de else
                                ("How will you know after a year that this hire was a success?" if slot == "HR" else "Is this the biggest challenge of the position, or is something else more pressing?") + " One line is enough, and I will answer exactly that.\n\n")
+    if (app or {}).get("gone"):
+        ask = ("Die Anzeige ist nicht mehr online. Ist die Stelle besetzt, oder ist etwas \u00c4hnliches geplant? Eine Zeile gen\u00fcgt.\n\n" if de else "The posting is no longer online. Is the position filled, or is something similar planned? One line is enough.\n\n")
     ref, end = job_ref(url, title), name + ("\n" + phone if phone else "")
     subject = compose(title, company, url, name, lang)[0]
     if str(lang or "").lower().startswith("de"):
@@ -258,7 +265,7 @@ def _one(item: dict, slot: str, mail=None, docs=None, now=None) -> bool:
     try:
         files, man = (docs or documents)(str(item.get("owner") or "").lower(), item.get("job_id") or "")
         company = str((man.get("jd") or {}).get("company") or item.get("company", ""))
-        subject, body = compose_person(item.get("title", ""), company, item.get("url", ""), sign.get("name", ""), r["name"], r["role"], slot, man.get("language") or "en", sign.get("phone", ""), man.get("mail_case"))
+        subject, body = compose_person(item.get("title", ""), company, item.get("url", ""), sign.get("name", ""), r["name"], r["role"], slot, man.get("language") or "en", sign.get("phone", ""), dict(man.get("mail_case") or {}, gone=bool(sign.get("gone"))))
         mid, st, why = _deliver(_message(subject, body, to, files), mail)
     except Exception as e:
         mid, st, why, subject, body, files = "", "failed", "the documents could not be read (%s)" % type(e).__name__, "", "", []
@@ -294,7 +301,7 @@ def send_people(item: dict, people: list, nobody: dict, name: str = "", phone: s
             if slot not in SLOTS or slot in have or not addrs or not re.fullmatch(r"[^\W\d_][\w'\u2019. -]{3,79}", who) or not role:
                 continue
             c.execute("INSERT OR REPLACE INTO mail_people VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)", (item["id"], slot, who, role, str(p.get("source") or "")[:200], json.dumps(addrs), 0, addrs[0], now, "waiting", "", "",
-                                                                                          json.dumps({"name": name, "phone": phone})))
+                                                                                          json.dumps({"name": name, "phone": phone, "gone": bool(item.get("gone"))})))
             have.add(slot)
             todo.append(slot)
         for slot, why in (nobody or {}).items():
@@ -357,7 +364,7 @@ def send(item: dict, to: list, guessed: bool, name: str = "", phone: str = "", l
             return {"ok": False, "why": "%s already got %d mails this week" % (dom, COMPANY_MAX)}
         c.execute("INSERT OR REPLACE INTO mail_apply VALUES (?,?,?,?,?,?,?)", (item["id"], now, ", ".join(rcpt), dom, int(bool(guessed)), "", "sending"))
     company = str((man.get("jd") or {}).get("company") or item.get("company", ""))        # the employer the letter greets, not a link's "wlt"
-    subject, body = compose(item.get("title", ""), company, item.get("url", ""), name, lang or man.get("language") or man.get("lang") or "en", phone, man.get("mail_case"))      # the record says "language": every German job got an English mail
+    subject, body = compose(item.get("title", ""), company, item.get("url", ""), name, lang or man.get("language") or man.get("lang") or "en", phone, dict(man.get("mail_case") or {}, gone=bool(item.get("gone"))))      # the record says "language": every German job got an English mail
     mid, st, why = _deliver(_message(subject, body, ", ".join(rcpt), files), mail)
     with AP._lock, AP._con() as c:
         c.execute("UPDATE mail_apply SET msg_id=?, state=? WHERE item=?", (mid, st, item["id"]))

@@ -177,6 +177,7 @@ const AP_STATE = { qualified: "#0d9488", applied: "#16a34a", rejected: "#64748b"
 const AP_LOGS = [
   ["failures", "Failed forms", "every job that was not sent: why, a recording of its form (what it asks, what stayed empty) and the engine's last lines"],
   ["alt_email", "Alt email sent", "every application that went to the company by email because its form could not be sent: to whom, when, came back or not - and why the others got none"],
+  ["people", "Search for people", "how the VP or Head, HR and the manager were looked for: every search, model, retry, proof and refusal, per job"],
   ["whyno", "What it learned", "the daily study of the jobs you rejected: why, which new rules, what it took off your waiting list"],
   ["candidate", "candidate.md", "your profile exactly as Electronic uses it on every form right now - every answer it learned is in it"],
   ["answers", "Learned answers", "everything you answered on Telegram, remembered for every future form (candidate.md stays yours)"],
@@ -444,6 +445,7 @@ function AutopilotPanel({ runId, count, sourcesButton }) {
         <button className="btn sm ghost" onClick={repair} title="every unsent job whose documents are older than the header fix is re-scored and re-tailored in place; every 'Models disagree / unavailable' job is re-scored. Nothing is sent until you press Send.">Repair: re-score + re-tailor unsent jobs</button>
         {s.main && <button className="btn sm ghost" onClick={altEmail}
           title="letters to jobs@ or info@, email2VP or email2Head, email2HR and email2Manager for every job on failed and on hold, and for every job whose company got only the general mail. Jobs without a verdict (Models down) are scored again first.">Restart alt email</button>}
+        {s.main && <a className="btn sm ghost" href="/api/autopilot/logs/people" download title="every search for the people a letter goes to: which model, what it asked, what it found, what was proven or refused, and why somebody is missing">⬇ Email search log</a>}
         {s.main && Number((s.mail_run || {}).left) > 0 && <button className="btn sm ghost" onClick={stopAltEmail}>Stop the letters</button>}
         <button className="btn sm ghost" onClick={() => setShowLessons(!showLessons)}
           title="every job you reject WITH a reason teaches Electronic: a skill you say you do not have is rejected by code next time, and the scoring models read your reasons">{showLessons ? "Hide" : "What Electronic learned"}</button>

@@ -78,15 +78,17 @@ job("closed", "hold", "the posting is closed")
 job("rej", "rejected", "Low pay")
 job("other", "hold", owner="other@example.org")
 p = MR.start(ME, dry=True)
-ck((p["letters"], p["again"], p["left"]) == (4, 2, 3) and p["dry"], "failed, on hold and 'only jobs@/info@' get letters; no verdict or no papers is scored again; his own no, a closed job and a pressed Submit are left alone", p)
+ck((p["letters"], p["again"], p["left"]) == (5, 2, 2) and p["dry"], "failed, on hold, a closed posting (27 Dec: the company may have a similar job) and 'only jobs@/info@' get letters; no verdict or no papers is scored again; his own no and a pressed Submit are left alone", p)
 with ap._con() as c:
     MR._table(c)
     ck(not c.execute("SELECT 1 FROM mail_run").fetchone() and ap.item_owner("nomodel")["state"] == "failed", "the preview changes nothing")
 ck(not MR.start("other@example.org")["ok"], "nobody else can send from his mailbox")
 r = MR.start(ME)
-ck(r["ok"] and MR.start(ME, dry=True)["busy"] == 4 and MR.start(ME, dry=True)["letters"] == 0, "a second press adds nothing twice", MR.start(ME, dry=True))
+ck(r["ok"] and MR.start(ME, dry=True)["busy"] == 5 and MR.start(ME, dry=True)["letters"] == 0, "a second press adds nothing twice", MR.start(ME, dry=True))
 n, q = ap.item_owner("nomodel"), ap.item_owner("nopapers")
 ck(n["state"] == "queued" and n["attempts"] == 0 and n["campaign"] != "c1" and q["state"] == "qualified", "Models down: scored again from zero, in a run that is active although the old one is stopped", (n, q))
+with ap._con() as c:
+    ck(c.execute("SELECT state FROM campaigns WHERE id=?", (n["campaign"],)).fetchone()[0] == "active", "...and that run is really active")
 with ap._lock, ap._con() as c:
     c.execute("UPDATE campaigns SET state='paused' WHERE id=?", (n["campaign"],))      # only the letters now
 
@@ -94,13 +96,13 @@ print("[2] the worker")
 import autopilot_worker as w  # noqa: E402
 import employer_mail as EM  # noqa: E402
 import known as KN  # noqa: E402
-import people_mail as PM  # noqa: E402
+import people_graph as PM  # noqa: E402
 KN.load = lambda p="": ({"full_name": "Me Myself", "phone": ""}, [])
 EM.fetch = lambda u: ""
 EM.find = lambda co, jd, page, url: {"to": [], "why": "nothing ties a website to this job"} if co == "Failed" else {"to": ["jobs@%s.test" % co.lower(), "info@%s.test" % co.lower()], "guessed": True, "domain": co.lower() + ".test"}
-PM.find = lambda co, dom, title, country, ask=None, log=None: {"people": [{"slot": "VP", "name": "Eva Example", "role": "Head of PMO", "source": "x", "addresses": ["eva.example@" + dom]}, {"slot": "HR", "name": "Ina Sample", "role": "Head of People", "source": "x", "addresses": ["ina.sample@" + dom, "ina@" + dom]}],
+PM.find = lambda co, dom, title, country, **k: {"people": [{"slot": "VP", "name": "Eva Example", "role": "Head of PMO", "source": "x", "addresses": ["eva.example@" + dom]}, {"slot": "HR", "name": "Ina Sample", "role": "Head of People", "source": "x", "addresses": ["ina.sample@" + dom, "ina@" + dom]}],
                                                               "why": {"MANAGER": "nobody found in public search results"}}
-state_seen = {}
+state_seen, fresh_ = {}, []
 
 
 def call(path, body=None, **k):
@@ -109,6 +111,9 @@ def call(path, body=None, **k):
     state_seen[i] = ap.item_owner(i)["state"]
     if v == "report":
         return ap.report(body["worker"], i, body["state"], body["stage"], body["why"], line=body.get("line", ""))
+    if v == "fresh-docs":
+        fresh_.append(i)
+        return {"ok": i != "closed", "why": "old CV", "files": ["resume_a.pdf"]}
     if v == "mail-done":
         return {"ok": MR.finish(body["worker"], i, body["state"], body["why"])}
     assert ck_held, "not held"
@@ -127,14 +132,16 @@ for _ in range(9):
     ck(ap.claim("twin2", owners=[ME], mail=True).get("item") is None, "one at a time")
     order.append(it["id"])
     w.letters(it)
-ck(sorted(order) == ["failed", "gone", "sentby", "stuck"], "each once", order)
+ck(sorted(order) == ["closed", "failed", "gone", "sentby", "stuck"], "each once", order)
 to = [m["To"] for m in box]
 ck(to.count("jobs@stuck.test, info@stuck.test") == 1 and "eva.example@stuck.test" in to and "ina.sample@stuck.test" in to, "the company and its people", to)
 ck("jobs@gone.test, info@gone.test" not in to and "eva.example@gone.test" in to and "eva.example@sentby.test" in to, "who had jobs@/info@ before gets only the people", to)
 ck(ap.item_owner("sentby")["state"] == "applied" and ap.item_owner("sentby")["why"].startswith("Sent by email"), "an applied job stays applied")
 ck(ap.item_owner("stuck")["state"] == "hold" and ap.item_owner("stuck")["why"].startswith("Emailed to") and ap.item_owner("failed")["state"] == "failed", "sent: 'Emailed'; nothing sent: as it was", ap.item_owner("stuck")["why"])
-ck(MR.start(ME, dry=True)["letters"] == 1, "pressed again: only the job that got nothing", MR.start(ME, dry=True))
+ck(MR.start(ME, dry=True)["letters"] == 2, "pressed again: only the two jobs that got nothing", MR.start(ME, dry=True))
 
+ck(sorted(fresh_) == sorted(order), "before a letter leaves, the job's papers are checked and redone when they show an old CV", fresh_)
+ck("jobs@closed.test, info@closed.test" not in to, "papers that could not be redone are not mailed", to)
 print("[3] inside the job")
 d = ap.item_detail(ME, "stuck")
 L = d["letters"]
@@ -153,7 +160,7 @@ L = {x["to"]: x for x in ap.item_detail(ME, "stuck")["letters"]}
 ck(L["ina.sample@stuck.test"]["state"] == "bounced" and L["ina@stuck.test"]["state"] == "sent" and L["jobs@stuck.test, info@stuck.test"]["state"] == "sent" and L["jobs@stuck.test, info@stuck.test"]["back"] == "jobs@stuck.test", "what came back is red, the second spelling is there too", L.keys())
 ck(ap.item_detail("other@example.org", "stuck") == {"known": False}, "nobody else sees it")
 v = ap.status(ME)["mail_run"]
-ck((v["left"], v["done"], v["sent"], v["nothing"]) == (0, 4, 3, 1), "the numbers beside the button", v)
+ck((v["left"], v["done"], v["sent"], v["nothing"]) == (0, 5, 3, 2), "the numbers beside the button", v)
 
 print("[4] it waits, it survives, it stops")
 job("late")

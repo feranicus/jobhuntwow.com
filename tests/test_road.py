@@ -427,12 +427,16 @@ did = []
 
 class Ssh:
     PIPE, STDOUT, SubprocessError = subprocess.PIPE, subprocess.STDOUT, subprocess.SubprocessError
-    run = staticmethod(lambda *a, **k: R(b"CVE jhw-web critical=1 high=2\nCVE ever-jobs critical=0 high=0\n"))
+    run = staticmethod(lambda *a, **k: R(b"CVE jhw-web critical=1 high=2\nCVE ever-jobs critical=0 high=0\nSEARCH works (m, 2.0 s, 3 pages cited)\n"))
 
 
 with put((ship, "tag_known_good", lambda: did.append("tag") or "good-1"), (ship, "_pages", lambda: [("/x", "500")]), (ship, "subprocess", Ssh)):
     rc, out = said(ship.aftercare)
 ck(rc == 0 and did == ["tag"] and out.count("TO REPAIR:") == 2 and "the page /x" in out, "the safe point, the pages and the findings; repairs are named and do not fail a live release", out)
+ck("web search for people: works" in out, "the paid web search is asked one real question", out)
+with put((ship, "tag_known_good", lambda: "g"), (ship, "_pages", lambda: []), (ship, "subprocess", type("S", (Ssh,), {"run": staticmethod(lambda *a, **k: R(b"SEARCH DOES NOT WORK: x\n"))}))):
+    rc, out = said(ship.aftercare)
+ck(rc == 0 and "TO REPAIR: web search for people: DOES NOT WORK" in out, "refused: said in the release window", out)
 import urllib.request  # noqa: E402
 with put((urllib.request, "urlopen", lambda *a, **k: (_ for _ in ()).throw(OSError("x")))):
     bad, out = said(ship._pages)

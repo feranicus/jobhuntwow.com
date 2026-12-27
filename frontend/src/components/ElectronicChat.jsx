@@ -36,6 +36,26 @@ function RobotFace({ size = 44 }) {
   );
 }
 
+// A link in a message can be pressed, as on Telegram. Text only: nothing of a message is ever rendered as HTML.
+function Linked({ text }) {
+  return txt(text).split(/(https?:\/\/[^\s<>]+)/g).map((p, i) => {
+    if (i % 2 === 0) return p;
+    const u = p.replace(/[.,;:!?)\]]+$/, "");
+    return <span key={i}><a href={u} target="_blank" rel="noopener noreferrer">{u}</a>{p.slice(u.length)}</span>;
+  });
+}
+
+function clock(ts) {
+  const d = new Date(Number(ts) * 1000);
+  if (!Number(ts) || Number.isNaN(d.getTime())) return "";
+  const t = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  return d.toDateString() === new Date().toDateString() ? t : `${d.toLocaleDateString()} ${t}`;
+}
+
+const SEEN_KEY = "electronic-seen";
+function seen() { try { return Number(localStorage.getItem(SEEN_KEY)) || 0; } catch { return 0; } }
+function setSeen(id) { try { localStorage.setItem(SEEN_KEY, String(id)); } catch { /* the number is a convenience */ } }
+
 const SENSITIVE_NOTE = "Only you answer this - Electronic never guesses it. 'Prefer not to say' is fine.";
 
 function groupAnswers(answers) {
@@ -63,6 +83,11 @@ export default function ElectronicChat() {
   const [detail, setDetail] = useState(null);
   const [note, setNote] = useState("");
   const bodyRef = useRef(null);
+  // ONE CONVERSATION WITH TELEGRAM (2026-12-27): bot = his own agent on the server reads what he writes here
+  const [bot, setBot] = useState(false);
+  const [waiting, setWaiting] = useState(0);       // the id of his message that still waits for an answer
+  const [unread, setUnread] = useState(0);
+  const fileRef = useRef(null);
   // THE PROFILE (their candidate.md, built by Q&A with Electronic, 2026-12-14)
   const [profile, setProfile] = useState(null);
   const [pdraft, setPdraft] = useState("");
@@ -121,6 +146,7 @@ export default function ElectronicChat() {
       try {
         const h = await getJSON("/api/electronic-chat/history?after=" + encodeURIComponent(lastId.current));
         const add = Array.isArray(h && h.messages) ? h.messages : [];
+        if (alive) setBot(!!(h && h.bot));
         if (alive && add.length) mergeMsgs(add);
       } catch { if (alive) setNote("the conversation could not be loaded"); }
     }
@@ -130,6 +156,63 @@ export default function ElectronicChat() {
   }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => { if (bodyRef.current) bodyRef.current.scrollTop = bodyRef.current.scrollHeight; }, [msgs, tab]);
+
+  // NEW LINES SHOW ON THE ROBOT, as a message shows on his phone: one small question a minute, only while closed and visible
+  useEffect(() => {
+    if (open) return undefined;
+    let t = 0, alive = true;
+    async function look() {
+      try {
+        if (document.visibilityState === "visible") {
+          const r = await getJSON("/api/electronic-chat/unread?after=" + encodeURIComponent(seen()));
+          if (alive && !seen() && Number(r && r.last)) { setSeen(Number(r.last)); setUnread(0); }        // first time on this device: nothing is "new"
+          else if (alive) setUnread(Number(r && r.n) || 0);
+        }
+      } catch { /* the next minute tries again */ }
+      if (alive) t = setTimeout(look, 60000);
+    }
+    look();
+    return () => { alive = false; clearTimeout(t); };
+  }, [open]);
+  useEffect(() => { if (open && tab === "chat" && lastId.current) { setSeen(lastId.current); setUnread(0); } }, [open, tab, msgs]);
+
+  useEffect(() => { if (msgs.length && txt(msgs[msgs.length - 1].role) !== "user") setWaiting(0); }, [msgs]);
+
+  // HIS MESSAGE IS WITH THE AGENT: look every 2 s until it answers, at most 2 minutes
+  useEffect(() => {
+    if (!open || !waiting) return undefined;
+    let t = 0, alive = true, n = 0;
+    async function look() {
+      try {
+        const h = await getJSON("/api/electronic-chat/history?after=" + encodeURIComponent(lastId.current));
+        const add = Array.isArray(h && h.messages) ? h.messages : [];
+        if (!alive) return;
+        if (add.length) mergeMsgs(add);
+        if (add.some((m) => m.role !== "user")) { setWaiting(0); return; }
+      } catch { /* tried again below */ }
+      n += 1;
+      if (!alive) return;
+      if (n > 60) { setWaiting(0); setNote("No answer yet. Your message is not lost, the answer appears here."); return; }
+      t = setTimeout(look, 2000);
+    }
+    t = setTimeout(look, 1500);
+    return () => { alive = false; clearTimeout(t); };
+  }, [open, waiting]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  async function upload(f) {
+    if (!f || busy) return;
+    setBusy(true);
+    const fd = new FormData(); fd.append("file", f); fd.append("caption", input.trim());
+    try {
+      const r = await fetch("/api/electronic-chat/upload", { method: "POST", credentials: "include", body: fd });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) { setNote(txt(d.detail) || "the file was not sent"); return; }
+      setInput("");
+      mergeMsgs(Array.isArray(d.messages) ? d.messages : []);
+      setWaiting(Date.now());
+    } catch (e) { setNote("the file was not sent: " + txt(e && e.message)); }
+    finally { setBusy(false); if (fileRef.current) fileRef.current.value = ""; }
+  }
 
   // merge server messages by id - a poll and a send can return the same row, and the order is the server's
   function mergeMsgs(add) {
@@ -151,6 +234,7 @@ export default function ElectronicChat() {
     try {
       const r = await postJSON("/api/electronic-chat/say", { text });
       mergeMsgs(Array.isArray(r && r.messages) ? r.messages : []);
+      if (r && r.waiting) setWaiting(Date.now());
     } catch (e) {
       setNote("not sent: " + txt(e && e.message) + " - nothing was changed");
       setInput(text);
@@ -216,6 +300,7 @@ export default function ElectronicChat() {
         <button className="ec-launch" onClick={() => setOpen(true)} aria-label="Chat with Electronic" title="Chat with Electronic">
           <RobotFace size={46} />
           {profile && profile.complete === false && <span className="ec-badge" aria-label="profile not set up">!</span>}
+          {!(profile && profile.complete === false) && unread > 0 && <span className="ec-badge" aria-label={unread + " new messages"}>{unread > 99 ? "99+" : unread}</span>}
         </button>
       )}
       {open && (
@@ -242,20 +327,24 @@ export default function ElectronicChat() {
               <div className="ec-body" ref={bodyRef}>
                 {msgs.length === 0 && (
                   <div className="ec-msg bot">Hi, I'm Electronic. I apply to jobs for you. Ask me how any application went,
-                    or tell me "skip &lt;company&gt;", "pause" or "resume" - I do it and say exactly what I did.</div>)}
+                    or tell me "skip &lt;company&gt;", "pause" or "resume" - I do it and say exactly what I did. Write "help" to see everything.</div>)}
                 {msgs.map((m) => (
                   <div key={txt(m.id)} className={"ec-msg " + (m.role === "user" ? "me" : "bot")}>
-                    {txt(m.content)}
+                    <Linked text={m.content} />
+                    {m.action && txt(m.action.type) === "file" && <div>📎 <a href={"/api/electronic-chat/file/" + encodeURIComponent(txt(m.action.id))} download>{txt(m.action.name)}</a></div>}
                     {Array.isArray(m.choices) && m.choices.length > 0 && (
                       <div className="ec-choices">{m.choices.map((c, j) => (
                         <button key={j} className="ec-chip" disabled={busy}
                           onClick={() => send(txt(c && c.send))}>{j + 1}. {txt(c && c.label)}</button>))}</div>)}
+                    <div className="ec-time">{clock(m.ts)}{m.action && m.action.via ? " · " + txt(m.action.via) : ""}</div>
                   </div>
                 ))}
-                {busy && <div className="ec-msg bot">…</div>}
+                {(busy || waiting > 0) && <div className="ec-msg bot">…</div>}
               </div>
               <div className="ec-input">
-                <input placeholder="Ask Electronic…" value={input} onChange={e => setInput(e.target.value)}
+                {bot && <><input type="file" ref={fileRef} style={{ display: "none" }} onChange={(e) => upload(e.target.files && e.target.files[0])} />
+                  <button type="button" className="ec-clip" disabled={busy} onClick={() => fileRef.current && fileRef.current.click()} aria-label="Send a file" title="Send a file: it answers the open question, or is kept for every form that asks for it">📎</button></>}
+                <input placeholder={bot ? "Write to Electronic, as on Telegram…" : "Ask Electronic…"} value={input} onChange={e => setInput(e.target.value)}
                   onKeyDown={e => e.key === "Enter" && send()} />
                 <button onClick={send} disabled={busy}>{busy ? "…" : "Send"}</button>
               </div>

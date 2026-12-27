@@ -79,7 +79,9 @@ budget.
 
 | Var | Default | Meaning |
 |-----|---------|---------|
-| `JHW_DAILY_USD` | `20.00` | the whole service's AI spend per UTC day (his run + both pool slots fit) |
+| `JHW_DAILY_USD` | `34.00` | the whole service's AI spend per UTC day (his run, both pool slots and the people search fit) |
+| `JHW_PEOPLE_DAILY_SEARCHES` | `1000` | web searches a day for the people a letter goes to ($0.01 each) |
+| `JHW_PEOPLE_DAILY_USD` | `14.00` | their purse: the searches and their tokens |
 | `JHW_USER_DAILY_USD` | `0.75` | one account's share of it (self-signup is open) |
 | `JHW_USER_CALLS_PER_HOUR` | `120` | per-account rate limit |
 | `JHW_CALLS_PER_HOUR` | `2500` | service-wide rate limit |

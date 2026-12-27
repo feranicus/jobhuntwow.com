@@ -15,8 +15,9 @@ import re
 import time
 import uuid
 
-GAP_S, LEASE_S, TRIES = 45, 900, 2
-_LEFT = re.compile(r"^(Skipped by you|Paused by you|Rejected by you|Duplicate of|Applied by you)|no longer (online|exists|available)|posting (is )?closed|job is closed", re.I)
+GAP_S, LEASE_S, TRIES = 45, 2400, 2
+_LEFT = re.compile(r"^(Skipped by you|Paused by you|Rejected by you|Duplicate of|Applied by you)", re.I)
+GONE = "No longer online"                              # flows/gone.py::PREFIX, the same words
 _NO_VERDICT = re.compile(r"models? (unavailable|down|disagree)|AI allowance|no quorum|only \d+ model", re.I)
 
 
@@ -101,6 +102,29 @@ def start(owner: str, dry: bool = False) -> dict:
     return out
 
 
+def gone(worker: str, item_id: str, why: str, job_id: str = "") -> str:
+    """The posting does not exist any more (27 Dec 2026, his order: no form, "switching to email send and next"). It fits and its papers are there: the company gets the letters. Everything else is over, without a model."""
+    from . import autopilot as AP, mailapply as MA, tracker as T
+    now = time.time()
+    with AP._lock, AP._con() as c:
+        MA._table(c)
+        _table(c)
+        r = dict(c.execute("SELECT * FROM items WHERE id=?", (item_id,)).fetchone())
+        had = c.execute("SELECT 1 FROM mail_people WHERE item=? AND state NOT IN ('nobody', 'failed')", (item_id,)).fetchone()
+    why, jid = ("%s: %s" % (GONE, why))[:400], r.get("job_id") or job_id
+    letters = AP.is_main(r["owner"]) and MA.enabled() and not had and AP.fit_of(r.get("score"), "hold", "")["verdict"] == "qualified" and _papers(r["owner"], jid) and not AP.his_no(dict(r, job_id=jid))
+    with AP._lock, AP._con() as c:
+        c.execute("UPDATE items SET state=?, why=?, stage='', handoff=0, lease_until=0, worker='', job_id=?, updated=? WHERE id=?", ("hold" if letters else "rejected", why, jid, int(now), item_id))
+        c.execute("DELETE FROM handoffs WHERE item=?", (item_id,))
+        if letters:
+            c.execute("INSERT OR REPLACE INTO mail_run VALUES (?,?,'gone',?,'waiting','',0,0,'',0)", (item_id, r["owner"], now))
+        AP._event(c, item_id, r["campaign"], "%s. %s" % (why, "No form is opened, the company gets your letters" if letters else "Taken off the list, no model and no form was used for it"))
+    if jid and not letters and AP.is_main(r["owner"]):
+        T.set_stage(jid, "rejected", note=why)
+    AP._log(evt="autopilot_gone", item=item_id, letters=bool(letters))
+    return "letters" if letters else "rejected"
+
+
 def stop(owner: str) -> dict:
     from . import autopilot as AP
     with AP._lock, AP._con() as c:
@@ -109,12 +133,16 @@ def stop(owner: str) -> dict:
     return {"ok": True, "stopped": n}
 
 
-def waits(c, now: float) -> str:
+def waits(c, now: float, people: bool = True) -> str:
     """'' or why no letter goes out right now."""
     from . import mailapply as MA
     MA._table(c)
     if not MA.enabled():
         return "email applications are switched off"
+    from . import people_search as PS
+    no = PS.off(c, now) if people else ""
+    if no:
+        return no
     if not MA._room(c, now, 5):
         return "today's limit of Google is reached, it goes on by itself"
     return MA.guess_brake(c, now)
@@ -128,8 +156,11 @@ def take(c, worker: str, owners, now: float) -> dict:
     c.execute("UPDATE mail_run SET state='done', result='not finished, the worker stopped twice', done=? WHERE state='running' AND lease<?", (now, now))
     if c.execute("SELECT 1 FROM mail_run WHERE lease>? AND state='running'", (now,)).fetchone() or (c.execute("SELECT MAX(done) FROM mail_run WHERE state='done'").fetchone()[0] or 0) > now - GAP_S:
         return {}
-    r = c.execute("SELECT m.item FROM mail_run m JOIN items i ON i.id=m.item WHERE m.state='waiting' AND i.state NOT IN ('working', 'rejected') ORDER BY m.ts, i.updated DESC LIMIT 1").fetchone()
-    if not r or waits(c, now):
+    from . import mailapply as MA, people_search as PS
+    MA._table(c)
+    off = PS.off(c, now)                       # the search for people is down: the company still gets its general mail now, only the letters to people wait
+    r = c.execute("SELECT m.item FROM mail_run m JOIN items i ON i.id=m.item WHERE m.state='waiting' AND i.state NOT IN ('working', 'rejected') AND (? OR m.item NOT IN (SELECT item FROM mail_apply WHERE state IN ('sent', 'bounced'))) ORDER BY m.ts, i.updated DESC LIMIT 1", (not off,)).fetchone()
+    if not r or waits(c, now, people=False):
         return {}
     it = dict(c.execute("SELECT * FROM items WHERE id=?", (r["item"],)).fetchone())
     if not AP.is_main(it["owner"]) or (owners is not None and it["owner"].lower() not in [str(o).lower() for o in owners]):
@@ -165,12 +196,19 @@ def finish(worker: str, item_id: str, state: str, why: str) -> bool:
             return False
         r = dict(c.execute("SELECT * FROM items WHERE id=?", (item_id,)).fetchone())
         n = MA.status_of(c, item_id)["sent"]
+        from . import people_search as PS
+        if PS.off(c, now) and c.execute("SELECT 1 FROM mail_apply WHERE item=? AND state IN ('sent', 'bounced')", (item_id,)).fetchone() and not c.execute("SELECT 1 FROM mail_people WHERE item=? AND state<>'nobody'", (item_id,)).fetchone():
+            c.execute("UPDATE mail_run SET state='waiting', worker='', lease=0, tries=0, ts=? WHERE item=?", (now, item_id))      # its people come when the search works again
+            AP._event(c, item_id, r["campaign"], "ALT EMAIL: the letters to people wait: " + PS.off(c, now))
+            return True
         if state in ("applied", "emailed"):
             res = "sent"
         else:
             e = c.execute("SELECT line FROM events WHERE item=? AND line LIKE 'ALT EMAIL not %' AND ts>? ORDER BY ts DESC LIMIT 1", (item_id, now - LEASE_S)).fetchone()
             res = re.sub(r"^ALT EMAIL not (sent|known if sent)(, |: )?", "", e["line"])[:300] if e else "no reason was given"
         c.execute("UPDATE mail_run SET state='done', result=?, done=? WHERE item=?", (res, now, item_id))
+        if res != "sent" and str(r["why"] or "").startswith(GONE) and r["state"] == "hold":      # no job and nobody to write to: it is over, not "on hold" for ever
+            c.execute("UPDATE items SET state='rejected', updated=? WHERE id=?", (int(now), item_id))
         if state == "emailed" and r["state"] in ("failed", "hold", "needs_human"):
             c.execute("UPDATE items SET state='hold', why=?, updated=? WHERE id=?", (str(why)[:500], int(now), item_id))
         AP._event(c, item_id, r["campaign"], "ALT EMAIL: finished, %d of 4 sent%s" % (n, "" if res == "sent" else ". Nothing new went out: " + res))
@@ -182,7 +220,7 @@ def finish(worker: str, item_id: str, state: str, why: str) -> bool:
 def view(c, owner: str) -> dict:
     """What the page shows beside the button: the numbers of the newest run."""
     _table(c)
-    last = c.execute("SELECT run FROM mail_run WHERE owner=? ORDER BY ts DESC LIMIT 1", (owner,)).fetchone()
+    last = c.execute("SELECT run FROM mail_run WHERE owner=? AND run<>'gone' ORDER BY ts DESC LIMIT 1", (owner,)).fetchone()
     if not last:
         return {}
     n = {r["state"]: r["n"] for r in c.execute("SELECT state, COUNT(*) n FROM mail_run WHERE owner=? AND (run=? OR state IN ('waiting', 'running')) GROUP BY state", (owner, last["run"]))}

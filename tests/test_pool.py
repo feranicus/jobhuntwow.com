@@ -282,7 +282,8 @@ try:
     _slot_sent = list(_sent)
     w.SLOT = ""
     w.tell("APPLIED: y")                                      # control: his worker DOES message
-    ck(_slot_sent == [] and _sent == [("telegram", "APPLIED: y")] and (setattr(w, "SLOT", "slot1") or True)
+    # rewritten 27 Dec 2026: a pool user heard nothing at all. Never HIS Telegram still holds; the line goes to that user's own chat on the site
+    ck([x[0] for x in _slot_sent] == ["/api/electronic-chat/worker/say"] and _slot_sent[0][1]["text"] == "APPLIED: x" and _sent[1:] == [("telegram", "APPLIED: y")] and (setattr(w, "SLOT", "slot1") or True)
        and w.ask_baseline_once({"campaign": "c"}) is False,
        "a slot never reports his home bridge, never messages Telegram, never asks his bot for a baseline (his worker does message)", _sent)
 finally:

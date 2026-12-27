@@ -410,6 +410,7 @@ export default function Pipeline() {
             {panelNote && <p className="muted">{panelNote}</p>}
 
             <h4>Documents</h4>
+            <OldPapers key={"old-" + txt(open.job_id)} card={open} again={openCard} />
             <div>
               {(Array.isArray(open.files) ? open.files : []).map((f) => (
                 <a key={txt(f)} className="btn ghost" style={{ marginRight: 8, marginBottom: 6 }}
@@ -562,6 +563,37 @@ export default function Pipeline() {
         </div>
       )}
     </>
+  );
+}
+
+// THE CARD SAYS IT ITSELF (2026-12-27, his words on a rejected card of 12 Dec: "this is super old resume and cover letter version").
+function OldPapers({ card, again }) {
+  const o = card.old_papers || {};
+  const why = Array.isArray(o.why) ? o.why : [];
+  const id = txt(card.job_id);
+  const [note, setNote] = useState("");
+  useEffect(() => {
+    if (!o.redoing) return undefined;
+    const t = setTimeout(() => again(id), 8000);
+    return () => clearTimeout(t);
+  }, [card]);
+  const go = async () => {
+    setNote("");
+    try {
+      const r = await postJSON(`/api/electronic/rebuild/card/${encodeURIComponent(id)}`, {});
+      if (r.ok) again(id); else setNote("It could not be started. Is it being written already?");
+    } catch (e) { setNote(txt(e?.message || e)); }
+  };
+  if (o.redoing) return <p className="muted">New resume and cover letter are being written from your current CV. It takes a few minutes.</p>;
+  if (!why.length) return null;
+  if (o.sent) return <p className="muted">These are the documents the employer got. They are older than your current CV.</p>;
+  return (
+    <div style={{ borderLeft: "3px solid #d97706", padding: "8px 12px", marginBottom: 10 }}>
+      <b>OLD VERSION.</b> Made {day(card.created_ts)}, before your current CV. It is not used for any application.{" "}
+      <button className="btn sm" onClick={go}>Write new ones</button>
+      {card.redo_failed ? <div className="muted">The last try failed: {txt(card.redo_failed)}</div> : null}
+      {note ? <div className="muted">{note}</div> : null}
+    </div>
   );
 }
 
