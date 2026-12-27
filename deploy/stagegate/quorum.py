@@ -200,11 +200,10 @@ WHAT THE THING IS
     AGENT_PROXY_TOKEN and reaches models through the backend's /v1 proxy.
 
 HOW A CODE CHANGE REACHES PRODUCTION
-  * `python jhw.py deploy` -> deploy_direct.py -> ONE ssh session -> a tar of the build context is
-    unpacked into /opt/jobhuntwow -> `docker compose -p jobhuntwow -f docker-compose.web.yml build`
-    -> `up -d --force-recreate`. THE CONTAINER IS REPLACED. There is no hot reload, no code volume
-    mount, no restart-on-edit: editing a file on the droplet changes nothing until an image
-    rebuild. GitHub/GHCR/CI are NOT in the deploy path.
+  * `python ship.py` -> pull request -> the gate `quality-and-secrets` -> merge -> pipeline.yml on GitHub builds the
+    image ONCE, scans and signs it. THIS twin pulls that image and `up -d --force-recreate`s it: THE CONTAINER IS
+    REPLACED. After this gate and the owner's yes, production pulls the SAME image. Nothing is compiled on a server,
+    there is no hot reload and no code volume mount.
   * Consequence: "the container is running" and "the container is running THIS code" are different
     claims. `engine_fresh` is the check that measures the second one; a three-day-old container
     answers /api/health perfectly happily.
@@ -245,7 +244,7 @@ WHAT IS NOT ON THE DROPLET AT ALL
     Nothing in this gate exercises them and no check here can. Do not report their absence as a
     regression.
   * There is NO Kubernetes, no config-map, no service mesh, no sidecar, no hot-reload watcher, no
-    systemd unit for the app, no CI step in the deploy path, and no second Loki/Grafana. Events are
+    systemd unit for the app, and no second Loki/Grafana. Events are
     appended as one JSON object per line to EVENTS_LOG on a volume that a DIFFERENT project's
     promtail tails on production; that volume and that promtail DO NOT EXIST on staging.
 
@@ -345,18 +344,33 @@ WHAT EACH CHECK ALREADY MEASURES (one line each - do not ask for what is already
   * reboot_recovery         /proc/sys/kernel/random/boot_id CHANGED. Waiting for ssh to answer is
                             NOT a reboot test: right after `systemctl reboot` the box is still up
                             and answers instantly, which is how an earlier version reported a
-                            1-second reboot and passed.
+                            1-second reboot and passed. That is ALL this one check claims. That the APP came back
+                            is measured by the post_reboot_* checks: the WHOLE health list, run again after the
+                            boot. The container starting again by its restart policy, without being recreated, is
+                            exactly the behaviour production needs after a kernel reboot, not a gap.
   * evidence_complete       every name in the COMMITTED expected list reported in this pass. The
                             gate knows what it EXPECTS; it does not count what it received. A
                             shrinking denominator is missing evidence, not a smaller pass.
 """
+
+# WHAT A VERDICT MEANS (27 Dec 2026). Twice in two days a green gate (61 of 61) was halted by reviewers who found nothing wrong: their "no-go" listed limits this briefing calls accepted. The rule that lets them stop a release is
+# unchanged; it only works when the words mean the same to everybody.
+_VERDICTS = """WHAT YOUR VERDICT MEANS. It is about THIS run, not about how complete the checks could be.
+  no-go   you can NAME a check in the evidence that is ok=false, or whose own detail contradicts its ok=true, or an
+          expected check that did not report. The first reason must name it and quote the words that contradict it.
+  unsure  a named check's detail is unreadable or cut, so you cannot tell. Name it.
+  go      none of the above. A gap in what the checks cover, and every limit the facts above call known, accepted or
+          deliberate (no proxy on staging, no browser that runs the JavaScript), belongs in "risks" and does NOT
+          change the verdict. Say it there; it is read."""
 
 _GOVERNANCE = """GOVERNANCE - this is the part that saves the operator a dozen round-trips. For
 every failed check, say what you believe the ROOT CAUSE is and name the REPO FILE that should
 change. Distinguish clearly between "the system under test is broken" and "the CHECK ITSELF is
 broken" - a check whose detail contradicts its own verdict is a defect in the check, and saying so
 is more valuable than restating the failure. If a check's evidence is insufficient to tell, say
-that instead of guessing."""
+that instead of guessing.
+
+""" + _VERDICTS
 
 SOLDIER_PROMPT = """You are a release engineer reviewing a STAGING validation run before the change
 is promoted to production. Production serves a live product from a host it SHARES with several

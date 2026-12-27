@@ -337,6 +337,9 @@ try:
           % (len(s), len(a)))
     check("ROOT CAUSE" in s and "ROOT CAUSE" in a,
           "the governance paragraph (root cause + name the file) is in BOTH prompts, verbatim")
+    check(all("WHAT YOUR VERDICT MEANS" in x and 'belongs in "risks"' in x and "NAME a check" in x for x in (s, a)),
+          "both are told what a no-go is: a named check that contradicts itself or is missing, not a known limit")
+    check("pipeline.yml" in s and "jhw.py deploy" not in s, "and how a release really travels: GitHub builds once, nothing is compiled on a server")
     low = s.lower()
     absent = [w for w in ("kubernetes", "config-map", "hot-reload", "queue", "broker", "worker")
               if ("no " + w) in low]

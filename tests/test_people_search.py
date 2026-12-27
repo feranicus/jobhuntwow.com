@@ -180,6 +180,10 @@ ck(c0["name"] == "Eva Example" and c0["now"] == [{"company": "Acme", "role": "He
 ck("text" not in c0 and "text" not in c2 and c3["text"].startswith("Ina") and got_["searches"] == 1, "a profile's text is not passed on, only name, place and job; a refused call costs nothing", got_["searches"])
 W_ = lambda co, role="Head of Delivery", firm="Acme GmbH", slot="VP": bool(G.works({"name": "Eva Example", "url": LI + "e", "now": [{"company": co, "role": role}]}, firm, slot))  # noqa: E731
 ck(W_("Acme") and W_("ACME Deutschland GmbH") and not W_("Acme Partners") and not W_("Other") and not W_("Acme", "Project Manager") and not W_("Acme", slot="HR") and not W_("The", firm="GmbH"), "this company and not one with a similar name; a role that fits this letter")
+for role_, slot_x in (("Senior Program Manager, Consumption Delivery Strategy & Excellence CTO Office", ""), ("Senior Technical Program Manager", ""), ("Senior Business Program Manager", ""), ("Senior Customer and Partner Engagement Manager I CEO Office", "MANAGER"), ("Chief of Staff, Sales", ""),
+                       ("VP Customer Program Management", "VP"), ("CTO", "VP"), ("Head of Program Management", "VP"), ("Senior Manager, Technical Program Management", "MANAGER"), ("Director, Technical Program Management", "MANAGER"), ("TECHNICAL PROGRAM DIRECTOR CONSUMPTION IN DELIVERY", "MANAGER"), ("Corporate Vice President", "VP"),
+                       ("Program Director", "MANAGER"), ("Gesch\u00e4ftsf\u00fchrer", "VP"), ("Leiter Projektmanagement", "VP"), ("Snr Director HR", "HR"), ("Chief of Staff in HR Germany", "")):
+    ck(G.PM.slot_of(role_) == slot_x, "%s: %s" % (role_, slot_x or "no letter, he is not the boss"), G.PM.slot_of(role_))
 ck(not G.works({"name": "Nader A.", "url": LI + "n", "now": [{"company": "Acme", "role": "Director Operations"}]}, "Acme", "MANAGER"), "a hidden last name gives no address")
 rows_ = [prof("Eva Example", "eva-example", [("Omega Works", [("Vice President, Delivery", True)])]), prof("Uwe Weg", "uwe-weg", [("Other Corp", [("VP Delivery", True)]), ("Omega Works", [("VP Delivery", False)])]),
          prof("Ina Sample", "ina-sample", [("HR Director", "Omega Works", True)], "Paris, France (FR)"), prof("Ann Probe", "ann-probe", [("HR Director", "Omega Works", True)]), prof("Ole Muster", "ole-muster", [("Omega Works", [("Director Program Delivery", True)])])]
@@ -194,6 +198,10 @@ cur["raw"] = False
 rep_ = "\n".join(PS.report("VP", "search", {"model": "m", "ms": 2000, "ok": True, "queries": ["who leads delivery"], "data": {"people": [{"name": "Eva Example", "role": "VP"}]}, "seen": [PS.card(x) for x in rows_] + [{"url": "https://news.test", "title": "n", "text": "x"}]}, "Omega Works"))
 ck(all(x in rep_ for x in ("SEARCH VP: m, 2.0 s", "asked: who leads delivery", "+ Eva Example", "fits VP", "- Uwe Weg", "works elsewhere now", "+ Ole Muster", "and 1 other page")), "his window shows every question, every person of the results, and why taken or not", rep_)
 ck(PS._once and "<tool_call>" not in PS.read(json.loads(chat([], "<tool_call>\n<function=web_search>")[1]))["text"], "a call written as text is no answer")
+
+hr_ = lambda n_, r_, pl_: {"slot": "HR", "name": n_, "role": r_, "place": pl_}  # noqa: E731
+best_ = sorted([hr_("a", "Talent Acquisition Partner", "Berlin, Germany (DE)"), hr_("b", "Director HR", "Greater Munich Metropolitan Area (DE)"), hr_("c", "Vice President HR", "Austin, Texas, United States (US)")], key=lambda p_: -G.worth(p_, "Program Manager", "Germany", False))
+ck([p_["name"] for p_ in best_] == ["b", "a", "c"] or [p_["name"] for p_ in best_] == ["b", "c", "a"], "who leads HR in the job's country comes first, also when the place says only (DE)", best_)
 
 print("[3] the company's own pages and the posting come first, for free")
 pages.update({"https://delta.test/": '<title>Delta</title><a href="/team">Our team</a><a href="https://evil.test/team">team</a><a href="/shop">Shop</a>', "https://delta.test/team": "<h3>Eva Example</h3><p>Head of Delivery</p><h3>Ole Muster</h3><p>Director Operations</p> write to ole.muster@delta.test"})
