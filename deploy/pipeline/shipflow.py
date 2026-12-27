@@ -390,11 +390,20 @@ def why_failed(job_id, log=None):
         r = _gh(["api", "repos/%s/actions/jobs/%s/logs" % (REPO, job_id)])
         log = r.stdout if r.returncode == 0 else ""
     out = [re.sub(r"^\S+Z\s+", "", ln).strip()[:220] for ln in str(log).splitlines()]
+    said, take = [], 0                                       # what the reviewers who said no wrote, not only their names (26 Dec 2026)
+    for ln in out:
+        who = re.match(r"\[(?:soldier|auditor)\]\s+(\S+)\s+(NO-GO|UNSURE|GO)\b", ln)
+        if who:
+            take = 2 if who.group(2) != "GO" else 0
+            said += ["%s said %s:" % who.groups()] if take else []
+        elif take and ln.startswith(". "):
+            said.append("    " + ln[2:])
+            take -= 1
     out = [ln for ln in out if WHY.search(ln) and "0 failed" not in ln.replace("GATE: GO", "") or "GATE: GO" in ln]
     if any("HALTED BY THE PANEL" in ln for ln in out):
-        out = [ln for ln in out if re.search(r"HALTED|GATE: GO|PANEL RULE", ln)]
+        out = [ln for ln in out if re.search(r"HALTED|GATE: GO|PANEL RULE", ln)][-3:] + said[:9]
         out.append("Every real check passed; AI reviewers stopped it. To release this version anyway: python ship.py --override-panel")
-    return out[-8:]
+    return out[-14:]
 
 
 def follow(sha, before_yes=None, inputs=None, sleep=time.sleep, now=time.time):

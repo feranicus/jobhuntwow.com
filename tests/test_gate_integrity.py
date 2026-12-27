@@ -908,6 +908,7 @@ def _jc18(quality):
 _ok18 = _jc18({"resume_chars": 1043, "cover_chars": 1435, "resume_thin": False, "cover_thin": False})
 check(_ok18.startswith("job_completes|yes|"), "a run above the tailor's own depth floor PASSES (length differs run to run by design): " + _ok18[:80])
 check(gate.self_contradictory({"ok": True, "detail": _ok18.split("|", 2)[2]}) == "", "...and its PASS detail survives the demoter")
+check("warning" not in _ok18.lower() and "not part of this verdict" in _ok18, "a PASS does not say 'warning' about itself: mistral read that as a contradiction (26 Dec 2026)")
 check(_jc18({"resume_thin": True, "cover_thin": False}).startswith("job_completes|no|") and "DEPTH FLOOR" in _jc18({"resume_thin": True, "cover_thin": False}),
       "a THIN resume fails job_completes (the app's own floor, 900 prose chars)")
 check(_jc18(None).startswith("job_completes|no|"), "a manifest that does not report its quality is NOT a pass")

@@ -708,6 +708,9 @@ def status(owner: str, events: int = 60, page: int = 0, state: str = "", track: 
         out["recent_counts"] = {st: n for st, n in c.execute(
             "SELECT state, COUNT(*) FROM items WHERE owner=? AND state IN (%s) GROUP BY state"
             % ",".join("?" * len(FINAL_VIEW)), [owner] + list(FINAL_VIEW))}
+        if out.get("main"):
+            from . import mailrun as _mr
+            out["mail_run"] = _mr.view(c, owner)
         out["recent_counts"]["alt_email"] = c.execute("SELECT COUNT(*) FROM items WHERE owner=? AND " + mailed, (owner,)).fetchone()[0]
     return out
 
@@ -990,9 +993,12 @@ def item_detail(owner: str, item_id: str) -> dict:
         hs = handoff_state(d, c)
         from . import mailapply as _ma
         mails = _ma.status_of(c, str(item_id))
+        letters = _ma.letters_of(c, str(item_id))
+        from . import mailrun as _mr
+        run = _mr.of_item(c, str(item_id))
     keep = {k: d.get(k) for k in ("id", "title", "company", "url", "state", "stage", "why", "attempts",
                                   "job_id", "created", "updated", "improve", "handoff") if k in d}
-    return dict(keep, known=True, mails=mails["mails"], handoff_state=hs["state"], handoff_note=hs["note"], fit=fit_of(sc, d.get("state", ""), d.get("why", "")),
+    return dict(keep, known=True, mails=mails["mails"], letters=letters, mail_run=run, handoff_state=hs["state"], handoff_note=hs["note"], fit=fit_of(sc, d.get("state", ""), d.get("why", "")),
                 result=result_of(d.get("state", ""), d.get("why", ""), d.get("stage", ""),
                                  mail_proof(d.get("job_id", "")) if d.get("state") == "applied" else None),
                 votes=[{"model": str(v.get("model", "")), "score": v.get("score"), "why": str(v.get("why", ""))}
@@ -1103,7 +1109,7 @@ def _no_send_campaigns(c) -> set:
     return out
 
 
-def claim(worker: str, owners=None) -> dict:
+def claim(worker: str, owners=None, mail: bool = False) -> dict:
     """Abandoned work first (its lease expired), then SCREENING (every queued job of every active run is
     scored before anything is applied), then TAILORING every qualified job (its Pipeline card + resume +
     cover letter), then APPLYING the tailored ones, best score first.
@@ -1112,6 +1118,7 @@ def claim(worker: str, owners=None) -> dict:
     # WHOSE JOBS (2026-12-13, the standby pool): his worker claims only his accounts' jobs, a slot worker
     # only its leaseholder's - decided HERE, by the route that knows which token called, never by the worker.
     osql, oargs = _owner_sql(owners)
+    from . import tracker as _t
     # WHAT BROUGHT HIM INTERVIEWS GOES FIRST (26 Dec 2026, works.py): points for the ORDER only, no job is refused by them
     from . import works as _wk
     points = _wk.order(owners)
@@ -1139,6 +1146,12 @@ def claim(worker: str, owners=None) -> dict:
             d.update(state="working", attempts=1, epoch=int(ho["epoch"] or 0) + 1, phase="handoff", session=int(ho["handoff"] or 0) in (2, 3), auto=auto)
             d["route"] = _route(c, ho["owner"]) if is_main(ho["owner"]) else "server"
             return {"item": d}
+        # HIS "RESTART ALT EMAIL" (27 Dec 2026): one job's letters between two forms; the job's own state is not touched
+        from . import mailrun as _mr
+        ml = _mr.take(c, worker, owners, time.time()) if mail else {}      # only to a worker that knows this kind of job: an older one would open the form
+        if ml:
+            card = _t.get(ml["job_id"]) if ml.get("job_id") else {}
+            return {"item": dict(ml, jd=str((card or {}).get("jd_text") or "")[:20000], route=_route(c, ml["owner"]))}
         rows = c.execute("SELECT i.* FROM items i JOIN campaigns cp ON cp.id=i.campaign "
                          "WHERE cp.state='active' AND (i.state='queued' OR (i.state='working' AND i.lease_until<?))" + osql +
                          " ORDER BY CASE WHEN i.state='working' THEN 0 ELSE 1 END, i.created LIMIT 20", [now] + oargs).fetchall()
@@ -1323,6 +1336,11 @@ def report(worker: str, item_id: str, state: str = "working", stage: str = "", w
         r = c.execute("SELECT * FROM items WHERE id=?", (item_id,)).fetchone()
         if not r:
             return {"ok": False, "why": "no such item"}
+        from . import mailrun as _mr
+        if _mr.holds(c, worker, item_id):                    # a letters run: its lines are kept, the job's state is not its business
+            if line:
+                _event(c, item_id, r["campaign"], line)
+            return {"ok": True, "go": True, "stop": ""}
         if r["state"] in FINAL:
             return {"ok": False, "why": "the item is already %s" % r["state"]}
         # FENCING: a run that was given up (a restart, an expired lease) may still be alive and report into the NEW run of the same job - the worker's name is
@@ -1622,6 +1640,8 @@ def release_own(worker: str) -> int:
     is finishing goes back to the front; any other is free at once, and the restart does not cost it an attempt."""
     now, n, mine = int(time.time()), 0, []
     with _lock, _con() as c:
+        from . import mailrun as _mr
+        _mr.release(c, worker)
         for r in c.execute("SELECT * FROM items WHERE state='working' AND worker=?", (str(worker)[:60],)).fetchall():
             end = c.execute("SELECT outcome FROM handoffs WHERE item=?", (r["id"],)).fetchone() if r["handoff"] else None
             if end:                                  # he pressed a button while the agent was down: his word counts, nothing reopens

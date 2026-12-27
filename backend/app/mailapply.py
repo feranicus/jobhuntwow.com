@@ -129,6 +129,7 @@ def label(slot: str, role: str = "") -> str:
 
 def _table(c):
     c.execute("CREATE TABLE IF NOT EXISTS mail_people(item TEXT, slot TEXT, name TEXT, role TEXT, source TEXT, addrs TEXT, idx INTEGER, rcpt TEXT, ts REAL, state TEXT, msg_id TEXT, why TEXT, sign TEXT, PRIMARY KEY(item, slot))")
+    c.execute("CREATE TABLE IF NOT EXISTS mail_letters(item TEXT, ts REAL, label TEXT, rcpt TEXT, name TEXT, subject TEXT, body TEXT, files TEXT, state TEXT, msg_id TEXT, why TEXT, back TEXT DEFAULT '')")
     c.execute("CREATE TABLE IF NOT EXISTS mail_lost(item TEXT, addr TEXT, ts REAL, PRIMARY KEY(item, addr))")
     c.execute("CREATE TABLE IF NOT EXISTS mail_apply(item TEXT PRIMARY KEY, ts REAL, rcpt TEXT, domain TEXT, guessed INTEGER, msg_id TEXT, state TEXT)")
 
@@ -185,6 +186,36 @@ def _room(c, now: float, more: int = 1) -> bool:
     return g[0] + p + 1 <= DAY_MAX and g[1] + p + more <= RCPT_MAX
 
 
+def _keep(c, item_id: str, label_: str, to: str, name: str, subject: str, body: str, files: list, state: str, mid: str, why: str, now: float) -> None:
+    """WHAT WAS REALLY SENT (27 Dec 2026, his order): every letter as Gmail got it, for the job's own screen."""
+    c.execute("DELETE FROM mail_letters WHERE ts<?", (now - 90 * 86400,))
+    c.execute("INSERT INTO mail_letters VALUES (?,?,?,?,?,?,?,?,?,?,?,'')", (item_id, now, label_, to, name, subject[:SUBJECT_MAX], body, json.dumps([[f, len(d)] for f, d in files]), state, mid, why))
+
+
+def guess_brake(c, now: float) -> str:
+    """'' or why no more addresses are guessed: too many came back this week."""
+    week = c.execute("SELECT COALESCE(SUM(idx + 1), 0), COALESCE(SUM(idx + (state='bounced')), 0) FROM mail_people WHERE ts>? AND state IN ('sent', 'bounced')", (now - 7 * 86400,)).fetchone()
+    return "too many guessed addresses came back this week (%d of %d)" % (week[1], week[0]) if week[1] >= BACK_MIN and week[1] > BACK_SHARE * week[0] else ""
+
+
+def letters_of(c, item_id: str) -> list:
+    """Every mail of one job, oldest first, with its text. A mail from before 27 Dec 2026 has no stored text: Gmail has it, and the link opens it."""
+    _table(c)
+    def link(mid):
+        return "https://mail.google.com/mail/?authuser=%s#all/%s" % (sender(), mid) if mid else ""
+    out = [{"ts": r["ts"], "label": r["label"], "to": r["rcpt"], "name": r["name"], "subject": r["subject"], "body": r["body"], "files": ["%s (%d kB)" % (f, max(1, round(n / 1024))) for f, n in json.loads(r["files"] or "[]")],
+            "state": "bounced" if r["back"] and len([x for x in r["back"].split(",") if x]) >= len(r["rcpt"].split(",")) else r["state"], "back": r["back"], "why": r["why"] or "", "link": link(r["msg_id"]), "id": r["msg_id"]}
+           for r in c.execute("SELECT * FROM mail_letters WHERE item=? ORDER BY ts", (item_id,))]
+    have = {x["id"] for x in out if x["id"]}
+    g = c.execute("SELECT * FROM mail_apply WHERE item=?", (item_id,)).fetchone()
+    old = [dict(ts=g["ts"], label="general address", to=g["rcpt"], name="", state=g["state"], id=g["msg_id"])] if g else []
+    old += [dict(ts=r["ts"], label=label(r["slot"], r["role"]), to=r["rcpt"], name="%s, %s" % (r["name"], r["role"]), state=r["state"], id=r["msg_id"]) for r in c.execute("SELECT * FROM mail_people WHERE item=? AND name<>''", (item_id,))]
+    for x in old:
+        if x["id"] and x["id"] not in have:
+            out.append(dict(x, subject="", body="", files=[], back="", why="the text was not stored at that time, Gmail has it", link=link(x["id"])))
+    return sorted(out, key=lambda x: x["ts"] or 0)
+
+
 def _message(subject: str, body: str, to: str, files: list) -> bytes:
     import email.policy
     from email.message import EmailMessage
@@ -230,8 +261,9 @@ def _one(item: dict, slot: str, mail=None, docs=None, now=None) -> bool:
         subject, body = compose_person(item.get("title", ""), company, item.get("url", ""), sign.get("name", ""), r["name"], r["role"], slot, man.get("language") or "en", sign.get("phone", ""), man.get("mail_case"))
         mid, st, why = _deliver(_message(subject, body, to, files), mail)
     except Exception as e:
-        mid, st, why = "", "failed", "the documents could not be read (%s)" % type(e).__name__
+        mid, st, why, subject, body, files = "", "failed", "the documents could not be read (%s)" % type(e).__name__, "", "", []
     with AP._lock, AP._con() as c:
+        _keep(c, item["id"], label(slot, r["role"]), to, "%s, %s" % (r["name"], r["role"]), subject, body, files, st, mid, why, now)
         c.execute("UPDATE mail_people SET state=?, msg_id=?, why=? WHERE item=? AND slot=?", (st, mid, why, item["id"], slot))
         AP._event(c, item["id"], item.get("campaign", ""), "ALT EMAIL SENT %s to %s (%s), guessed address %s" % (label(slot, r["role"]), r["name"], r["role"], to) if mid else "ALT EMAIL not sent, %s: %s" % (label(slot, r["role"]), why))
     AP._log(evt="autopilot_email_person", item=item["id"], slot=slot, ok=bool(mid))
@@ -250,10 +282,9 @@ def send_people(item: dict, people: list, nobody: dict, name: str = "", phone: s
         g = c.execute("SELECT domain, state FROM mail_apply WHERE item=?", (item["id"],)).fetchone()
         if not g or g["state"] not in ("sent", "bounced"):
             return {"sent": 0, "why": "the general mail did not go out, so the company's domain is not proven"}
-        week = c.execute("SELECT COALESCE(SUM(idx + 1), 0), COALESCE(SUM(idx + (state='bounced')), 0) FROM mail_people WHERE ts>? AND state IN ('sent', 'bounced')", (now - 7 * 86400,)).fetchone()
-        if week[1] >= BACK_MIN and week[1] > BACK_SHARE * week[0]:
-            AP._event(c, item["id"], item.get("campaign", ""), "ALT EMAIL not sent to people: %d of %d guessed addresses came back this week" % (week[1], week[0]))
-            return {"sent": 0, "why": "too many guessed addresses came back this week (%d of %d)" % (week[1], week[0])}
+        brake = guess_brake(c, now)
+        if brake:
+            return {"sent": 0, "why": brake}
         c.execute("DELETE FROM mail_people WHERE ts<?", (now - 90 * 86400,))         # names of strangers are not kept longer than they are needed
         have = {r["slot"] for r in c.execute("SELECT slot FROM mail_people WHERE item=? AND state<>'nobody'", (item["id"],))}
         todo = []
@@ -330,6 +361,7 @@ def send(item: dict, to: list, guessed: bool, name: str = "", phone: str = "", l
     mid, st, why = _deliver(_message(subject, body, ", ".join(rcpt), files), mail)
     with AP._lock, AP._con() as c:
         c.execute("UPDATE mail_apply SET msg_id=?, state=? WHERE item=?", (mid, st, item["id"]))
+        _keep(c, item["id"], "general address", ", ".join(rcpt), "", subject, body, files, st, mid, why, now)
         AP._event(c, item["id"], item.get("campaign", ""), ("ALT EMAIL SENT to %s (%s): %s - %s" % (
             ", ".join(rcpt), "guessed address" if guessed else "address in the posting", item.get("title", ""), item.get("company", ""))) if mid else "ALT EMAIL not sent: %s" % why)
     AP._log(evt="autopilot_email", item=item["id"], domain=dom, guessed=bool(guessed), ok=bool(mid))
@@ -345,6 +377,7 @@ def _person_back(back: set, mail=None, docs=None) -> str:
         if not r:
             return ""
         more = int(r["idx"]) + 1 < len(json.loads(r["addrs"] or "[]"))
+        c.execute("UPDATE mail_letters SET back=? WHERE item=? AND rcpt=?", (r["rcpt"], r["item"], r["rcpt"]))
         c.execute("UPDATE mail_people SET state=?, idx=?, why=? WHERE item=? AND slot=?", ("waiting" if more else "bounced", int(r["idx"]) + (1 if more else 0), "%s does not exist" % r["rcpt"], r["item"], r["slot"]))
         it = c.execute("SELECT * FROM items WHERE id=?", (r["item"],)).fetchone()
         AP._event(c, r["item"], it["campaign"] if it else "", "ALT EMAIL CAME BACK, %s: %s%s" % (label(r["slot"], r["role"]), r["rcpt"], ", the next spelling is tried" if more else ", no spelling left"))
@@ -373,6 +406,7 @@ def bounce(msg: dict, mail=None, docs=None) -> str:
             if len(left) == len(rcpt):
                 continue
             c.executemany("INSERT OR REPLACE INTO mail_lost VALUES (?,?,?)", [(r["item"], a, time.time()) for a in rcpt if a in back])
+            c.execute("UPDATE mail_letters SET back=(CASE WHEN back='' THEN '' ELSE back || ',' END) || ? WHERE item=? AND msg_id=?", (",".join(a for a in rcpt if a in back), r["item"], r["msg_id"]))
             if left:                                    # jobs@ does not exist, info@ took it: still emailed
                 c.execute("UPDATE mail_apply SET rcpt=? WHERE item=?", (", ".join(left), r["item"]))
                 return ""

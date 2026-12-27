@@ -285,7 +285,10 @@ WHAT EACH CHECK ALREADY MEASURES (one line each - do not ask for what is already
                             nothing is ephemeral. AFTER it: the marker the pre-reboot pass wrote is
                             still there under the OLD boot_id AND the job that pass produced still
                             has its files on /data - the app's own data, not just a token.
-  * job_completes warnings  text in << >> is the APP's own message, quoted. "The independent review
+  * job_completes notes     DECIDED BY: HTTP 200, 4 rendered files, the depth floor. NOT by the notes: "ok" beside one or
+                            more notes is NOT a mismatch. A note tells the applicant which sentence to check before
+                            sending; that the app finds and shows it is the feature. The number differs per draft.
+                            Text in << >> is the APP's own message, quoted. "The independent review
                             was REFUSED" is the tailor's audit guard working: a reviewer that calls
                             more than half the claims invented is refused and the draft stands, and
                             the person is told to read it. The flagged claims are printed beside it.

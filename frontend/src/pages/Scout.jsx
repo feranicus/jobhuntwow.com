@@ -348,6 +348,21 @@ function AutopilotPanel({ runId, count, sourcesButton }) {
       setS(await getJSON(statusUrl())); setOpen(true);
     } catch (e) { setMsg(txt(e?.message || e)); }
   };
+  // RESTART ALT EMAIL (2026-12-27, mailrun.py): the numbers first, then his yes.
+  const altEmail = async () => {
+    try {
+      const p = await postJSON("/api/autopilot/alt-email/preview", {});
+      if (!p.ok || !(Number(p.letters) || Number(p.again))) { setMsg(txt(p.why) || (Number(p.busy) ? `${Number(p.busy)} job(s) are already waiting for their letters` : "no job needs letters")); return; }
+      if (!confirm(`Restart alt email:\n\n${Number(p.letters)} job(s) get letters now: the general address, VP or Head, HR and the manager, as far as they are found.\n${Number(p.again)} job(s) had no verdict (Models down) or no papers: they are scored and tailored again, then applied; if the form fails they get letters too.\n${Number(p.left)} job(s) are left alone (rejected or skipped by you, closed, or Submit was already pressed).${Number(p.busy) ? `\n${Number(p.busy)} job(s) are already waiting.` : ""}\n\nReal emails go out from your mailbox. Start?`)) return;
+      const r = await postJSON("/api/autopilot/alt-email/start", {});
+      setMsg(r.ok ? `Started: ${Number(r.letters)} job(s) for letters, ${Number(r.again)} scored again.` : txt(r.why));
+      setS(await getJSON(statusUrl()));
+    } catch (e) { setMsg(txt(e?.message || e)); }
+  };
+  const stopAltEmail = async () => {
+    try { const r = await postJSON("/api/autopilot/alt-email/stop", {}); setMsg(`Stopped: ${Number(r.stopped)} job(s) get no letters.`); setS(await getJSON(statusUrl())); }
+    catch (e) { setMsg(txt(e?.message || e)); }
+  };
   const ticks = async () => {
     try { const r = await postJSON("/api/autopilot/ticks", {}); const n = Number(r.queued) || 0;
       setMsg(n ? `${n} application(s) open one after another in the live browser. Only tick each captcha; Electronic submits and opens the next.` : "nothing is waiting for a captcha tick");
@@ -427,6 +442,9 @@ function AutopilotPanel({ runId, count, sourcesButton }) {
         {s && s.main && <button className="btn sm ghost" onClick={lowPay}
           title="consultant roles, Eastern Europe, LATAM and any stated salary under 120k EUR/USD -> rejected as Low pay; clearly hybrid jobs -> rejected as Hybrid. The same rules now run on every job Electronic scores.">Low Pay Reject</button>}
         <button className="btn sm ghost" onClick={repair} title="every unsent job whose documents are older than the header fix is re-scored and re-tailored in place; every 'Models disagree / unavailable' job is re-scored. Nothing is sent until you press Send.">Repair: re-score + re-tailor unsent jobs</button>
+        {s.main && <button className="btn sm ghost" onClick={altEmail}
+          title="letters to jobs@ or info@, email2VP or email2Head, email2HR and email2Manager for every job on failed and on hold, and for every job whose company got only the general mail. Jobs without a verdict (Models down) are scored again first.">Restart alt email</button>}
+        {s.main && Number((s.mail_run || {}).left) > 0 && <button className="btn sm ghost" onClick={stopAltEmail}>Stop the letters</button>}
         <button className="btn sm ghost" onClick={() => setShowLessons(!showLessons)}
           title="every job you reject WITH a reason teaches Electronic: a skill you say you do not have is rejected by code next time, and the scoring models read your reasons">{showLessons ? "Hide" : "What Electronic learned"}</button>
         <button className="btn sm ghost" onClick={rescore} title="re-judge every job an older qualifier rejected - each gets the current rules and a plain one-line reason (your Skips stay skipped)">Re-score old rejections</button>
@@ -473,6 +491,9 @@ function AutopilotPanel({ runId, count, sourcesButton }) {
         </div>
       )}
       {msg && <p className="page-sub">{msg}</p>}
+      {s.main && s.mail_run && (Number(s.mail_run.left) > 0 || Number(s.mail_run.done) > 0) && <p className="page-sub">
+        Alt email run: <b>{Number(s.mail_run.left)} job(s) left</b>, letters sent for {Number(s.mail_run.sent)}, nothing sent for {Number(s.mail_run.nothing)} (open the job to see why){Number(s.mail_run.stopped) > 0 ? `, ${Number(s.mail_run.stopped)} stopped by you` : ""}
+        {txt(s.mail_run.now) ? ` · now: ${txt(s.mail_run.now)}` : ""}{txt(s.mail_run.waits) ? <b style={{ color: "#b45309" }}> · waiting: {txt(s.mail_run.waits)}</b> : null}</p>}
       {open && camp && (
         <div className="card" style={{ marginBottom: 14 }}>
           <div className="row" style={{ justifyContent: "space-between", flexWrap: "wrap" }}>
@@ -582,6 +603,30 @@ function Mails({ list, full }) {
       <span key={i} className="tag" style={{ marginLeft: full ? 0 : 6, marginRight: full ? 6 : 0, color, display: full ? "inline-block" : undefined }}
         title={[txt(m.name), txt(m.to), txt(m.why)].filter(Boolean).join(" · ")}>{txt(m.label)}: {word}{full && (m.name || m.to) ? ` · ${[txt(m.name), txt(m.to)].filter(Boolean).join(" · ")}` : ""}</span>); })}
   </span>);
+}
+
+// WHAT WAS REALLY SENT (2026-12-27, his order): every mail of this job with its address, time, papers and text, and who got none and why.
+function Letters({ d }) {
+  const list = Array.isArray(d.letters) ? d.letters : [];
+  const none = (Array.isArray(d.mails) ? d.mails : []).filter((m) => ["nobody", "skipped"].includes(txt(m.state)));
+  const run = d.mail_run || {};
+  return (<div>
+    <h4 style={{ margin: "14px 0 4px" }}>Emails sent for this job ({list.filter((m) => txt(m.state) === "sent").length})</h4>
+    {txt(run.state) === "waiting" && <div className="page-sub">This job waits for its letters.</div>}
+    {txt(run.state) === "running" && <div className="page-sub">The company and its people are being looked up right now.</div>}
+    {txt(run.state) === "done" && txt(run.result) !== "sent" && <div className="page-sub">Last letters run: nothing new went out: {txt(run.result)}</div>}
+    {list.length === 0 && <div className="page-sub">No email went out for this job.</div>}
+    {list.map((m, i) => { const [color, word] = MAIL_STATE[txt(m.state)] || ["#64748b", txt(m.state)]; return (
+      <details key={i} style={{ borderTop: "1px solid #e2e8f0", padding: "6px 0" }}>
+        <summary><b>{txt(m.label)}</b> · {txt(m.name) ? `${txt(m.name)} · ` : ""}{txt(m.to)} · <b style={{ color }}>{word}</b>{txt(m.back) && txt(m.state) !== "bounced" ? <span style={{ color: "#b91c1c" }}> · came back: {txt(m.back)}</span> : null} · {m.ts ? new Date(Number(m.ts) * 1000).toLocaleString() : ""}</summary>
+        {txt(m.subject) && <div><b>Subject:</b> {txt(m.subject)}</div>}
+        {(m.files || []).length > 0 && <div><b>Attached:</b> {m.files.map(txt).join(", ")}</div>}
+        {txt(m.why) && <div className="page-sub">{txt(m.why)}</div>}
+        {txt(m.body) && <pre style={{ whiteSpace: "pre-wrap", fontSize: 12, border: "1px solid #e2e8f0", borderRadius: 8, padding: 10, margin: "6px 0" }}>{txt(m.body)}</pre>}
+        {/^https:\/\/mail\.google\.com\//.test(txt(m.link)) && <a href={txt(m.link)} target="_blank" rel="noopener noreferrer">open it in Gmail</a>}
+      </details>); })}
+    {none.map((m, i) => <div key={"n" + i} className="page-sub">{txt(m.label)}: not sent{txt(m.name) ? ` to ${txt(m.name)}` : ""}, {txt(m.why) || "nobody was found"}</div>)}
+  </div>);
 }
 
 // ONE JOB, IN FULL: what the two words stand for - each model's vote, the rule, and the job's own log
@@ -709,6 +754,7 @@ function JobDetail({ id, onBack }) {
           <button className="btn sm" style={{ background: "#c0392b" }} onClick={rejectMyself}>Reject{rejWhy.trim() ? "" : " (no reason)"}</button>
           <button className="btn sm ghost" onClick={() => { setRejOpen(false); setRejWhy(""); }}>Cancel</button>
         </div>)}
+      <Letters d={d} />
       <h4 style={{ margin: "14px 0 4px" }}>What happened, newest first</h4>
       <pre style={{ background: "#0b1020", color: "#d7e3ff", padding: 10, borderRadius: 8, maxHeight: 360, overflow: "auto",
         fontSize: 12, whiteSpace: "pre-wrap", margin: 0 }}>

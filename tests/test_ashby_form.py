@@ -186,6 +186,11 @@ log = "2026-12-25T10:02:33.1Z HALTED BY THE PANEL: 2 of 4\n2026-12-25T10:02:33.1
 got = S.why_failed(1, log)
 ck(any("61 of 61" in x for x in got) and "--override-panel" in got[-1], "61 of 61 passed, reviewers stopped it, and the way on", got)
 ck(S.why_failed(1, "a\nZ ap_x FAIL no answer\nb") == ["Z ap_x FAIL no answer"], "a real failure is named, without that offer")
+Z = "2026-12-26T18:41:09.1Z "
+log = "".join(Z + x + "\n" for x in ("HALTED BY THE PANEL: 2 of 4", "GATE: GO   (61 of 61 expected checks reported, 0 failed)", "  [soldier] aaa GO", "        . fine", "  [soldier] bbb      NO-GO", "        . one note beside ok", "        . second", "        . third",
+                                  "        ! risk: r", "  [auditor] ccc UNSURE", "        . no proxy on the twin", "PANEL RULE: 2 dissent", "GATE: NO-GO"))
+got = S.why_failed(1, log)
+ck("bbb said NO-GO:" in got and "    one note beside ok" in got and "ccc said UNSURE:" in got and "    no proxy on the twin" in got and not any("fine" in x or "third" in x for x in got) and "--override-panel" in got[-1], "the window says WHAT the reviewers objected to", got)
 
 print("\n%s" % ("ALL OK" if not FAILS else "FAILED: %d\n  - %s" % (len(FAILS), "\n  - ".join(FAILS))))
 sys.exit(1 if FAILS else 0)
