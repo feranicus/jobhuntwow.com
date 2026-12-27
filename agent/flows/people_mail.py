@@ -22,7 +22,9 @@ UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chr
 HR = re.compile(r"\b(hr|human resources|human capital|people|talent|recruit\w*|personal(leit\w*|abteilung|wesen|chef\w*)?|chro)\b", re.I)
 TOP = re.compile(r"\b(s?vp|evp|vice president|head of|head|chief|cto|cio|coo|ciso|cpo|chro|bereichsleit\w+|abteilungsleit\w+|leiter(in)?|gesch\u00e4ftsf\u00fchr\w+|managing director|global head)\b", re.I)
 MID = re.compile(r"\b(director|senior manager|manager|team ?lead\w*|teamleit\w+|lead|personalleit\w+)\b", re.I)
-NOT_BOSS = re.compile(r"\b((it |technical |senior |junior |associate )*(project|programme?|product|account|customer success|community|social media|marketing|event|office) managers?|assistant|intern|student|trainee|coordinator|consultant|freelanc\w+|recruiter for)\b", re.I)
+NOT_BOSS = re.compile(r"\b((it |technical |senior |junior |associate )*([\w&/-]+ )*(project|program(me)?|product|account|customer success|community|social media|marketing|event|office) managers?|assistant|intern|student|trainee|coordinator|consultant|freelanc\w+|recruiter for)\b", re.I)
+# "Senior Program Manager, CTO Office" works FOR the CTO (Microsoft, the live test of 27 Dec 2026: he was taken for the VP)
+AT_THE_TOP = re.compile(r"\b(office of the (ceo|cto|cio|coo|ciso|cpo)|(ceo|cto|cio|coo|ciso|cpo|chief \w+ officer)('s)? (office|staff|org\w*|team)|chief of staff|(assistant|advisor|adviser|reporting|referent\w*) (to|of|der|des) (the )?(s?vp|evp|vice president|ceo|cto|cio|coo|head))\b", re.I)
 PAST = re.compile(r"\b(former(ly)?|ex-|previously|past|ehemalig\w*|bis 20\d\d|retired|alumni|seeking|open to work)\b", re.I)
 FIELDS = ((r"pre-?sales|sales engineer|solutions? engineer|bid", ("Presales", "Solutions Engineering", "Sales")), (r"security|cyber|iam|soc\b", ("Security", "Information Security", "IT")),
           (r"\bai\b|machine learning|data|automation", ("AI", "Data", "Technology")), (r"cloud|infrastructure|network|datacent|data cent|devops|platform", ("Infrastructure", "Cloud", "IT")),
@@ -100,6 +102,7 @@ def person(row: tuple, company: str) -> dict:
 
 def slot_of(role: str) -> str:
     """PURE. Which of the three letters is for this role?"""
+    role = AT_THE_TOP.sub(" ", role)
     if HR.search(role):
         return "HR" if TOP.search(role) or MID.search(role) else ""
     if NOT_BOSS.search(role) and not TOP.search(role):

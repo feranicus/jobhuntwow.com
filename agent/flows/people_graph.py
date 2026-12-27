@@ -96,7 +96,7 @@ def good(p, slot: str = "", posting: bool = False) -> dict:
     if len(PM.fold(name.split()[-1])) < 2:                     # "Nader A.": no address can be made of it
         return {}
     s = PM.slot_of(role)
-    if not s and slot == "HR" and re.search(r"recruit|talent|\bhr\b|people|personal", role, re.I):
+    if not s and slot == "HR" and not PM.AT_THE_TOP.search(role) and re.search(r"recruit|talent|\bhr\b|people|personal", role, re.I):
         s = "HR"
     if not s and slot == "VP" and p.get("small") is True and re.search(r"\b(founder|co-?founder|ceo|owner|president|inhaber\w*)\b", role, re.I):
         s = "VP"
@@ -138,9 +138,16 @@ def works(card: dict, company: str, slot: str) -> dict:
 def worth(p: dict, title: str, country: str, named: bool) -> int:
     """PURE. Who of several proven people is the best one to write to?"""
     role, w = p["role"].lower(), [x for x in re.findall(r"[a-z]{4,}", title.lower()) if x not in ("senior", "junior", "lead", "manager", "head")]
-    here = bool(country) and country.lower() in p.get("place", "").lower()
+    land, place = country.lower().strip(), p.get("place", "")
+    here = bool(land) and (land in place.lower() or bool(LAND.get(land)) and "(%s)" % LAND[land] in place)          # "Greater Munich Metropolitan Area (DE)"
     n = 3 * named + sum(x in role for x in w) + 2 * any(f.lower() in role for f in PM.field(title)) + (4 if p["slot"] == "HR" else 2) * here
-    return n + (2 if p["slot"] == "HR" and PM.TOP.search(role) else 0)
+    if p["slot"] == "HR":                                      # who LEADS HR, before a recruiter; and for this country, before one for the world
+        n += (4 if re.search(r"\b(director|head|vp|vice president|chief|leiter\w*|personalleit\w*|personalchef\w*)\b", PM.AT_THE_TOP.sub(" ", role)) else 0) + 2 * (bool(land) and land in role)
+    return n
+
+
+LAND = {"germany": "DE", "deutschland": "DE", "austria": "AT", "switzerland": "CH", "united states": "US", "usa": "US", "us": "US", "united kingdom": "GB", "uk": "GB", "france": "FR", "spain": "ES", "italy": "IT", "poland": "PL", "netherlands": "NL",
+        "israel": "IL", "canada": "CA", "ireland": "IE", "belgium": "BE", "luxembourg": "LU", "portugal": "PT", "sweden": "SE", "denmark": "DK", "czechia": "CZ", "india": "IN"}
 
 
 def shown(result: dict, p: dict, company: str) -> bool:
