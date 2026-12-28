@@ -189,7 +189,7 @@ def left_column():
             ("Browser -> jobhw.org", [
                 "Job Scout: search, then 'Start Qualifying & Applying'",
                 "Pause / Resume / Stop / Re-score / Skip",
-                "live window + 17 log kinds (candidate.md is one)",
+                "live window + 21 log kinds (candidate.md is one)",
                 "Restart worker / browser / everything",
                 "route: auto / home / server (what sites see)"], "host"),
             ("Live browser (noVNC)", [
@@ -217,9 +217,10 @@ def left_column():
                 "next / skip / stop / pause, /password",
                 "'never apply to French jobs' -> stored rule (rules.json)",
                 "'reject <job>' -> worker/skip-by-text; says 'Skipped' only when it ran",
-                "TICK NEEDED, READY FOR YOU, APPLIED"], "orange")]),
+                "TICK NEEDED, READY FOR YOU, APPLIED",
+                "everything said here also stands in the site chat"], "orange")]),
         ("HIS PC", "Windows; no Docker needed for the website", "grey", [
-            ("python ship.py --autopilot", ["the ONE command: tests, pull request, then GitHub"], "host"),
+            ("python ship.py", ["the ONE command: live search test, tests, pull request, then GitHub", "Electronic ships with it when agent/ changed"], "host"),
             ("Tailscale exit node (home bridge)", ["sites that block the server see his home IP (route auto / home)"], "host")]),
     ]
     anchors = {}
@@ -240,7 +241,7 @@ def left_column():
 # ---------------------------------------------------------------- production
 def production():
     sub = ("shared Caddy :443 -> jhw-web (FastAPI + React 18/Vite; 1g, cap_drop ALL, uid 10001, no published port) "
-           "+ ever-jobs sidecar (1g, read-only, pinned) - 104 routes, 7 public, every other one 401 to a stranger - "
+           "+ ever-jobs sidecar (1g, read-only, pinned) - 160 routes, 7 public, every other one 401 to a stranger - "
            "all state in SQLite under /data")
     hh = head_h(PW, sub)
     y0 = TOP
@@ -255,9 +256,10 @@ def production():
             "2 expired leases resume where they were",
             "3 SCREEN every queued job - nothing tailored or sent while any is unscored",
             "4 TAILOR every qualified job (Pipeline card + resume + cover); rejected get nothing",
-            "5 APPLY, best score first; a site that ended at a captcha 3 times goes last",
-            "no form? the employer's own site, then a mail: posting address = applied, jobs@/info@ = emailed",
-            "6 IMPROVE up to 3 rounds (fixplan)",
+            "5 LETTERS: every tailored job gets its emails before any form is opened (mailrun.py)",
+            "6 FORMS, best score first; a site that ended at a captcha 3 times goes last",
+            "a mail to the posting's own address = applied, no form; to jobs@/info@ = emailed",
+            "7 IMPROVE up to 3 rounds (fixplan)",
             "states: queued, working, qualified, applied, rejected, hold, needs_human, failed"], "green"),
           ("Qualifier (qualify.py)", [
             "title veto + keyword gate (free, no model)",
@@ -277,19 +279,25 @@ def production():
           ("Worker API (Bearer token)", [
             "claim, heartbeat, report, qualify, tailor, attach, artifact, resolve, pause, requeue, confirm, kit, skip-by-text, learned",
             "his token only: logs, baseline, answers, home, pool/desired, pool/wiped, pool/restarted",
+            "his token only, for the letters: email, email-people, people-search, people-cache, people-done, mail-done",
+            "gone: no job behind the link -> letters or rejected",
             "items scoped by _ap_scoped: a slot token sees only its leaseholder's",
             "report -> stop: stopped / handoff:gave_up / handoff:superseded / not_holder"], "green"),
           ("LLM proxy /v1 + the wallet", [
             "/v1/chat/completions, /v1/models, /v1/systemone (Jev)",
             "llm_meter gates BEFORE every call, 4 chokepoints",
-            "$10/day global; per user $0.75/day + 120 calls/h",
-            "his account + the twin: 1500 calls/h, the whole $10",
+            "$34/day global; per user $0.75/day + 120 calls/h",
+            "his account + the twin: $10/day, 1500 calls/h",
+            "people search: its own purse, $14/day and 1,000 searches",
+            "a pool user's Electronic work: $5/day, 450 calls/h",
             "unknown tokens charged $0.01 (estimated)",
             "refusal = 429 + Retry-After; spend_watch vs DO balance"], "red")],
         [("Electronic chat (electronic_chat.py)", [
             "history per user (CHAT_CAP 500) - PC and phone see one conversation",
             "deterministic actions BEFORE any model: skip/reject <job>, pause, resume, stop",
             "CLAIM_RX rewrites a reply that claims an action that never ran",
+            "one conversation, two windows: bot/sync hands his messages, files and answers to jhw-ap-bot and brings its lines back",
+            "bot silent for 30 s -> the site answers by itself; a password is masked and goes to no model",
             "worker/ask + worker/answers: the engine's questions (web_ask); first answer, web or Telegram, wins"], "blue"),
           ("Learning store on DO (profiles.py)", [
             "profiles.sqlite: every user's answers + rules, owner-scoped",
@@ -310,7 +318,7 @@ def production():
             "French veto runs again at hand-off",
             "TICK SESSION ('ticks' on Telegram, or Job Scout): every form parked at a captcha is filled again, submitted and held 4 min; he only ticks; he leaves -> the rest wait"], "orange"),
           ("Logs + restart (his account)", [
-            "17 log kinds: 14 uploaded every 60 s, llm / models / cost computed here",
+            "21 log kinds: 15 uploaded every 60 s, 6 computed here (llm, models, cost, alt_email, whyno, people)",
             "candidate = the candidate.md the twin uses now",
             "POST /api/autopilot/restart {worker|browser|all} -> ONE pending -> pool/desired -> host agent -> pool/restarted {id, ok, out}"], "host")],
         [("Frontend (React 18 + Vite)", [
@@ -339,12 +347,33 @@ def production():
             "ats_feed 6 h, Stapply 2 d, Israeli Tech Map 2 d, startup-db 7 d, careers JSON-LD",
             "ever-jobs live: 107 boards, 39 ATS, 15 other, 100 per board",
             "last 30 days only; a title in 32 forms"], "host")],
+        [("Application by email (mailapply.py)", [
+            "from his Gmail mailbox, his account only, with this job's resume and cover letter",
+            "up to 4 letters a job: jobs@/info@ or the posting's address, VP or Head, HR, manager",
+            "1,900 mails in 24 h (Google allows 2,000)",
+            "a guessed address that comes back gets the next pattern, three at most"], "orange"),
+          ("Letters queue (mailrun.py)", [
+            "table mail_run in autopilot.sqlite; one job at a time, 15 s apart",
+            "no form while a letter can still go out; Google's limit or the guess brake -> forms go on",
+            "'Restart alt email' on Job Scout: preview, start, stop"], "orange"),
+          ("May this letter leave? (autopilot.may_mail)", [
+            "asked before every letter: qualified NOW, his own rules, not rejected",
+            "papers from an old CV are never mailed (rebuild.py)",
+            "his own 'Finish it' stays his decision"], "red"),
+          ("People search (people_search.py)", [
+            "DigitalOcean's web_search tool (Exa behind it): $10 per 1,000 searches",
+            "three models take turns, their order is measured",
+            "the same company, country and field is remembered 30 days",
+            "refused -> a try every 30 min, the general mail still goes"], "violet"),
+          ("No job behind the link", [
+            "the worker reports gone: no form, no scoring",
+            "it fits and has papers -> the letters go to the company; else rejected"], "host")],
     ]
     # measure
     hs = [max(card_h(colw, t, l) for t, l, s in r) for r in rows]
     outcome = ("then IMPROVE (fixplan, up to 3 rounds; his answers first, then the 3-vendor panel)  |  outcomes: APPLIED only on the site's confirmation | needs_human "
                "(filled to Review) | stuck 240 s without progress | human check held 300 s -> TICK NEEDED | board only | site blocked -> home bridge | "
-               "skipped / paused by him | failed attempt -> retried (max 3)")
+               "no longer online -> letters or rejected | skipped / paused by him | failed attempt -> retried (max 3)")
     out_l = wrap(outcome, PW - 24 - 30, 10)
     graph_h = 42 + 62 + 66 + 40 + 14 * len(out_l) + 30
     ph = hh + 12 + sum(hs) + 10 * (len(rows) - 1) + 12 + graph_h + 12
@@ -361,7 +390,7 @@ def production():
     R(x0, gy, gw, graph_h, "#fafcff", "#b8c6d6", 1.5, dash="6,4")
     T(x0 + 12, gy + 22, "ELECTRONIC, PER JOB - LangGraph on the twin (SqliteSaver checkpoint), every decision made here on jobhw.org",
       13, True, "#2b4a6f")
-    nodes = [("fetch", "posting text; WAF page -> home bridge"), ("qualify", "jobhw.org decides; models advise"),
+    nodes = [("fetch", "posting text; gone? WAF page -> home bridge"), ("qualify", "jobhw.org decides; models advise"),
              ("tailor", "his documents + Pipeline card"), ("browser_ok", "Chrome answers CDP?"),
              ("apply", "engine under watchdogs"), ("finish", "report, proof, Telegram if APPLIED")]
     nw, ng = 200, 46
@@ -388,7 +417,7 @@ def production():
     py = ny + 128
     lanes = [("SCREEN (every job first)", "fetch + qualify, then parked as 'qualified'", 0, 1),
              ("TAILOR-ALL", "documents + Pipeline card, parked", 2, 2),
-             ("APPLY (best score first)", "browser_ok -> apply -> finish", 3, 5)]
+             ("LETTERS, then FORMS (best score first)", "letters need no browser and no graph; a form: browser_ok -> apply -> finish", 3, 5)]
     for name, d, a, b in lanes:
         xa, xb = centers[a], centers[b] + nw
         R(xa, py, xb - xa, 38, "#e8f0f9", "#9fb4cc", 1, rx=4)
@@ -407,6 +436,7 @@ def right_column():
         ("DIGITALOCEAN SERVERLESS INFERENCE", "OpenAI-compatible; every call through jobhw.org's metered /v1", "violet", [
             ("Models by role (llm.py) - separate vendors, no shared failure domain", model_lines() + [
                 "openai-gpt-oss-120b: release auditor, resume consensus",
+                "web_search + web_fetch: DigitalOcean's own tools, used by the search roles",
                 "retired, kept as DATA: deepseek-3.2, gemma-4-31B-it, llama-4-maverick",
                 "release panel: 2 soldiers (deepseek, mistral) + 2 auditors (gpt-oss, kimi); halts a green gate only on >= 2 dissent incl. >= 1 NO-GO"], "violet"),
             ("FORM AGENT - NVIDIA Nemotron 3.5 Super VL (role form)", [
@@ -425,7 +455,8 @@ def right_column():
         ("THE INTERNET", "where the jobs are, and the mailboxes", "grey", [
             ("Job data + Gmail", [
                 "storesignalhq boards, job-board-aggregator, Stapply, Israeli Tech Map, startup-db, ever-co/jobs (7 credited sources)",
-                "Gmail (readonly): feranicus@s4biz.io, evgeny@s4biz.io"], "host"),
+                "Gmail (readonly): feranicus@s4biz.io, evgeny@s4biz.io",
+                "Gmail (send): the letters to employers"], "host"),
             ("Employer ATS (applied ON)", [
                 "Workday, Greenhouse, Ashby, Lever, iCIMS, Rippling, BambooHR, Breezy, Personio, Phenom, LinkedIn Easy Apply ...",
                 "schema-first: Greenhouse API, Ashby GraphQL, Rippling, Lever baseTemplate",
@@ -433,12 +464,12 @@ def right_column():
             ("Job boards (NEVER applied on)", [
                 "Jobicy, Himalayas, WTTJ, Indeed sign-in ... -> board_redirect stops the run",
                 "the employer's own posting: our ATS index, then a DuckDuckGo X-ray (company + whole title on the page) - else Board only"], "red")]),
-        ("CI - .github/workflows (3)", "GitHub holds the code; the PC deploy is direct", "grey", [
+        ("CI - .github/workflows (3)", "GitHub builds and deploys; the PC deploys nothing", "grey", [
             ("Workflows", [
                 "ci.yml quality-and-secrets: python ship.py --test in Dockerfile.ci, no secrets, --network none, read-only checkout",
                 "pipeline.yml: gate + build -> scan + signature -> twin + reboot -> the owner's yes -> production (goes back by itself)",
                 "ship.py on the PC opens the pull request and follows; it deploys nothing (--direct = emergency)",
-                "gitleaks allowlist 9 of 9; CLAUDE.md 39,951 of 40,000 bytes"], "host")]),
+                "codeql.yml: code scanning after each release and weekly"], "host")]),
     ]
     anchors = {}
     for title, sub, sty, cards in blocks:
@@ -467,12 +498,14 @@ def twin(y0):
     colA = [("jhw-ap-worker (autopilot_worker.py, 768m)", [
                 "first every pass: learn_sync (push + pull), then claim",
                 "LangGraph per job; idle poll 10 s; outage back-off max 60 s",
+                "a letters job (phase mail) runs without the graph and the browser: letters()",
+                "gone.py: is the job still there? asked at fetch and right before the form",
                 "watchdogs: no progress 240 s, silence 420 s, human check held 300 s, loop 600 s",
                 "web_ask: relays open questions to the site every 5 s",
                 "board_redirect: never signs in to a board",
-                "uploads 14 log kinds every 60 s",
+                "uploads 15 log kinds every 60 s",
                 "init: true; force-recreated every deploy (code is bind-mounted)"], "green"),
-            ("jhw-ap-bot (jhw_bot.py, 256m)", ["the ONE Telegram poller; routes his messages to Electronic"], "orange"),
+            ("jhw-ap-bot (jhw_bot.py, 256m)", ["the ONE Telegram poller; the same rules for Telegram and the site chat (on_text)", "site_loop: bot/sync with jobhw.org every 3 s"], "orange"),
             ("jhw-ap-tailscale (profile home)", [
                 "tailscale v1.104.7: exit node = his PC, proxy :1055",
                 "on only when autopilot.env has TS_AUTHKEY",
@@ -505,6 +538,11 @@ def twin(y0):
                 "stored only when source = human or site-confirmed; a model's value = model:<via>",
                 "push every 60 s -> profiles.sqlite on DO; pull -> memory (source server) + rules.json",
                 "one junk rule, four doors: widget words, start dates, salaries, ID numbers, questions back"], "blue"),
+            ("Search for people (people_graph.py, a second LangGraph)", [
+                "remembered -> own_pages -> web -> prove -> (again, 3 rounds) -> classic -> address",
+                "own_pages: the posting and the company's site, free; web: one question per person, through jobhw.org",
+                "a model is not a proof: the page, the profile in the results or a second vendor must say it",
+                "classic: Brave, only with a key; RetryPolicy on every step"], "violet"),
             ("Proof of a submission (confirm.py)", [
                 "APPLIED only on the site's own words or an id it minted",
                 "postmortem: a saved thank-you page moves the card (pass time-boxed to 20 s)",
@@ -552,25 +590,25 @@ def twin(y0):
 
 # ---------------------------------------------------------------- release
 def release(y0):
-    steps = [("1 TESTS", "77 files, 988 ck(), ruff, authz: every non-public route 401"),
+    steps = [("1 TESTS", "on his PC: real people search, every suite, ruff, authz: every non-public route 401"),
              ("2 PREP", "learned answers -> candidate.md; Jev / Tailscale keys"),
-             ("3 TWIN LOCK", "teamlock on the twin, 90 min stale, waits 1 h"),
-             ("4 COMMIT + PUSH", "GitHub = source of truth, not the deploy path"),
-             ("5 SNAPSHOT", "the twin as it was, before anything touches it"),
-             ("6 WEBSITE GATE", "28 checks, REBOOT, 28 again = 59 + the 4-model panel"),
-             ("7 ELECTRONIC GATE", "detached build, 15 checks, reboot, again"),
-             ("8 DEPLOY WEB", "ONE ssh: tarball, built ON the droplet, Caddy block"),
-             ("9 VERIFY", "public site + code in the container; the worker reaches jobhw.org"),
-             ("10 SAFE POINT", "git tag - only after verification")]
+             ("3 PULL REQUEST", "ship/ branch -> gate quality-and-secrets -> merge"),
+             ("4 BUILD + SIGN", "GitHub builds jhw-web ONCE, SBOM + signature, GHCR"),
+             ("5 SCAN", "Trivy: a CRITICAL stops it; the signature is checked"),
+             ("6 WEBSITE GATE", "twin lock; 29 checks, REBOOT, 29 again = 61 + the 4-model panel"),
+             ("7 ELECTRONIC GATE", "agent/ changed: his PC deploys it to the twin; 16 checks, reboot, again"),
+             ("8 THE OWNER'S YES", "environment production; an old yes deploys nothing"),
+             ("9 PRODUCTION", "backup, pull the SAME image, check; goes back by itself"),
+             ("10 AFTERCARE", "git tag, every page, CVE count, one real people search")]
     w = PW + 60 + RW
-    rsub = "nothing reaches production unless the twin passed both gates; a red gate touches nothing"
+    rsub = "the website is never compiled on a server (Electronic's image is built on the twin); production gets the image that passed on the twin, after the owner's yes"
     hh = head_h(w, rsub)
     n = len(steps)
     g = 26
     sw = (w - 24 - g * (n - 1)) / n
     sh = max(card_h(sw, t, [d]) for t, d in steps)
     ph = hh + 12 + sh + 14
-    panel(PX, y0, w, ph, "RELEASE - python ship.py --autopilot (one command)", rsub)
+    panel(PX, y0, w, ph, "RELEASE - python ship.py (one command)", rsub)
     for i, (t, d) in enumerate(steps):
         x = PX + 12 + i * (sw + g)
         card(x, y0 + hh + 12, sw, sh, t, [d], "green" if "GATE" in t else "host")
@@ -583,7 +621,7 @@ def flow_legend(x, y, w):
     items = ["1 He searches and presses Start (or tells the chat / Telegram).",
              "2 The twin's worker claims one job at a time over the Worker API; every decision is made on jobhw.org.",
              "3 Every model call goes through jobhw.org's metered /v1 - the wallet gates it before it is made.",
-             "4 The engine applies on the EMPLOYER's ATS in a real Chrome; never on a job board.",
+             "4 After the letters, the engine applies on the EMPLOYER's ATS in a real Chrome; never on a job board.",
              "5 Only a question his file does not answer reaches Telegram (his) or the site chat (everyone).",
              "6 He watches or finishes a job in the live browser (noVNC, VPC only).",
              "7 Sites that block the server see his home IP through Tailscale.",
@@ -634,7 +672,7 @@ def build():
     xw = wx + 60
     arrow([(xw, ty), (xw, pb)], both=True)
     badge(xw, (pb + ty) / 2, 2)
-    T(xw + 18, (pb + ty) / 2 + 4, "Worker API (Bearer token): claim / report / qualify / tailor / learned / ask / kit / skip-by-text", 11, True, "#7b241c")
+    T(xw + 18, (pb + ty) / 2 + 4, "Worker API (Bearer token): claim / report / qualify / tailor / email / people-search / learned / ask / kit / skip-by-text", 11, True, "#7b241c")
     # 3 LLM proxy -> DO
     lx_, ly_, lw_, lh_ = prow[0][4]
     do_y, do_h = ra["DIGITALOCEAN SERVERLESS INFERENCE"]

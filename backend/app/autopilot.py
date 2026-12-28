@@ -255,6 +255,7 @@ def start(owner: str, jobs: list, query: str = "", params: dict | None = None) -
                        str(j.get("ats") or "")[:40], "queued", "", now, now))
             added += 1
         dups = dedupe(c, [owner])
+        c.execute("UPDATE campaigns SET params=? WHERE id=?", (json.dumps(dict(params or {}, found={"all": len(jobs or []), "new": added, "again": requeued, "carried": carried, "done": dup, "no_link": bad, "same": dups}))[:4000], cid))
         _event(c, "", cid, "campaign started from the search %r: %d queued, %d carried over still waiting from your "
                "earlier search, %d re-queued (the old rules never really read them), %d already done, %d without a link, "
                "%d duplicate posting(s) rejected (same role at the same employer)"
@@ -642,7 +643,7 @@ def status(owner: str, events: int = 60, page: int = 0, state: str = "", track: 
                 _pp = {}
             out["campaigns"].append({"id": cp["id"], "query": cp["query"], "created": cp["created"],
                                      "state": cp["state"], "counts": counts, "total": sum(counts.values()),
-                                     "working": cur, "baseline": bl,
+                                     "working": cur, "baseline": bl, "found": _pp.get("found") if isinstance(_pp, dict) else None,
                                      "parked": bool(isinstance(_pp, dict) and _pp.get("retailor_only"))})
         now = time.time()
         out["main"] = is_main(owner)
@@ -761,11 +762,11 @@ def baseline_campaign(campaign: str, item_id: str = "") -> str:
     return str(fr.get(item_id) or campaign or "") if isinstance(fr, dict) else str(campaign or "")
 
 
-def baseline_tailor_inputs(campaign: str, profile) -> tuple:
+def baseline_tailor_inputs(campaign: str, profile, country: str = "") -> tuple:
     """PURE-ish. -> (profile, answers_extra, evidence) for electronic.generate. His baseline resume LEADS the
     profile (the source of claims, structure and emphasis), his facts follow; the baseline cover letter is
     handed over as the letter whose voice and claims to keep."""
-    bl = baseline_of(campaign) if campaign else {}
+    bl = baseline_of(campaign) if campaign and country != "IL" else {}          # a job in Israel is written from his Israeli baseline, not from the German file of the search
     extra, evidence = {}, []
     if bl.get("resume", {}).get("text"):
         facts = profile if isinstance(profile, str) else json.dumps(profile or {}, ensure_ascii=False)
@@ -999,6 +1000,8 @@ def item_detail(owner: str, item_id: str) -> dict:
         run = _mr.of_item(c, str(item_id))
     keep = {k: d.get(k) for k in ("id", "title", "company", "url", "state", "stage", "why", "attempts",
                                   "job_id", "created", "updated", "improve", "handoff") if k in d}
+    from . import countryfix as _cf
+    keep["country"] = _cf.shown(owner, d)
     return dict(keep, known=True, mails=mails["mails"], letters=letters, mail_run=run, handoff_state=hs["state"], handoff_note=hs["note"], fit=fit_of(sc, d.get("state", ""), d.get("why", "")),
                 result=result_of(d.get("state", ""), d.get("why", ""), d.get("stage", ""),
                                  mail_proof(d.get("job_id", "")) if d.get("state") == "applied" else None),
@@ -1152,7 +1155,9 @@ def claim(worker: str, owners=None, mail: bool = False) -> dict:
         dedupe(c, owners)                          # a duplicate is never screened, tailored or sent
         from .qualify import RETRY_ITSELF
         for _w in RETRY_ITSELF:
-            c.execute("UPDATE items SET state='queued', stage='', lease_until=0, worker='', updated=? WHERE state='hold' "
+            # a job of a search that was stopped comes into the newest one that runs, else nobody would ever score it
+            c.execute("UPDATE items SET campaign=COALESCE((SELECT cp.id FROM campaigns cp WHERE cp.owner=items.owner AND cp.state='active' AND cp.params NOT LIKE '%retailor_only%' ORDER BY cp.created DESC LIMIT 1), campaign), "
+                      "state='queued', stage='', lease_until=0, worker='', updated=? WHERE state='hold' "
                       "AND why LIKE ? AND updated<? AND id IN (SELECT i.id FROM items i WHERE 1=1" + osql + ")",
                       [now, _w + "%", now - RETRY_HOLD_S] + oargs)
         # HE ASKED TO FINISH ONE HIMSELF (2026-12-13): it jumps the queue, whatever its campaign's state
@@ -1170,6 +1175,13 @@ def claim(worker: str, owners=None, mail: bool = False) -> dict:
             d.update(state="working", attempts=1, epoch=int(ho["epoch"] or 0) + 1, phase="handoff", session=int(ho["handoff"] or 0) in (2, 3), auto=auto)
             d["route"] = _route(c, ho["owner"]) if is_main(ho["owner"]) else "server"
             return {"item": d}
+        # HIS BUTTON "Send alt emails" (28 Dec 2026): that one job is next, whatever is being scored
+        if mail:
+            from . import mailrun as _mr0
+            ml = _mr0.take(c, worker, owners, time.time(), his=True)
+            if ml:
+                card = _t.get(ml["job_id"]) if ml.get("job_id") else {}
+                return {"item": dict(ml, jd=str((card or {}).get("jd_text") or "")[:20000], route=_route(c, ml["owner"]))}
         rows = c.execute("SELECT i.* FROM items i JOIN campaigns cp ON cp.id=i.campaign "
                          "WHERE cp.state='active' AND (i.state='queued' OR (i.state='working' AND i.lease_until<?))" + osql +
                          " ORDER BY CASE WHEN i.state='working' THEN 0 ELSE 1 END, i.created LIMIT 20", [now] + oargs).fetchall()
@@ -2390,8 +2402,10 @@ def _read_log(kind: str) -> bytes:
     if kind == "cost":
         return run_cost_text().encode("utf-8")
     if kind == "whyno":
+        from . import countryfix as _cf
+        _head = _cf.log_text(sorted(USERS)[0]) if USERS else ""
         from . import whyno as _w
-        return _w.log_text().encode("utf-8")
+        return (_head + _w.log_text()).encode("utf-8")
     if kind == "people":
         from . import people_search as _ps
         return _ps.log_text().encode("utf-8")

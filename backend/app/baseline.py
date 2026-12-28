@@ -32,11 +32,17 @@ def _dir() -> str:
     return d
 
 
-def _path(owner: str) -> str:
-    return os.path.join(_dir(), hashlib.sha256(str(owner or "").strip().lower().encode()).hexdigest()[:24] + ".json")
+# ONE BASELINE PER COUNTRY (28 Dec 2026, his order): the German one serves Germany, the EU and, with his US company's address and paragraph, the US and Canada; a job in Israel is written from his Israeli one.
+VARIANTS = ("IL",)
 
 
-def save(owner: str, name: str, text: str) -> dict:
+def _path(owner: str, country: str = "") -> str:
+    return os.path.join(_dir(), hashlib.sha256(str(owner or "").strip().lower().encode()).hexdigest()[:24] + (("." + country) if country in VARIANTS else "") + ".json")
+
+
+def save(owner: str, name: str, text: str, country: str = "") -> dict:
+    if country and country not in VARIANTS:
+        raise ValueError("no baseline of its own for %r" % country)
     text = str(text or "").strip()
     if len(text) < 800:
         raise ValueError("only %d characters of text could be read - is it a scanned PDF? Upload a text PDF or "
@@ -44,23 +50,26 @@ def save(owner: str, name: str, text: str) -> dict:
     rec = {"name": str(name or "baseline")[:200], "text": text[:60000],
            "sha": hashlib.sha256(text.encode()).hexdigest()[:16], "ts": time.time(),
            "roles": len(parse_roles(text))}
-    p = _path(owner)
+    p = _path(owner, country)
     with open(p + ".part", "w", encoding="utf-8") as f:
         json.dump(rec, f)
     os.replace(p + ".part", p)
     return {k: rec[k] for k in ("name", "sha", "ts", "roles")}
 
 
-def get(owner: str) -> dict:
-    try:
-        with open(_path(owner), encoding="utf-8") as f:
-            return json.load(f)
-    except Exception:
-        return {}
+def get(owner: str, country: str = "") -> dict:
+    """The baseline for a job in this country; the main one when the country has none of its own."""
+    for c in ([country] if country in VARIANTS else []) + [""]:
+        try:
+            with open(_path(owner, c), encoding="utf-8") as f:
+                return dict(json.load(f), country=c)
+        except Exception:
+            continue
+    return {}
 
 
-def info(owner: str) -> dict:
-    b = get(owner)
+def info(owner: str, country: str = "") -> dict:
+    b = get(owner, country)
     if not b:
         return {}
     from . import approach
@@ -83,9 +92,9 @@ def cv_text(text: str) -> str:
     return t[m.end():].lstrip() if len(head) < 600 else (head + t[m.end():])
 
 
-def profile_with(owner: str, profile) -> tuple:
+def profile_with(owner: str, profile, country: str = "") -> tuple:
     """(profile, sha) - his baseline LEADS the profile; his facts (contact, preferences, projects) follow."""
-    b = get(owner)
+    b = get(owner, country)
     if not b or not isinstance(profile, (str, type(None))):
         return profile, ""
     facts = str(profile or "")

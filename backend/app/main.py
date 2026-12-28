@@ -1084,6 +1084,36 @@ def autopilot_item_reject(item_id: str, req: RejectReq, user: str = Depends(requ
     return _ap.reject_by_him(user, item_id, req.reason)
 
 
+@app.post("/api/autopilot/item/{item_id}/letters")
+def autopilot_item_letters(item_id: str, user: str = Depends(require_user)):
+    """HIS "Send alt emails" on one job: jobs@/info@, VP or Head, HR and the manager, now. The rules of a letter stay in mailapply."""
+    from . import mailrun as _mr
+    return _mr.one(user, item_id)
+
+
+class CountryReq(BaseModel):
+    country: str = ""
+
+
+@app.post("/api/autopilot/item/{item_id}/country")
+async def autopilot_item_country(item_id: str, req: CountryReq, user: str = Depends(require_user)):
+    """HIS "Wrong country resume": the right country is stored and learned, and both documents are written again for it. Nothing is sent."""
+    from . import autopilot as _ap, countryfix as _cf, rebuild as _rb
+    it = _ap.item_owner(item_id) or {}
+    if str(it.get("owner") or "").lower() != str(user).lower():
+        raise HTTPException(status_code=404, detail="no such job")
+    out = _cf.save(user, it, req.country)
+    if not out["ok"]:
+        return out
+    if not it.get("job_id"):
+        return dict(out, redo=False, note="Saved. This job has no documents yet; they will be written for %s." % out["label"])
+    if it.get("state") == "working":
+        return dict(out, redo=False, note="Saved. Electronic is working on this job right now, so its documents are written again for %s after that." % out["label"])
+    ok = _rb.redo(user, it["job_id"])
+    return dict(out, redo=ok, note="Both documents are being written again for %s. It takes a few minutes." % out["label"] if ok else
+                "Saved for the next jobs of this company. These documents were already sent, or are being written right now, so they stay.")
+
+
 @app.post("/api/autopilot/item/{item_id}/applied")
 def autopilot_item_applied(item_id: str, user: str = Depends(require_user)):
     """His 'I applied it myself' - on ANY job not yet applied, owner-checked (the one server function)."""
@@ -1251,6 +1281,7 @@ class LessonForgetReq(BaseModel):
 class AccountBaselineReq(BaseModel):
     name: str
     b64: str
+    country: str = ""              # "" = the main one, "IL" = the one for jobs in Israel
 
 
 @app.post("/api/autopilot/worker/account-baseline")
@@ -1265,7 +1296,7 @@ def autopilot_account_baseline(req: AccountBaselineReq, _w: str = Depends(requir
         raise HTTPException(status_code=400, detail="larger than 8 MB")
     text, _kind = _el.extract_text(req.name, blob)
     try:
-        return {o: _bl.save(o, req.name, text) for o in sorted(_ap.USERS)}
+        return {o: _bl.save(o, req.name, text, req.country) for o in sorted(_ap.USERS)}
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
 
@@ -1383,6 +1414,8 @@ async def autopilot_tailor(req: WorkerReq, _w: str = Depends(require_worker)):
     _loc2 = await _ji.posting_location(jd.get("location") or "", it.get("url", ""), title=it.get("title", ""), company=it.get("company", ""), text=text)
     if _loc2 and _loc2 != (jd.get("location") or ""):
         jd["location"] = _loc2
+    from . import countryfix as _cf
+    jd["location"] = _cf.of(item=it["id"]).get("place") or _cf.place(it["owner"], it.get("company", ""), jd.get("location") or it.get("location", ""), text, it.get("title", ""))
     # A US JOB'S FORMS get his US contact block (region). The LETTER's US/Canada paragraph is printed by
     # electronic.generate itself, word for word (2026-12-19) - no longer handed to a model to paraphrase.
     from . import usjob as _us
@@ -1391,7 +1424,7 @@ async def autopilot_tailor(req: WorkerReq, _w: str = Depends(require_worker)):
     # THE BASELINE OF THIS SEARCH (2026-12-13): his own resume leads the profile, his cover letter is the voice.
     from . import autopilot as _ap0
     prof, extra, evidence = _ap0.baseline_tailor_inputs(_ap0.baseline_campaign(it.get("campaign", ""), it.get("id", "")),
-                                                        req.profile)
+                                                        req.profile, _us.country(jd.get("location") or "", text, it.get("title", "")))
     if extra:
         answers = dict(answers or {}, **extra)
     # RE-TAILORED IN PLACE (2026-12-19, the repair): a job that already has documents gets them rebuilt in
@@ -1400,7 +1433,7 @@ async def autopilot_tailor(req: WorkerReq, _w: str = Depends(require_worker)):
     if _jid and not os.path.isdir(_el.job_dir(it["owner"], _jid)):
         _jid = ""
     g = _el.GenerateReq(jd=jd, profile=prof, cover_format=req.cover_format or "top5", answers=answers,
-                        evidence=evidence or None, job_id=_jid)
+                        evidence=evidence or None, job_id=_jid, item=it["id"])
     out = await _el.generate(g, _user=it["owner"])
     files = []
     try:

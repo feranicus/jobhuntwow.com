@@ -306,8 +306,8 @@ def _docx_text(path: str) -> str:
 def region_check(na: str, note: str, contact: dict, files: dict) -> list:
     """[] or the problems with a North American job's DELIVERED documents: his paragraph in the letter, his
     US address on both. Reads the rendered .docx files - the struct is not the artifact."""
-    if not na:
-        return []
+    if not na:                                  # an Israeli job: the header must show Israel, not Frankfurt
+        return ["Israel job, but the rendered %s does NOT show %s" % (os.path.basename(p), contact["location"]) for p in (files or {}).values() if contact and str(p).endswith(".docx") and contact["location"] not in _docx_text(p)]
     out = []
     docs = {os.path.basename(p): p for p in (files or {}).values() if str(p).endswith(".docx")}
     cover = next((p for n, p in docs.items() if n.startswith("cover_letter")), "")
@@ -537,6 +537,7 @@ class GenerateReq(BaseModel):
     jd: Any = None                 # the dict from /jd, or a raw JD string
     profile: Any = None            # dict or markdown text (candidate.md)
     job_id: Optional[str] = ""
+    item: str = ""                 # Job Scout's job, when there is one: his "wrong country" is stored with it
     answers: Any = None            # {gap question: candidate's answer} from the gap Q&A
     evidence: Any = None           # [{name, text}] extracted from uploaded portfolio/articles
     links: Any = None              # ["https://..."] portfolio / publication URLs
@@ -992,12 +993,18 @@ async def generate(req: GenerateReq, _user: str = Depends(require_user)):
         runlog.line(rid, "[stop] no profile was supplied - we never invent candidate facts")
         raise HTTPException(status_code=400,
                             detail="profile is required - we never invent candidate facts")
+    # WHICH COUNTRY (28 Dec 2026): his own word first (the button "Wrong country resume"), then the posting, then what he taught us about this employer
+    from . import countryfix as _cf, usjob as _us0
+    fix = _cf.of(job_id=str(req.job_id or ""), item=str(req.item or ""))
+    jd["location"] = fix["place"] if fix else _cf.place(req.email, str(jd.get("company") or ""), str(jd.get("location") or ""), str(jd.get("text") or ""), str(jd.get("title") or ""))
+    country = _us0.country(str(jd.get("location") or ""), str(jd.get("text") or ""), str(jd.get("title") or ""))
+    runlog.line(rid, "[country] papers for: %s%s" % ({"US": "USA", "CA": "Canada", "IL": "Israel"}.get(country, "Germany / EU"), " (your correction)" if fix else ""))
     # HIS BASELINE RESUME LEADS EVERY RUN (2026-12-20, baseline.py) - the Tailor page, the worker and the rebuild.
     from . import baseline as _bl
-    req.profile, bl_sha = _bl.profile_with(req.email, req.profile)
+    req.profile, bl_sha = _bl.profile_with(req.email, req.profile, country)
     if bl_sha:
         runlog.line(rid, "[baseline] his baseline resume leads the profile (%s, %s)"
-                    % (_bl.info(req.email).get("name"), bl_sha))
+                    % (_bl.info(req.email, country).get("name"), bl_sha))
     ptxt = _profile_text(req.profile)
 
     # Gap answers are FACTS THE CANDIDATE CONFIRMED (e.g. "I ran projects for Aldi and AON" —
@@ -1137,7 +1144,7 @@ async def generate(req: GenerateReq, _user: str = Depends(require_user)):
         runlog.event(rid, **dict(f, evt="tailor_" + str(f.get("evt") or "step")))
 
     # THE POSTING'S LANGUAGE AND HIS REASON #1 travel to the writers inside the jd (keys with "_").
-    lang = doclang.detect(str(jd.get("text") or ""))
+    lang = fix.get("lang") or doclang.detect(str(jd.get("text") or ""))
     sig, sig_translate = signature_for(req.email, ptxt, lang)
     runlog.line(rid, "[language] the posting is %s - both documents are written in %s"
                 % (doclang.labels(lang)["language_name"], doclang.labels(lang)["language_name"]))
@@ -1160,6 +1167,9 @@ async def generate(req: GenerateReq, _user: str = Depends(require_user)):
     if na:
         runlog.line(rid, "[region] %s job - %s" % (na, "his US/Canada paragraph is printed in the letter" if region_note
                                                        else "NO us_cover_letter_note in the profile - nothing printed"))
+    if country == "IL" and lang.startswith("en"):
+        region_note = _us.presence(ptxt, "il_presence").get("il_cover_letter_note", "").strip()
+        runlog.line(rid, "[region] Israel job - %s" % ("his paragraph for Israel is printed in the letter" if region_note else "NO il_cover_letter_note in the profile - nothing printed"))
     # OUTSIDE THE EU HE WORKS THROUGH HIS OWN COMPANY (26 Dec 2026): his paragraph, by code. A model had written "I do not hold UK right to work" instead.
     b2b = "" if na or not lang.startswith("en") else _cg.b2b(str(jd.get("location") or ""), str(jd.get("text") or ""), str(jd.get("title") or ""))
     if b2b:
@@ -1202,10 +1212,10 @@ async def generate(req: GenerateReq, _user: str = Depends(require_user)):
     basics = _basics(req.profile)
     # A NORTH AMERICAN JOB GETS HIS US CONTACT BLOCK ON BOTH DOCUMENTS (2026-12-20, his Masabi job): CyberGod
     # LLC's Delaware address and his US phone, from `## us_presence` - by code, never left to a model.
-    us_contact = _us.us_contact(_us.presence(ptxt)) if na else {}
+    us_contact = _us.us_contact(_us.presence(ptxt)) if na else _us.il_contact(_us.presence(ptxt, "il_presence")) if country == "IL" else {}
     if us_contact:
         basics = dict(basics, **us_contact)
-        runlog.line(rid, "[region] header uses his US address: %s" % us_contact.get("location"))
+        runlog.line(rid, "[region] header uses his %s address: %s" % ("US" if na else "Israeli", us_contact.get("location")))
     elif na:
         runlog.line(rid, "[region] %s job but NO US address in ## us_presence - the header keeps the profile's" % na)
     _plists = _profile_lists(req.profile if isinstance(req.profile, str) else "")
@@ -1236,7 +1246,7 @@ async def generate(req: GenerateReq, _user: str = Depends(require_user)):
     # an SAP project manager job. The model's tailored bullets survive for every role it matched.
     bl_roles_n = 0
     if bl_sha:
-        _bt = _bl.get(req.email).get("text", "")
+        _bt = _bl.get(req.email, country).get("text", "")
         _roles = _bl.parse_roles(_bt)
         if _roles:
             resume_struct["experience"], _notes = _bl.enforce_roles(resume_struct["experience"], _roles)
@@ -1358,6 +1368,8 @@ async def generate(req: GenerateReq, _user: str = Depends(require_user)):
         "cover_format": ("top5" if RC.is_top5(req.cover_format) else "letter"),
         "language": lang,
         "region": na,
+        "country": country,
+        "country_by": "him" if fix else "code",
         "region_note_used": bool(region_note),
         "approach": approach_rec,
         "b2b": b2b,
@@ -1365,7 +1377,7 @@ async def generate(req: GenerateReq, _user: str = Depends(require_user)):
         "baseline_sha": bl_sha,
         "baseline_roles": bl_roles_n,
         "region_contact": us_contact.get("location", ""),
-        "region_check": "ok" if na and not region_problems else ("FAILED" if region_problems else "n/a"),
+        "region_check": "ok" if (na or country == "IL") and not region_problems else ("FAILED" if region_problems else "n/a"),
         "signature": ("verbatim" if sig_pair else "translated" if sig else "none"),
         "banner_used": bool(cover_struct.get("banner")),
         "cover_layout": COVER_LAYOUT,

@@ -80,6 +80,13 @@ def start(owner: str, generate=None) -> bool:
     return True
 
 
+def _sha(owner: str, card: dict) -> str:
+    """The baseline THIS card's papers have to come from: his Israeli one for a job in Israel, else the main one."""
+    from . import baseline as _bl, usjob as _us
+    c = card or {}
+    return (_bl.info(owner, _us.country(str(c.get("location") or ""), str(c.get("jd_text") or ""), str(c.get("title") or ""))) or {}).get("sha") or ""
+
+
 def stale_reasons(manifest: dict, card: dict) -> list:
     """PURE. [] = the documents are current."""
     m = manifest if isinstance(manifest, dict) else {}
@@ -116,6 +123,14 @@ def stale_reasons(manifest: dict, card: dict) -> list:
         na = _us.north_america(loc, str(card.get("jd_text") or ""), str(card.get("title") or jd.get("title") or ""))
     except Exception:
         na = ""
+    try:
+        il = not na and _us.region(loc, str(card.get("jd_text") or ""), str(card.get("title") or jd.get("title") or "")) == "IL"
+    except Exception:
+        il = False
+    if il and m.get("country") != "IL":
+        out.append("an Israel job without his Israeli address and paragraph")
+    if card.get("_lang") and str(m.get("language") or "en")[:2] != card["_lang"]:
+        out.append("you chose papers in %s" % {"de": "German", "en": "English"}.get(card["_lang"], card["_lang"]))
     if not na and m.get("region") == "US" and m.get("region_contact"):
         out.append("made with his US address, but this is not a US job")
     if not na and card.get("_b2b_note") and not m.get("region_note_used") and str(m.get("language") or "en").startswith("en"):
@@ -131,10 +146,10 @@ def stale_reasons(manifest: dict, card: dict) -> list:
 
 def old_papers(owner: str, job_id: str) -> list:
     """The hard signs only: these papers show an old CV. Never mailed, and the card says so (27 Dec 2026, his words on a card of 12 Dec: "this is super old resume")."""
-    from . import baseline as _bl
+    from . import tracker as _t
     if not job_id or not _files(owner, job_id):
         return []
-    sha = (_bl.info(owner) or {}).get("sha") or ""
+    sha = _sha(owner, _t.get(job_id) or {})
     return [w for w in stale_reasons(_manifest(owner, job_id), {"_baseline_sha": sha}) if re.search(r"header|baseline", w)]
 
 
@@ -149,11 +164,11 @@ def card_state(row: dict) -> dict:
 
 def redo(owner: str, job_id: str, generate=None) -> bool:
     """HIS BUTTON on one card, whatever its stage. Nothing is sent and the stage stays. A card that was SENT keeps what the employer got."""
-    from . import tracker as _t, baseline as _bl
+    from . import tracker as _t
     owner, card = str(owner or "").strip().lower(), _t.get(job_id) or {}
     if str(card.get("email") or "").strip().lower() != owner or int(card.get("sent_ts") or 0) or job_id in _busy:
         return False
-    job = {"job_id": job_id, "item": "", "campaign": "", "baseline_sha": (_bl.info(owner) or {}).get("sha") or ""}
+    job = {"job_id": job_id, "item": "", "campaign": "", "baseline_sha": _sha(owner, card)}
 
     async def go():
         say(owner, "=== your button: %s - %s is written again" % (card.get("title", ""), card.get("employer", "")))
@@ -313,12 +328,11 @@ def _put_aside(owner: str, job_id: str) -> None:
 async def fresh(owner: str, item: dict, generate=None) -> dict:
     """RIGHT BEFORE A JOB IS SENT: {'ok', 'files', 'region', 'why'}. Documents that are old or do not carry his name are redone
     now, whatever kept the half-hourly rebuild from this card. ok False = nothing may be uploaded."""
-    from . import tracker as _t, baseline as _bl, usjob as _us
+    from . import tracker as _t, usjob as _us
     jid = str(item.get("job_id") or "")
     if not jid:
         return {"ok": True, "files": [], "region": "", "why": "no documents yet"}
     card = _t.get(jid) or {}
-    sha = (_bl.info(owner) or {}).get("sha") or ""
     if _us.place_unknown(card.get("location")):           # "Remote" says nothing: is it a US job? Asked now, not in half an hour
         from . import jd_ingest as _ji
         loc = await _ji.posting_location(str(card.get("location") or ""), str(card.get("jd_url") or item.get("url") or ""), lookup=_LOCATE,
@@ -327,6 +341,8 @@ async def fresh(owner: str, item: dict, generate=None) -> dict:
             say(owner, "      %s - %s is a job in: %s (the card did not say)" % (item.get("title", ""), item.get("company", ""), loc))
             card = _t.get(jid) or dict(card, location=loc)
     region = _us.region(str(card.get("location") or item.get("location") or ""), str(card.get("jd_text") or ""), str(item.get("title") or ""))
+
+    sha = _sha(owner, card)
 
     def bad() -> str:
         old = stale_reasons(_manifest(owner, jid), dict(card, _baseline_sha=sha))
@@ -399,16 +415,15 @@ def plan(owner: str) -> list:
                 items[r["job_id"]] = dict(r)
     except Exception:
         pass
-    from . import baseline as _bl
-    bsha = (_bl.info(owner) or {}).get("sha") or ""      # a NEW baseline makes every unsent card old
     out = []
     try:
-        from . import usjob as _us
+        from . import countryfix as _cf, usjob as _us
         prof = profile_for(owner)
         note, us_note = _us.presence(prof, "b2b_presence").get("b2b_cover_letter_note", ""), _us.presence(prof).get("us_cover_letter_note", "")
+        il_note = _us.presence(prof, "il_presence").get("il_cover_letter_note", "")
     except Exception as e:
         _log(evt="rebuild_notes", result="error", err=type(e).__name__)
-        note, us_note = "", ""
+        note, us_note, il_note = "", "", ""
     for row in _t.rows(email=owner, limit=20000):
         jid = str(row.get("job_id") or "")
         if not jid or int(row.get("sent_ts") or 0) > 0 or _t.canon_stage(row.get("stage") or "tailored") != "tailored":
@@ -419,8 +434,10 @@ def plan(owner: str) -> list:
         m = _manifest(owner, jid)
         if _ap.MAYBE_SENT.search(str(it.get("why") or "")) and not (nameless(m) and "is not headed" in wrong_heading(owner, jid)):
             continue                                  # Submit was clicked: it may already be with the employer
-        card = dict(_t.get(jid) or row, _baseline_sha=bsha, _b2b_note=note)
-        card["_letter"] = letter_defects(owner, jid, m, [note, us_note])
+        card = _t.get(jid) or row
+        bsha = _sha(owner, card)                       # a NEW baseline makes every unsent card of its country old
+        card = dict(card, _baseline_sha=bsha, _b2b_note=note, _lang=_cf.of(job_id=jid).get("lang", ""))
+        card["_letter"] = letter_defects(owner, jid, m, [note, us_note, il_note])
         why = stale_reasons(m, card)
         if why:
             out.append({"job_id": jid, "title": row.get("title") or "", "company": row.get("employer") or "",
@@ -484,13 +501,15 @@ async def backfill_locations(owner: str) -> int:
 def undo_wrong_us(owner: str) -> int:
     """CARDS I CALLED AMERICAN BY MISTAKE (25 and 26 Dec): "United States" was written on a card that had said only "Remote", because the posting
     mentions the USA. Where the posting is clearly from elsewhere the card says "Remote" again, and its US documents are redone. Unsent cards only."""
-    from . import tracker as _t, usjob as _us
+    from . import countryfix as _cf, tracker as _t, usjob as _us
     n = 0
     for row in _t.rows(email=owner, limit=20000):
         jid = str(row.get("job_id") or "")
         if str(row.get("location") or "").strip() != "United States" or int(row.get("sent_ts") or 0) or _t.canon_stage(row.get("stage") or "tailored") != "tailored":
             continue
         c = _t.get(jid) or row
+        if _cf.of(job_id=jid):                         # he said himself that it is in the US
+            continue
         if _us.elsewhere(str(c.get("jd_text") or ""), str(c.get("title") or "")) and not _us.us_host(str(c.get("jd_url") or "")):
             _t.set_location(jid, "Remote")
             _located.add(jid)
@@ -597,7 +616,8 @@ async def _rebuild_one(owner: str, job: dict, profile: str, generate=None) -> tu
         jd["location"] = card.get("location") or loc
     prof, answers, evidence = profile, None, None
     if job.get("campaign"):
-        prof, extra, evidence = _ap.baseline_tailor_inputs(_ap.baseline_campaign(job["campaign"], job.get("item", "")), profile)
+        from . import usjob as _us
+        prof, extra, evidence = _ap.baseline_tailor_inputs(_ap.baseline_campaign(job["campaign"], job.get("item", "")), profile, _us.country(str(jd.get("location") or ""), text, str(jd.get("title") or "")))
         answers = extra or None
     _lm.set_current_user(owner, lane="electronic")
     g = _el.GenerateReq(jd=jd, profile=prof, cover_format="top5", answers=answers, evidence=evidence or None,

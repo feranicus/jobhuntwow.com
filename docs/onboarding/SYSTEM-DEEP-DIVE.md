@@ -70,7 +70,7 @@ writer and why the gate snapshots the twin before touching it.
 
 | service | image | ports | limits | hardening |
 |---|---|---|---|---|
-| `jhw-web` (`docker-compose.web.yml`) | `jhw-web:local`, built on the droplet | none published; Caddy reaches it on the shared network | 1g, 1 cpu | `cap_drop: [ALL]`, `no-new-privileges`, uid 10001 |
+| `jhw-web` (`docker-compose.web.yml`) | `jhw-web:local`, pulled from GHCR (built on the droplet only with `--direct`) | none published; Caddy reaches it on the shared network | 1g, 1 cpu | `cap_drop: [ALL]`, `no-new-privileges`, uid 10001 |
 | `ever-jobs` (`docker-compose.everjobs.yml`) | `ever-co/jobs` pinned to commit `9ef12fdb...` | none published | 1g, 1 cpu | user 1000:1000, read-only rootfs, API key minted on the box |
 
 Volumes: `jhw_data:/data` holds every SQLite store and artifact; the shared `colt_events` volume carries
@@ -147,7 +147,7 @@ Backend: 61 modules in `backend/app`. Frontend: 11 pages and 4 components in `fr
 
 ### 3.2 The route table
 
-102 routes (`authz_audit.iter_api_routes`). Seven are public by design (`authz_audit.PUBLIC_OK`): health,
+160 routes (`authz_audit.iter_api_routes`). Seven are public by design (`authz_audit.PUBLIC_OK`): health,
 signup, login, verify, logout, the browser probe and the credits page. Every other route answers 401 to
 an anonymous caller, and the `authz` phase of `python ship.py --test` proves that on every run.
 
@@ -157,7 +157,7 @@ an anonymous caller, and the `authz` phase of `python ship.py --test` proves tha
 | Electronic, user side | session, owner-scoped | `/api/autopilot/status`, `/start`, `/item/{id}/skip`, `/item/{id}/handoff` |
 | Electronic, his account only | session plus `autopilot.is_main` in the handler | `/api/autopilot/logs/{kind}`, `/route`, `/restart` |
 | worker API | worker token; identity `main` or `slotN`; items scoped by `_ap_scoped` | `claim`, `report`, `qualify`, `tailor`, `kit`, `skip-by-text`, `learned` |
-| worker API, his token only | `_main_worker_only` | `worker/logs`, `worker/answers`, `worker/home`, `pool/desired`, `pool/wiped`, `pool/restarted` |
+| worker API, his token only | `_main_worker_only` | `worker/email`, `worker/email-people`, `worker/people-search`, `worker/mail-done`, `worker/logs`, `worker/answers`, `worker/home`, `pool/desired`, `pool/wiped`, `pool/restarted` |
 | admin | `require_admin` | `/api/security/overview`, `/api/admin/users/*` |
 | model proxy | agent proxy token or a slot-derived token, charged to the caller | `/v1/chat/completions`, `/v1/systemone`, `/v1/models` |
 
@@ -240,8 +240,8 @@ answer, Board only, Site blocked, Gave up, Stuck, Models down, Not eligible, You
 - Restart requests: `POST /api/autopilot/restart {"what": "worker"|"browser"|"all"}` stores one pending
   request; the host agent picks it up from `GET /api/autopilot/pool/desired` and answers on
   `POST /api/autopilot/pool/restarted`.
-- 17 log kinds can be downloaded from Job Scout (`LOG_KINDS`). Three are computed on the server from the
-  meter (`llm`, `models`, `cost`); the rest are uploaded by the twin every 60 s. `candidate` is the
+- 21 log kinds can be downloaded from Job Scout (`LOG_KINDS`). Six are computed on the server
+  (`llm`, `models`, `cost`, `alt_email`, `whyno`, `people`); the rest are uploaded by the twin every 60 s. `candidate` is the
   `candidate.md` the twin is using at that moment.
 
 ---
@@ -278,7 +278,7 @@ The loop around the graph (code defaults):
 | human-check hold | 300 s (`AUTOPILOT_CHECK_WAIT_S`) |
 | hand-off wait | capped at 15 min (`HANDOFF_WAIT_MAX_S`) |
 | loop watchdog | after 600 s without a tick it dumps every thread's stack and exits so Docker restarts it |
-| log upload | every 60 s, 14 kinds (`UPLOAD_KINDS`); slots upload none |
+| log upload | every 60 s, 15 kinds (`UPLOAD_KINDS`); slots upload none |
 
 The first statement of every pass is `learn_sync()` (section 12), then the claim. An idle claim still
 carries the route switch, so the switch works with nothing queued; reading the route off an idle claim is
@@ -289,6 +289,16 @@ runs `loop()` through an idle claim exists because of it.
 board or a board's sign-in (Jobicy, Himalayas, Indeed sign-in and similar) and file it as *Board only*.
 Before that the employer's own posting is looked for: first in our ATS index (`resolve.py`), then with a
 DuckDuckGo X-ray search that counts a hit only if the page names the company and every word of the title.
+
+**The letters come before the forms (27 Dec 2026).** When every qualified job has its papers, `claim()` hands out
+letters jobs (phase `mail`, `mailrun.py`): no graph, no browser. Up to four emails leave from his own mailbox
+(`mailapply.py`): the general or posting address, the VP or Head, HR, the manager. `autopilot.may_mail()` is asked before
+every one. The people are found by a second LangGraph, `flows/people_graph.py` (remembered, own_pages, web, prove, up to
+three rounds, classic, address), which searches through jobhw.org's `people_search.py` (DigitalOcean's web search tool,
+Exa behind it). A model is not a proof: the page, the profile in the results or a second vendor must confirm the person.
+
+**No job behind the link.** `flows/gone.py` is asked when the posting is read and right before the form. A dead posting
+gets no form: with papers and a fitting verdict the company gets the letters, else the job is rejected.
 
 **Slot mode** (`JHW_SLOT`) turns off Telegram, the home IP and log uploads, writes `candidate.md` from the
 leaseholder's kit, and makes the worker exit if a different owner appears in the same container.
@@ -430,6 +440,7 @@ from the server, never a stale promise.
 |---|---|
 | Telegram (his only) | `jhw-ap-bot` (`agent/jhw_bot.py`) relays engine questions from `out/asks/*.json`, rewritten in plain words with the job named (a model may rephrase, never answer). It takes files as answers, the commands `next`, `skip`, `stop`, `pause`, `/password`, standing rules, and rejects: "reject 87seconds", "skip the Del Oro job", "this job is French, reject it" go to `POST /api/autopilot/worker/skip-by-text`. It says "Skipped" only when something was. |
 | the ask bridge | `agent/ask.py`, `JHW_ASK_CHANNEL=bridge` on every worker; one open question at a time; a late answer is kept for the re-ask (`JHW_LATE_S` 1800 s) |
+| two windows, one conversation | the bot syncs with jobhw.org every 3 s (`/api/electronic-chat/bot/sync`). What he writes on the site runs through the same `on_text()` as Telegram, and what Telegram shows also stands on the site. With the bot silent for 30 s the site answers by itself. |
 | the web chat | `agent/flows/web_ask.py` relays the same ask files to `/api/electronic-chat/worker/ask` every 5 s; the first answer, web or Telegram, wins. This is how users without Telegram answer. |
 | the Electronic chat | history stored per user on the server (500 messages), so PC and phone show one conversation. "skip / reject / don't apply <job>", pause, resume and stop are recognised by fixed rules and performed before any model replies. The model is told it cannot act, and `CLAIM_RX` replaces any reply that claims an action when none ran. |
 | the live browser | `/novnc/live` opens his noVNC or his slot's; "Finish it myself", "I submitted it", "Give up", "Stop waiting" |
@@ -545,7 +556,7 @@ through jobhw.org's `/v1` proxy so the wallet sees it.
 |---|---|
 | the chain, four vendors so no shared failure domain | `deepseek-v4.1-flash-1214`, `mistral-3-14B`, `openai-gpt-oss-120b`, `kimi-k2.6` (`resume_consensus.CHAIN`) |
 | retired, kept as data | `deepseek-3.2`, `gemma-4-31B-it`, `llama-4-maverick` (`RETIRED_MODELS`; `tests/test_model_chain.py` finds every home of a model id) |
-| roles (`llm.py`) | answer, driver, extract, content, chat: deepseek; fallbacks and fast: mistral; vision and the form agent (`form`): `nemotron-3.5-super-vl`; speak: kimi |
+| roles (`llm.py`) | answer, driver, extract, content, chat, fast: deepseek; fallbacks: mistral; vision, `fast2` and the form agent (`form`): `nemotron-3.5-super-vl`; speak: kimi; people search (`search`, `search2`, `search3`): deepseek, nemotron, kimi, `confirm`: kimi |
 | qualifier (`qualify.py`) | free title veto and keyword gate first, then votes: deepseek, mistral, kimi on a split; two yes qualify, two no reject, one model never decides alone; bar 6, or 5 for a technical title |
 | release panel (`deploy/stagegate/quorum.py`) | 2 soldiers (deepseek, mistral) and 2 auditors (gpt-oss, kimi); advisory; halts a green gate only when at least 2 dissent including at least 1 NO-GO |
 
@@ -618,31 +629,31 @@ before the yes when `agent/` changed; no flag is needed. The table is in `docs/C
 ### 18.1 `python ship.py --direct`: the emergency road
 
 ```
- 1/6  TESTS          77 files compiled, ruff F821/F811/F822, every suite and selftest, authz audit
+ 1/6  TESTS          files compiled, ruff F821/F811/F822, every suite and selftest, authz audit
       learned answers merged into candidate.md; Jev / Tailscale keys asked once (never under --test)
  2a/6 TWIN LOCK      /opt/jobhuntwow/.staging.lock on the twin, 90 min staleness, waits up to 3600 s
  2/6  COMMIT + PUSH  GitHub holds the code; it is not in the deploy path
       twin snapshot  out/twin-before-<time>.txt, before anything touches the twin
- 3/6  STAGING GATE   website on the twin: 28 checks, REBOOT (boot id must change), 28 again,
-                     completeness, 4-model panel  ->  59 expected checks
- 3b/6 AUTOPILOT GATE agent stack on the twin (detached build, worker force-recreated): 15 checks
+ 3/6  STAGING GATE   website on the twin: 29 checks, REBOOT (boot id must change), 29 again,
+                     completeness, 4-model panel  ->  61 expected checks
+ 3b/6 AUTOPILOT GATE agent stack on the twin (detached build, worker force-recreated): 16 checks
  4/6  DEPLOY WEB     deploy_direct.deploy(): ONE ssh session, image built on the droplet, Caddy block
  5/6  VERIFY         public site + code hash inside the container; then the twin's worker must reach it
  6/6  SAFE POINT     tag, only after verification
 ```
 
-The 28 website checks: container_running, container_healthy, restart_count, no_published_ports,
+The 29 website checks: container_running, container_healthy, restart_count, no_published_ports,
 runs_as_nonroot, secret_not_baked_into_image, api_health, api_auth, app_served, spa_shell,
 spa_assets_served, html_nocache, api_404_is_json, datadir_writable, data_persists, chat_stream_delivers,
-job_session_minted, job_completes, job_artifacts_rendered, auditor_not_author, engine_fresh,
+agent_proxy_path, job_session_minted, job_completes, job_artifacts_rendered, auditor_not_author, engine_fresh,
 image_is_current, frontend_fresh, events_written, probe_paths_are_refused, security_alert_fires, disk,
 memory (`deploy/stagegate/gate.py::EXPECTED`). The gate proves a check by its own evidence: a document
 must name the candidate and carry the job's terms, not just have a byte count; `events_written` looks for a
 nonce this pass created; `security_alert_fires` counts the difference before and after its own probes.
 
-The 15 agent checks: ap_browser_healthy, ap_stagehand_healthy, ap_worker_running, ap_bot_running,
+The 16 agent checks: ap_browser_healthy, ap_stagehand_healthy, ap_worker_running, ap_bot_running,
 ap_no_restarts, ap_cdp_answers, ap_stagehand_health, ap_novnc_local, ap_novnc_vpc, ap_novnc_not_public,
-ap_worker_has_token, ap_worker_graph_builds, ap_engine_imports, ap_tailscale_up, ap_pool_ready
+ap_worker_has_token, ap_worker_graph_builds, ap_engine_imports, ap_forms_replayed, ap_tailscale_up, ap_pool_ready
 (`autopilot_deploy.py::GATE_NAMES`).
 
 A missing check is a failure, not a smaller pass. The panel can only halt a green gate, never pass a red
@@ -650,10 +661,10 @@ one, and the maintainer can override a halt with `python ship.py --override-pane
 
 ### 18.2 The test battery
 
-77 files are named in `do_tests()`, and the `tests/` and `backend/tests/` suites carry 988 `ck(` assertion
+136 files are named in `do_tests()`, and the `tests/` and `backend/tests/` suites carry 2365 `ck(` assertion
 sites (a lower bound; the run-time count is higher). The suites run offline, without SSH, and without the
 Playwright package. Guards worth knowing about: `tests/test_secret_scan.py` (the gitleaks allowlist, 9 of
-at most 9), `tests/test_claude_md_size.py` (`CLAUDE.md` at 39,951 of 40,000 bytes),
+at most 9), `tests/test_claude_md_size.py` (`CLAUDE.md` at 39,934 of 40,000 bytes),
 `tests/test_model_chain.py`, `tests/test_chat_open_wallet.py` (every route locked), and the
 `tests/test_autopilot.py` sections that run the worker loop, the hand-off and the deploy scripts.
 

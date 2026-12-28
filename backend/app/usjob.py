@@ -170,6 +170,23 @@ def north_america(location: str = "", text: str = "", title: str = "") -> str:
     return "CA" if is_ca(location, text, title) else ""
 
 
+def country(location: str = "", text: str = "", title: str = "") -> str:
+    """'US' / 'CA' / 'IL' / '' - whose papers a job gets: his US ones, his Israeli ones, or the German ones that serve Germany, the EU and the rest."""
+    return north_america(location, text, title) or ("IL" if region(location, text, title) == "IL" else "")
+
+
+def il_contact(pres: dict) -> dict:
+    """His Israeli contact block for the documents, as on his Israeli CV: city and phone, no street."""
+    p = pres or {}
+    if not p.get("il_city"):
+        return {}
+    out = {"location": "%s, %s" % (p["il_city"], p.get("il_country") or "Israel")}
+    ph = re.fullmatch(r"\+972(\d\d)(\d{3})(\d{4})", str(p.get("il_phone") or ""))
+    if p.get("il_phone"):
+        out["phone"] = "+972 %s %s %s" % ph.groups() if ph else p["il_phone"]
+    return out
+
+
 # WHAT A NORTH AMERICAN POSTING CAN ASK THAT HE CANNOT GIVE (2026-12-19). He is in Germany, works as a
 # freelancer on a B2B contract through CyberGod LLC, covers US/Canadian hours and needs no visa - so the
 # blockers are presence, citizenship, a clearance, and "employees only". Decided by CODE, before any model.

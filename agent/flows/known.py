@@ -66,12 +66,13 @@ def load(path: str = "") -> tuple:
 
 # A SITE THAT IS GONE IS NEVER TYPED (2026-12-25). Same table as backend/app/names.py; tests/test_planet_form.py compares them.
 RETIRED_SITES = {"cybergod.ai": "herkos.net", "itzen.ai": "herkos.net"}      # both dead, his words of 25 Dec 2026
+_FORMER = re.compile(r"(?i)\s*\((formerly|früher|ehemals|previously)\s+(www\.)?(%s)\)" % "|".join(re.escape(k) for k in RETIRED_SITES))      # "herkos.net (formerly cybergod.ai)", his CV of 28 Dec: the bracket goes, or it reads "formerly herkos.net"
 _RETIRED = re.compile(r"(?i)\b(www\.)?(%s)\b" % "|".join(re.escape(k) for k in RETIRED_SITES))
 
 
 def fresh(s):
     """PURE. The answer with every retired web address replaced (old answers, recordings and essays still name it)."""
-    return _RETIRED.sub(lambda m: RETIRED_SITES[m.group(2).lower()], s) if isinstance(s, str) else s
+    return _RETIRED.sub(lambda m: RETIRED_SITES[m.group(2).lower()], _FORMER.sub("", s)) if isinstance(s, str) else s
 
 
 _FORM_US = re.compile(r"(authori[sz]ed|eligible|legally able|permitted) to work in (the )?(u\.?\s?s\.?(a\.?)?|united states)(?![a-z])"

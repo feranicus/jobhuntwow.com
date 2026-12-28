@@ -29,7 +29,7 @@ One service, measured with `yaml.safe_load`:
 
 | service | container | image | ports | memory / cpu | healthcheck | hardening |
 |---|---|---|---|---|---|---|
-| `jhw-web` | `jhw-web` | `jhw-web:local` (built ON the droplet) | none published (exposed only; Caddy reaches it on `appnet`) | `mem_limit 1g`, `cpus 1.0` | `curl -fsS http://127.0.0.1:8000/api/health` | `cap_drop: [ALL]`, `no-new-privileges:true`, runs as uid 10001 (`Dockerfile.web`, gate check `runs_as_nonroot`) |
+| `jhw-web` | `jhw-web` | `jhw-web:local` (the local name of the image pulled from GHCR; built on the droplet only with `--direct`) | none published (exposed only; Caddy reaches it on `appnet`) | `mem_limit 1g`, `cpus 1.0` | `curl -fsS http://127.0.0.1:8000/api/health` | `cap_drop: [ALL]`, `no-new-privileges:true`, runs as uid 10001 (`Dockerfile.web`, gate check `runs_as_nonroot`) |
 
 - Volumes: `jhw_data:/data` (every SQLite store and artifact), `jhw_events:/var/log/jhw`, `colt_events:/var/log/colt` (the shared events log promtail ships).
 - Environment set in compose: `DATA_DIR=/data`, `EVENTS_LOG=/var/log/colt/events.log`, `SERVICE=jhw-web`, `PERSEUS_OBSERVE_HTTP=0` (one `evt=http` writer), `JHW_PROBE_404=1`, `EVER_JOBS_URL=http://ever-jobs:3001`, `JHW_MAIL_READ=1`, `JHW_MAIL_BOXES=feranicus@s4biz.io,evgeny@s4biz.io`.
@@ -124,7 +124,7 @@ Nine services, measured with `yaml.safe_load`:
 
 ### 2.2 The route table
 
-Measured with `authz_audit.iter_api_routes(main.app)` -> **102 routes** (`/api/*`, `/v1/*`, `/novnc/*`).
+Measured with `authz_audit.iter_api_routes(main.app)` -> **160 routes** (28 Dec 2026) (`/api/*`, `/v1/*`, `/novnc/*`).
 `authz_audit.PUBLIC_OK` names the 7 public ones; every other route answers 401 to an anonymous caller
 (the `authz` phase of `python ship.py --test`, "every non-public route refuses an anonymous caller").
 
@@ -140,9 +140,11 @@ Measured with `authz_audit.iter_api_routes(main.app)` -> **102 routes** (`/api/*
 | | `POST /api/electronic-chat/worker/ask`, `GET .../worker/answers` | worker token (scoped) |
 | profile | `GET /api/profile`, `POST /api/profile/answer`, `POST /api/profile/skip`, `DELETE /api/profile/answer/{key}`, `GET /api/profile/candidate.md` | session |
 | | `GET|POST /api/autopilot/worker/learned` | worker token (scoped) |
-| Electronic (user) | `GET /api/autopilot/status`, `POST /start`, `/rescore`, `/campaign/{campaign}/{action}`, `/baseline/{campaign}`, `GET /item/{id}`, `POST /item/{id}/skip`, `/item/{id}/handoff`, `/item/{id}/handoff/{outcome}` | session (owner-scoped) |
+| Electronic (user) | `GET /api/autopilot/status`, `POST /start`, `/rescore`, `/campaign/{campaign}/{action}`, `/baseline/{campaign}`, `GET /item/{id}`, `POST /item/{id}/letters` (Send alt emails), `/item/{id}/country` (Wrong country resume), `POST /item/{id}/skip`, `/item/{id}/handoff`, `/item/{id}/handoff/{outcome}` | session (owner-scoped) |
 | Electronic (his account only) | `GET /api/autopilot/logs/{kind}`, `POST /api/autopilot/route`, `POST|GET /api/autopilot/restart` | session + `autopilot.is_main` checked in the handler |
-| worker API | `claim`, `heartbeat`, `report`, `qualify`, `tailor`, `attach`, `artifact/{item}/{filename}`, `resolve`, `pause`, `requeue`, `confirm`, `kit`, `skip-by-text` | worker token (`require_worker` -> identity `main` or `slotN`; items scoped by `_ap_scoped`) |
+| worker API | `claim`, `heartbeat`, `report`, `qualify`, `tailor`, `attach`, `artifact/{item}/{filename}`, `resolve`, `pause`, `requeue`, `confirm`, `kit`, `skip-by-text`, `gone`, `fresh-docs` | worker token (`require_worker` -> identity `main` or `slotN`; items scoped by `_ap_scoped`) |
+| worker API, his token only: the letters (27 Dec 2026) | `worker/email`, `email-people`, `people-search`, `people-cache`, `people-done`, `mail-done` | `_main_worker_only` |
+| Electronic chat, two windows | `POST /api/electronic-chat/bot/sync`, `GET .../bot/file/{fid}` (his worker only), `POST .../worker/say` (scoped); `GET .../unread`, `GET .../file/{fid}`, `POST .../upload` (session) | see left |
 | worker API, his token only | `worker/logs`, `worker/baseline`, `worker/answers`, `worker/home`, `pool/desired`, `pool/wiped`, `pool/restarted` | `_main_worker_only` |
 | admin | `GET /api/security/overview`, `GET /api/admin/users`, `/api/admin/users/{email}`, `/api/admin/users/{email}/artifacts/{job_id}/{filename}` | `require_admin` |
 | other | `GET /api/visitors` (session), `POST /api/apply` (session), `GET /novnc/{path}` (session; his browser or his slot's) | |
@@ -188,7 +190,7 @@ Measured with `authz_audit.iter_api_routes(main.app)` -> **102 routes** (`/api/*
   2. abandoned work (lease expired) resumes where it was;
   3. **screen** every queued job of every active run - nothing is tailored or sent while any job is unscored;
   4. **tailor** every qualified job (its Pipeline card + resume + cover letter) - rejected jobs get no card and no documents;
-  5. **email** every tailored job (`mailrun.first`), then **apply** the forms, best score first (his order, 27 Dec 2026);
+  5. **email** every tailored job (`mailrun.first`), then **apply** the forms, best score first (his order, 27 Dec 2026). No form is opened while a letter can still go out; Google's limit or the brake for guessed addresses lets the forms go on. A mail to the address the posting itself names is the application (`applied`), no form follows;
   6. **improve**: up to 3 rounds on an unfinished job (`fixplan.py`), never one he moved on his Pipeline (an unreadable tracker counts as moved).
 - Result labels (`_RESULT_RULES`, `result_of`): Confirmed, Not confirmed, Captcha, Your answer, Board only, Site blocked, Gave up, Stuck, Models down, Not eligible, You skipped, Paused, plus **Site only** (amber).
 - **Mail proof** (`mail_proof`): green *Confirmed* needs a mail FILED against that application by `mailwatch`/`mailmatch`; a site thank-you page alone is *Site only*; a mailbox that is not being read says so.
@@ -196,7 +198,7 @@ Measured with `authz_audit.iter_api_routes(main.app)` -> **102 routes** (`/api/*
 - `rescore(owner)`: re-queues rejections made by an older qualifier version; his Skip and a current-rules rejection stay.
 - Hand-off (`request_handoff`, `end_handoff`, `HANDOFF_FROM`): one at a time; a second press on a waiting job is refused with the reason; stopping the search, skipping it, "Stop waiting" or handing off another job ends the wait (`report()` returns `stop` = `stopped` / `handoff:gave_up` / `handoff:superseded`; a worker that lost the job gets `not_holder`).
 - `find_items(owner, text)` + `skip_item(owner, item_id, via)`: one owner-scoped resolver behind the chat's "skip <job>" and Telegram's `skip-by-text`; a skip is a rejection "Skipped by you (...)" that Start and Re-score never bring back; an applied job is refused.
-- Logs the twin uploads (`LOG_KINDS`, 17 kinds): worker, engine, chromium, stagehand, llm*, models*, graph, events, telegram, tailscale, all, answers, answers_json, improve, improve_jobs, cost*, candidate (`*` = computed on the server from the meter: `COMPUTED_LOGS`). `candidate` is the candidate.md the twin uses right now, downloaded as `candidate-<ts>.md`.
+- Logs the twin uploads (`LOG_KINDS`, 21 kinds): worker, engine, chromium, stagehand, llm*, models*, graph, events, telegram, tailscale, all, answers, answers_json, improve, improve_jobs, cost*, alt_email*, whyno*, people*, failures, candidate (`*` = computed on the server: `COMPUTED_LOGS`). `candidate` is the candidate.md the twin uses right now, downloaded as `candidate-<ts>.md`.
 - Restart requests: `POST /api/autopilot/restart {"what": "worker"|"browser"|"all"}` (his account) stores ONE pending request; `GET /api/autopilot/pool/desired` carries `restart:{id,what}`; the host agent answers `POST /api/autopilot/pool/restarted {id,ok,out}`.
 
 ### 4.2 The worker (`agent/autopilot_worker.py`, LangGraph + SqliteSaver checkpoint `out/autopilot_graph.sqlite`)
@@ -206,8 +208,17 @@ Measured with `authz_audit.iter_api_routes(main.app)` -> **102 routes** (`/api/*
 - First statement of every pass: `learn_sync()` (push + pull of learned answers), then the claim.
 - `board_redirect()` / `BOARD_HOSTS`: a job that lives only on a board (Jobicy, Himalayas, Indeed sign-in, ...) is never signed into or applied on; the employer's own posting is resolved first (`resolve.py` index, then a DuckDuckGo X-ray that counts a hit only if the page names the company and every word of the title).
 - `apply_chrome_route()`: writes `out/route/chrome_proxy`; `run-chrome.sh` relaunches Chrome with `--proxy-server` (Tailscale) when the route is `home`.
-- `upload_logs()` sends 14 kinds (`UPLOAD_KINDS`); slots upload none.
+- `upload_logs()` sends 15 kinds (`UPLOAD_KINDS`); slots upload none.
 - Slot mode (`JHW_SLOT`): no Telegram, no home IP, no log upload, kit-written candidate.md, a different owner in the same container -> refused and the worker exits.
+
+- `letters()` (claim phase `mail`): one job's emails, without the graph and without a browser. `flows/gone.py` answers "is there still a job behind this link" at fetch and right before the form; `POST worker/gone` -> letters or rejected.
+
+### 4.2b The letters (26-27 Dec 2026)
+
+- `mailapply.py`: from his Gmail mailbox, his account only; up to 4 letters a job (jobs@/info@ or the posting's address, VP or Head, HR, manager); `AUTOPILOT_EMAIL_DAY_MAX` 1900 mails in 24 h.
+- `mailrun.py`: the queue (`mail_run` in `autopilot.sqlite`), one job at a time, `GAP_S` 15 s apart; `autopilot.may_mail()` is asked before every letter.
+- `flows/people_graph.py`: a second LangGraph, `remembered -> own_pages -> web -> prove -> (web again, `JHW_PEOPLE_ROUNDS` 3) -> classic -> address`. A model is not a proof.
+- `people_search.py`: DigitalOcean's `web_search` tool (Exa), $10 per 1,000 searches, `JHW_PEOPLE_DAILY_SEARCHES` 1000, 30 days of memory per company, country and field.
 
 ### 4.3 The apply engine (`agent/agent.py` -> drivers), routing order (read from `agent.py` around lines 545-760)
 
@@ -251,6 +262,7 @@ ATS-specific modules in `agent/flows` (56 files): ashby, greenhouse, icims, work
 |---|---|---|
 | Telegram | `jhw-ap-bot` (`agent/jhw_bot.py`) relays engine questions from `out/asks/*.json`, rewrites them in plain words (a model may rephrase, never answer), takes files as answers (`docstore`), commands `next/skip/stop/pause`, `/password`, standing rules, and "reject <job>" -> `POST /api/autopilot/worker/skip-by-text` | `jhw_bot.py` |
 | ask bridge | `agent/ask.py`, `JHW_ASK_CHANNEL=bridge`, one open question at a time; late answers kept for the re-ask (`JHW_LATE_S` 1800 s) | `ask.py`, `jhw_bot.py` |
+| two windows | `jhw_bot.site_loop()` syncs with `/api/electronic-chat/bot/sync` every 3 s: a message from the site runs through the same `on_text()` as Telegram, and everything Telegram shows stands in the site chat; bot silent for `BOT_ALIVE_S` 30 s -> the site answers by itself | `jhw_bot.py`, `electronic_chat.py` |
 | web chat | `agent/flows/web_ask.py` relays the same ask files to `/api/electronic-chat/worker/ask` every 5 s; first answer (web or Telegram) wins | `web_ask.py`, `electronic_chat.py` |
 | Electronic chat | history stored per user on the server (`CHAT_CAP` 500 messages) so PC and phone show one conversation; deterministic actions BEFORE any model ("skip/reject/don't apply <job>", pause, resume, stop); `CLAIM_RX` rewrites a model reply that claims an action when none ran | `electronic_chat.py` |
 | live browser | `/novnc/live` -> his noVNC or his slot's; "Finish it myself", "I submitted it", "Give up", "Stop waiting" | `novnc.py`, `Scout.jsx` |
@@ -292,7 +304,7 @@ web onboarding / chat answer -> profiles.learn (source 'onboarding' / 'web')
 | provider | DigitalOcean Serverless Inference (OpenAI-compatible) | `llm.py`, `proxy.py` |
 | tailor chain (4 vendors) | `deepseek-v4.1-flash-1214`, `mistral-3-14B`, `openai-gpt-oss-120b`, `kimi-k2.6` | `resume_consensus.CHAIN` |
 | retired, data | `deepseek-3.2` (23 Nov), `gemma-4-31B-it`, `llama-4-maverick` (9 Nov) | `resume_consensus.RETIRED_MODELS`, `tests/test_model_chain.py` |
-| roles | answer / driver / extract / content / chat = deepseek-v4.1-flash-1214; extract_fb / content_fb / fast = mistral-3-14B; vision, form (the form agent), fast2 = nemotron-3.5-super-vl; speak = kimi-k2.6 | `llm.py` role table |
+| roles | answer / driver / extract / content / chat / fast / search = deepseek-v4.1-flash-1214; answer2 / driver2 / extract_fb / content_fb = mistral-3-14B; vision, form (the form agent), fast2, search2 = nemotron-3.5-super-vl; answer3 / driver3 / search3 / confirm / speak = kimi-k2.6 | `llm.py` role table |
 | qualifier | title veto + keyword gate (free), then votes: deepseek first, mistral, kimi on a split; 2 yes win, 2 no reject, one model never decides alone; bar `AUTOPILOT_MIN_SCORE` 6, `AUTOPILOT_TECH_MIN_SCORE` 5 for a technical title | `qualify.py::decide` |
 | release gate panel | 2 soldiers (deepseek, mistral) + 2 auditors (gpt-oss-120b, kimi); advisory; HALTS a green gate only when >= 2 dissent incl. >= 1 NO-GO; `OVERRIDE_PANEL=1` | `deploy/stagegate/quorum.py::decide_from_verdict` |
 
@@ -309,7 +321,7 @@ web onboarding / chat answer -> profiles.learn (source 'onboarding' / 'web')
 ### 5.2 The wallet (`llm_meter.py`)
 
 - Gated BEFORE the call, recorded after, at four chokepoints: `llm.chat`, `llm.complete`, `qwen.chat_stream`, `proxy.chat_completions` (`tests/test_security_console.py`).
-- Caps (code defaults): `JHW_DAILY_USD` 34.00 global (his `JHW_AUTOPILOT_DAILY_USD` 10.00; a pool user's Electronic work `JHW_ELECTRONIC_DAILY_USD` 5.00 and 450 calls/h); `JHW_USER_DAILY_USD` 0.75 per user; `JHW_USER_CALLS_PER_HOUR` 120; his account and the twin's proxy calls `JHW_AUTOPILOT_CALLS_PER_HOUR` 1500 and the whole $10; unknown tokens charged `JHW_UNKNOWN_CALL_USD` 0.01 and marked `estimated`.
+- Caps (code defaults): `JHW_DAILY_USD` 34.00 global (his `JHW_AUTOPILOT_DAILY_USD` 10.00; a pool user's Electronic work `JHW_ELECTRONIC_DAILY_USD` 5.00 and 450 calls/h); `JHW_USER_DAILY_USD` 0.75 per user; `JHW_USER_CALLS_PER_HOUR` 120; his account and the twin's proxy calls `JHW_AUTOPILOT_CALLS_PER_HOUR` 1500 and the whole $10; the people search has its own purse `JHW_PEOPLE_DAILY_USD` 14.00; unknown tokens charged `JHW_UNKNOWN_CALL_USD` 0.01 and marked `estimated`.
 - Fails OPEN on a storage fault, CLOSED on the budget; a refusal is 429 + `Retry-After`, `evt=llm_budget_refused`.
 - `spend_watch.py`: our ledger says who, DO's balance says whether; median baseline excluding today; a model seen for the first time today is itself a finding.
 
@@ -341,29 +353,29 @@ web onboarding / chat answer -> profiles.learn (source 'onboarding' / 'web')
 ### 8.0 `python ship.py` since 24 Dec 2026: the one road (`ship.py::do_road`, `deploy/pipeline/`)
 
 The PC opens a pull request, waits for the gate, merges and follows `pipeline.yml`: gate + build side by side, scan + signature,
-the twin with a reboot, the owner's yes, `ship.py --promote` (backup, pull, check, goes back by itself), `ship.py --aftercare`.
+the twin with a reboot (section 8.1, step 6 names the checks), the owner's yes, `ship.py --promote` (backup, pull, check, goes back by itself), `ship.py --aftercare`.
 Before the yes the owner's PC sends new `.env` lines and runs phase 7 below when `agent/` changed. Table: `docs/CICD.md`, part 0.
 
 ### 8.1 `python ship.py --direct` (the emergency road; every release until 24 Dec 2026), phases in order
 
-1. `1/6 TESTS` - `do_tests()`: compile (77 files named in its list), ruff F821/F811/F822, then every suite and selftest; `authz` (every non-public route 401).
+1. `1/6 TESTS` - `do_tests()`: compile (the files named in its list), ruff F821/F811/F822, then every suite and selftest; `authz` (every non-public route 401).
 2. learned answers merged into candidate.md (`learned_sync.py`), keys asked (`keyprompt.py`: Jev, Tailscale) - never under `--test`.
 3. `2a/6 TWIN LOCK` - `teamlock.TWIN_LOCK` `/opt/jobhuntwow/.staging.lock` on the TWIN, 90 min staleness, waits up to 3600 s; fails open if the twin is unreachable.
 4. `2/6 COMMIT + PUSH` (GitHub is the source of truth for code, not in the deploy path).
 5. twin snapshot BEFORE anything touches it (`autopilot_deploy.snapshot`, saved to `out/twin-before-*.txt`, gitignored).
-6. `3/6 STAGING GATE` - deploy the website to the twin, 28 checks, REBOOT (boot_id must change), the same 28 again, completeness, then the 4-model panel: **59 expected checks** = 28 + `reboot_recovery` + 28 `post_reboot_*` + 2 `evidence_complete` (`deploy/stagegate/gate.py::EXPECTED` = 28).
-7. `3b/6 STAGING GATE - AUTOPILOT` - deploy the agent stack (detached build), 15 checks (`autopilot_deploy.GATE_NAMES`), reboot, checks again.
+6. `3/6 STAGING GATE` - deploy the website to the twin, 29 checks, REBOOT (boot_id must change), the same 29 again, completeness, then the 4-model panel: **61 expected checks** = 29 + `reboot_recovery` + 29 `post_reboot_*` + 2 `evidence_complete` (`deploy/stagegate/gate.py::EXPECTED` = 29).
+7. `3b/6 STAGING GATE - AUTOPILOT` - deploy the agent stack (detached build), 16 checks (`autopilot_deploy.GATE_NAMES`), reboot, checks again.
 8. `4/6 DEPLOY WEB` - `deploy_direct.deploy()`: ONE ssh session, tarball, the image is BUILT ON THE DROPLET, `up -d --force-recreate`, Caddy block, verify. No Docker on his PC.
 9. `5/6 VERIFY` - the public site and the code inside the container; then the twin's worker must reach the released jobhw.org.
 10. `6/6 SAFE POINT` - tag, only after verification.
 
-Gate checks (website, 28): container_running, container_healthy, restart_count, no_published_ports, runs_as_nonroot, secret_not_baked_into_image, api_health, api_auth, app_served, spa_shell, spa_assets_served, html_nocache, api_404_is_json, datadir_writable, data_persists, chat_stream_delivers, job_session_minted, job_completes, job_artifacts_rendered, auditor_not_author, engine_fresh, image_is_current, frontend_fresh, events_written, probe_paths_are_refused, security_alert_fires, disk, memory.
+Gate checks (website, 29): container_running, container_healthy, restart_count, no_published_ports, runs_as_nonroot, secret_not_baked_into_image, api_health, api_auth, app_served, spa_shell, spa_assets_served, html_nocache, api_404_is_json, datadir_writable, data_persists, chat_stream_delivers, agent_proxy_path, job_session_minted, job_completes, job_artifacts_rendered, auditor_not_author, engine_fresh, image_is_current, frontend_fresh, events_written, probe_paths_are_refused, security_alert_fires, disk, memory.
 
 Gate checks (agent, 16): ap_browser_healthy, ap_stagehand_healthy, ap_worker_running, ap_bot_running, ap_no_restarts, ap_cdp_answers, ap_stagehand_health, ap_novnc_local, ap_novnc_vpc, ap_novnc_not_public, ap_worker_has_token, ap_worker_graph_builds, ap_engine_imports, ap_forms_replayed, ap_tailscale_up, ap_pool_ready.
 
 ### 8.2 The test battery
 
-- 77 files named in `do_tests()` (3 of them compile/attribute targets: `ship.py`, `jhw.py`, `deploy_direct.py`); 988 `ck(` assertion call sites across `tests/*.py` + `backend/tests/*.py` (`grep -c "^\s*ck("`) - a lower bound, not the run-time count.
+- 136 files named in `do_tests()` (3 of them compile/attribute targets: `ship.py`, `jhw.py`, `deploy_direct.py`); 2365 `ck(` assertion call sites across `tests/*.py` + `backend/tests/*.py` (`grep -c "^\s*ck("`) - a lower bound, not the run-time count.
 - Tests run offline and without Playwright on the ship machine (his `C:\Python313` has no playwright package; the gate image neither): `snapshot.restore` needs no import when a browser is injected; `test_profiles` stubs it.
 
 ### 8.3 CI (`.github/workflows`, 3 files)
@@ -375,7 +387,7 @@ Gate checks (agent, 16): ap_browser_healthy, ap_stagehand_healthy, ap_worker_run
 | `codeql.yml` | push, weekly | `analyze` |
 
 - gitleaks allowlist: 9 of at most 9 paths (`tests/test_secret_scan.py::MAX`).
-- `CLAUDE.md`: 39,951 bytes of a 40,000-byte budget (`tests/test_claude_md_size.py::BUDGET`); the history lives in `docs/decisions/`.
+- `CLAUDE.md`: 39,934 bytes of a 40,000-byte budget (`tests/test_claude_md_size.py::BUDGET`); the history lives in `docs/decisions/`.
 
 ---
 

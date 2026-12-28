@@ -240,7 +240,9 @@ text-model steps. That tells you whether Jev is actually earning its place on a 
 ### B1. Versions and where it lives
 
 - `agent/requirements.txt`: `langgraph==1.2.25`, `langgraph-checkpoint-sqlite==3.1.3` (exact pins).
-- Used ONLY on the worker: `agent/autopilot_worker.py::graph()`. The website never imports it.
+- Used ONLY on the worker: `agent/autopilot_worker.py::graph()` (one job) and, since 27 Dec 2026,
+  `agent/flows/people_graph.py` (who gets a letter; no checkpointer, a plain loop where LangGraph is missing).
+  The website never imports it.
 - CI installs just those two lines from the agent requirements (`Dockerfile.ci`), and the autopilot
   deploy gate checks that the graph compiles inside the worker image (`ap_worker_graph_builds`).
 
@@ -316,13 +318,16 @@ What each node does:
 
 | node | job | notes |
 |---|---|---|
-| `fetch` | read the posting, find the employer's apply URL | reuses `cached.jd`; notes WAF blocks and home-routing |
+| `fetch` | read the posting, find the employer's apply URL | reuses `cached.jd`; notes WAF blocks and home-routing; a dead posting (`flows/gone.py`) sets outcome `gone` |
 | `qualify` | deterministic language veto, then `POST /api/autopilot/worker/qualify` on the website (Jev + models) | `screen` phase parks a qualified job as `screened` |
 | `tailor` | `POST /api/autopilot/worker/tailor` (resume + cover letter), place the PDFs locally | reuses tailored files on a re-claim |
 | `browser_ok` | wait for Chrome's CDP (4 x 30 s) | else `failed_attempt` |
 | `apply` | the form driver (Jev intents, PlayJev, jev-step, ladder) | honours Skip/Pause; never applies on a job board |
 | `reset_browser` | restart Chrome after a failed attempt | then back to `browser_ok` |
 | `finish` | map `outcome` to a website report; screenshot + log on the card; Telegram on APPLIED only | |
+
+Since 27 Dec 2026 every tailored job gets its emails before any form opens. Those run outside this graph
+(`letters()`, claim phase `mail`), so `browser_ok -> apply -> finish` starts only when no letter can go out.
 
 ### B4. Checkpointing and resume (the reason we use LangGraph)
 

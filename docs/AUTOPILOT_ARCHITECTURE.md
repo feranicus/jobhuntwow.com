@@ -18,8 +18,9 @@ autopilot works through the results, one job at a time, around the clock:
 1. **Read** the posting.
 2. **Qualify** it against his profile.
 3. **Tailor** his resume and cover letter for it.
-4. **Apply** on the employer's own ATS in a real browser.
-5. **Record** the outcome in his Pipeline.
+4. **Email** the company and up to three people there (since 27 Dec 2026, before any form).
+5. **Apply** on the employer's own ATS in a real browser.
+6. **Record** the outcome in his Pipeline.
 
 He watches it live (noVNC), steers it from the page or from Telegram, and is messaged only when it truly
 needs him, or when an application was confirmed submitted.
@@ -48,7 +49,7 @@ The rules that decide everything else:
 | Where | What runs there | How it is released |
 |---|---|---|
 | **Production droplet 64.225.108.200** | `jhw-web` (FastAPI + React) behind the shared Caddy: Job Scout, the autopilot **control plane**, qualifier, Tailor, Pipeline, LLM proxy + budget gate, logs, noVNC proxy | `python ship.py` |
-| **Staging twin 165.245.244.174** | the release gate's copy of the website **and** the 24/7 apply agent, compose project `jhw-autopilot` (4 containers) | `python ship.py --autopilot` |
+| **Staging twin 165.245.244.174** | the release gate's copy of the website **and** the 24/7 apply agent, compose project `jhw-autopilot` (4 containers) | `python ship.py` (when `agent/` changed) |
 | **DigitalOcean Serverless Inference** | 4 models, one per vendor: `deepseek-v4.1-flash-1214`, `mistral-3-14B`, `openai-gpt-oss-120b`, `kimi-k2.6` (`backend/app/llm.py` is the one home) | - |
 | **Telegram** | his phone <-> `jhw_bot` (one poller, on the twin) | with the twin |
 
@@ -56,7 +57,7 @@ The rules that decide everything else:
 
 - If the twin crashes, reboots or is rebuilt, it costs at most one 30-minute lease. The next claim
   resumes the job at the node it was in.
-- Every model call goes through jobhw.org's metered proxy: one ledger, and a $10/day gate checked
+- Every model call goes through jobhw.org's metered proxy: one ledger, and a daily gate ($34 for the service, $10 of it his own work) checked
   *before* each call.
 
 ## 4. Components
@@ -73,7 +74,7 @@ The rules that decide everything else:
 | US rules | `usjob.py` | `is_us(location, text)`; reads `## us_presence` |
 | Posting resolver | `resolve.py` | Job board -> the same company + same title in our ATS index (exact, one match or none) |
 | Pipeline | `tracker.py` | One row per application; Applied only on the site's confirmation, with proof attached |
-| LLM proxy + budget | `proxy.py`, `llm_meter.py` | $10/day, gated before the call. Every call is recorded, failures included (models-health log) |
+| LLM proxy + budget | `proxy.py`, `llm_meter.py` | $34/day for the service, $10 for his own work, $14 for the people search; gated before the call. Every call is recorded, failures included (models-health log) |
 | Live window + logs | Scout page, `/api/autopilot/logs/<kind>` | worker, LangGraph, engine, events, chromium, stagehand, telegram, all, LLM calls, 4-models health |
 | noVNC proxy | `novnc.py` | `/novnc/live`, his account only -> the twin's VPC address. Never public |
 
@@ -191,7 +192,7 @@ The agent messages him for only three things:
 | Human check | worker `CAPTCHA` pattern | the engine's own ask/blocked lines |
 | Silence / wall | `STALL_S=420`, `APPLY_TIMEOUT_S` | no output / too long |
 | Hung Chrome | host watchdog | 3 minutes without CDP |
-| Budget | `llm_meter` | $10/day, before the call |
+| Budget | `llm_meter` | $10/day his work, $34/day the service, before the call |
 | Repeat-breaker | `llm_driver` | the same action 3x on the same page |
 
 ## 9. Security
