@@ -135,6 +135,11 @@ def _header(d: dict) -> list:
     c = _contact_line(d)
     if c:
         out.append(("contact", c))
+    r = d.get("reach") if isinstance(d.get("reach"), dict) else {}
+    if _s(r.get("line")):                      # 28 Dec 2026, as on his v5: the yellow line, then the links
+        out.append(("hilite", _s(r["line"])))
+    for label, items in r.get("links") or []:
+        out.append(("links", (_s(label), [(_s(a), _s(u)) for a, u in items if re.match(r"https://", _s(u))])))
     app = _app_line(d)
     if app:
         out.append(("app", app))
@@ -264,6 +269,8 @@ def _cover_blocks(d: dict) -> list:
         for p in paras:
             if p:
                 out.append(("p", p))
+    if _s(d.get("salary_line")):
+        out.append(("p", _s(d.get("salary_line"))))
     closing = L["closing"]          # one closing per language, as in his letters ("Kind regards,")
     out += [("spacer", ""), ("p", closing), ("lead", _name_of(d))]
     return out
@@ -354,6 +361,18 @@ def _docx_base():
     return doc
 
 
+def _link_docx(p, text: str, url: str) -> None:
+    """A real hyperlink in Word: blue, underlined, clickable."""
+    from docx.oxml import OxmlElement
+    from docx.oxml.ns import qn
+    h = OxmlElement("w:hyperlink")
+    h.set(qn("r:id"), p.part.relate_to(url, "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink", is_external=True))
+    r = p.add_run(text)
+    r.font.size, r.font.underline, r.font.color.rgb = Pt(9.5), True, RGBColor(0x1F, 0x4E, 0x9E)
+    h.append(r._r)
+    p._p.append(h)
+
+
 def _write_docx(blocks: list, path: str, photo: str = "") -> str:
     doc = _docx_base()
     if photo and os.path.isfile(photo):
@@ -384,7 +403,24 @@ def _write_docx(blocks: list, path: str, photo: str = "") -> str:
             if _s(why):
                 p.add_run(_s(why))
             continue
+        if kind == "links":
+            p = doc.add_paragraph()
+            p.paragraph_format.space_after = Pt(1)
+            p.add_run(text[0] + ": ").font.size = Pt(9.5)
+            for i, (a, u) in enumerate(text[1]):
+                if i:
+                    p.add_run(" \u00b7 ").font.size = Pt(9.5)
+                _link_docx(p, a, u)
+            continue
         text = _s(text)
+        if kind == "hilite":
+            from docx.enum.text import WD_COLOR_INDEX
+            p = doc.add_paragraph()
+            r = p.add_run(text)
+            r.bold = True
+            r.font.highlight_color = WD_COLOR_INDEX.YELLOW
+            p.paragraph_format.space_after = Pt(3)
+            continue
         if kind == "spacer":
             doc.add_paragraph("")
             continue
@@ -467,6 +503,8 @@ _PDF_STYLES = {
     "li": ParagraphStyle("li", fontName=FONT_PDF, fontSize=10, leading=13.5, spaceAfter=2),
     "app": ParagraphStyle("app", fontName=FONT_PDF_B, fontSize=10.5, leading=14, textColor="#1F364D",
                           spaceBefore=2, spaceAfter=8),
+    "hilite": ParagraphStyle("hilite", fontName=FONT_PDF_B, fontSize=10, leading=14, backColor="#FFFF00", borderPadding=(2, 3, 2, 3), spaceBefore=3, spaceAfter=6),
+    "links": ParagraphStyle("links", fontName=FONT_PDF, fontSize=9.5, leading=13, spaceAfter=1),
     "lead": ParagraphStyle("lead", fontName=FONT_PDF_B, fontSize=10, leading=13.5, spaceAfter=3),
     "num": ParagraphStyle("num", fontName=FONT_PDF, fontSize=10, leading=13.5, spaceAfter=3),
 }
@@ -537,6 +575,10 @@ def _write_pdf(blocks: list, path: str, title: str = "", photo: str = "") -> str
                 except Exception as e:
                     print("[documents] banner skipped: %s" % type(e).__name__, flush=True)
             continue
+        if kind == "links":
+            flush()
+            flow.append(Paragraph(_esc(text[0]) + ": " + " \u00b7 ".join('<a href="%s" color="#1F4E9E"><u>%s</u></a>' % (_esc(u).replace('"', "%22"), _esc(a)) for a, u in text[1]), _PDF_STYLES["links"]))
+            continue
         text = _s(text)
         if kind == "li":
             if text:
@@ -605,7 +647,8 @@ def write_all(resume: Any, cover: Any, outdir: str, photo: str = "",
     succeeded plus an 'errors' map, instead of an exception and zero files.
     """
     os.makedirs(outdir, exist_ok=True)
-    from . import names
+    from . import firsthand, names, truth
+    resume, cover = (firsthand.everywhere(x, truth.plain) for x in (resume, cover))      # stars and hashes are never printed, whoever wrote them (28 Dec 2026)
     resume, cover = names.current(resume), names.current(cover)       # no document carries an address that is gone
     n = lambda kind, ext: docnames.doc_name(kind, company, title, seq, ext)   # noqa: E731
     jobs = [

@@ -246,6 +246,19 @@
 - wants: "AI roles (AI project, product, program, strategy, transformation, solutions), innovation (cyber, AI, cloud), project or programme management, presales and sales engineering at any level from senior up, any director, head of or VP role in IT, telecom, cloud or cyber security, senior business development (director, head of, VP), telecom projects such as fibre rollout"
 - does_not_want: "very technical hands-on roles such as SRE, DevOps, software or security engineer; consultant; architect with many technical responsibilities; jobs in India, Latin America, Eastern Europe (Poland, Ukraine, Bulgaria and so on), they pay too little"
 
+## letter_header
+# HIS WORDS, 2026-12-28 - as on his v5 letter: the yellow WhatsApp line, the links and the minimum salary, printed by CODE on every resume and letter
+- whatsapp_eu: "+49 157 8554 1545"
+- whatsapp_us: "+1 302 515 7794"
+- whatsapp_il: "+972 52 298 2913"
+- portfolio: "feranicus.github.io/feranicus=https://feranicus.github.io/feranicus/"
+- references: "AWS=https://feranicus.github.io/feranicus/AWS%20Amazon%20Recommendation%20letter.pdf | Red Hat=https://feranicus.github.io/feranicus/Redhat%20Reference%20Letter.pdf | NetApp=https://feranicus.github.io/feranicus/Netapp%20reference%20recommendation%20letter.pdf | Huawei=https://feranicus.github.io/feranicus/Huawei%20Referrence%20Letter.pdf"
+- certificates: "B.Sc. diploma, Champlain College=https://feranicus.github.io/feranicus/Champlain.jpg | AWS Certified Cloud Practitioner=https://feranicus.github.io/feranicus/AWS%20Certified%20Cloud%20Practitioner%20certificate%20%281%29%20%282%29.pdf"
+- min_salary_eu_en: "Minimum salary: EUR 120,000 gross base per year."
+- min_salary_eu_de: "Mindestgehalt: 120.000 EUR brutto Grundgehalt pro Jahr."
+- min_salary_us_en: "Minimum salary: USD 130,000 gross base per year."
+- min_salary_il_en: "Minimum salary: ILS 30,000 gross per month."
+
 ## role_focus
 # HIS WORDS, 2026-12-28 - which facts lead the resume and letter for a role of that kind (backend/app/wanted.py picks them)
 - role_presales: "Presales leader and sales engineer for years: presales and sales engineering at Cogent Communications (technical owner for 12 global account managers) and leading the presales teams at Huawei."
@@ -896,6 +909,14 @@
 - Have you previously interviewed for employment with Broadcom or any of the Broadcom Inc. companies?* Select One Have you ever worked as a temporary or contract employee through a 3rd party at Broadcom :: No
 - Back to Job Posting Senior Manager, Field Kubernetes Engineering (EMEA) current step 1 of 5 My Information step 2 of 5 My Experience step 3 of 5 Application Questions step 4 of 5 Voluntary Disclosures :: Germany (+49)
 - My Experience * Indicates a required field Work Experience Add Education Add Skills Type to Add Skills Expanded Resume/CV Upload a file (5MB max)* Drop files here or Select files resume.pdf 65.06 KB S :: No Items.
+- Application question needs your answer: Have you ever been employed by Broadcom or any of the Broadcom Inc. companies?* Yes No Options: ['Have you ever been employed by Broadcom or any of the Broadcom :: No
+- Back to Job Posting Senior Manager, Field Kubernetes Engineering (EMEA) completed step 1 of 5 My Information current step 2 of 5 My Experience step 3 of 5 Application Questions step 4 of 5 Voluntary D :: No Items.
+- Application Questions * Indicates a required field Have you previously interviewed for employment with Broadcom or any of the Broadcom Inc. companies?* Select One Have you ever worked as a temporary o :: No
+- Have you previously interviewed for employment with Broadcom or any of the Broadcom Inc. companies?* Select One Have you ever worked as a temporary or contract employee through a 3rd party at Broadcom :: No
+- Back to Job Posting Senior Manager, Field Kubernetes Engineering (EMEA) current step 1 of 5 My Information step 2 of 5 My Experience step 3 of 5 Application Questions step 4 of 5 Voluntary Disclosures :: Germany (+49)
+- My Experience * Indicates a required field Work Experience Add Education Add Skills Type to Add Skills Expanded Resume/CV Upload a file (5MB max)* Drop files here or Select files resume.pdf 65.06 KB S :: No Items.
+- Application question needs your answer: Have you previously been employed by Haemonetics? CURRENT EMPLOYEES: Please apply via your internal Workday account instead.* Yes No Options: ['Have you previou :: No
+- Back to Job Posting Project Manager - BloodTrack Implementation completed step 1 of 5 My Information current step 2 of 5 My Experience step 3 of 5 Application Questions step 4 of 5 Voluntary Disclosur :: No Items.
 - Application question needs your answer: Have you ever been employed by Broadcom or any of the Broadcom Inc. companies?* Yes No Options: ['Have you ever been employed by Broadcom or any of the Broadcom :: No
 - Back to Job Posting Senior Manager, Field Kubernetes Engineering (EMEA) completed step 1 of 5 My Information current step 2 of 5 My Experience step 3 of 5 Application Questions step 4 of 5 Voluntary D :: No Items.
 - Application Questions * Indicates a required field Have you previously interviewed for employment with Broadcom or any of the Broadcom Inc. companies?* Select One Have you ever worked as a temporary o :: No
