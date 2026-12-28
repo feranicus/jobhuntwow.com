@@ -131,6 +131,10 @@ ck(LS.push_baseline(say=lines.append, poster=poster, base="https://jobhw.example
    "ship.py sends his baseline file to jobhw.org", sent and sent[0][0])
 ck(LS.push_baseline(say=lines.append, poster=poster, base="https://jobhw.example", token="t") == "unchanged" and len(sent) == 1,
    "...only when it CHANGED")
+open(os.path.join(tmpd, "baseline_resume_IL.pdf"), "wb").write(b"%PDF-1.4 other")
+ck(LS.push_baseline(say=lines.append, poster=poster, base="https://jobhw.example", token="t") == "sent" and len(sent) == 2 and sent[1][1]["country"] == "IL" and sent[0][1]["country"] == ""
+   and sent[1][1]["name"] == "baseline_resume_IL.pdf", "28 Dec 2026: the Israeli resume is pushed on its own, for Israel only", [x[1].get("country") for x in sent])
+ck(LS.push_baseline(say=lines.append, poster=poster, base="https://jobhw.example", token="t") == "unchanged" and len(sent) == 2, "...and only when it changed")
 src = open(os.path.join(ROOT, "ship.py"), encoding="utf-8").read()
 rest = src.split("def _ship_rest")[1]
 ck(rest.index("push_baseline") > rest.index("do_verify()") and rest.index("push_baseline") < rest.index("tag_known_good()"),

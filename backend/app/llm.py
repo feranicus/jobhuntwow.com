@@ -241,8 +241,10 @@ async def chat(payload: dict, *, timeout: float = 120.0) -> dict:
 
 
 async def complete(role: str, messages: list[dict], *, temperature: float = 0.3,
-                   max_tokens: int | None = None, json_mode: bool = False) -> str:
-    """Non-streaming completion for backend tasks (tailoring, extraction, field mapping)."""
+                   max_tokens: int | None = None, json_mode: bool = False, quiet: bool = False) -> str:
+    """quiet = no thinking before the answer (DigitalOcean's guide "Use Reasoning", effort none). 28 Dec 2026, his logs: kimi-k2.6 thought until its 300 tokens were used up in 190 of 190 scoring calls and never gave a score,
+    deepseek in 120 of 398. A model that does not know the setting is asked once more without it, with room to think.
+    Non-streaming completion for backend tasks (tailoring, extraction, field mapping)."""
     if not DO_KEY:
         raise RuntimeError("DO_INFERENCE_KEY is not set on the server")
     payload: dict = {
@@ -254,6 +256,8 @@ async def complete(role: str, messages: list[dict], *, temperature: float = 0.3,
         payload["max_tokens"] = max_tokens
     if json_mode:
         payload["response_format"] = {"type": "json_object"}
+    if quiet:
+        payload["reasoning_effort"] = "none"
     # THE BUDGET GATE, BEFORE THE REQUEST. Counting afterwards buys nothing: the money is spent
     # by the time the response arrives. llm_meter fails OPEN on a storage fault and CLOSED on the
     # budget, and it raises its own type so a model-failover chain cannot walk the ladder and
@@ -267,6 +271,11 @@ async def complete(role: str, messages: list[dict], *, temperature: float = 0.3,
     try:
         async with httpx.AsyncClient(timeout=120) as c:
             r = await c.post(f"{DO_BASE_URL}/chat/completions", headers=_headers(), json=payload)
+            if quiet and r.status_code in (400, 422):
+                payload.pop("reasoning_effort", None)
+                if max_tokens:
+                    payload["max_tokens"] = max(max_tokens, 2500)
+                r = await c.post(f"{DO_BASE_URL}/chat/completions", headers=_headers(), json=payload)
             r.raise_for_status()
             data = r.json()
     except Exception as e:

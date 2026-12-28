@@ -61,7 +61,7 @@ from app import rebuild as RB, tracker as TR, baseline as BL  # noqa: E402
 CARD = {"job_id": "j", "location": "Remote", "jd_url": B, "jd_text": "PM. 401(k).", "title": "PM", "employer": "Acme", "stage": "tailored"}
 TR.get = lambda jid: dict(CARD)
 TR.set_location = lambda jid, l_: CARD.update(location=l_) or True
-BL.info = lambda o: {}
+BL.info = lambda o, country="": {}
 RB.profile_for = lambda o: "- full_name: Eva Example\n"
 RB.wrong_heading = lambda *a, **k: ""
 RB._manifest = lambda o, j: {"header": {"name": "Eva Example"}, "cover_format": "top5", "cover_layout": __import__("app.electronic", fromlist=["x"]).COVER_LAYOUT, "cover_shape": "ok", **({"region_check": "ok"} if redone else {})}

@@ -263,23 +263,30 @@ def sync_documents(say=print, src: str = "", md: str = DOCS_MD, out: str = DOCS_
 
 
 def push_baseline(say=print, poster=None, base: str = "", token: str = "") -> str:
+    """The main baseline, then the one per country (28 Dec 2026): agent/userdata/baseline_resume_IL.pdf leads every job in Israel."""
+    out = _push_baseline(say, poster, base, token)
+    il = _push_baseline(say, poster, base, token, "IL")
+    return out if il in ("none", "unchanged") or out.startswith("error") else ("sent" if il == "sent" else il)
+
+
+def _push_baseline(say=print, poster=None, base: str = "", token: str = "", country: str = "") -> str:
     """HIS BASELINE RESUME (2026-12-20): agent/userdata/baseline_resume.pdf|docx|txt (gitignored - it carries his
     contact details) is pushed to jobhw.org when it CHANGED, and every tailor of his leads with it from then on.
     Returns 'sent' / 'unchanged' / 'none' / 'error: ...'. Never raises."""
     import base64
     import glob
     import hashlib
-    files = sorted(glob.glob(BASELINE_GLOB))
+    files = sorted(glob.glob(BASELINE_GLOB.replace("baseline_resume.", "baseline_resume%s." % (("_" + country) if country else ""))))
     files = [f for f in files if os.path.splitext(f)[1].lower() in (".pdf", ".docx", ".txt", ".md")]
     if not files:
         return "none"
     f = files[0]
     blob = open(f, "rb").read()
     sha = hashlib.sha256(blob).hexdigest()[:16]
-    mark = os.path.join(HERE, "out", ".baseline_pushed")
+    mark = os.path.join(HERE, "out", ".baseline_pushed" + (("_" + country) if country else ""))
     try:
         if open(mark, encoding="utf-8").read().strip() == sha:
-            say("  baseline resume: unchanged (%s) - already on jobhw.org" % os.path.basename(f))
+            say("  baseline resume%s: unchanged (%s) - already on jobhw.org" % (" for " + country if country else "", os.path.basename(f)))
             return "unchanged"
     except OSError:
         pass
@@ -288,7 +295,7 @@ def push_baseline(say=print, poster=None, base: str = "", token: str = "") -> st
         token = token or _env("AUTOPILOT_TOKEN")
         if not token:
             raise RuntimeError("no AUTOPILOT_TOKEN in .env")
-        body = json.dumps({"name": os.path.basename(f), "b64": base64.b64encode(blob).decode()}).encode()
+        body = json.dumps({"name": os.path.basename(f), "b64": base64.b64encode(blob).decode(), "country": country}).encode()
         req = urllib.request.Request(base + "/api/autopilot/worker/account-baseline", data=body, method="POST",
                                      headers={"Authorization": "Bearer " + token, "Content-Type": "application/json"})
         with (poster or urllib.request.urlopen)(req, timeout=60) as r:
@@ -296,8 +303,8 @@ def push_baseline(say=print, poster=None, base: str = "", token: str = "") -> st
         os.makedirs(os.path.dirname(mark), exist_ok=True)
         open(mark, "w", encoding="utf-8").write(sha)
         roles = sorted({str(v.get("roles")) for v in d.values() if isinstance(v, dict)})
-        say("  baseline resume: %s sent to jobhw.org (%s role(s) read) - every unsent card is rebuilt from it"
-            % (os.path.basename(f), "/".join(roles) or "?"))
+        say("  baseline resume%s: %s sent to jobhw.org (%s role(s) read) - every unsent card is rebuilt from it"
+            % (" for " + country if country else "", os.path.basename(f), "/".join(roles) or "?"))
         return "sent"
     except Exception as e:
         say("  [!] baseline resume NOT sent: %s: %s - the next ship tries again" % (type(e).__name__, str(e)[:160]))

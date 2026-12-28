@@ -502,6 +502,9 @@ function AutopilotPanel({ runId, count, sourcesButton }) {
             <b>Applying: {txt(camp.query) || "search"} <span className="tag">{txt(camp.state)}</span>{active ? " · working" : ""}</b>
             <span className="page-sub" style={{ margin: 0 }}>{pct}% · scored {scored} of {total} · waiting to apply {Number(cnt.qualified) || 0} · {done} of {total} finished · applied {Number(cnt.applied) || 0} · rejected {Number(cnt.rejected) || 0} · on hold {Number(cnt.hold) || 0} · needs you {Number(cnt.needs_human) || 0} · failed {Number(cnt.failed) || 0}</span>
           </div>
+          {/* WHY 139 OF 294 (2026-12-28): where every found job went */}
+          {camp.found && <p className="page-sub" style={{ margin: "4px 0" }}><b>{Number(camp.found.all) || 0} found</b>: {Number(camp.found.new) || 0} new, {Number(camp.found.again) || 0} tried again,
+            {" "}{Number(camp.found.carried) || 0} moved here from an older search, {Number(camp.found.done) || 0} already done in an earlier search{Number(camp.found.no_link) > 0 ? `, ${Number(camp.found.no_link)} without a link` : ""}{Number(camp.found.same) > 0 ? ` · ${Number(camp.found.same)} are the same job posted twice` : ""}</p>}
           <div className="bar"><div className="bar-fill" style={{ width: `${pct}%` }} /></div>
           {/* THE BASELINE OF THIS SEARCH (2026-12-13, his order): his own resume and cover letter; every
               document of this search is tailored FROM them. Also asked on Telegram when the search starts. */}
@@ -683,6 +686,30 @@ function JobDetail({ id, onBack }) {
       setTick((n) => n + 1);
     } catch (e) { setHmsg(txt(e && e.message)); }
   };
+  // SEND ALT EMAILS (2026-12-28, his order): this one job is next for its letters, before every form
+  const [ctryOpen, setCtryOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const altEmails = async () => {
+    if (!confirm(`Send alt emails for ${txt(d.title)} - ${txt(d.company)}?\n\nReal emails go out from your mailbox: the general address, VP or Head, HR and the manager, as far as they are found.`)) return;
+    setBusy(true);
+    try {
+      const r = await postJSON("/api/autopilot/item/" + encodeURIComponent(id) + "/letters", {});
+      setHmsg(r.ok ? "Alt emails: this job is next. " + (txt(r.why) ? "Waiting: " + txt(r.why) : "Every letter shows up below, usually within a few minutes.") : txt(r.why || r.detail || "refused"));
+      setTick((n) => n + 1);
+    } catch (e) { setHmsg(txt(e && e.message)); }
+    setBusy(false);
+  };
+  // WRONG COUNTRY RESUME (2026-12-28, his order): he names the country, it is learned, both documents are written again
+  const rightCountry = async (c) => {
+    setBusy(true);
+    try {
+      const r = await postJSON("/api/autopilot/item/" + encodeURIComponent(id) + "/country", { country: c });
+      setHmsg(txt(r.ok ? r.note : (r.why || r.detail || "refused")));
+      if (r.ok) setCtryOpen(false);
+      setTick((n) => n + 1);
+    } catch (e) { setHmsg(txt(e && e.message)); }
+    setBusy(false);
+  };
   if (!d) return <div className="card" style={{ marginTop: 8 }}>loading the job…</div>;
   if (!d.known) return (
     <div className="card" style={{ marginTop: 8 }}>
@@ -741,12 +768,25 @@ function JobDetail({ id, onBack }) {
         {!(txt(d.state) === "rejected" && txt(d.why).startsWith("Rejected by you")) && !rejOpen &&
           <button className="btn sm ghost" style={{ color: "#c0392b" }} title="you decided against this job (or the employer said no) - asks why, then rejects it here and on your Pipeline"
             onClick={() => setRejOpen(true)}>I rejected it myself</button>}
+        <button className="btn sm" disabled={busy} title="looks up the company's people and sends resume and cover letter by email now, for this job only"
+          onClick={altEmails}>Send alt emails</button>
+        {!ctryOpen && <button className="btn sm ghost" disabled={busy} title="the resume and cover letter were written for the wrong country: choose the right one, both are written again"
+          onClick={() => setCtryOpen(true)}>Wrong country resume</button>}
         {/* THE SAME JOB ON THE BOARD (2026-12-25, his order): in every state, also after a rejection */}
         {txt(d.job_id)
           ? <a className="btn sm ghost" href={"/pipeline?job=" + encodeURIComponent(txt(d.job_id))} title="opens this job's card in the Pipeline">Job in Pipeline</a>
           : <span className="page-sub" style={{ margin: 0 }}>no Pipeline card yet (it gets one when its documents are made)</span>}
         {hmsg && <span className="page-sub" style={{ margin: 0 }}>{hmsg}</span>}
       </div>
+      {d.country && <div className="page-sub" style={{ margin: "4px 0" }}>Country of this job: <b>{txt(d.country.label)}</b>{txt(d.country.by) === "you" ? " (you chose it)" : ""}
+        {txt(d.country.papers) ? ` · resume and cover letter are written for ${txt(d.country.papers)}` : ""}</div>}
+      {ctryOpen && (
+        <div className="row" style={{ gap: 6, flexWrap: "wrap", alignItems: "center", margin: "4px 0 8px" }}>
+          <span className="page-sub" style={{ margin: 0 }}>Which country is right?</span>
+          {[["US", "USA"], ["CA", "Canada"], ["DE", "Germany (in German)"], ["EU", "Germany / EU (in English)"], ["IL", "Israel"], ["UK", "United Kingdom"]].map(([k, label]) => (
+            <button key={k} className="btn sm" disabled={busy} onClick={() => rightCountry(k)}>{label}</button>))}
+          <button className="btn sm ghost" onClick={() => setCtryOpen(false)}>Cancel</button>
+        </div>)}
       {rejOpen && (
         <div className="row" style={{ gap: 6, flexWrap: "wrap", alignItems: "center", margin: "4px 0 8px" }}>
           <span className="page-sub" style={{ margin: 0 }}>Why reject it?</span>

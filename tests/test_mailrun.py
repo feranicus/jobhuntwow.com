@@ -246,6 +246,33 @@ ck(it.get("phase") == "apply", "Google's daily limit: the letters wait, the form
 MA.DAY_MAX = keep
 ck(step(False)[0].get("phase") != "mail", "an older worker is never given a letters job")
 
+print("[5b] his button Send alt emails on one job (28 Dec 2026)")
+job9("wait1")
+job9("press", "applied")
+with ap._lock, ap._con() as c:
+    c.execute("UPDATE items SET why='Submit was clicked, no confirmation' WHERE id='press'")
+    c.execute("INSERT INTO items(id, campaign, owner, url, title, company, state, updated, created, attempts) VALUES ('q9', 'c9', ?, 'https://q9.test', 'PM', 'Q9', 'queued', 1, 1, 0)", (ME,))
+keep_, w._pressed_submit = w._pressed_submit, lambda i: i == "press"
+n_ = len(box)
+MR.GAP_S = 999
+ck(not MR.one("other@example.org", "press")["ok"] and not MR.one(ME, "nope")["ok"], "only his own jobs")
+r_ = MR.one(ME, "press")
+ck(r_["ok"], "the button takes a submitted job without a confirmation", r_)
+it, _ = step()
+ck((it.get("id"), it.get("phase"), it.get("his")) == ("press", "mail", True), "that one job is next: before the scoring of others and without the pause between two letters", (it.get("id"), it.get("phase")))
+w.letters(it)
+ck(len(box) > n_ and any("press" in str(m["To"]) for m in box[n_:]) and ap.item_owner("press")["state"] == "applied", "its letters are out, although Submit was pressed; the job stays applied", [str(m["To"]) for m in box[n_:]])
+n_ = len(box)
+st_, why_ = w.by_email(dict(ap.item_owner("press")), "stuck", "x", "jd", "https://x.test")
+ck(len(box) == n_, "without his click a pressed Submit still stops every letter")
+job9("tech2", "qualified", json.dumps({"verdict": "rejected", "why": "Too technical", "votes": [{"model": "a", "score": 2, "why": "Too technical"}]}))
+ck("not qualified" in MR.one(ME, "tech2")["why"] and "No email" in MR.one(ME, "tech2")["why"], "a job that does not fit is refused with the reason")
+job9("nop", jid="") if "jid" in job9.__code__.co_varnames else None
+w._pressed_submit, MR.GAP_S = keep_, 0
+with ap._lock, ap._con() as c:
+    ck(not str((MR.view(c, ME) or {}).get("run", "")).startswith("his"), "the numbers of a big run are not replaced by one click")
+    c.execute("DELETE FROM items WHERE id IN ('q9', 'wait1', 'press', 'tech2', 'nop')")
+
 print("[6] no letter for a job that is not qualified NOW")
 bad_ = json.dumps({"verdict": "rejected", "why": "Too technical", "votes": [{"model": "a", "score": 2, "why": "Too technical"}]})
 for i_, sc_, st_, word in (("tech", bad_, "qualified", "not qualified (Too technical"), ("dis", NONE, "hold", "not qualified"), ("unscored", "", "qualified", "no verdict yet"), ("rejd", GOOD, "rejected", "is rejected")):

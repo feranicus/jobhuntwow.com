@@ -39,6 +39,7 @@ import known as K  # noqa: E402
 from app import names as N  # noqa: E402
 GONE, NOW = next(iter(N.RETIRED_SITES.items()))
 ck(K.RETIRED_SITES == N.RETIRED_SITES, "the agent and the website replace the same addresses")
+ck(N.current("%s (formerly %s), a SaaS" % (NOW, GONE)) == K.fresh("%s (formerly %s), a SaaS" % (NOW, GONE)) == NOW + ", a SaaS", "his new CV says \"formerly\": the bracket goes, it never reads \"formerly\" the new name")
 ck(N.current({"a": ["https://%s/x" % GONE, "www.%s" % GONE.upper()], "b": 3}) == {"a": ["https://%s/x" % NOW, NOW], "b": 3}, "inside lists and records too")
 ck(N.current("CyberGod LLC, not%s" % GONE) == "CyberGod LLC, not%s" % GONE, "the company's name is not an address")
 cand = rd("agent", "userdata", "candidate.md")

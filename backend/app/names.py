@@ -6,13 +6,14 @@ The company name "CyberGod LLC" is not a web address and stays."""
 import re
 
 RETIRED_SITES = {"cybergod.ai": "herkos.net", "itzen.ai": "herkos.net"}      # both dead, his words of 25 Dec 2026
+_FORMER = re.compile(r"(?i)\s*\((formerly|früher|ehemals|previously)\s+(www\.)?(%s)\)" % "|".join(re.escape(k) for k in RETIRED_SITES))      # "herkos.net (formerly cybergod.ai)", his CV of 28 Dec: the bracket goes, or it reads "formerly herkos.net"
 _RX = re.compile(r"(?i)\b(www\.)?(%s)\b" % "|".join(re.escape(k) for k in RETIRED_SITES))
 
 
 def current(x):
     """PURE. The same value with every retired address replaced, inside lists and dicts too. File paths and e-mails are left alone."""
     if isinstance(x, str):
-        return _RX.sub(lambda m: RETIRED_SITES[m.group(2).lower()], x)
+        return _RX.sub(lambda m: RETIRED_SITES[m.group(2).lower()], _FORMER.sub("", x))
     if isinstance(x, dict):
         return {k: current(v) for k, v in x.items()}
     if isinstance(x, (list, tuple)):

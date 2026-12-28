@@ -41,7 +41,8 @@ SKIP_BELOW = int(os.getenv("AUTOPILOT_SKIP_BELOW", "4"))
 # so mistral-3-14B screened every posting and its single low score ended the job. Measured that night:
 # every one-call rejection took ~1 s, i.e. mistral alone, and several were plainly his field.
 # Now the strongest instruct model judges first; mistral is the second opinion; kimi breaks a tie.
-ROLES = ("answer", "answer2", "answer3")
+ROLES = ("answer", "answer2", "answer3", "fast2")          # fast2 = nemotron, a model he already has: asked only when the first three gave no verdict (28 Dec 2026)
+QUIET = ("answer", "answer3", "fast2")                     # these think first; mistral-3-14B does not
 
 # Titles that are not his field however the rest reads. Lowercase substrings; extend in one place.
 TITLE_VETO = [
@@ -182,6 +183,17 @@ def parse_vote(text: str):
         return None, "unparseable score"
 
 
+def settle(votes: list, tech_title: bool = False, bar: int | None = None) -> dict:
+    """PURE. Every model was asked and it is still one against one: the average decides, never "on hold" (28 Dec 2026, his words: "those shouldn't happen at all"). {} when fewer than two answered: then nobody decided anything."""
+    if bar is None:
+        bar = TECH_MIN_SCORE if tech_title else MIN_SCORE
+    s = [x for _, x, _ in votes if x is not None]
+    if len(s) < 2:
+        return {}
+    avg = sum(s) / len(s)
+    return {"verdict": "qualified" if avg >= bar else "rejected", "rule": "a tie: the average of %d models is %.1f, the bar is %d" % (len(s), avg, bar)}
+
+
 def decide(votes: list, tech_title: bool = False, bar: int | None = None) -> dict:
     """votes: [(model, score|None, why)] -> the DETERMINISTIC verdict. PURE.
     NO MODEL REJECTS ALONE (v3): a rejection needs two models below the bar. A title that names
@@ -232,7 +244,7 @@ def short_why(verdict: str, rule: str, votes: list, veto: str = "", no_tech: boo
 
 ALLOWANCE_HOLD = "AI allowance reached - continues by itself"
 # holds that are about OUR capacity, not the job: re-queued by themselves (autopilot.claim)
-RETRY_ITSELF = ("Models unavailable", ALLOWANCE_HOLD)
+RETRY_ITSELF = ("Models unavailable", "Models disagree", ALLOWANCE_HOLD)      # "disagree" is not a verdict any more: the old ones are scored again
 
 
 def engagement_of(title: str, jd: str) -> dict:
@@ -299,7 +311,7 @@ async def qualify(title: str, company: str, jd: str, profile: str, ask=None, jev
         async def ask(role, messages):
             # kimi refuses any temperature but its own (the gateway names 0.6) - asking anyway is a 400
             t = 0.6 if role == "answer3" else 0.1
-            return await llm.complete(role, messages, temperature=t, max_tokens=300)
+            return await llm.complete(role, messages, temperature=t, max_tokens=700, quiet=role in QUIET)
     msgs = _vote_prompt(title, company, jd, profile, eng)
     if (lessons or {}).get("block"):
         msgs[0]["content"] += lessons["block"]     # the models see his own rejections, in his words
@@ -324,10 +336,14 @@ async def qualify(title: str, company: str, jd: str, profile: str, ask=None, jev
             s, why = parse_vote(await ask(role, msgs))
         except Exception as e:
             s, why = None, "%s: %s" % (type(e).__name__, str(e)[:120])
+        if s is None:                                          # which model gave no score, and why: "Models down" alone could not be repaired
+            print(json.dumps({"service": "jhw-web", "evt": "vote_empty", "role": role, "why": str(why)[:140]}), flush=True)
         votes.append((role, s, why))
         if decide(votes, tech, bar)["verdict"] in ("qualified", "rejected"):
             break                                  # two agreeing models end it
     d = decide(votes, tech, bar)
+    if d["verdict"] == "hold":
+        d = settle(votes, tech, bar) or d
     why = short_why(d["verdict"], d["rule"], votes)
     # SAY WHICH WALL (2026-12-15): a call the budget gate refused never reached a model, so 'Models
     # unavailable' was a lie that sent the operator to the wrong place. It is the allowance, and it says so.

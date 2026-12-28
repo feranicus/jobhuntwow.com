@@ -86,11 +86,10 @@
       SD-WAN, rollout, lifecycle management and observability. New database software development programme for
       50 million subscribers at a major telecommunications provider: functional and technical specification,
       cross- functional streams across data modelling, OSS, CI/CD and migration, delivered to go-live.
-      herkos.net, AI attack-surface management and EU compliance SaaS in production: one input, a company name,
-      returns a board-grade cyber risk package with zero packets sent to the target. Passive reconnaissance:
-      Shodan, Censys, certificate transparency, BGP and passive DNS; risk priced in euros with FAIR; MITRE
-      ATT&CK mapping; automated NIS2, Cyber Resilience Act and EU AI Act assessment. Four LLMs, three voting,
-      one cross-vendor auditor; Python, FastAPI, React, PostgreSQL, Docker; EU-hosted, GDPR-compliant.
+      herkos.net, AI attack-surface management and EU compliance SaaS in production: a company name in, a
+      board-grade cyber risk package out, zero packets to the target; risk priced with FAIR; NIS2, CRA and EU AI
+      Act checks. jobhw.org: 24/7 AI job-application agent on LangGraph, Playwright and Stagehand; six
+      serverless models by API, from DeepSeek to Kimi; Python, React.
 - work_2:
     title: "Senior Customer Solutions Manager, Telecom"
     company: Amazon Web Services (AWS)
@@ -121,11 +120,11 @@
       OpenShift Kubernetes and IT clouds, including the OpenStack private clouds behind the EPC core and IMS
       voice.
 - work_5:
-    title: "Director, Sales and Business Development, Public Cloud EMEA"
+    title: "Business Development Manager"
     company: Canonical Ltd
     currently_work_here: false
     from_year: 2016
-    to_year: "2019"
+    to_year: "2018"
     description: >-
       Ubuntu cloud line across EMEA: NFV, private and public cloud, containers, PaaS, OpenStack and Kubernetes.
       Displaced Cisco, VMware and NetApp at a national defence ministry and a defence radar manufacturer, both
@@ -214,8 +213,8 @@
                                          # company's state; the cover letter says plainly he works from Europe via B2B
 - us_requires_visa_sponsorship: "No"     # ALWAYS No - he will not work FROM the US
 - us_authorized_to_work_in_us: "No"      # as written in work_authorization; he works remotely from Europe
-# HIS WORDS, 2026-12-19 - printed by CODE as its own paragraph in EVERY cover letter for a US or CANADIAN job
-- us_cover_letter_note: "I have a US-based company, CyberGod LLC, registered in Delaware (16192 Coastal Highway, Lewes, DE 19958), and I have worked for many US companies before, among them AWS, Red Hat and NetApp, all Gartner Magic Quadrant leaders. I am based in Europe, in Germany, and work as a freelancer on a B2B contract basis, providing my services through CyberGod LLC. I can easily work US or Canadian hours. I am not based in the US and do not hold a US visa, and I do not need one: I have been working as a freelancer since 2019."
+# HIS WORDS, 2026-12-28 (his letter "Working with US companies (B2B)") - printed by CODE as its own paragraph in EVERY cover letter for a US or CANADIAN job
+- us_cover_letter_note: "I provide my services through my US company, CyberGod LLC, registered in Delaware (16192 Coastal Highway, Lewes, DE 19958), on a B2B contract basis. Your company would engage CyberGod LLC as an independent contractor under a standard Master Services Agreement and Statement of Work, which requires no visa sponsorship, no relocation and no US payroll on your side. I am based in Germany and available during US and Canadian business hours. I have been employed by leading US technology companies while based in Europe: AWS, Red Hat and NetApp, each a Gartner Magic Quadrant leader in its field."
 
 ## b2b_presence
 # HIS WORDS, 2026-12-26 - printed by CODE as its own paragraph in every cover letter for a job in the UK or another country outside the EU
@@ -238,6 +237,8 @@
 - il_authorized_to_work: "Yes"             # Israeli citizen
 - il_requires_visa_sponsorship: "No"
 - il_residence_answer: Ashdod, Israel
+# HIS WORDS, 2026-12-28 (his Israeli CV) - printed by CODE as its own paragraph in every English cover letter for a job in Israel
+- il_cover_letter_note: "I returned to Israel after 16 years in Germany. I am an Israeli citizen, so no visa or work permit is needed on your side."
 
 ## job_focus
 # HIS WORDS, 2026-12-26 - put in front of every model that scores a job for him
@@ -591,6 +592,66 @@
 - Application question needs your answer: Have you previously worked for SailPoint?* Yes No Options: ['Have you previously worked for SailPoint?*', 'Yes', 'No'] :: No
 - Address Line 1 * :: Hermann-J.-Bach-Weg 16
 - Zip/Postal Code * :: 61169
+- Application question needs your answer: Have you ever been employed by Broadcom or any of the Broadcom Inc. companies?* Yes No Options: ['Have you ever been employed by Broadcom or any of the Broadcom :: No
+- Back to Job Posting Senior Manager, Field Kubernetes Engineering (EMEA) completed step 1 of 5 My Information current step 2 of 5 My Experience step 3 of 5 Application Questions step 4 of 5 Voluntary D :: No Items.
+- Application Questions * Indicates a required field Have you previously interviewed for employment with Broadcom or any of the Broadcom Inc. companies?* Select One Have you ever worked as a temporary o :: No
+- Have you previously interviewed for employment with Broadcom or any of the Broadcom Inc. companies?* Select One Have you ever worked as a temporary or contract employee through a 3rd party at Broadcom :: No
+- Back to Job Posting Senior Manager, Field Kubernetes Engineering (EMEA) current step 1 of 5 My Information step 2 of 5 My Experience step 3 of 5 Application Questions step 4 of 5 Voluntary Disclosures :: Germany (+49)
+- My Experience * Indicates a required field Work Experience Add Education Add Skills Type to Add Skills Expanded Resume/CV Upload a file (5MB max)* Drop files here or Select files resume.pdf 65.06 KB S :: No Items.
+- Application question needs your answer: Have you ever been employed by Broadcom or any of the Broadcom Inc. companies?* Yes No Options: ['Have you ever been employed by Broadcom or any of the Broadcom :: No
+- Back to Job Posting Senior Manager, Field Kubernetes Engineering (EMEA) completed step 1 of 5 My Information current step 2 of 5 My Experience step 3 of 5 Application Questions step 4 of 5 Voluntary D :: No Items.
+- Application Questions * Indicates a required field Have you previously interviewed for employment with Broadcom or any of the Broadcom Inc. companies?* Select One Have you ever worked as a temporary o :: No
+- Have you previously interviewed for employment with Broadcom or any of the Broadcom Inc. companies?* Select One Have you ever worked as a temporary or contract employee through a 3rd party at Broadcom :: No
+- Back to Job Posting Senior Manager, Field Kubernetes Engineering (EMEA) current step 1 of 5 My Information step 2 of 5 My Experience step 3 of 5 Application Questions step 4 of 5 Voluntary Disclosures :: Germany (+49)
+- My Experience * Indicates a required field Work Experience Add Education Add Skills Type to Add Skills Expanded Resume/CV Upload a file (5MB max)* Drop files here or Select files resume.pdf 65.06 KB S :: No Items.
+- Application question needs your answer: Have you ever been employed by Broadcom or any of the Broadcom Inc. companies?* Yes No Options: ['Have you ever been employed by Broadcom or any of the Broadcom :: No
+- Back to Job Posting Senior Manager, Field Kubernetes Engineering (EMEA) completed step 1 of 5 My Information current step 2 of 5 My Experience step 3 of 5 Application Questions step 4 of 5 Voluntary D :: No Items.
+- Application Questions * Indicates a required field Have you previously interviewed for employment with Broadcom or any of the Broadcom Inc. companies?* Select One Have you ever worked as a temporary o :: No
+- Have you previously interviewed for employment with Broadcom or any of the Broadcom Inc. companies?* Select One Have you ever worked as a temporary or contract employee through a 3rd party at Broadcom :: No
+- Back to Job Posting Senior Manager, Field Kubernetes Engineering (EMEA) current step 1 of 5 My Information step 2 of 5 My Experience step 3 of 5 Application Questions step 4 of 5 Voluntary Disclosures :: Germany (+49)
+- My Experience * Indicates a required field Work Experience Add Education Add Skills Type to Add Skills Expanded Resume/CV Upload a file (5MB max)* Drop files here or Select files resume.pdf 65.06 KB S :: No Items.
+- Application question needs your answer: Have you ever been employed by Broadcom or any of the Broadcom Inc. companies?* Yes No Options: ['Have you ever been employed by Broadcom or any of the Broadcom :: No
+- Back to Job Posting Senior Manager, Field Kubernetes Engineering (EMEA) completed step 1 of 5 My Information current step 2 of 5 My Experience step 3 of 5 Application Questions step 4 of 5 Voluntary D :: No Items.
+- Application Questions * Indicates a required field Have you previously interviewed for employment with Broadcom or any of the Broadcom Inc. companies?* Select One Have you ever worked as a temporary o :: No
+- Have you previously interviewed for employment with Broadcom or any of the Broadcom Inc. companies?* Select One Have you ever worked as a temporary or contract employee through a 3rd party at Broadcom :: No
+- Back to Job Posting Senior Manager, Field Kubernetes Engineering (EMEA) current step 1 of 5 My Information step 2 of 5 My Experience step 3 of 5 Application Questions step 4 of 5 Voluntary Disclosures :: Germany (+49)
+- My Experience * Indicates a required field Work Experience Add Education Add Skills Type to Add Skills Expanded Resume/CV Upload a file (5MB max)* Drop files here or Select files resume.pdf 65.06 KB S :: No Items.
+- Application question needs your answer: Have you ever been employed by Broadcom or any of the Broadcom Inc. companies?* Yes No Options: ['Have you ever been employed by Broadcom or any of the Broadcom :: No
+- Back to Job Posting Senior Manager, Field Kubernetes Engineering (EMEA) completed step 1 of 5 My Information current step 2 of 5 My Experience step 3 of 5 Application Questions step 4 of 5 Voluntary D :: No Items.
+- Application Questions * Indicates a required field Have you previously interviewed for employment with Broadcom or any of the Broadcom Inc. companies?* Select One Have you ever worked as a temporary o :: No
+- Have you previously interviewed for employment with Broadcom or any of the Broadcom Inc. companies?* Select One Have you ever worked as a temporary or contract employee through a 3rd party at Broadcom :: No
+- Back to Job Posting Senior Manager, Field Kubernetes Engineering (EMEA) current step 1 of 5 My Information step 2 of 5 My Experience step 3 of 5 Application Questions step 4 of 5 Voluntary Disclosures :: Germany (+49)
+- My Experience * Indicates a required field Work Experience Add Education Add Skills Type to Add Skills Expanded Resume/CV Upload a file (5MB max)* Drop files here or Select files resume.pdf 65.06 KB S :: No Items.
+- Application question needs your answer: Have you ever been employed by Broadcom or any of the Broadcom Inc. companies?* Yes No Options: ['Have you ever been employed by Broadcom or any of the Broadcom :: No
+- Back to Job Posting Senior Manager, Field Kubernetes Engineering (EMEA) completed step 1 of 5 My Information current step 2 of 5 My Experience step 3 of 5 Application Questions step 4 of 5 Voluntary D :: No Items.
+- Application Questions * Indicates a required field Have you previously interviewed for employment with Broadcom or any of the Broadcom Inc. companies?* Select One Have you ever worked as a temporary o :: No
+- Have you previously interviewed for employment with Broadcom or any of the Broadcom Inc. companies?* Select One Have you ever worked as a temporary or contract employee through a 3rd party at Broadcom :: No
+- Back to Job Posting Senior Manager, Field Kubernetes Engineering (EMEA) current step 1 of 5 My Information step 2 of 5 My Experience step 3 of 5 Application Questions step 4 of 5 Voluntary Disclosures :: Germany (+49)
+- My Experience * Indicates a required field Work Experience Add Education Add Skills Type to Add Skills Expanded Resume/CV Upload a file (5MB max)* Drop files here or Select files resume.pdf 65.06 KB S :: No Items.
+- Application question needs your answer: Have you ever been employed by Broadcom or any of the Broadcom Inc. companies?* Yes No Options: ['Have you ever been employed by Broadcom or any of the Broadcom :: No
+- Back to Job Posting Senior Manager, Field Kubernetes Engineering (EMEA) completed step 1 of 5 My Information current step 2 of 5 My Experience step 3 of 5 Application Questions step 4 of 5 Voluntary D :: No Items.
+- Application Questions * Indicates a required field Have you previously interviewed for employment with Broadcom or any of the Broadcom Inc. companies?* Select One Have you ever worked as a temporary o :: No
+- Have you previously interviewed for employment with Broadcom or any of the Broadcom Inc. companies?* Select One Have you ever worked as a temporary or contract employee through a 3rd party at Broadcom :: No
+- Back to Job Posting Senior Manager, Field Kubernetes Engineering (EMEA) current step 1 of 5 My Information step 2 of 5 My Experience step 3 of 5 Application Questions step 4 of 5 Voluntary Disclosures :: Germany (+49)
+- My Experience * Indicates a required field Work Experience Add Education Add Skills Type to Add Skills Expanded Resume/CV Upload a file (5MB max)* Drop files here or Select files resume.pdf 65.06 KB S :: No Items.
+- Application question needs your answer: Have you ever been employed by Broadcom or any of the Broadcom Inc. companies?* Yes No Options: ['Have you ever been employed by Broadcom or any of the Broadcom :: No
+- Back to Job Posting Senior Manager, Field Kubernetes Engineering (EMEA) completed step 1 of 5 My Information current step 2 of 5 My Experience step 3 of 5 Application Questions step 4 of 5 Voluntary D :: No Items.
+- Application Questions * Indicates a required field Have you previously interviewed for employment with Broadcom or any of the Broadcom Inc. companies?* Select One Have you ever worked as a temporary o :: No
+- Have you previously interviewed for employment with Broadcom or any of the Broadcom Inc. companies?* Select One Have you ever worked as a temporary or contract employee through a 3rd party at Broadcom :: No
+- Back to Job Posting Senior Manager, Field Kubernetes Engineering (EMEA) current step 1 of 5 My Information step 2 of 5 My Experience step 3 of 5 Application Questions step 4 of 5 Voluntary Disclosures :: Germany (+49)
+- My Experience * Indicates a required field Work Experience Add Education Add Skills Type to Add Skills Expanded Resume/CV Upload a file (5MB max)* Drop files here or Select files resume.pdf 65.06 KB S :: No Items.
+- Application question needs your answer: Have you ever been employed by Broadcom or any of the Broadcom Inc. companies?* Yes No Options: ['Have you ever been employed by Broadcom or any of the Broadcom :: No
+- Back to Job Posting Senior Manager, Field Kubernetes Engineering (EMEA) completed step 1 of 5 My Information current step 2 of 5 My Experience step 3 of 5 Application Questions step 4 of 5 Voluntary D :: No Items.
+- Application Questions * Indicates a required field Have you previously interviewed for employment with Broadcom or any of the Broadcom Inc. companies?* Select One Have you ever worked as a temporary o :: No
+- Have you previously interviewed for employment with Broadcom or any of the Broadcom Inc. companies?* Select One Have you ever worked as a temporary or contract employee through a 3rd party at Broadcom :: No
+- Back to Job Posting Senior Manager, Field Kubernetes Engineering (EMEA) current step 1 of 5 My Information step 2 of 5 My Experience step 3 of 5 Application Questions step 4 of 5 Voluntary Disclosures :: Germany (+49)
+- My Experience * Indicates a required field Work Experience Add Education Add Skills Type to Add Skills Expanded Resume/CV Upload a file (5MB max)* Drop files here or Select files resume.pdf 65.06 KB S :: No Items.
+- Application question needs your answer: Have you ever been employed by Broadcom or any of the Broadcom Inc. companies?* Yes No Options: ['Have you ever been employed by Broadcom or any of the Broadcom :: No
+- Back to Job Posting Senior Manager, Field Kubernetes Engineering (EMEA) completed step 1 of 5 My Information current step 2 of 5 My Experience step 3 of 5 Application Questions step 4 of 5 Voluntary D :: No Items.
+- Application Questions * Indicates a required field Have you previously interviewed for employment with Broadcom or any of the Broadcom Inc. companies?* Select One Have you ever worked as a temporary o :: No
+- Have you previously interviewed for employment with Broadcom or any of the Broadcom Inc. companies?* Select One Have you ever worked as a temporary or contract employee through a 3rd party at Broadcom :: No
+- Back to Job Posting Senior Manager, Field Kubernetes Engineering (EMEA) current step 1 of 5 My Information step 2 of 5 My Experience step 3 of 5 Application Questions step 4 of 5 Voluntary Disclosures :: Germany (+49)
+- My Experience * Indicates a required field Work Experience Add Education Add Skills Type to Add Skills Expanded Resume/CV Upload a file (5MB max)* Drop files here or Select files resume.pdf 65.06 KB S :: No Items.
 - Application question needs your answer: Have you ever been employed by Broadcom or any of the Broadcom Inc. companies?* Yes No Options: ['Have you ever been employed by Broadcom or any of the Broadcom :: No
 - Back to Job Posting Senior Manager, Field Kubernetes Engineering (EMEA) completed step 1 of 5 My Information current step 2 of 5 My Experience step 3 of 5 Application Questions step 4 of 5 Voluntary D :: No Items.
 - Application Questions * Indicates a required field Have you previously interviewed for employment with Broadcom or any of the Broadcom Inc. companies?* Select One Have you ever worked as a temporary o :: No
