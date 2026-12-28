@@ -246,6 +246,8 @@ def _one(item: dict, slot: str, mail=None, docs=None, now=None) -> bool:
     """The letter to one person, to the address the row stands at. The row is written before the mail leaves."""
     from . import autopilot as AP
     now = now or time.time()
+    if AP.may_mail(item):                                   # also the next address after one that came back: the job may be rejected by now
+        return False
     with AP._lock, AP._con() as c:
         _table(c)
         r = c.execute("SELECT * FROM mail_people WHERE item=? AND slot=?", (item["id"], slot)).fetchone()
@@ -284,6 +286,9 @@ def send_people(item: dict, people: list, nobody: dict, name: str = "", phone: s
     owner = str(item.get("owner") or "").lower()
     if not enabled() or not AP.is_main(owner) or not sender() or not str(name or "").strip():
         return {"sent": 0, "why": "switched off, or not his account"}
+    no = AP.may_mail(item)
+    if no:
+        return {"sent": 0, "why": no}
     with AP._lock, AP._con() as c:
         _table(c)
         g = c.execute("SELECT domain, state FROM mail_apply WHERE item=?", (item["id"],)).fetchone()
@@ -345,9 +350,9 @@ def send(item: dict, to: list, guessed: bool, name: str = "", phone: str = "", l
     if not rcpt:
         return {"ok": False, "why": "no usable address"}
     dom = rcpt[0].split("@")[1]
-    no = "" if int(item.get("handoff") or 0) else AP.his_no(item)
+    no = AP.may_mail(item)
     if no:                                                  # DevOps, SRE and a French job were mailed on 26 Dec although his rules refuse them
-        return {"ok": False, "why": "your own rule: %s" % no}
+        return {"ok": False, "why": no}
     try:
         files, man = (docs or documents)(owner, item.get("job_id") or "")
     except Exception as e:
@@ -457,7 +462,7 @@ def log_text(now=None) -> str:
         return "the mails could not be read: %s\n" % type(e).__name__
     word = {"nobody": "NOBODY FOUND", "skipped": "NOT SENT", "waiting": "WAITING", "sent": "SENT", "bounced": "CAME BACK", "failed": "REFUSED BY GMAIL", "unknown": "NOT KNOWN IF SENT", "sending": "NOT KNOWN IF SENT"}
     n = {s: sum(r["state"] == s for r in rows) for s in ("sent", "bounced")}
-    out = ["ALT EMAIL SENT: applications that went to the company by email because the form could not be sent",
+    out = ["ALT EMAIL SENT: applications that went to the company by email. Every qualified job gets its emails first, its form comes after",
            "%s UTC   sent %d, came back %d   (limit: %d in 24 hours, %s to one company)   switch: %s" % (
                t(now or time.time()), n["sent"] + n["bounced"], n["bounced"], DAY_MAX, "%d a week" % COMPANY_MAX if COMPANY_MAX else "no limit", "on" if enabled() else "OFF"), ""]
     flat = [p for v in ppl.values() for p in v]

@@ -670,7 +670,7 @@ Pipeline card.
   form, and the job continues by itself (`agent/flows/snapshot.py`).
 
 **Screen first.** Every job of a run is scored before any is tailored or applied to. Qualified jobs
-wait as `qualified` and are applied best score first.
+wait as `qualified`. Then every one of them gets its emails (jobs@/info@, VP or Head, HR, manager), and only when no email is left to send are the forms filled, best score first.
 
 **Jev.** DigitalOcean's Jev (`typesafe-jev-1.13.0`, `/v1/systemone`) needs its own model access key,
 `JEV_API_KEY`; the general DO key does not work for it.

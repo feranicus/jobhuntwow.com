@@ -15,7 +15,7 @@ import re
 import time
 import uuid
 
-GAP_S, LEASE_S, TRIES = 45, 2400, 2
+GAP_S, LEASE_S, TRIES = 15, 2400, 2
 _LEFT = re.compile(r"^(Skipped by you|Paused by you|Rejected by you|Duplicate of|Applied by you)", re.I)
 GONE = "No longer online"                              # flows/gone.py::PREFIX, the same words
 _NO_VERDICT = re.compile(r"models? (unavailable|down|disagree)|AI allowance|no quorum|only \d+ model", re.I)
@@ -148,6 +148,40 @@ def waits(c, now: float, people: bool = True) -> str:
     return MA.guess_brake(c, now)
 
 
+def first(c, rows: list, now: float) -> int:
+    """HIS ORDER OF 27 DEC: every qualified job with its papers gets its letters BEFORE a form is opened. Once per job; a job whose company already had a mail is not written to again by this."""
+    from . import autopilot as AP, mailapply as MA
+    if not MA.enabled() or not MA.sender() or not os.environ.get("GMAIL_SA_B64"):
+        return 0
+    _table(c)
+    MA._table(c)
+    n, day = 0, "first-" + time.strftime("%Y%m%d", time.gmtime(now))
+    for r in rows:
+        if not AP.is_main(r["owner"]) or not r["job_id"] or c.execute("SELECT 1 FROM mail_run WHERE item=? UNION SELECT 1 FROM mail_apply WHERE item=? AND state<>'failed'", (r["id"], r["id"])).fetchone() or AP.may_mail(dict(r)):
+            continue
+        c.execute("INSERT INTO mail_run VALUES (?,?,?,?,'waiting','',0,0,'',0)", (r["id"], str(r["owner"]).lower(), day, now))
+        AP._event(c, r["id"], r["campaign"], "ALT EMAIL: this job's letters go out now, its form comes after all letters")
+        n += 1
+    return n
+
+
+# a letter that waits: not the ones of a paused run, of a job that is no longer qualified, or (while the search for people is down) of a company that has its general mail
+_WAITING = ("m.state='waiting' AND i.state NOT IN ('working', 'rejected') AND (? OR m.item NOT IN (SELECT item FROM mail_apply WHERE state IN ('sent', 'bounced'))) "
+            "AND (m.run NOT LIKE 'first-%' OR (i.state='qualified' AND i.campaign IN (SELECT id FROM campaigns WHERE state='active')))")
+
+
+def due(c, owners, now: float) -> int:
+    """How many jobs still get letters that CAN go out now. 0 when Google's limit or the brake for guessed addresses holds them: then the forms go on meanwhile."""
+    from . import autopilot as AP, mailapply as MA, people_search as PS
+    _table(c)
+    MA._table(c)
+    if waits(c, now, people=False):
+        return 0
+    mine = None if owners is None else [str(o).lower() for o in owners]
+    rows = c.execute("SELECT i.owner, m.state FROM mail_run m JOIN items i ON i.id=m.item WHERE (" + _WAITING + ") OR (m.state='running' AND m.lease>?)", (not PS.off(c, now), now)).fetchall()
+    return sum(AP.is_main(r["owner"]) and (mine is None or r["owner"].lower() in mine) for r in rows)
+
+
 def take(c, worker: str, owners, now: float) -> dict:
     """The next job for its letters, or {}. Called inside the queue's own lock."""
     from . import autopilot as AP
@@ -159,7 +193,7 @@ def take(c, worker: str, owners, now: float) -> dict:
     from . import mailapply as MA, people_search as PS
     MA._table(c)
     off = PS.off(c, now)                       # the search for people is down: the company still gets its general mail now, only the letters to people wait
-    r = c.execute("SELECT m.item FROM mail_run m JOIN items i ON i.id=m.item WHERE m.state='waiting' AND i.state NOT IN ('working', 'rejected') AND (? OR m.item NOT IN (SELECT item FROM mail_apply WHERE state IN ('sent', 'bounced'))) ORDER BY m.ts, i.updated DESC LIMIT 1", (not off,)).fetchone()
+    r = c.execute("SELECT m.item FROM mail_run m JOIN items i ON i.id=m.item WHERE " + _WAITING + " ORDER BY m.ts, i.updated DESC LIMIT 1", (not off,)).fetchone()
     if not r or waits(c, now, people=False):
         return {}
     it = dict(c.execute("SELECT * FROM items WHERE id=?", (r["item"],)).fetchone())
@@ -212,7 +246,7 @@ def finish(worker: str, item_id: str, state: str, why: str) -> bool:
         if state == "emailed" and r["state"] in ("failed", "hold", "needs_human"):
             c.execute("UPDATE items SET state='hold', why=?, updated=? WHERE id=?", (str(why)[:500], int(now), item_id))
         AP._event(c, item_id, r["campaign"], "ALT EMAIL: finished, %d of 4 sent%s" % (n, "" if res == "sent" else ". Nothing new went out: " + res))
-    if state == "applied" and r["state"] in ("failed", "hold", "needs_human"):
+    if state == "applied" and r["state"] in ("failed", "hold", "needs_human", "qualified"):      # the posting itself names this address: that IS the application, no form as well
         AP.confirm_applied(worker, item_id, why)
     return True
 

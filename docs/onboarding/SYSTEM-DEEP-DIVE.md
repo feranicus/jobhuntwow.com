@@ -218,7 +218,7 @@ The order of work is the candidate's own process, encoded in `phase_for()` and `
  2  SCREEN   every queued job of every active run      nothing is tailored or sent while one is unscored
  3  TAILOR   every qualified job                        its Pipeline card + resume + cover letter;
                                                         rejected jobs get no card and no documents
- 4  APPLY    the tailored ones, best score first
+ 4  EMAILS   every tailored job: jobs@/info@, VP or Head, HR, manager. Then APPLY the forms, best score first
  5  IMPROVE  up to 3 rounds on an unfinished job        never one he moved on his Pipeline himself;
                                                         an unreadable tracker counts as moved
 ```
