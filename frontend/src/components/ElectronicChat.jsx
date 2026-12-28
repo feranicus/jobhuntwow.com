@@ -261,6 +261,18 @@ export default function ElectronicChat() {
     window.dispatchEvent(new CustomEvent("electronic:profile-changed"));
   }
 
+  // A TEST ACCOUNT SHOWS THE QUESTIONS AGAIN (28 Dec 2026): everything of this account's profile goes, on two clicks
+  async function startOver() {
+    if (pbusy || !window.confirm("Start again from question 1?\n\nEvery answer, rule, project and chat line of this account is deleted and its searches are paused. The jobs and documents stay.")) return;
+    setPbusy(true);
+    try {
+      profileChanged(await postJSON("/api/profile/start-over", {}));
+      setMsgs([]); lastId.current = 0; setReview(false); setEditKey(""); setPdraft("");
+      setNote("Your profile is empty again. This is question 1.");
+    } catch (e) { setNote("nothing was deleted: " + txt(e && e.message)); }
+    finally { setPbusy(false); }
+  }
+
   async function answerProfile(key, value) {
     const a = txt(value).trim();
     if (!a || pbusy) return;
@@ -406,7 +418,7 @@ export default function ElectronicChat() {
                       <div className="ec-msg me">{txt(a.answer)}</div>
                     </div>
                   ))}
-                  {profile && !profile.complete && nx && (
+                  {profile && (!profile.complete || profile.more) && nx && (
                     <div className="ec-msg bot ec-ask">
                       {nx.section && <div className="ec-sec">{txt(nx.section)}</div>}
                       <div>{txt(nx.question)}</div>
@@ -434,6 +446,10 @@ export default function ElectronicChat() {
                       <div className="ec-q">Your standing rules</div>
                       <ul>{profile.rules.map((r, i) => <li key={i}>{txt(r)}</li>)}</ul>
                     </div>
+                  )}
+                  {profile && profile.can_restart && ans.length > 0 && (
+                    <button className="ec-back" disabled={pbusy} onClick={startOver}
+                      title="a test account shows the questions from the first one again: every answer, rule, project and chat line of THIS account is deleted, its searches are paused">Start my profile again from question 1</button>
                   )}
                   {profile && !profile.complete && ans.length > 0 && (
                     <button className="ec-back" onClick={() => setReview(!review)}>{review ? "Hide my answers" : "Review my answers (" + ans.length + ")"}</button>
@@ -464,7 +480,7 @@ export default function ElectronicChat() {
                     </div>
                   ))}
                 </div>
-                {profile && !profile.complete && nx && (
+                {profile && (!profile.complete || profile.more) && nx && (
                   <div className="ec-input">
                     <input type={txt(nx.type) === "number" ? "number" : "text"} placeholder={opts.length ? "…or type your answer" : "Your answer"}
                       value={pdraft} onChange={e => setPdraft(e.target.value)}

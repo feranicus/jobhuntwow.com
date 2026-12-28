@@ -76,8 +76,9 @@ def start(owner: str, dry: bool = False) -> dict:
     """His button. -> {ok, letters, again, left, busy}; dry = only the numbers."""
     from . import autopilot as AP, mailapply as MA
     owner = str(owner or "").strip().lower()
-    if not AP.is_main(owner):
-        return {"ok": False, "why": "letters go out from his own mailbox only"}
+    from . import members as MB
+    if MB.mail_off(owner):
+        return {"ok": False, "why": MB.mail_off(owner)}
     if not MA.enabled() or not MA.sender() or not os.environ.get("GMAIL_SA_B64"):
         return {"ok": False, "why": "email applications are switched off, or the mail account is not configured"}
     p, now = plan(owner), int(time.time())
@@ -112,14 +113,15 @@ def gone(worker: str, item_id: str, why: str, job_id: str = "") -> str:
         r = dict(c.execute("SELECT * FROM items WHERE id=?", (item_id,)).fetchone())
         had = c.execute("SELECT 1 FROM mail_people WHERE item=? AND state NOT IN ('nobody', 'failed')", (item_id,)).fetchone()
     why, jid = ("%s: %s" % (GONE, why))[:400], r.get("job_id") or job_id
-    letters = AP.is_main(r["owner"]) and MA.enabled() and not had and AP.fit_of(r.get("score"), "hold", "")["verdict"] == "qualified" and _papers(r["owner"], jid) and not AP.his_no(dict(r, job_id=jid))
+    from . import members as MB
+    letters = not MB.mail_off(r["owner"]) and MA.enabled() and not had and AP.fit_of(r.get("score"), "hold", "")["verdict"] == "qualified" and _papers(r["owner"], jid) and not AP.his_no(dict(r, job_id=jid))
     with AP._lock, AP._con() as c:
         c.execute("UPDATE items SET state=?, why=?, stage='', handoff=0, lease_until=0, worker='', job_id=?, updated=? WHERE id=?", ("hold" if letters else "rejected", why, jid, int(now), item_id))
         c.execute("DELETE FROM handoffs WHERE item=?", (item_id,))
         if letters:
             c.execute("INSERT OR REPLACE INTO mail_run VALUES (?,?,'gone',?,'waiting','',0,0,'',0)", (item_id, r["owner"], now))
         AP._event(c, item_id, r["campaign"], "%s. %s" % (why, "No form is opened, the company gets your letters" if letters else "Taken off the list, no model and no form was used for it"))
-    if jid and not letters and AP.is_main(r["owner"]):
+    if jid and not letters and AP.full(r["owner"]):
         T.set_stage(jid, "rejected", note=why)
     AP._log(evt="autopilot_gone", item=item_id, letters=bool(letters))
     return "letters" if letters else "rejected"
@@ -133,7 +135,7 @@ def stop(owner: str) -> dict:
     return {"ok": True, "stopped": n}
 
 
-def waits(c, now: float, people: bool = True) -> str:
+def waits(c, now: float, people: bool = True, owner: str = "") -> str:
     """'' or why no letter goes out right now."""
     from . import mailapply as MA
     MA._table(c)
@@ -143,9 +145,12 @@ def waits(c, now: float, people: bool = True) -> str:
     no = PS.off(c, now) if people else ""
     if no:
         return no
-    if not MA._room(c, now, 5):
+    from . import members as MB
+    if owner and MB.mail_off(owner):
+        return MB.mail_off(owner)
+    if not MA._room(c, now, 5, owner):
         return "today's limit of Google is reached, it goes on by itself"
-    return MA.guess_brake(c, now)
+    return MA.guess_brake(c, now, owner)
 
 
 def first(c, rows: list, now: float) -> int:
@@ -155,9 +160,10 @@ def first(c, rows: list, now: float) -> int:
         return 0
     _table(c)
     MA._table(c)
+    from . import members as MB
     n, day = 0, "first-" + time.strftime("%Y%m%d", time.gmtime(now))
     for r in rows:
-        if not AP.is_main(r["owner"]) or not r["job_id"] or c.execute("SELECT 1 FROM mail_run WHERE item=? UNION SELECT 1 FROM mail_apply WHERE item=? AND state<>'failed'", (r["id"], r["id"])).fetchone() or AP.may_mail(dict(r)):
+        if MB.mail_off(r["owner"]) or not r["job_id"] or c.execute("SELECT 1 FROM mail_run WHERE item=? UNION SELECT 1 FROM mail_apply WHERE item=? AND state<>'failed'", (r["id"], r["id"])).fetchone() or AP.may_mail(dict(r)):
             continue
         c.execute("INSERT INTO mail_run VALUES (?,?,?,?,'waiting','',0,0,'',0)", (r["id"], str(r["owner"]).lower(), day, now))
         AP._event(c, r["id"], r["campaign"], "ALT EMAIL: this job's letters go out now, its form comes after all letters")
@@ -175,19 +181,19 @@ def due(c, owners, now: float) -> int:
     from . import autopilot as AP, mailapply as MA, people_search as PS
     _table(c)
     MA._table(c)
-    if waits(c, now, people=False):
-        return 0
     mine = None if owners is None else [str(o).lower() for o in owners]
     rows = c.execute("SELECT i.owner, m.state FROM mail_run m JOIN items i ON i.id=m.item WHERE (" + _WAITING + ") OR (m.state='running' AND m.lease>?)", (not PS.off(c, now), now)).fetchall()
-    return sum(AP.is_main(r["owner"]) and (mine is None or r["owner"].lower() in mine) for r in rows)
+    ok = {o: AP.full(o) and not waits(c, now, people=False, owner=o) for o in {r["owner"].lower() for r in rows} if mine is None or o in mine}
+    return sum(ok.get(r["owner"].lower(), False) for r in rows)
 
 
 def one(owner: str, item_id: str) -> dict:
     """HIS BUTTON "Send alt emails" on one job (28 Dec 2026): this job is next, before the scoring and before every form. Also when Submit was pressed and the site confirmed nothing: his click is the decision."""
     from . import autopilot as AP, mailapply as MA
     owner, now = str(owner or "").strip().lower(), time.time()
-    if not AP.is_main(owner):
-        return {"ok": False, "why": "letters go out from his own mailbox only"}
+    from . import members as MB
+    if MB.mail_off(owner):
+        return {"ok": False, "why": MB.mail_off(owner)}
     if not MA.enabled() or not MA.sender() or not os.environ.get("GMAIL_SA_B64"):
         return {"ok": False, "why": "email applications are switched off, or the mail account is not configured"}
     with AP._lock, AP._con() as c:
@@ -210,7 +216,7 @@ def one(owner: str, item_id: str) -> dict:
         MA._table(c)
         c.execute("INSERT OR REPLACE INTO mail_run VALUES (?,?,?,?,'waiting','',0,0,'',0)", (item_id, owner, "his-" + str(int(now)), now))
         AP._event(c, item_id, r["campaign"], "ALT EMAIL: you pressed Send alt emails, this job is next")
-        why = waits(c, now) or ("Electronic is on this job right now, its letters go out when that ends" if r["state"] == "working" else "")
+        why = waits(c, now, owner=owner) or ("Electronic is on this job right now, its letters go out when that ends" if r["state"] == "working" else "")
     return {"ok": True, "why": why}
 
 
@@ -220,16 +226,18 @@ def take(c, worker: str, owners, now: float, his: bool = False) -> dict:
     _table(c)
     c.execute("UPDATE mail_run SET state='waiting', worker='' WHERE state='running' AND lease<? AND tries<?", (now, TRIES))
     c.execute("UPDATE mail_run SET state='done', result='not finished, the worker stopped twice', done=? WHERE state='running' AND lease<?", (now, now))
-    if c.execute("SELECT 1 FROM mail_run WHERE lease>? AND state='running'", (now,)).fetchone() or (not his and (c.execute("SELECT MAX(done) FROM mail_run WHERE state='done'").fetchone()[0] or 0) > now - GAP_S):
+    mine = [str(o).lower() for o in owners] if owners is not None else [str(r[0]).lower() for r in c.execute("SELECT DISTINCT owner FROM mail_run")]      # each worker its own accounts: one person's letters never hold another's
+    who = " IN (%s)" % ",".join("?" * len(mine))
+    if not mine or c.execute("SELECT 1 FROM mail_run WHERE lease>? AND state='running' AND LOWER(owner)" + who, [now] + mine).fetchone() or (not his and (c.execute("SELECT MAX(done) FROM mail_run WHERE state='done' AND LOWER(owner)" + who, mine).fetchone()[0] or 0) > now - GAP_S):
         return {}
     from . import mailapply as MA, people_search as PS
     MA._table(c)
     off = PS.off(c, now)                       # the search for people is down: the company still gets its general mail now, only the letters to people wait
-    r = c.execute("SELECT m.item FROM mail_run m JOIN items i ON i.id=m.item WHERE " + _WAITING + (" AND m.run LIKE 'his-%'" if his else "") + " ORDER BY m.ts, i.updated DESC LIMIT 1", (not off,)).fetchone()
-    if not r or waits(c, now, people=False):
+    r = c.execute("SELECT m.item FROM mail_run m JOIN items i ON i.id=m.item WHERE " + _WAITING + " AND LOWER(i.owner)" + who + (" AND m.run LIKE 'his-%'" if his else "") + " ORDER BY m.ts, i.updated DESC LIMIT 1", [not off] + mine).fetchone()
+    if not r:
         return {}
     it = dict(c.execute("SELECT * FROM items WHERE id=?", (r["item"],)).fetchone())
-    if not AP.is_main(it["owner"]) or (owners is not None and it["owner"].lower() not in [str(o).lower() for o in owners]):
+    if not AP.full(it["owner"]) or waits(c, now, people=False, owner=it["owner"].lower()):
         return {}
     c.execute("UPDATE mail_run SET state='running', worker=?, lease=?, tries=tries+1 WHERE item=?", (str(worker)[:60], now + LEASE_S, it["id"]))
     it["his"] = str(c.execute("SELECT run FROM mail_run WHERE item=?", (it["id"],)).fetchone()[0]).startswith("his-")
@@ -294,7 +302,7 @@ def view(c, owner: str) -> dict:
     left = n.get("waiting", 0) + n.get("running", 0)
     sent = c.execute("SELECT COUNT(*) FROM mail_run WHERE owner=? AND run=? AND state='done' AND result='sent'", (owner, last["run"])).fetchone()[0]
     cur = c.execute("SELECT i.title, i.company FROM mail_run m JOIN items i ON i.id=m.item WHERE m.owner=? AND m.state='running'", (owner,)).fetchone()
-    return {"left": left, "done": n.get("done", 0), "sent": sent, "nothing": n.get("done", 0) - sent, "stopped": n.get("stopped", 0), "now": "%s - %s" % (cur["title"], cur["company"]) if cur else "", "waits": waits(c, time.time()) if left else ""}
+    return {"left": left, "done": n.get("done", 0), "sent": sent, "nothing": n.get("done", 0) - sent, "stopped": n.get("stopped", 0), "now": "%s - %s" % (cur["title"], cur["company"]) if cur else "", "waits": waits(c, time.time(), owner=owner) if left else ""}
 
 
 def of_item(c, item_id: str) -> dict:

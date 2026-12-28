@@ -18,6 +18,8 @@ Isolation, by construction rather than by care:
     it can claim only its leaseholder's jobs, touch only their items, and its model calls are charged to
     THAT user's per-user budget. It never holds the master token, his Telegram, his home IP (Tailscale),
     his candidate.md, his templates or his ATS password - none of those are mounted or in its env.
+  * A FULL MEMBER (members.py, 28 Dec 2026) is the one exception he ordered: their worker may leave through his home address and write
+    from THEIR OWN mailbox. The website says so before every job (kit: home, mail); the wipe stays the same.
   * the website, not the slot, decides whose jobs a slot sees (claim is scoped server-side).
 """
 from __future__ import annotations
@@ -96,6 +98,12 @@ CREATE TABLE IF NOT EXISTS restarts(id TEXT PRIMARY KEY, what TEXT, ts REAL, req
 
 
 def _has_work(c, owner: str) -> bool:
+    if ap.full(owner):                      # letters that wait, and people somebody asked for, need the member's browser too
+        from . import linkedin as _li, mailrun as _mr
+        _mr._table(c)
+        _li._table(c)
+        if c.execute("SELECT 1 FROM li_search WHERE LOWER(owner)=? AND state IN ('waiting', 'running') LIMIT 1", (owner,)).fetchone() or _mr.due(c, [owner], time.time()):
+            return True
     return bool(c.execute(
         "SELECT 1 FROM items i JOIN campaigns cp ON cp.id=i.campaign WHERE cp.owner=? AND cp.state='active' "
         "AND (i.state IN ('queued','qualified') OR i.state='working') LIMIT 1", (owner,)).fetchone())
@@ -354,7 +362,9 @@ def kit(slot: str) -> dict:
     first = next((ln.strip() for ln in resume.splitlines() if ln.strip()), "")
     name = first if 2 <= len(first.split()) <= 5 and len(first) <= 60 and "@" not in first else ""
     lease = hashlib.sha1(("%s:%s" % (slot, owner)).encode()).hexdigest()[:12]
-    k = {"owner": owner, "lease": lease, "name": name, "email": owner, "resume": resume[:60000],
+    from . import members as _mb
+    k = {"home": ap.full(owner), "mail": not _mb.mail_off(owner), "people": ap.full(owner),          # what THIS user's worker may use, asked again before every job
+         "owner": owner, "lease": lease, "name": name, "email": owner, "resume": resume[:60000],
          "cover": (bl.get("cover") or {}).get("text", "")[:20000]}
     # EVERYTHING THIS USER EVER ANSWERED (2026-12-14): their onboarding + every learned answer and standing
     # rule, rendered as the candidate.md the engine parses - so a NEW slot starts knowing it all.

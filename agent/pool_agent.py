@@ -62,6 +62,8 @@ def slot_env(env: dict, slot: str) -> str:
         "AUTOPILOT_WORKER": slot + ":twin", "JHW_SLOT": slot, "JHW_ASK_CHANNEL": "bridge",
         "JHW_VAULT_REMOTE": "1",            # the leaseholder's ATS accounts live in THEIR vault on jobhw.org
     }
+    if env.get("JHW_HOME_PROXY"):           # only the ADDRESS of the bridge, no key. The worker uses it when the website says its user is a member
+        lines["JHW_SLOT_HOME_PROXY"] = env["JHW_HOME_PROXY"]
     return "".join("%s=%s\n" % kv for kv in sorted(lines.items()))
 
 
@@ -129,6 +131,7 @@ def prepare(slot: str, lease: str, env: dict) -> None:
     for d in SLOT_DIRS:
         os.makedirs(os.path.join(base, d), exist_ok=True)
     os.makedirs(os.path.join(base, "out", "asks"), exist_ok=True)
+    os.makedirs(os.path.join(base, "out", "route"), exist_ok=True)      # mounted into the slot's browser
     tsrc = os.path.join(ROOT, "templates")
     for f in os.listdir(tsrc) if os.path.isdir(tsrc) else []:
         if f.endswith(".html"):
@@ -140,6 +143,15 @@ def prepare(slot: str, lease: str, env: dict) -> None:
     os.replace(p + ".part", p)
     with open(os.path.join(base, "lease"), "w", encoding="utf-8") as fh:
         fh.write(lease)
+
+
+def old_env(slot: str, env: dict) -> bool:
+    """A release changed what a slot is told: a running lease gets it too, once."""
+    try:
+        with open(os.path.join(ROOT, "slots", slot, "slot.env"), encoding="utf-8") as fh:
+            return fh.read() != slot_env(env, slot)
+    except OSError:
+        return False
 
 
 def reconcile(desired: dict, env: dict, run=sh, post=None) -> list:
@@ -161,7 +173,7 @@ def reconcile(desired: dict, env: dict, run=sh, post=None) -> list:
                 if left:
                     continue                            # not clean = not started for anybody
                 have = ""
-            if not have or not running(slot, run):
+            if not have or not running(slot, run) or old_env(slot, env):
                 prepare(slot, lease, env)
                 rc, out = run(COMPOSE + ["up", "-d"] + services(slot), 600)
                 acts.append(("start", slot, rc == 0))

@@ -183,7 +183,8 @@ services:
     logging: {driver: json-file, options: {max-size: 10m, max-file: "3"}}
   # ---- STANDBY SLOT 1 (pool.py + pool_agent.py, 2026-12-13): for ANOTHER user. Profile `pool` = never
   # started by `up`; the host agent starts it for a lease and REMOVES it (and its volume and folders)
-  # when the lease ends. Own tokens (slot.env, derived), none of his secrets, no Telegram, no home IP.
+  # when the lease ends. Own tokens (slot.env, derived), none of his secrets, no Telegram. His home address
+  # only for a member he named: the website tells the worker so before every job (backend/app/members.py).
   jhw-slot1-browser:
     image: jhw-agent:twin
     container_name: jhw-ap-slot1-browser
@@ -201,6 +202,7 @@ services:
     cpus: 0.75
     volumes:
     - slot1_profile:/home/chrome-user/chrome-data
+    - ./slots/slot1/out/route:/agent/out/route:ro   # a member's route switch (members.py), as in the main browser
     restart: unless-stopped
     healthcheck:
       test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:9222/json/version >/dev/null"]
@@ -259,7 +261,8 @@ services:
     logging: {driver: json-file, options: {max-size: 5m, max-file: "2"}}
   # ---- STANDBY SLOT 2 (pool.py + pool_agent.py, 2026-12-13): for ANOTHER user. Profile `pool` = never
   # started by `up`; the host agent starts it for a lease and REMOVES it (and its volume and folders)
-  # when the lease ends. Own tokens (slot.env, derived), none of his secrets, no Telegram, no home IP.
+  # when the lease ends. Own tokens (slot.env, derived), none of his secrets, no Telegram. His home address
+  # only for a member he named: the website tells the worker so before every job (backend/app/members.py).
   jhw-slot2-browser:
     image: jhw-agent:twin
     container_name: jhw-ap-slot2-browser
@@ -277,6 +280,7 @@ services:
     cpus: 0.75
     volumes:
     - slot2_profile:/home/chrome-user/chrome-data
+    - ./slots/slot2/out/route:/agent/out/route:ro   # a member's route switch (members.py), as in the main browser
     restart: unless-stopped
     healthcheck:
       test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:9222/json/version >/dev/null"]

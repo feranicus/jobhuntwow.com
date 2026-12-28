@@ -122,6 +122,19 @@ CONTRACT_ENTITY = ["Own company (B2B / Ltd / GmbH)", "Freelancer / sole trader",
                    "Payroll via an agency (ANUE / temp)", "Not set up yet"]
 BANK = [
     # ---- contact
+    # FULL MEMBERS ONLY (28 Dec 2026, members.py): what their own search, their letters and their mailbox need
+    {"key": "mail_consent", "section": "mail", "member": True, "question": "May Electronic send your applications by email from {me}?",
+     "help": "Every letter leaves from your own address, with your resume and cover letter. \"Read the answers\" means: it looks in this mailbox for replies of the companies you applied to and shows them on the job's card. You can change the answer at any time.",
+     "type": "choice", "options": ["Yes, send and read the answers", "Yes, send only", "No"], "required": True, "group": "Your mailbox"},
+    {"key": "jobs_wanted", "section": "job_focus", "member": True, "question": "Which jobs do you want? Name the titles, separated by commas.",
+     "help": "Every found job is scored against this. Example: Project Manager, Programme Manager, Head of Delivery", "type": "text", "required": True, "group": "Your search"},
+    {"key": "jobs_not_wanted", "section": "job_focus", "member": True, "question": "Which jobs do you NOT want, also when the title sounds right?",
+     "type": "text", "required": False, "group": "Your search"},
+    {"key": "min_salary", "section": "job_focus", "member": True, "question": "The lowest yearly gross salary you accept, digits only?",
+     "help": "A job that states less, in your currency, is rejected. A job that states nothing is kept.", "type": "number", "required": False, "sensitive": True, "group": "Your search"},
+    {"key": "reject_places", "section": "job_focus", "member": True, "question": "Countries or cities where you do not want a job, separated by commas?",
+     "type": "text", "required": False, "group": "Your search"},
+    {"key": "reject_hybrid", "section": "job_focus", "member": True, "question": "Reject jobs that are clearly hybrid?", "type": "choice", "options": YN, "required": False, "group": "Your search"},
     {"key": "full_name", "section": "identity", "question": "What is your full name, exactly as on your CV?",
      "type": "text", "required": True, "group": "Contact"},
     {"key": "email", "section": "contact", "question": "Which email address should employers and ATS accounts use?",
@@ -143,6 +156,10 @@ BANK = [
      "required": False, "group": "Contact"},
     {"key": "website", "section": "links", "question": "A website / GitHub / portfolio URL forms may ask for?",
      "type": "text", "required": False, "group": "Contact"},
+    {"key": "whatsapp", "section": "letter_header", "member": True, "question": "Your WhatsApp number with country code, to print on every resume and letter?",
+     "type": "text", "required": False, "group": "Contact"},
+    {"key": "reference_links", "section": "letter_header", "member": True, "question": "Links to your reference letters (https://..., separated by spaces)?", "type": "text", "required": False, "group": "Contact"},
+    {"key": "certificate_links", "section": "letter_header", "member": True, "question": "Links to your certificates or diploma (https://..., separated by spaces)?", "type": "text", "required": False, "group": "Contact"},
     # ---- work authorization & relocation
     {"key": "citizenship", "section": "work_authorization", "question": "Your citizenship(s)?", "type": "text",
      "required": True, "group": "Work authorization"},
@@ -272,6 +289,7 @@ CONTRACT_KEYS = ("open_to_contract", "min_day_rate", "day_rate_currency", "min_c
 BANK_BY_KEY = {b["key"]: b for b in BANK}
 # the bank items are stored under a reserved key so a free question can never collide with one
 _BK = "bank:"
+PHONE = re.compile(r"\+\d(?:[ ()/-]*\d){7,14}")            # international: + and at most 15 digits
 
 LANG_WORDS = ["english", "german", "french", "spanish", "italian", "portuguese", "dutch", "polish", "russian",
               "hebrew", "arabic", "turkish", "swedish", "norwegian", "danish", "finnish", "czech", "hungarian",
@@ -282,8 +300,14 @@ def _o(owner) -> str:
     return str(owner or "").strip().lower()
 
 
-def _item(b: dict) -> dict:
-    return {"key": b["key"], "question": b["question"], "help": b.get("help", ""), "type": b.get("type", "text"),
+def bank(owner: str) -> list:
+    """The questions of this account: a full member has more of them."""
+    from . import members
+    return BANK if members.member(owner) else [b for b in BANK if not b.get("member")]
+
+
+def _item(b: dict, owner: str = "") -> dict:
+    return {"key": b["key"], "question": b["question"].replace("{me}", _o(owner) or "your address"), "help": b.get("help", ""), "type": b.get("type", "text"),
             "options": list(b.get("options") or []), "required": bool(b.get("required")),
             "sensitive": bool(b.get("sensitive")), "section": b["section"], "group": b.get("group", "")}
 
@@ -294,7 +318,7 @@ def learn(owner: str, question: str, answer: str, source: str = "learned", scope
     """Store ONE answer. Idempotent: the same answer again only bumps `uses`. -> (stored: bool, why: str).
     A newer answer REPLACES an older one for the same question (he corrected it)."""
     owner, q, a = _o(owner), str(question or "").strip()[:400], str(answer or "").strip()[:4000]
-    why = refuse_reason(q, a)
+    why = "" if key == _BK + "whatsapp" and PHONE.fullmatch(a) else refuse_reason(q, a)      # a German mobile number has 13 digits, as a card may have
     if not owner:
         why = "no owner"
     if why:
@@ -343,6 +367,10 @@ def answer_bank(owner: str, key: str, answer: str, source: str = "onboarding") -
     if not b:
         return False, "unknown question"
     a = str(answer or "").strip()
+    if b.get("member") and b.get("options") and a not in b["options"]:
+        return False, "please choose one of: " + " / ".join(b["options"])       # a consent is one of the offered words, never a guess
+    if key == "whatsapp" and not PHONE.fullmatch(a):
+        return False, "please write it with the country code, for example +49 151 2345678"
     if b.get("type") == "number":
         a = re.sub(r"[^\d.]", "", a) or a
     ok, why = learn(owner, b["question"], a, source=source, key=_BK + key)
@@ -399,24 +427,25 @@ def _skipped(owner: str) -> set:
 def state(owner: str) -> dict:
     """The contract the Electronic chat renders (onboarding + 'what do you know about me')."""
     ba, sk = bank_answers(owner), _skipped(owner)
-    missing_req = [b for b in BANK if b.get("required") and not ba.get(b["key"])]
-    nxt = next((b for b in BANK if not ba.get(b["key"]) and b["key"] not in sk), None)
+    mine = bank(owner)
+    missing_req = [b for b in mine if b.get("required") and not ba.get(b["key"])]
+    nxt = next((b for b in mine if not ba.get(b["key"]) and b["key"] not in sk), None)
     answers = []
     for r in _rows(owner):
         bk = r["key"][len(_BK):] if r["key"].startswith(_BK) else ""
         _grp = next((b.get("group", "") for b in BANK if b["key"] == bk), "") if bk else ""
-        answers.append({"key": bk or r["key"], "question": r["question"], "answer": r["answer"],
+        answers.append({"key": bk or r["key"], "question": r["question"].replace("{me}", _o(owner)), "answer": r["answer"],
                         "source": r["source"], "scope": r["scope"], "ts": r["ts"],
                         # the chat's review list groups by this: the bank's group, else what was LEARNED
                         "section": _grp or "Learned from your answers"})
-    return {"complete": not missing_req, "answered": sum(1 for b in BANK if ba.get(b["key"])),
-            "total": len(BANK), "missing_required": len(missing_req),
-            "next": _item(nxt) if nxt else None, "answers": answers, "rules": rules(owner)}
+    return {"complete": not missing_req, "answered": sum(1 for b in mine if ba.get(b["key"])),
+            "total": len(mine), "missing_required": len(missing_req),
+            "next": _item(nxt, owner) if nxt else None, "answers": answers, "rules": rules(owner)}
 
 
 def complete(owner: str) -> bool:
     ba = bank_answers(owner)
-    return all(ba.get(b["key"]) for b in BANK if b.get("required"))
+    return all(ba.get(b["key"]) for b in bank(owner) if b.get("required"))
 
 
 def learned_for_worker(owner: str) -> dict:
@@ -431,6 +460,12 @@ def learned_for_worker(owner: str) -> dict:
 def _q(v: str) -> str:
     v = str(v).replace("\n", " ").replace("#", "")
     return '"%s"' % v.replace('"', "'") if re.match(r"^[\d+]", v) or ":" in v else v
+
+
+def _named(text: str, word: str) -> str:
+    """'https://a.b/x https://a.b/y' -> 'Reference 1=https://a.b/x | Reference 2=https://a.b/y' (what truth._links reads). word '' = the address itself is the name."""
+    us = re.findall(r"https://[^\s,;|\"<>#]+", str(text or ""))[:6]
+    return " | ".join("%s=%s" % ("%s %d" % (word, i + 1) if word and len(us) > 1 else word or re.sub(r"^https://(www\.)?|/$", "", u), u) for i, u in enumerate(us))
 
 
 def _lang_lines(spoken: str, not_spoken: str, rule_langs: list) -> list:
@@ -491,6 +526,11 @@ def render_candidate_md(owner: str, email: str = "") -> str:
                           ("disability_status", g("disability_status"))],
         "links": [("linkedin", g("linkedin")), ("website", g("website"))],
         "contract_preferences": [(k, g(k)) for k in CONTRACT_KEYS],
+        # what the scoring asks first (main._focus) and what truth.reach prints on the papers
+        "job_focus": [("wants", g("jobs_wanted")), ("does_not_want", g("jobs_not_wanted"))],
+        "letter_header": [("whatsapp_eu", g("whatsapp")), ("plain", "Yes" if g("whatsapp") else ""), ("portfolio", _named(g("website"), "")),
+                          ("references", _named(g("reference_links"), "Reference")), ("certificates", _named(g("certificate_links"), "Certificate"))] if any(
+                              g(k) for k in ("whatsapp", "reference_links", "certificate_links")) else [],
         # reason #1 of every top-5 cover letter (doclang.signature reads it); the portfolio itself lives in
         # the portfolio store, this only records that it was given
         "cover_letter": [("signature_reason", g("signature_reason"))],
@@ -525,7 +565,7 @@ def render_candidate_md(owner: str, email: str = "") -> str:
            "# site chat, on Telegram, or on a form - is stored on the server and lands here. Edit it in the",
            "# Electronic chat; a model never invents a salary, a self-declaration or a password.", ""]
     for s in ("identity", "contact", "work_authorization", "us_presence", "logistics", "eeo_voluntary", "links",
-              "contract_preferences", "cover_letter"):
+              "contract_preferences", "job_focus", "letter_header", "cover_letter"):
         lines = ["- %s: %s" % (k, _q(v)) for k, v in sect[s] if str(v or "").strip()]
         if lines:
             out += ["## " + s] + lines + [""]

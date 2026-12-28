@@ -338,7 +338,7 @@ import re as _re  # noqa: E402
 _S = open(os.path.join(ROOT, "frontend", "src", "pages", "Scout.jsx"), encoding="utf-8").read()
 _uk = _re.search(r"const USER_LOG_KINDS = \[([^\]]*)\]", _S)
 ck(_uk and sorted(_re.findall(r'"([a-z_]+)"', _uk.group(1))) == sorted(ap.USER_LOG_KINDS)
-   and "USER_LOGS.map(" in _S and "(s.main ? AP_LOGS : USER_LOGS)" in _S,
+   and "(s.full ? MEMBER_LOGS : USER_LOGS).map(" in _S and "(s.main ? AP_LOGS : s.full ? MEMBER_LOGS : USER_LOGS)" in _S,
    "Job Scout offers a user exactly the server's USER_LOG_KINDS (download row AND live window)", _uk and _uk.group(1))
 from app import profiles as _P, electronic_chat as _EC  # noqa: E402
 _P.answer_bank(D, "full_name", "Dave Example")

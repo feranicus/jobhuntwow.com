@@ -259,7 +259,8 @@ ck("chatStream(" not in W and '"/api/electronic-chat/say"' in W and "/api/electr
    and "send(txt(c && c.send))" in W, "the widget sends every sentence to /say, loads /history, and a choice button sends its pick")
 ck("Queued: the live browser refills it next" not in S and "Stop waiting" in S and "d.handoff_state" in S,
    "the job screen shows the server's hand-off state and a Stop waiting button")
-ck("{s.main && <RestartTwin />}" in S and '"/api/autopilot/restart"' in S, "the restart buttons render for his account only")
+# 28 Dec 2026: a full member restarts the own browser too; the home bridge stays the owner's (server side: tests/test_members.py)
+ck('{(s.main || (s.full && txt((s.pool || {}).mode) === "slot")) && <RestartTwin own={!!s.main} />}' in S and "{own && <button" in S and '"/api/autopilot/restart"' in S, "the restart buttons render for him, and for a member who holds a browser")
 
 print("\n[14] REJECT RECLASSIFIES, WITH HIS REASON (2026-12-14: 'I choose reject and its skipping jobs')")
 ap.start(HIS, [{"url": "https://zbeta.example/1", "role": "Physical Security Project Manager, Design", "company": "ZBETA Consulting"},

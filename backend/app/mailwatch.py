@@ -88,7 +88,16 @@ def run_once(fetch=None, rows=None, messages=None, tell=None, now=None) -> dict:
                     out["bounced"] = out.get("bounced", 0) + 1
             except Exception as e:
                 _log(evt="mail_bounce_error", err=repr(e)[:160])
-        verdict = mm.match(msg, rows, now=now)
+        # WHOSE APPLICATION (28 Dec 2026): a member's mailbox is about the member's own jobs, never about somebody else's
+        mine, private = rows, False
+        if msg.get("box"):
+            from . import members as _mb
+            mine = _mb.rows_for(msg["box"], rows, gm.BOXES or [gm.SENDER])
+            private = msg["box"].lower() not in [b.lower() for b in (gm.BOXES or [gm.SENDER])]
+        verdict = mm.match(msg, mine, now=now)
+        if private and not verdict.get("job_id"):
+            out["unfiled"] += 1             # not about a job: nothing of a member's private mail is stored or shown to anybody
+            continue
         kind = mm.classify(msg)
         try:
             tr.record_mail(msg, verdict, kind)
@@ -142,6 +151,10 @@ def _announce(row, msg, kind, verdict, tell=None):
     _log(evt="mail_notice", kind=kind, job_id=verdict.get("job_id"),
          employer=row.get("employer"), score=verdict.get("score"))
     try:
+        if row.get("email") and _sib("members").member(row["email"]):       # a member reads it in the chat on the site, not on the owner's Telegram
+            from . import electronic_chat as _ec
+            _ec.hear([str(row["email"]).lower()], body, "mail:" + str(msg.get("id") or ""))
+            return
         if tell:
             tell("%s - %s" % (label, row.get("employer") or "?"), body)
             return

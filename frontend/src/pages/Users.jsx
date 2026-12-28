@@ -106,6 +106,25 @@ function Fleet({ f }) {
     </div>);
 }
 
+// WHO MAY SEND FROM THE OWN ADDRESS (28 Dec 2026): Google is asked for each mailbox, no mail is sent.
+function Mailboxes() {
+  const [b, setB] = useState(null);
+  const [err, setErr] = useState("");
+  const ask = () => { setErr(""); setB(null); getJSON("/api/admin/mailboxes").then((r) => { if (r && Array.isArray(r.boxes)) setB(r.boxes); else setErr(txt(r && r.detail) || "no answer"); }).catch((e) => setErr(txt(e && e.message) || "could not ask")); };
+  useEffect(ask, []);
+  return (
+    <div className="card" style={{ marginTop: 16 }}>
+      <h3 style={{ marginTop: 0 }}>Mailboxes: who can send applications from the own address</h3>
+      {err ? <p style={{ color: "#dc2626" }}>{err}</p> : !b ? <p className="page-sub">asking Google…</p> : (
+        <table className="tbl"><thead><tr><th>mailbox</th><th>send</th><th>read the answers</th><th>their yes</th><th>what to do</th></tr></thead>
+          <tbody>{b.map((x) => (<tr key={txt(x.owner)}>
+            <td>{txt(x.box)}</td>
+            <td><b style={{ color: x.send ? "#16a34a" : "#dc2626" }}>{x.send ? "works" : "refused"}</b></td>
+            <td>{x.read ? "works" : "refused"}</td><td>{txt(x.consent)}</td><td>{txt(x.why)}</td></tr>))}</tbody></table>)}
+      <button className="btn sm ghost" onClick={ask}>Ask Google again</button>
+    </div>);
+}
+
 // ONE USER'S ELECTRONIC: the same log buttons as his own Job Scout, live, and the same restart mechanism.
 function Electronic({ email }) {
   const [e, setE] = useState(null);
@@ -289,6 +308,7 @@ export default function Users() {
       </p>
       {ferr && <div className="card" style={{ color: "#dc2626" }}>Fleet: {ferr}</div>}
       <Fleet f={f} />
+      <Mailboxes />
       {err && <div className="card" style={{ color: "#dc2626" }}>{err}</div>}
       {o && !src.readable && (
         <div className="card" style={{ color: "#b45309" }}>Activity is unknown, not zero: {txt(src.why)}</div>

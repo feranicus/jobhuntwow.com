@@ -210,7 +210,7 @@ Any signed-in account can now press **Start Qualifying & Applying**. His account
   then reports `wiped`. A slot that will not wipe stays out of service.
 - **Isolated by construction.** Each slot holds its own HMAC-derived tokens (never the master ones):
   it can claim only its leaseholder's jobs, its model calls are charged to that user's own budget, and
-  it never gets his Telegram, his home IP (Tailscale), his candidate.md, his templates or his ATS
-  password. Each user's noVNC shows only their own slot (VPC ports 9091 / 9092).
+  it never gets his Telegram, his candidate.md, his templates or his ATS password. His home address
+  (Tailscale) and letters by email only for a full member he named (`backend/app/members.py`). Each user's noVNC shows only their own slot (VPC ports 9091 / 9092).
 - **Check it:** `journalctl -u jhw-ap-pool` on the twin; the gate's `ap_pool_ready` check.
   Tests: `tests/test_pool.py`.

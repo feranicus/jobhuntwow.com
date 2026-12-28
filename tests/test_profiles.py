@@ -147,7 +147,7 @@ bank = {"full_name": "Alice Example", "email": "alice.jobs@example.org", "phone_
 for k, v in bank.items():
     ck(P.answer_bank(A, k, v)[0], "bank answer stored: %s" % k) if k in ("full_name", "gender") else P.answer_bank(A, k, v)
 st = P.state(A)
-ck(st["complete"] and st["answered"] >= len(bank) and st["total"] == len(P.BANK) and st["next"]
+ck(st["complete"] and st["answered"] >= len(bank) and st["total"] == len(P.bank(A)) and st["next"]
    and set(st["next"]) >= {"key", "question", "help", "type", "options", "required", "sensitive", "section"},
    "every required question answered -> complete; the next OPTIONAL one is offered in the contract's shape", st["next"])
 md = P.render_candidate_md(A, A)
