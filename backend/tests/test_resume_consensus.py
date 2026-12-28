@@ -757,7 +757,7 @@ try:
     check(any("REJECTED" in w for w in warns),
           "a rejected revision reaches the human as a WARNING", warns)
     warns3 = EL._audit_warnings(res3)
-    check(any("REFUSED" in w for w in warns3),
+    check(any("review was not used" in w for w in warns3),
           "a refused audit round reaches the human as a WARNING", warns3)
     warns_inv = EL._audit_warnings(res)
     check(any("Google" in w for w in warns_inv),

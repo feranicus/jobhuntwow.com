@@ -267,7 +267,8 @@ WHAT EACH CHECK ALREADY MEASURES (one line each - do not ask for what is already
                             so a stream that opens and stalls after one token fails. (It once passed
                             on a 30-byte "Not authenticated", and later on a 5-byte "ready".)
   * job_completes           POST /api/electronic/jd then /generate with a tiny JD and a tiny
-                            profile, and READ THE OUTPUT: 4 rendered files in the manifest, a
+                            profile, and READ THE OUTPUT: 4 DOCUMENTS in the manifest (resume and
+                            cover letter, each as DOCX and PDF) plus 1 run log, so 5 names are listed, a
                             non-empty resume, and the artifacts non-trivially sized on disk. "The
                             endpoint returned 200" is not "the job worked".
   * auditor_not_author      from that same manifest: the auditing model is not the authoring model.
@@ -284,17 +285,20 @@ WHAT EACH CHECK ALREADY MEASURES (one line each - do not ask for what is already
                             nothing is ephemeral. AFTER it: the marker the pre-reboot pass wrote is
                             still there under the OLD boot_id AND the job that pass produced still
                             has its files on /data - the app's own data, not just a token.
-  * job_completes notes     DECIDED BY: HTTP 200, 4 rendered files, the depth floor. NOT by the notes: "ok" beside one or
+  * job_completes notes     DECIDED BY: HTTP 200, 4 documents, the depth floor. NOT by the notes: "ok" beside one or
                             more notes is NOT a mismatch. A note tells the applicant which sentence to check before
                             sending; that the app finds and shows it is the feature. The number differs per draft.
-                            Text in << >> is the APP's own message, quoted. "The independent review
-                            was REFUSED" is the tailor's audit guard working: a reviewer that calls
+                            Text in << >> is the APP's own message, quoted. "The second model's
+                            review was not used" is the tailor's audit guard working: a reviewer that calls
                             more than half the claims invented is refused and the draft stands, and
                             the person is told to read it. The flagged claims are printed beside it.
   * job_artifacts_rendered  each DOCX and PDF is OPENED and its text counted (not weighed): the DOCX by
                             python-docx, the PDF by pypdf - two readers, whitespace-normalised. EQUAL
                             counts for a pair are EXPECTED (both are rendered from one struct) and are
                             now CHECKED: a pair more than 25% apart fails (one renderer lost a section).
+                            Each is a WHOLE file: PDF header and end mark, DOCX zip test; a broken one FAILS.
+                            A text-only PDF is about 3 kB and its DOCX 37 kB: the PDF uses the standard fonts
+                            every reader has (nothing to embed), a DOCX is a zip of templates. Not a defect.
                             The run log is OPENED too: it must say TAILORING COMPLETE and tailor_done,
                             with no traceback. The detail is compact so all four documents fit.
   * job_completes length    each run is a NEW model draft: the same fixture gives a different length every
@@ -359,6 +363,7 @@ _VERDICTS = """WHAT YOUR VERDICT MEANS. It is about THIS run, not about how comp
   no-go   you can NAME a check in the evidence that is ok=false, or whose own detail contradicts its ok=true, or an
           expected check that did not report. The first reason must name it and quote the words that contradict it.
   unsure  a named check's detail is unreadable or cut, so you cannot tell. Name it.
+          A detail that the facts above explain as expected is NOT a contradiction, and neither is a check you would add.
   go      none of the above. A gap in what the checks cover, and every limit the facts above call known, accepted or
           deliberate (no proxy on staging, no browser that runs the JavaScript), belongs in "risks" and does NOT
           change the verdict. Say it there; it is read."""

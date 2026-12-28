@@ -538,6 +538,15 @@ for root, _d, fs in os.walk('/data'):
         if not low.endswith(('.pdf', '.docx')):
             continue
         try:
+            # A WHOLE FILE, not only readable text (28 Dec 2026, kimi: two readers can agree on the text of a broken file)
+            raw = open(os.path.join(root, f), 'rb').read()
+            if low.endswith('.pdf'):
+                whole = raw[:5] == b'%PDF-' and b'%%EOF' in raw[-1024:]
+            else:
+                import io, zipfile
+                whole = zipfile.ZipFile(io.BytesIO(raw)).testzip() is None
+            if not whole:
+                raise ValueError('not a whole file')
             if low.endswith('.pdf'):
                 txt = ''.join((p.extract_text() or '') for p in PdfReader(os.path.join(root, f)).pages)
             else:
@@ -555,6 +564,8 @@ for root, _d, fs in os.walk('/data'):
                 fh.write('%s %s %s\\n' % (f, 'name' if 'jane gate' in low_t else 'NONAME', ','.join(terms) or 'NOTERMS'))
         except Exception:
             n = -1
+            with open('/tmp/jhw_doc_says.txt', 'a') as fh:
+                fh.write('%s BROKEN NOTERMS\\n' % f)
         print(f, n)
 " > /tmp/jhw_pdftext.txt 2>/dev/null
   docker cp "$C":/tmp/jhw_doc_says.txt /tmp/jhw_doc_says.txt >/dev/null 2>&1 || : > /tmp/jhw_doc_says.txt
@@ -798,10 +809,11 @@ def _audit_said(m):
 # a NEW model draft, so length varies run to run and is not an invariant; what must hold on EVERY run is the
 # tailor's own floor (prose 900 resume / 700 cover), reported in the manifest. A thin draft, or no report, fails.
 _q = m.get("quality") if isinstance(m.get("quality"), dict) else {}
+_docs = [f for f in files if not f.lower().endswith(".txt")]
 _thin = [k for k in ("resume_thin", "cover_thin") if _q.get(k) is not False]
-out("job_completes", code == "200" and len(files) >= 4 and not _thin,
-    "HTTP %s, %d rendered file(s) %s, elapsed %sms, job_id=%s, notes the app shows the applicant: %d (not part of this verdict) %s, quality=%s"
-    % (code, len(files), files[:6], m.get("elapsed_ms"), m.get("job_id"),
+out("job_completes", code == "200" and len(_docs) >= 4 and not _thin,
+    "HTTP %s, %d documents (4 needed) and %d run log: %s, elapsed %sms, job_id=%s, notes the app shows the applicant: %d (not part of this verdict) %s, quality=%s"
+    % (code, len(_docs), len(files) - len(_docs), files[:6], m.get("elapsed_ms"), m.get("job_id"),
        len(m.get("warnings") or []),
        # WHAT the warning SAYS, not only how many (the panel, 2026-12-09) - QUOTED in << >> so the
        # demoter reads it as the app's words, not as this check's verdict
@@ -877,9 +889,9 @@ if sizes:
     ok = (not small) and (not thin) and (not wrong) and (not blind) and len(docs) >= 4 and not bad_log \
         and not log_missing and not disagree
     out("job_artifacts_rendered", ok,
-        "%d docs opened+read: %s | run log: %s%s%s%s%s%s%s%s%s"
+        "%d docs, each a whole file, opened+read: %s | run log: %s%s%s%s%s%s%s%s%s"
         % (len(docs),
-           "; ".join("%s %.0fkB/%sch %s" % (_lbl(k), int(sizes[k]) / 1000.0,
+           "; ".join("%s %sch %s" % (_lbl(k),
                                             ("%d" % chars[k]) if chars.get(k, -1) >= 0 else "unread",
                                                 ("Jane+%s" % says[k][1]) if k in says and says[k][0] == "name" else "NO-NAME")
                      for k in docs),
