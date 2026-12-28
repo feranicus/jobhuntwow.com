@@ -676,7 +676,7 @@ _TRUTH = (
     "3. Mirror the job description's real vocabulary ONLY where it is truthfully the same thing the "
     "candidate has done. Do not adopt a JD keyword the candidate cannot back up.\n"
     "4. ATS-safe output: plain text, no tables, no columns, no graphics, no emoji, no markdown "
-    "syntax inside field values.\n"
+    "syntax inside field values: never ** or __ or #. No long dash.\n"
     "5. Every bullet must carry a FACT, a NUMBER or an OUTCOME. No filler, no adjectives-only lines.\n"
     "6. Output ONLY the requested JSON object. No prose before or after."
 )
@@ -700,8 +700,8 @@ RESUME_RULES = (
     "3. ACHIEVEMENTS, NOT DUTIES: every bullet is an accomplishment with evidence, never a job\n"
     "   description. Start with a strong past-tense verb (Led, Built, Won, Cut, Scaled). Never use\n"
     "   'Responsible for'.\n"
-    "4. QUANTIFY: at least half the bullets carry a number - EUR, percent, headcount, time saved,\n"
-    "   deal size. If the profile has no number for a point, keep the point but do NOT invent one.\n"
+    "4. QUANTIFY only with numbers that stand in the profile, for the same thing. A bullet without a\n"
+    "   number is good; an invented uptime, percentage, deadline or 'zero delays' is a lie on his resume.\n"
     "5. BULLETS: 3-5 per recent role, max 2 lines each, no paragraphs.\n"
     "6. ATS: mirror the JD's exact terminology where the candidate genuinely has it. No tables,\n"
     "   columns, headers/footers, graphics or text boxes - they break ATS parsers.\n"
@@ -765,8 +765,8 @@ def resume_user(profile_txt: str, jd: dict) -> str:
         '  "all_employers": ["EVERY employer name that appears in the profile, in profile order"],\n'
         '  "keywords_matched": ["JD terms the candidate genuinely covers"],\n'
         '  "highlights": ["EXACTLY 3-5 career achievements, strongest first. Each is CAR: what the\n'
-        '     situation/challenge was, what YOU did, and the RESULT with a number (percent, EUR, headcount,\n'
-        '     time). These lead the resume - recruiters read them first. Facts only from the profile."],\n'
+        '     situation/challenge was, what YOU did, and the RESULT, with a number only when the\n'
+        '     profile has it. These lead the resume - recruiters read them first. Facts only from the profile."],\n'
         '  "gaps": ["JD requirements the profile does NOT evidence - be honest, this is for the candidate only"]\n'
         "}\n"
         % (fit_profile(profile_txt, 14000), jd.get("title", ""), jd.get("company", ""),

@@ -328,12 +328,12 @@ def region_check(na: str, note: str, contact: dict, files: dict) -> list:
 
 # HIS EXAMPLE LETTERS ARE THE LAYOUT, AND ONLY THEY ARE (2026-12-20: the CNT SAP letter; the Quantexa one for a
 # US job). Bump COVER_LAYOUT whenever the layout rule changes: every unsent card with an older value is rebuilt.
-COVER_LAYOUT = "example-2026-12-20"
+COVER_LAYOUT = "example-2026-12-28"          # with the WhatsApp line, the links and the minimum salary of his v5
 _NOT_IN_HIS_LETTER = re.compile(r"(?im)^(roles i fit\b|.*\bpassport\b|permanent or contract\b|b\.\s?sc\.|"
                                 r"aws certified|english c[12]\b)")
 
 
-def cover_shape(path: str, name: str, lang: str = "en", region_note: str = "") -> list:
+def cover_shape(path: str, name: str, lang: str = "en", region_note: str = "", salary: str = "") -> list:
     """[] or how the DELIVERED letter differs from his example, read from the .docx itself: the picture first,
     his name, headline, contact, (Application for ...), the date, the salutation, ONE opening, the 'Top five'
     line, exactly five numbered reasons, his US paragraph for a US/Canadian job, ONE close, the closing, his
@@ -376,6 +376,8 @@ def cover_shape(path: str, name: str, lang: str = "en", region_note: str = "") -
             out.append("his own paragraph (US/Canada or his company) does not follow the five reasons")
         else:
             after = after[1:]
+    if salary and salary in after:                         # his minimum salary, the line before the greeting (28 Dec 2026)
+        after.remove(salary)
     expect_tail = [L["closing"], str(name or "").strip()]
     if after[-2:] != expect_tail:
         out.append("the letter does not end '%s' + his name" % L["closing"])
@@ -1048,6 +1050,8 @@ async def generate(req: GenerateReq, _user: str = Depends(require_user)):
     fix = _cf.of(job_id=str(req.job_id or ""), item=str(req.item or ""))
     jd["location"] = fix["place"] if fix else _cf.place(req.email, str(jd.get("company") or ""), str(jd.get("location") or ""), str(jd.get("text") or ""), str(jd.get("title") or ""))
     country = _us0.country(str(jd.get("location") or ""), str(jd.get("text") or ""), str(jd.get("title") or ""))
+    from . import truth as _tr0
+    jd["company"] = _tr0.employer(jd.get("company"), str(jd.get("text") or ""))      # "dmd-systems-recovery-llc" stood in his letter
     runlog.line(rid, "[country] papers for: %s%s" % ({"US": "USA", "CA": "Canada", "IL": "Israel"}.get(country, "Germany / EU"), " (your correction)" if fix else ""))
     # HIS BASELINE RESUME LEADS EVERY RUN (2026-12-20, baseline.py) - the Tailor page, the worker and the rebuild.
     from . import baseline as _bl
@@ -1279,6 +1283,15 @@ async def generate(req: GenerateReq, _user: str = Depends(require_user)):
                             detail={"error": "no model in the chain produced a usable document",
                                     "per_document": errors, "attempts": con["attempts"]})
 
+    # WHAT IS NOT IN HIS FACTS IS NOT IN HIS PAPERS (28 Dec 2026, truth.py): "99.9% uptime", "within 48 hours" and stars had gone out
+    from . import engagement as _eng, truth as _tr
+    _btxt = _bl.get(req.email, country).get("text", "") if bl_sha else ""
+    _ix = _tr.index("\n".join((_btxt, ptxt, role_block, region_note)))
+    _pix = _tr.index(str(jd.get("text") or ""))
+    for _w in _tr.letter(cover, _ix, _pix, _tr.own_letter(_btxt), lang, bool(sig_pair), str(jd.get("title") or ""), str(jd.get("company") or "")):
+        runlog.line(rid, "[truth] taken out of the letter, not in your facts: %s" % _w)
+    reach = _tr.reach(_us.presence(ptxt, "letter_header"), country, lang, _eng.classify(str(jd.get("title") or ""), str(jd.get("text") or "")).get("group") == "contract")
+
     basics = _basics(req.profile)
     # A NORTH AMERICAN JOB GETS HIS US CONTACT BLOCK ON BOTH DOCUMENTS (2026-12-20, his Masabi job): CyberGod
     # LLC's Delaware address and his US phone, from `## us_presence` - by code, never left to a model.
@@ -1333,6 +1346,10 @@ async def generate(req: GenerateReq, _user: str = Depends(require_user)):
             for _n in _notes:
                 runlog.line(rid, "[baseline] " + _n)
             runlog.line(rid, "[baseline] experience = the baseline's %d roles, in its order" % len(_roles))
+    for _w in _tr.resume(resume_struct, _ix, _pix, _bl.parse_roles(_btxt), _tr.own_summary(_btxt), lang):
+        runlog.line(rid, "[truth] taken out of the resume, not in your facts: %s" % _w)
+    if reach:
+        resume_struct["reach"] = {"line": reach["line"], "links": reach["links"][:1]}
     # MEASURED DEFECT, FIXED HERE (2026-09-22): this struct carried ONLY `paragraphs`, so a TOP-5
     # letter -- whose entire body lives in `reasons`, with `opening` and `close` around it -- was
     # rendered as a header, a salutation, "Sincerely" and NOTHING IN BETWEEN. The model wrote five
@@ -1355,6 +1372,8 @@ async def generate(req: GenerateReq, _user: str = Depends(require_user)):
         "opening": cover.get("opening") or "",
         "close": cover.get("close") or "",
         "closing": cover.get("closing") or "Sincerely,",
+        "reach": reach,
+        "salary_line": reach.get("salary", ""),
     }
 
     photo = _photo_path(req.email) if req.use_photo else ""
@@ -1398,9 +1417,18 @@ async def generate(req: GenerateReq, _user: str = Depends(require_user)):
             region_problems.append("his Israeli address or phone (%s) stands in %s, a job that is not in Israel" % (_bad, os.path.basename(str(_p))))
     for rp in region_problems:
         runlog.line(rid, "[region] CHECK FAILED: %s" % rp)
+    text_problems = []
+    for _p in (written.get("files") or {}).values():
+        if str(_p).endswith(".docx"):
+            _t, _cl = _docx_text(_p), os.path.basename(str(_p)).startswith("cover_letter")
+            if _tr.marks(_t):
+                text_problems.append("%s in %s" % (_tr.marks(_t), os.path.basename(str(_p))))
+            text_problems += _tr.missing(_t, reach, _cl)
+    for _w in text_problems:
+        runlog.line(rid, "[text] CHECK FAILED: %s" % _w)
     _cv = next((p for p in (written.get("files") or {}).values()
                 if os.path.basename(str(p)).startswith("cover_letter") and str(p).endswith(".docx")), "")
-    shape_problems = (cover_shape(_cv, basics.get("name", ""), lang, region_note)
+    shape_problems = text_problems + (cover_shape(_cv, basics.get("name", ""), lang, region_note, reach.get("salary", ""))
                       if _cv else ["no cover letter .docx was written"])
     runlog.line(rid, "[layout] cover letter %s" % ("matches his example" if not shape_problems else
                                                    "DIFFERS from his example: " + "; ".join(shape_problems)))
@@ -1462,6 +1490,7 @@ async def generate(req: GenerateReq, _user: str = Depends(require_user)):
         "cover_layout": COVER_LAYOUT,
         "cover_shape": "ok" if not shape_problems else "FAILED",
         "cover_shape_problems": shape_problems,
+        "whatsapp": reach.get("whatsapp", ""),
         "header": {"name": basics.get("name", ""), "application": _app},
         # WHICH PROJECTS WENT IN, AND WHY THEY WERE PICKED. A derived fact is labelled as derived:
         # `matched` carries the posting's own words that selected each project, so he can see the

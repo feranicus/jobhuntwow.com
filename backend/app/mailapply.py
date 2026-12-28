@@ -160,6 +160,11 @@ def _gmail_send(raw: bytes) -> str:
     return mid
 
 
+def _tel(man: dict, phone: str) -> str:
+    """The number under a mail is the one on the papers: his US one for a US job (28 Dec 2026)."""
+    return "WhatsApp " + man["whatsapp"] if man.get("whatsapp") else phone
+
+
 def documents(owner: str, job_id: str) -> tuple:
     """([(name, bytes)], manifest): the PDFs of THIS job, resume first. Both or nothing."""
     from . import electronic as EL
@@ -267,7 +272,7 @@ def _one(item: dict, slot: str, mail=None, docs=None, now=None) -> bool:
     try:
         files, man = (docs or documents)(str(item.get("owner") or "").lower(), item.get("job_id") or "")
         company = str((man.get("jd") or {}).get("company") or item.get("company", ""))
-        subject, body = compose_person(item.get("title", ""), company, item.get("url", ""), sign.get("name", ""), r["name"], r["role"], slot, man.get("language") or "en", sign.get("phone", ""), dict(man.get("mail_case") or {}, gone=bool(sign.get("gone"))))
+        subject, body = compose_person(item.get("title", ""), company, item.get("url", ""), sign.get("name", ""), r["name"], r["role"], slot, man.get("language") or "en", _tel(man, sign.get("phone", "")), dict(man.get("mail_case") or {}, gone=bool(sign.get("gone"))))
         mid, st, why = _deliver(_message(subject, body, to, files), mail)
     except Exception as e:
         mid, st, why, subject, body, files = "", "failed", "the documents could not be read (%s)" % type(e).__name__, "", "", []
@@ -369,7 +374,7 @@ def send(item: dict, to: list, guessed: bool, name: str = "", phone: str = "", l
             return {"ok": False, "why": "%s already got %d mails this week" % (dom, COMPANY_MAX)}
         c.execute("INSERT OR REPLACE INTO mail_apply VALUES (?,?,?,?,?,?,?)", (item["id"], now, ", ".join(rcpt), dom, int(bool(guessed)), "", "sending"))
     company = str((man.get("jd") or {}).get("company") or item.get("company", ""))        # the employer the letter greets, not a link's "wlt"
-    subject, body = compose(item.get("title", ""), company, item.get("url", ""), name, lang or man.get("language") or man.get("lang") or "en", phone, dict(man.get("mail_case") or {}, gone=bool(item.get("gone"))))      # the record says "language": every German job got an English mail
+    subject, body = compose(item.get("title", ""), company, item.get("url", ""), name, lang or man.get("language") or man.get("lang") or "en", _tel(man, phone), dict(man.get("mail_case") or {}, gone=bool(item.get("gone"))))      # the record says "language": every German job got an English mail
     mid, st, why = _deliver(_message(subject, body, ", ".join(rcpt), files), mail)
     with AP._lock, AP._con() as c:
         c.execute("UPDATE mail_apply SET msg_id=?, state=? WHERE item=?", (mid, st, item["id"]))

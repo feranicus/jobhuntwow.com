@@ -100,7 +100,7 @@ async def nobody(t):
     return ""
 E.RC.tailor, J.employer_name, E._company_from_model = fake, same, nobody
 jd = {"status": "ok", "title": "ERP Programme Manager", "company": "Acme GmbH", "location": "Berlin, Germany", "url": "https://jobs.acme.test/1", "text": EN}
-man = asyncio.run(E.generate(E.GenerateReq(email=ME, jd=jd, profile=NOTE), ME))
+man = asyncio.run(E.generate(E.GenerateReq(email=ME, jd=jd, profile=NOTE + "\nMoved 12 plants to one platform in 9 months.\n"), ME))
 ck(man["approach"]["task"] == found[0]["quote"] and man["approach"]["by"] == "rule" and man["approach"]["opening_ok"] is True, "the card records the task and that the letter opens with it", man.get("approach"))
 ck("THE EMPLOYER'S MAIN TASK" in prompts[0] and found[0]["quote"] in prompts[0] and "their main task (above)" in prompts[0] and "reasons[0] answers exactly this task" in prompts[0], "the writer is told their task, and which reason answers it")
 ck("reasons[1] answers" in A.rule({"_main_task": "t", "_signature": "s"}) and A.rule({}) == "", "with his fixed first reason it is the second")
