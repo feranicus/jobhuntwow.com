@@ -921,6 +921,29 @@ check(_jc18(None).startswith("job_completes|no|"), "a manifest that does not rep
 check("agent_proxy_path" in gate.EXPECTED and "chk agent_proxy_path yes" in HEALTH
       and 'PXW="gate-wrong-token-' in HEALTH and "Bearer $PXW" in HEALTH and '$AGENT_PROXY_TOKEN' in HEALTH,
       "agent_proxy_path is expected and runs: no token, a wrong token, then the deployment's own token")
+_v28 = _sp15.run([sys.executable, _v17, "200", os.path.join(_d17, "m28.json")], capture_output=True, text=True) if io.open(os.path.join(_d17, "m28.json"), "w").write(json.dumps({"files": _f17[:3] + ["run-log-job-role.txt"], "quality": {"resume_thin": False, "cover_thin": False}})) else None
+check("job_completes|no|" in _v28.stdout and "3 documents (4 needed) and 1 run log" in _v28.stdout, "28 Dec 2026: three documents and a run log are not four documents (gpt-oss: 5 files named, 4 expected)")
+check(_v17run(_ch17, _sa17.replace("resume_jobhw-gate_presales.pdf name presales,sase", "resume_jobhw-gate_presales.pdf BROKEN NOTERMS") + "run-log-job-role.txt runlog clean\n").startswith("job_artifacts_rendered|no|"), "a broken file FAILS (kimi)")
+import docx as _dx28  # noqa: E402
+from reportlab.pdfgen import canvas as _cv28  # noqa: E402
+_o28 = os.path.join(_d17, "data", "JOB28")
+os.makedirs(_o28)
+_t28 = "Jane Gate presales SASE ZTNA " * 30
+_dd28 = _dx28.Document()
+_dd28.add_paragraph(_t28)
+_dd28.save(os.path.join(_o28, "resume_ok.docx"))
+_pp28 = _cv28.Canvas(os.path.join(_o28, "resume_ok.pdf"))
+_pp28.drawString(50, 700, _t28[:90])
+_pp28.save()
+_r28 = io.open(os.path.join(_o28, "resume_ok.pdf"), "rb").read()
+io.open(os.path.join(_o28, "resume_cut.pdf"), "wb").write(_r28[:-40])
+io.open(os.path.join(_o28, "resume_cut.docx"), "wb").write(io.open(os.path.join(_o28, "resume_ok.docx"), "rb").read()[:-200])
+_s28 = os.path.join(_d17, "says28.txt")
+_c28 = _py15.replace("\\\\n", "\\n").replace("'/data'", repr(os.path.join(_d17, "data"))).replace("'$JID'", "'JOB28'").replace("'/tmp/jhw_doc_says.txt'", repr(_s28))
+_sp15.run([sys.executable, "-c", _c28], capture_output=True, text=True)
+_g28 = dict(ln.split(" ", 1) for ln in io.open(_s28, encoding="utf-8").read().splitlines())
+check(_g28.get("resume_ok.pdf", "").startswith("name") and _g28.get("resume_ok.docx", "").startswith("name") and _g28.get("resume_cut.pdf", "").startswith("BROKEN") and _g28.get("resume_cut.docx", "").startswith("BROKEN"),
+      "the reader that runs in the container: whole files pass, a cut PDF and a cut DOCX are BROKEN  %s" % _g28)
 _qb18 = io.open(os.path.join(SG, "quorum.py"), encoding="utf-8").read()
 check(all(x in _qb18 for x in ("job_completes length", "agent_proxy_path", "secrets in SOURCE", "engine_fresh scope")),
       "the panel's briefing answers all four 2026-12-17 objections")

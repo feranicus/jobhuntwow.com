@@ -498,8 +498,8 @@ def _audit_warnings(con: dict) -> list:
             out.append("Independent review round %s did not complete (%s) - the draft is "
                        "unreviewed." % (rnd.get("round"), rnd["error"]))
         if rnd.get("refused_all"):
-            out.append("The independent review was REFUSED and nothing was changed: %s. Read the "
-                       "draft yourself before sending." % rnd.get("refused_reason", ""))
+            out.append("The second model's review was not used, your draft stands: %s. Please read "
+                       "it before sending." % rnd.get("refused_reason", ""))
         for f in (rnd.get("kept") or {}).get("invented_facts") or []:
             out.append("Independent review could not find this in your profile: \"%s\" (%s) - "
                        "verify or remove it." % (str(f.get("claim", ""))[:180],
