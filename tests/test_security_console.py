@@ -171,7 +171,7 @@ plain_c = "%s=%s" % (auth.SESSION_COOKIE, auth.make_session("plain-test@example.
 # Spend the whole day's budget, then knock on the doors.
 llm_meter._broken[0] = False
 with llm_meter._connect() as c:
-    c.execute("INSERT INTO calls VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+    c.execute("INSERT INTO calls (ts,day,caller,model,tin,tout,usd,charged,estimated,ms,status,user) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
               (__import__("time").time(), llm_meter._today(), "t", "deepseek-3.2", 0, 0,
                99.0, 99.0, 0, 0, "ok", "plain-test@example.com"))
 

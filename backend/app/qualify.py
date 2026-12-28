@@ -41,7 +41,9 @@ SKIP_BELOW = int(os.getenv("AUTOPILOT_SKIP_BELOW", "4"))
 # so mistral-3-14B screened every posting and its single low score ended the job. Measured that night:
 # every one-call rejection took ~1 s, i.e. mistral alone, and several were plainly his field.
 # Now the strongest instruct model judges first; mistral is the second opinion; kimi breaks a tie.
-ROLES = ("answer", "answer2", "answer3", "fast2")          # fast2 = nemotron, a model he already has: asked only when the first three gave no verdict (28 Dec 2026)
+# THE DEAREST ONE LAST (28 Dec 2026, "how to minimize the cost?"): Jev, deepseek and mistral settle most jobs; on a split nemotron is asked, then kimi,
+# whose vote costs about three times as much ($0.95 / $4.00 per million against $0.30 / $0.65).
+ROLES = ("answer", "answer2", "fast2", "answer3")
 QUIET = ("answer", "answer3", "fast2")                     # these think first; mistral-3-14B does not
 
 # Titles that are not his field however the rest reads. Lowercase substrings; extend in one place.
@@ -125,6 +127,24 @@ def title_veto(title: str) -> str:
     return ""
 
 
+# ANOTHER PROFESSION, SAID BY THE TITLE (28 Dec 2026, his page: "Family Services Representative", "Benefits Intake Specialist", "FP&A ... Partner" waited for paid models). His account only.
+# A title that also names technology or a role he wants (project, programme, director, presales ...) is never judged here: the models read it.
+OTHER_JOB = re.compile(
+    r"\b(customer (service|care|support)( (executive|representative|rep|agent|associate|specialist|advisor))?|family services|benefits? (intake|specialist|advisor)|intake specialist|client onboarding|call cent(er|re)|"
+    r"kundenservice|kundenberater(in)?|kundenbetreuer(in)?|sachbearbeiter(in)?|b\u00fcrokauf\w+|"
+    r"(content|communications?|community|brand|editorial|pr) (manager|specialist|lead|coordinator|director|writer|editor|creator|strategist)|video editor|copy ?writer|translator|\u00fcbersetzer(in)?|"
+    r"fp&a|financial analyst|accounts? (payable|receivable)|tax (manager|specialist|advisor)|auditor|controller|buchhalter(in)?|steuerfach\w+|underwriter|claims (adjuster|examiner|specialist)|"
+    r"radiologist|physician|pharmacist|therapist|psychologist|dietitian|caregiver|pflege(fach)?\w*|account manager special care|clinical research|"
+    r"virtual assistant|executive assistant|administrative assistant|receptionist|data entry|cashier|store manager|barista|cook|cleaner|janitor|truck|forklift|welder|plumber|carpenter|hvac|"
+    r"attorney|lawyer|rechtsanwalt|rechtsanw\u00e4ltin|insurance (agent|sales)|life insurance|loan officer|mortgage)\b", re.I)
+
+
+def other_job(title: str) -> str:
+    from . import lowpay as _lp
+    m = OTHER_JOB.search(str(title or ""))
+    return m.group(0).lower() if m and not TECH_TITLE.search(str(title or "")) and not _lp.WANTED.search(str(title or "")) else ""
+
+
 def domain_hits(text: str) -> list:
     t = " %s " % re.sub(r"\s+", " ", str(text or "").lower())
     return sorted({w.strip() for w in DOMAIN if w in t})
@@ -137,6 +157,15 @@ OWN_FIELD = (
     "If the description is short or missing, judge the title and employer. THE JOBS THEY WANT: %s.")
 
 
+def _about(msgs: list, text: str) -> None:
+    """What is true for THIS job only stands behind the candidate's profile. The beginning of the prompt is then the same for every job, and DigitalOcean
+    charges a repeated beginning 2 to 20 % of the price (docs, "Structure Prompts for Cache Hits", read 28 Dec 2026)."""
+    c = msgs[1]["content"]
+    m = re.search(r"\n\nJOB: [^\n]* at [^\n]*\n\nJOB DESCRIPTION:\n", c)
+    k = m.start() if m else len(c)
+    msgs[1]["content"] = c[:k] + "\n\n" + text.strip() + c[k:]
+
+
 def _vote_prompt(title: str, company: str, jd: str, profile: str, eng: dict | None = None, own: dict | None = None) -> list:
     contract = (eng or {}).get("group") == "contract"
     m = _vote_prompt_base(title, company, jd, profile)
@@ -144,8 +173,7 @@ def _vote_prompt(title: str, company: str, jd: str, profile: str, eng: dict | No
         m[0]["content"] = OWN_FIELD % (", ".join(own.get("wants") or []) or "see the profile")
     if contract:
         from . import engagement as _e
-        m[0]["content"] += CONTRACT_RUBRIC
-        m[1]["content"] = ("ENGAGEMENT (read by code from the posting): %s\n\n" % (_e.summary(eng) or "contract")) + m[1]["content"]
+        _about(m, "%s\nENGAGEMENT (read by code from the posting): %s" % (CONTRACT_RUBRIC.strip(), _e.summary(eng) or "contract"))
     return m
 
 
@@ -281,7 +309,7 @@ async def qualify(title: str, company: str, jd: str, profile: str, ask=None, jev
     tag = {"engagement": _e.small(eng), "track": _track(eng), "ev": _e.ENGAGEMENT_V, "region": na}
     from . import wanted as _wa
     want = _wa.kind(title, jd) if owner_rules else ""
-    v = title_veto(title)
+    v = title_veto(title) or (other_job(title) if owner_rules else "")
     named = False
     if own:                                   # a member's own words decide what their field is, not the main account's lists
         from . import members as _mb
@@ -339,7 +367,7 @@ async def qualify(title: str, company: str, jd: str, profile: str, ask=None, jev
     if (lessons or {}).get("block"):
         msgs[0]["content"] += lessons["block"]     # the models see his own rejections, in his words
     if na and not own:
-        msgs[0]["content"] += NA_RUBRIC % {"US": "US", "CA": "Canadian"}[na]
+        _about(msgs, NA_RUBRIC % {"US": "US", "CA": "Canadian"}[na])
     tech = bool(TECH_TITLE.search(str(title or "")))
     bar = CONTRACT_MIN_SCORE if tag["track"] == "contract" else None
     votes = []

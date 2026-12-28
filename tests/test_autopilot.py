@@ -75,8 +75,8 @@ def asker(scores):
 # tech, in ~1 s each, and nothing could overrule it. Now NO model rejects alone, deepseek goes first.
 a, c = asker([3, 6, 7])
 r = run(q.qualify("Senior IT Project Manager", "Planet", JD, "cv", ask=a))
-ck(r["verdict"] == "qualified" and c == ["answer", "answer2", "answer3"],
-   "one model's NO is never final: deepseek first, then mistral, kimi on the split - and 2 yes win", (r["verdict"], c))
+ck(r["verdict"] == "qualified" and c == ["answer", "answer2", "fast2"],      # 28 Dec 2026: nemotron on the split, kimi costs three times as much and comes last
+   "one model's NO is never final: deepseek first, then mistral, nemotron on the split - and 2 yes win", (r["verdict"], c))
 a, c = asker([2, 1])
 r = run(q.qualify("Project Manager", "Planet", JD, "cv", ask=a))
 ck(r["verdict"] == "rejected" and c == ["answer", "answer2"], "two models agreeing on NO reject it (two calls)", (r["verdict"], c))
@@ -398,10 +398,10 @@ ck('className="bar-fill"' in jsx.split("function AutopilotPanel", 1)[1].split("f
 
 # the budget he set: $10 a day, and the autopilot's identities may use it (llm_meter.caps_for)
 from app import llm_meter as lm  # noqa: E402
-# 2026-12-15: $10 -> $20 so his run and both pool slots ($5 each) fit at once (his order: $5 per extra account)
-ck(lm.DAILY_USD == 34.0 and lm.DAILY_USD >= 10.0 + 2 * lm.ELECTRONIC_DAILY_USD + lm.PEOPLE_DAILY_USD, "the daily AI budget ($34) holds his $10 run, two pool users at $5 and the people search at $14", lm.DAILY_USD)
-ck(lm.caps_for("owner@example.org") == (10.0, lm.AUTOPILOT_CALLS_PER_HOUR) and lm.caps_for("proxy:165.245.244.174")[0] == 10.0,
-   "his account AND the twin's proxy calls may use the whole $10 (not a stranger's $0.75)", lm.caps_for("proxy:165.245.244.174"))
+# 28 Dec 2026, his order: $20 for scoring and writing, $20 for the search behind the emails, $40 in all.   2026-12-15: $10 -> $20 so his run and both pool slots ($5 each) fit at once (his order: $5 per extra account)
+ck((lm.DAILY_USD, lm.AUTOPILOT_DAILY_USD, lm.PEOPLE_DAILY_USD) == (40.0, 20.0, 20.0), "the three limits he named", lm.DAILY_USD)
+ck(lm.caps_for("owner@example.org") == (20.0, lm.AUTOPILOT_CALLS_PER_HOUR) and lm.caps_for("proxy:165.245.244.174")[0] == 20.0,
+   "his account AND the twin's proxy calls may use the whole $20 (not a stranger's $0.75)", lm.caps_for("proxy:165.245.244.174"))
 ck(lm.caps_for("someone@else.com") == (lm.USER_DAILY_USD, lm.USER_CALLS_PER_HOUR), "everyone else keeps the per-user cap")
 ck(call("POST", "/api/autopilot/worker/attach", {"worker": "x", "item": "nope", "name": "a.png", "b64": ""}, token="t" * 40)["status"] == 409,
    "the worker can only attach proof to an item it holds")

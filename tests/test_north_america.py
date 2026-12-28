@@ -127,14 +127,14 @@ for jd, loc, why in (("Candidates must reside in the United States. " + JD_OK, "
        "%s: refused by CODE, no model called" % why, r["why"])
 calls.clear()
 r = asyncio.run(Q.qualify("IT Project Manager", "Acme", JD_OK, "cv", ask=asker([8, 8]), location="Remote - United States"))
-ck(r["verdict"] == "qualified" and r["region"] == "US" and "THIS IS A US JOB" in calls[0][0]["content"],
+ck(r["verdict"] == "qualified" and r["region"] == "US" and "THIS IS A US JOB" in " ".join(m_["content"] for m_ in calls[0]),
    "a remote US job is scored WITH his B2B-from-Germany basis, and classified US", r.get("region"))
 calls.clear()
 r = asyncio.run(Q.qualify("IT Project Manager", "Acme", JD_OK, "cv", ask=asker([8, 8]), location="Calgary, AB"))
-ck(r["region"] == "CA" and "THIS IS A Canadian JOB" in calls[0][0]["content"], "a Canadian job likewise", r.get("region"))
+ck(r["region"] == "CA" and "THIS IS A Canadian JOB" in " ".join(m_["content"] for m_ in calls[0]), "a Canadian job likewise", r.get("region"))
 calls.clear()
 r = asyncio.run(Q.qualify("IT Project Manager", "Acme", JD_OK, "cv", ask=asker([8, 8]), location="Munich, Germany"))
-ck(r["region"] == "" and "JOB. He lives in Germany" not in calls[0][0]["content"], "a European job is not")
+ck(r["region"] == "" and "JOB. He lives in Germany" not in " ".join(m_["content"] for m_ in calls[0]), "a European job is not")
 
 main = open(os.path.join(ROOT, "backend", "app", "main.py"), encoding="utf-8").read()
 aq = main.split("async def autopilot_qualify")[1][:2500]

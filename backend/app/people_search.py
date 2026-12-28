@@ -16,7 +16,7 @@ import time
 
 SEARCH_USD, FETCH_USD = 0.01, 0.003            # docs.digitalocean.com, Inference Pricing, Tools Usage, read 27 Dec 2026
 MEASURE, CACHE_DAYS, OFF_S = 8, 30, 1800
-DAY_SEARCHES = int(os.getenv("JHW_PEOPLE_DAILY_SEARCHES", "1000"))      # his order, 27 Dec 2026: 1,000 searches a day = $10 for the search alone
+DAY_SEARCHES = int(os.getenv("JHW_PEOPLE_DAILY_SEARCHES", "1400"))      # his order, 28 Dec 2026: $20 a day for the emails = 1,400 searches at $0.01 and their tokens
 ROLES = ("search", "search2", "search3")
 # FOUR WAYS TO ASK, all from DigitalOcean's guides (Use Server-Side Tools: both APIs take the tool; Use Reasoning: effort none). Which one a model answers to is MEASURED by the trial before a release (his PC, real calls)
 # and written to people_ways.json: [[model, way], ...], best first. Offline nobody can know it.
