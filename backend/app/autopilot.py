@@ -2230,7 +2230,7 @@ def llm_usage_text(hours: int = 48, users=None) -> str:
             else sorted(getattr(_m, "AUTOPILOT_IDENTITIES", set()) or set())
         con = _m._connect()                       # the meter's own connection: schema guaranteed
         try:
-            q = ("SELECT ts, caller, model, tin, tout, usd, charged, estimated, ms, status, user FROM calls "
+            q = ("SELECT ts, caller, model, tin, tout, usd, charged, estimated, ms, status, user, cached FROM calls "
                  "WHERE ts >= ? AND user IN (%s) ORDER BY ts" % ",".join("?" * len(ids))) if ids else None
             rows = con.execute(q, [time.time() - hours * 3600] + ids).fetchall() if q else []
         finally:
@@ -2239,12 +2239,16 @@ def llm_usage_text(hours: int = 48, users=None) -> str:
         return "LLM usage could not be read: %s: %s\n" % (type(e).__name__, str(e)[:200])
     out = ["# LLM calls by the autopilot (identities: %s), last %dh" % (", ".join(ids) or "none", hours),
            "# time(UTC)            model                         caller                    in    out   usd       ms     status  user"]
-    tot = 0.0
-    for ts, caller, model, tin, tout, usd, charged, est, ms, st, user in rows:
+    tot, by = 0.0, {}
+    for ts, caller, model, tin, tout, usd, charged, est, ms, st, user, cached in rows:
         tot += float(charged or 0)
+        b = by.setdefault(str(model), [0, 0, 0, 0.0])
+        b[0], b[1], b[2], b[3] = b[0] + 1, b[1] + int(tin or 0), b[2] + int(cached or 0), b[3] + float(charged or 0)
         out.append("%s  %-28s  %-24s %5d %5d  %.5f%s %6d  %-6s  %s" % (
             time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(ts)), str(model)[:28], str(caller)[:24],
             int(tin or 0), int(tout or 0), float(charged or 0), "~" if est else " ", int(ms or 0), str(st)[:6], user))
+    # WHERE THE MONEY GOES (28 Dec 2026): the share read from the cache costs a fraction, a low one means a prompt whose beginning changes
+    out += ["# %-28s %5d call(s)  $%.4f  %3.0f%% of the input from the cache" % (m[:28], n, usd_, 100.0 * tc / ti if ti else 0) for m, (n, ti, tc, usd_) in sorted(by.items(), key=lambda x: -x[1][3])]
     out.append("# %d call(s), $%.4f charged (~ = tokens estimated)" % (len(rows), tot))
     return "\n".join(out) + "\n"
 

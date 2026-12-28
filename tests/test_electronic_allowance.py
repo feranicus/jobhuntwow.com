@@ -43,7 +43,7 @@ ck(M.caps_for(U) == (M.ELECTRONIC_DAILY_USD, M.ELECTRONIC_CALLS_PER_HOUR) and M.
    "Electronic's work for him (worker/slot token) gets its own allowance", M.caps_for(U))
 M.set_current_user(U, lane="anything-else")
 ck(M.current_lane() == "", "an unknown lane is no lane")
-ck(M.caps_for("owner@example.org", lane="") == (10.0, M.AUTOPILOT_CALLS_PER_HOUR), "his account is unchanged ($10)")
+ck(M.caps_for("owner@example.org", lane="") == (20.0, M.AUTOPILOT_CALLS_PER_HOUR), "his account has the $20 he set on 28 Dec")
 ck((M.ELECTRONIC_DAILY_USD, M.ELECTRONIC_CALLS_PER_HOUR) == (5.0, 450) and M.ELECTRONIC_CALLS_PER_HOUR >= 374,
    "his order: $5/day per pool user; 450/hour covers his measured peak hour (374 calls)", (M.ELECTRONIC_DAILY_USD, M.ELECTRONIC_CALLS_PER_HOUR))
 ck(M.DAILY_USD >= M.AUTOPILOT_DAILY_USD + 2 * M.ELECTRONIC_DAILY_USD

@@ -139,7 +139,7 @@ ck(r["verdict"] == "rejected" and r["why"].startswith("Permanent role - this sea
    "a contract search refuses a posting that SAYS permanent", r["why"])
 calls.clear()
 r = run(q.qualify("IT Project Manager", "Acme", "12 month contract, 800 EUR per day." + TECH, PROF, ask=asker([6, 6])))
-sysmsg = calls[0][0]["content"] if calls else ""
+sysmsg = " ".join(m_["content"] for m_ in calls[0]) if calls else ""
 ck(r["verdict"] == "qualified" and r["track"] == "contract" and "contract track" in r["rule"],
    "a fitting contract is scored on the CONTRACT track", (r["verdict"], r["rule"]))
 ck("contract desk" in sysmsg and "DAY ONE" in sysmsg and "ENGAGEMENT (read by code" in calls[0][1]["content"],
@@ -150,7 +150,7 @@ ck(r["verdict"] == "rejected", "the contract bar is CONTRACT_MIN_SCORE, not the 
    (r["verdict"], r["rule"]))
 calls.clear()
 r = run(q.qualify("IT Project Manager", "Acme", "Permanent role." + TECH, PROF, ask=asker([5, 5])))
-ck(r["verdict"] == "qualified" and r["track"] == "permanent" and "contract desk" not in calls[0][0]["content"],
+ck(r["verdict"] == "qualified" and r["track"] == "permanent" and "contract desk" not in " ".join(m_["content"] for m_ in calls[0]),
    "a permanent job keeps the permanent rubric and bar (5 on a technical title)", (r["verdict"], r["track"]))
 r = run(q.qualify("Junior Project Manager", "Acme", "contract", PROF, ask=asker([9, 9])))
 ck("track" in r and "engagement" in r, "every verdict carries the track, the title-veto one too")

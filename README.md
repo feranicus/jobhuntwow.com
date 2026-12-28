@@ -79,14 +79,14 @@ budget.
 
 | Var | Default | Meaning |
 |-----|---------|---------|
-| `JHW_DAILY_USD` | `34.00` | the whole service's AI spend per UTC day (his run, both pool slots and the people search fit) |
-| `JHW_PEOPLE_DAILY_SEARCHES` | `1000` | web searches a day for the people a letter goes to ($0.01 each) |
-| `JHW_PEOPLE_DAILY_USD` | `14.00` | their purse: the searches and their tokens |
+| `JHW_DAILY_USD` | `40.00` | the whole service's AI spend per UTC day, a hard stop for everybody together |
+| `JHW_PEOPLE_DAILY_SEARCHES` | `1400` | web searches a day for the people a letter goes to ($0.01 each) |
+| `JHW_PEOPLE_DAILY_USD` | `20.00` | their purse: the searches and their tokens |
 | `JHW_USER_DAILY_USD` | `0.75` | one account's share of it (self-signup is open) |
 | `JHW_USER_CALLS_PER_HOUR` | `120` | per-account rate limit |
 | `JHW_CALLS_PER_HOUR` | `2500` | service-wide rate limit |
 | `JHW_AUTOPILOT_CALLS_PER_HOUR` | `1500` | his account and his twin's proxy calls |
-| `JHW_AUTOPILOT_DAILY_USD` | `10.00` | their daily share (unchanged by the $20 ceiling) |
+| `JHW_AUTOPILOT_DAILY_USD` | `20.00` | their daily share, for his account and for the twin each |
 | `JHW_ELECTRONIC_DAILY_USD` | `5.00` | Electronic working for ONE pool user (worker/slot token only - never the chat) |
 | `JHW_ELECTRONIC_CALLS_PER_HOUR` | `450` | its rate: his measured peak (374 calls in 60 min) + ~20% |
 | `JHW_UNKNOWN_CALL_USD` | `0.01` | what a stream with no usage block costs against the caps |

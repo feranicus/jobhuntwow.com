@@ -71,6 +71,11 @@ RATES = {
     "jev": (0.042, 0.0),
     "typesafe-jev": (0.042, 0.0),   # DigitalOcean's id for the same model (typesafe-jev-1.13.0)
 }
+# WHAT DIGITALOCEAN REALLY CHARGES (28 Dec 2026, docs.digitalocean.com Inference Pricing + How to Use Prompt Caching). RATES above is the LIST price for fresh input.
+# 1. A beginning of a prompt it has seen before costs a fraction, by itself; the answer says how many tokens that were (`cached_of`). USD per million:
+CACHED = {"deepseek-v4.1-flash": 0.006, "mistral-3-14B": 0.04, "kimi-k2.6": 0.19, "nemotron-3.5-super-vl": 0.06}
+# 2. A sale: (share of the list price, first day without it). "50% off ... through January 4th, 2027": the 4th is already counted at the full price, so our ledger is never below the bill.
+SALE = {"deepseek-v4.1-flash-1214": (0.5, "2027-01-04")}
 # AN UNKNOWN MODEL IS PRICED AT THE MOST EXPENSIVE RATE WE KNOW, never an average. An unpriced model
 # must not look cheap: the whole point of this file is to notice a caller nobody configured, and
 # rounding it down would hide exactly that.
@@ -89,9 +94,30 @@ def rate_for(model):
     return _MAX_IN, _MAX_OUT, False
 
 
-def cost_of(model, tokens_in, tokens_out):
+def cached_of(usage):
+    """How many of the input tokens came from DigitalOcean's cache. Not reported = 0 = the full price."""
+    u = usage if isinstance(usage, dict) else {}
+    n = u.get("cache_read_input_tokens")
+    for k in ("prompt_tokens_details", "input_tokens_details"):
+        if not n and isinstance(u.get(k), dict):
+            n = u[k].get("cached_tokens")
+    try:
+        return max(0, min(int(n or 0), int(u.get("prompt_tokens") or u.get("input_tokens") or 0)))
+    except (TypeError, ValueError):
+        return 0
+
+
+def cost_of(model, tokens_in, tokens_out, cached=0, day=""):
+    """What the call costs. `cached` = the input tokens read from the cache. `day` = YYYY-MM-DD (UTC), today when empty."""
     ri, ro, _known = rate_for(model)
-    return round((int(tokens_in or 0) / 1e6) * ri + (int(tokens_out or 0) / 1e6) * ro, 6)
+    m = str(model or "")
+    rc = next((v for k, v in CACHED.items() if m.startswith(k)), ri)       # no cached price known = the full one
+    share, end = SALE.get(m, (1.0, ""))
+    if not end or (day or time.strftime("%Y-%m-%d", time.gmtime())) >= end:
+        share = 1.0
+    ti = int(tokens_in or 0)
+    tc = max(0, min(int(cached or 0), ti))
+    return round(share * ((ti - tc) * ri + tc * rc + int(tokens_out or 0) * ro) / 1e6, 6)
 
 
 def _write(payload):
@@ -134,8 +160,8 @@ def record(model, usage, *, caller="", ms=0, status="ok", role="", user=""):
         _ri, _ro, known = rate_for(model)
         ev = {"evt": "llm_call", "service": SERVICE, "ts": int(time.time()),
               "model": str(model or "")[:60], "caller": str(caller or "")[:40],
-              "role": str(role or "")[:24], "tokens_in": ti, "tokens_out": to,
-              "cost_usd": cost_of(model, ti, to) if known_tokens else 0.0,
+              "role": str(role or "")[:24], "tokens_in": ti, "tokens_out": to, "tokens_cached": cached_of(u),
+              "cost_usd": cost_of(model, ti, to, cached_of(u)) if known_tokens else 0.0,
               "tokens_known": known_tokens, "priced": bool(known),
               "ms": int(ms or 0), "status": str(status or "")[:24]}
         if user:

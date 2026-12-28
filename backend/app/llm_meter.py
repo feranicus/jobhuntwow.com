@@ -49,7 +49,8 @@ DB_PATH = (os.environ.get("JHW_METER_DB")
 # 600 an hour would have refused the autopilot before it spent a dollar.
 # 2026-12-15: $10 -> $20 and 2000 -> 2500 calls/hour, so HIS run plus the two pool slots at their full Electronic
 # allowance fit under it at the same time ($10 + 2 x $5; 1500 + 2 x 450). It is still the service-wide ceiling.
-DAILY_USD = float(os.environ.get("JHW_DAILY_USD", "34.00"))
+# HIS ORDER, 28 Dec 2026: $20 for scoring and writing, $20 for the search behind the emails, $40 for the whole site. The $40 is a hard stop for everybody together.
+DAILY_USD = float(os.environ.get("JHW_DAILY_USD", "40.00"))
 USER_DAILY_USD = float(os.environ.get("JHW_USER_DAILY_USD", "0.75"))
 USER_CALLS_PER_HOUR = int(os.environ.get("JHW_USER_CALLS_PER_HOUR", "120"))
 CALLS_PER_HOUR = int(os.environ.get("JHW_CALLS_PER_HOUR", "2500"))
@@ -60,8 +61,7 @@ CALLS_PER_HOUR = int(os.environ.get("JHW_CALLS_PER_HOUR", "2500"))
 AUTOPILOT_IDENTITIES = {x.strip().lower() for x in os.environ.get(
     "JHW_AUTOPILOT_IDENTITIES", "feranicus@gmail.com,proxy:165.245.244.174").split(",") if x.strip()}
 AUTOPILOT_CALLS_PER_HOUR = int(os.environ.get("JHW_AUTOPILOT_CALLS_PER_HOUR", "1500"))
-# HIS OWN share stays $10 (the budget he set) now that the service-wide ceiling is $20
-AUTOPILOT_DAILY_USD = float(os.environ.get("JHW_AUTOPILOT_DAILY_USD", "10.00"))
+AUTOPILOT_DAILY_USD = float(os.environ.get("JHW_AUTOPILOT_DAILY_USD", "20.00"))      # $10 until 28 Dec 2026
 
 
 # ELECTRONIC'S OWN WORK FOR A USER (2026-12-15, evgeny@s4biz.io: 41 of 92 jobs 'Models unavailable').
@@ -76,10 +76,10 @@ ELECTRONIC_DAILY_USD = float(os.environ.get("JHW_ELECTRONIC_DAILY_USD", "5.00"))
 ELECTRONIC_CALLS_PER_HOUR = int(os.environ.get("JHW_ELECTRONIC_CALLS_PER_HOUR", "450"))
 
 
-# THE SEARCH FOR PEOPLE HAS ITS OWN PURSE (27 Dec 2026, his order: 1,000 searches a day, $10 for the search alone). $14 = 1,000 searches at $0.01 and about $4 of tokens; it takes nothing from
-# the $10 his scoring and tailoring have. The number of searches itself is counted in people_search.py.
+# THE SEARCH FOR PEOPLE HAS ITS OWN PURSE (27 Dec 2026, his order: 1,000 searches a day, $10 for the search alone). 28 Dec: $20 = 1,400 searches at $0.01 and about $6 of tokens; it takes nothing from
+# what his scoring and tailoring have. The number of searches itself is counted in people_search.py.
 PEOPLE_ID = "people-search"
-PEOPLE_DAILY_USD = float(os.environ.get("JHW_PEOPLE_DAILY_USD", "14.00"))
+PEOPLE_DAILY_USD = float(os.environ.get("JHW_PEOPLE_DAILY_USD", "20.00"))
 
 
 def caps_for(user, lane=None):
@@ -196,7 +196,8 @@ CREATE TABLE IF NOT EXISTS calls (
     estimated INTEGER NOT NULL,
     ms        INTEGER NOT NULL,
     status    TEXT    NOT NULL,
-    user      TEXT    NOT NULL
+    user      TEXT    NOT NULL,
+    cached    INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS calls_day  ON calls (day);
 CREATE INDEX IF NOT EXISTS calls_ts   ON calls (ts);
@@ -218,6 +219,11 @@ def _connect():
     c = sqlite3.connect(DB_PATH, timeout=5)
     if _READY[0] != DB_PATH:
         c.executescript(_SCHEMA)
+        if "cached" not in [r[1] for r in c.execute("PRAGMA table_info(calls)")]:      # 28 Dec 2026: a ledger from before
+            try:
+                c.execute("ALTER TABLE calls ADD COLUMN cached INTEGER NOT NULL DEFAULT 0")
+            except sqlite3.OperationalError:
+                pass                                      # another worker added it in the same second
         # RETENTION, or the per-call cost grows without limit: at the CALLS_PER_HOUR ceiling this
         # table gains ~5M rows a year and every gate reads it. Nothing here needs last spring.
         try:
@@ -340,17 +346,17 @@ def record(caller, model, usage_dict, *, ms=0, status="ok", user="", extra_usd=0
         known = bool(u)
         ti = int(u.get("prompt_tokens") or u.get("input_tokens") or 0)
         to = int(u.get("completion_tokens") or u.get("output_tokens") or 0)
-        usd = llm_events.cost_of(model, ti, to) if known else 0.0
+        usd = llm_events.cost_of(model, ti, to, llm_events.cached_of(u)) if known else 0.0
         usd += max(0.0, float(extra_usd or 0.0))            # a tool the platform ran for the model (web search), billed per use
         charged = usd if known else UNKNOWN_CALL_USD + usd
         if _broken[0]:
             return None
         with _connect() as c:
             c.execute("INSERT INTO calls (ts,day,caller,model,tin,tout,usd,charged,estimated,ms,"
-                      "status,user) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                      "status,user,cached) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
                       (time.time(), _today(), str(caller or "")[:40], str(model or "")[:60],
                        ti, to, usd, charged, 0 if known else 1, int(ms or 0),
-                       str(status or "")[:24], str(user or "")[:120]))
+                       str(status or "")[:24], str(user or "")[:120], llm_events.cached_of(u)))
             r = c.execute("SELECT COALESCE(SUM(charged),0) FROM calls WHERE day=?",
                           (_today(),)).fetchone()
         total = float(r[0] or 0.0)
@@ -446,7 +452,7 @@ def _selftest():
     # 1. the GLOBAL cap closes.
     globals()["DAILY_USD"] = 0.10
     with _connect() as c:
-        c.execute("INSERT INTO calls VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+        c.execute("INSERT INTO calls (ts,day,caller,model,tin,tout,usd,charged,estimated,ms,status,user) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
                   (time.time(), _today(), "t", "deepseek-3.2", 0, 0, 0.2, 0.2, 0, 0, "ok", "x@y.z"))
     ok, why = allow("someone-else@b.c")
     ck("the global daily cap refuses everyone", (not ok) and "daily AI budget" in why, why)
@@ -464,7 +470,7 @@ def _selftest():
     globals()["USER_CALLS_PER_HOUR"] = 3
     with _connect() as c:
         for _ in range(3):
-            c.execute("INSERT INTO calls VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            c.execute("INSERT INTO calls (ts,day,caller,model,tin,tout,usd,charged,estimated,ms,status,user) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
                       (time.time(), _today(), "t", "m", 0, 0, 0.0, 0.0, 1, 0, "ok", "rate@b.c"))
     ok, why = allow("rate@b.c")
     ck("the per-user hourly rate limit refuses", (not ok) and "model calls in the last hour" in why,

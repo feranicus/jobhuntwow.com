@@ -367,7 +367,7 @@ u0 = LM.usage()[0]
 script[:] = [answer({"people": []}, n=3)]
 asyncio.run(PS.ask({"item": "a", "kind": "search", "round": 0, "prompt": "x"}, post=platform))
 ck(LM.usage()[0] - u0 >= 0.03, "three searches are in the budget, not only the tokens", LM.usage()[0] - u0)
-ck(LM.caps_for(LM.PEOPLE_ID)[0] >= 10 + 4 and PS.DAY_SEARCHES == 1000 and LM.DAILY_USD >= LM.AUTOPILOT_DAILY_USD + 2 * LM.ELECTRONIC_DAILY_USD + LM.PEOPLE_DAILY_USD, "1,000 searches a day in a purse of their own; his scoring and the customers keep theirs")
+ck(LM.caps_for(LM.PEOPLE_ID)[0] >= PS.DAY_SEARCHES * PS.SEARCH_USD + 6 and PS.DAY_SEARCHES == 1400 and LM.DAILY_USD >= LM.AUTOPILOT_DAILY_USD + LM.PEOPLE_DAILY_USD, "1,400 searches a day in a purse of their own; his scoring and the customers keep theirs")
 ck(LM.usage(ME)[1] == 0, "none of it is booked on his account's share", LM.usage(ME))
 keep, PS.DAY_SEARCHES = PS.DAY_SEARCHES, 3
 asked.clear()
