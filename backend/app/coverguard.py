@@ -22,6 +22,7 @@ NEG = re.compile(r"(?:%s)[^.;!?]{0,70}?(?:%s)" % (_HAVE_NOT, _PAPER)
 # a "no" that is good news stays: "no visa is needed", "without needing sponsorship", "not only ... experience"
 GOOD = re.compile(r"\bneed(?:s)? no (?:visa|sponsorship|work permit)|\bno (?:visa|sponsorship|work permit)[^.;!?]{0,30}(?:needed|required|necessary)|\b(?:not?|n['\u2019]t|without)\s+(?:need|require)\w*[^.;!?]{0,30}(?:visa|sponsorship|permit)|\bnot only\b|"
                   r"\bno (?:downtime|data loss|interruption)", re.I)
+CLEAN_V = 2              # 28 Dec 2026: also "I" instead of "he", the right home, no passport line (firsthand.py)
 END = {"en": "I would welcome a conversation about this role.", "de": "Ich freue mich auf ein Gespr\u00e4ch \u00fcber diese Position."}
 
 
@@ -86,6 +87,12 @@ def defects(paragraphs: list, his: list = ()) -> list:
     """PURE. What is wrong with a letter that is already written. `his`: his own paragraphs, which are never judged."""
     own = [" ".join(str(h).split())[:40].lower() for h in his if str(h or "").strip()]
     out = []
+    try:
+        from . import firsthand as _fh
+    except ImportError:                              # started as a single file
+        import firsthand as _fh
+    if any(_fh.third(p) for p in paragraphs or []):
+        out.append("the letter speaks about him as he")
     for p in paragraphs or []:
         t = " ".join(str(p or "").split())
         body = re.sub(r"^\d\.\s*", "", t)

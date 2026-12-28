@@ -154,6 +154,7 @@
 - Program & Transition & Transformation Management
 - MEDDPICC
 - GDPR / DORA / NIS2
+- AI: LangGraph agents, Exa.ai AI search, Playwright, Stagehand, multi-model voting (DeepSeek, Kimi, Mistral, Nemotron, GPT-OSS)
 - Top Skills (LinkedIn): Cybersecurity, Linux, Kubernetes
 
 ## application_questions (Workday screening — match by question substring)
@@ -242,8 +243,17 @@
 
 ## job_focus
 # HIS WORDS, 2026-12-26 - put in front of every model that scores a job for him
-- wants: "innovation, project or programme management, presales management, sales engineering"
+- wants: "AI roles (AI project, product, program, strategy, transformation, solutions), innovation (cyber, AI, cloud), project or programme management, presales and sales engineering at any level from senior up, any director, head of or VP role in IT, telecom, cloud or cyber security, senior business development (director, head of, VP), telecom projects such as fibre rollout"
 - does_not_want: "very technical hands-on roles such as SRE, DevOps, software or security engineer; consultant; architect with many technical responsibilities; jobs in India, Latin America, Eastern Europe (Poland, Ukraine, Bulgaria and so on), they pay too little"
+
+## role_focus
+# HIS WORDS, 2026-12-28 - which facts lead the resume and letter for a role of that kind (backend/app/wanted.py picks them)
+- role_presales: "Presales leader and sales engineer for years: presales and sales engineering at Cogent Communications (technical owner for 12 global account managers) and leading the presales teams at Huawei."
+- role_quota: "Was responsible for quota in large companies such as Canonical and Colt."
+- role_telecom: "Telecom background with B2B carriers and vendors: Cogent Communications and Colt (B2B internet and network carriers), Bezeq International, Huawei (DWDM and carrier networks), and agent for BTI Systems (optical networking)."
+- role_founder: "Built several companies from scratch: SIA Enterfreelance, Stars4Business OÜ, S4Biz UG, S4Biz LDA and CyberGod LLC."
+- role_ai: "Built two AI products from the first line and runs them in production: herkos.net, AI attack-surface management and EU compliance, where several models from different vendors vote and code decides; and jobhw.org, an AI agent that searches, scores, writes and applies for jobs 24 hours a day."
+- role_ai_stack: "AI stack used every day: LangGraph agents with retries and proof, Playwright and Stagehand browser automation, Exa.ai AI search, and the models DeepSeek, Kimi, Mistral, Nemotron, GPT-OSS and Jev by API, each chosen by measured quality and price."
 
 ## logistics
 - salary_expectation: "120000"             # HIS WORDS 2026-12-14: Germany / EU, EUR gross BASE per year
@@ -360,7 +370,7 @@
 - referred_by_answer: LinkedIn                # nobody refers him; he always finds jobs on LinkedIn
 - lives_in: Germany                           # Friedberg, Hesse (Frankfurt Rhine-Main)
 - other_languages: "None"                     # only the languages listed in ## languages
-- core_stack: "Python, Go, C-Sharp, React; Claude, Kimi, Gemma, DeepSeek, Mistral, GPT-OSS, Jev"   # his answer, 13 Dec
+- core_stack: "Python, Go, C-Sharp, React; Claude, Kimi, Gemma, DeepSeek, Mistral, GPT-OSS, Jev; LangGraph, Playwright, Stagehand, Exa.ai AI search"   # his answer, 13 Dec
 - pm_methodology: "Agile, Scrum and classic waterfall"
 - pm_certification: "Yes, Google Project Management Certification"
 - customer_projects_led: "Three large ERP and cloud transformations end to end: Telefonica Germany (400+ applications and several ERP systems, about EUR 200M, 2.5 years), a post-merger consolidation of three ERP systems into MS Dynamics, and an airline migration from its old ERP to MS Dynamics."
@@ -886,3 +896,11 @@
 - Have you previously interviewed for employment with Broadcom or any of the Broadcom Inc. companies?* Select One Have you ever worked as a temporary or contract employee through a 3rd party at Broadcom :: No
 - Back to Job Posting Senior Manager, Field Kubernetes Engineering (EMEA) current step 1 of 5 My Information step 2 of 5 My Experience step 3 of 5 Application Questions step 4 of 5 Voluntary Disclosures :: Germany (+49)
 - My Experience * Indicates a required field Work Experience Add Education Add Skills Type to Add Skills Expanded Resume/CV Upload a file (5MB max)* Drop files here or Select files resume.pdf 65.06 KB S :: No Items.
+- Application question needs your answer: Have you ever been employed by Broadcom or any of the Broadcom Inc. companies?* Yes No Options: ['Have you ever been employed by Broadcom or any of the Broadcom :: No
+- Back to Job Posting Senior Manager, Field Kubernetes Engineering (EMEA) completed step 1 of 5 My Information current step 2 of 5 My Experience step 3 of 5 Application Questions step 4 of 5 Voluntary D :: No Items.
+- Application Questions * Indicates a required field Have you previously interviewed for employment with Broadcom or any of the Broadcom Inc. companies?* Select One Have you ever worked as a temporary o :: No
+- Have you previously interviewed for employment with Broadcom or any of the Broadcom Inc. companies?* Select One Have you ever worked as a temporary or contract employee through a 3rd party at Broadcom :: No
+- Back to Job Posting Senior Manager, Field Kubernetes Engineering (EMEA) current step 1 of 5 My Information step 2 of 5 My Experience step 3 of 5 Application Questions step 4 of 5 Voluntary Disclosures :: Germany (+49)
+- My Experience * Indicates a required field Work Experience Add Education Add Skills Type to Add Skills Expanded Resume/CV Upload a file (5MB max)* Drop files here or Select files resume.pdf 65.06 KB S :: No Items.
+- Application question needs your answer: Have you previously been employed by Haemonetics? CURRENT EMPLOYEES: Please apply via your internal Workday account instead.* Yes No Options: ['Have you previou :: No
+- Back to Job Posting Project Manager - BloodTrack Implementation completed step 1 of 5 My Information current step 2 of 5 My Experience step 3 of 5 Application Questions step 4 of 5 Voluntary Disclosur :: No Items.

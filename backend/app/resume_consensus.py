@@ -779,7 +779,7 @@ COVER_TOP5_RULES = (
     "   argument for THIS posting, and the ranking is by what the EMPLOYER asked for, not by what\n"
     "   the candidate is proudest of.\n"
     "2. Each reason is a HEADLINE (max ~12 words, a claim the employer cares about) plus 1-2\n"
-    "   sentences of PROOF: what he did, where, and the result with a number where the profile\n"
+    "   sentences of PROOF, written as I: what I did, where, and the result with a number where the profile\n"
     "   gives one.\n"
     "3. Each reason must map to a DIFFERENT requirement in the posting. Five ways of saying\n"
     "   'experienced professional' is one reason and four pieces of filler.\n"
@@ -789,7 +789,7 @@ COVER_TOP5_RULES = (
     "   projects in his profile. Where a past project matches a requirement of this posting (a\n"
     "   database migration project for a role that runs database migrations, an SD-WAN rollout for\n"
     "   a network role), that PROJECT is the reason: the headline names it in a few words\n"
-    "   ('Oracle exit at Telefonica Germany.'), the proof says what he did on it and the result.\n"
+    "   ('Oracle exit at Telefonica Germany.'), the proof says what I did on it and the result.\n"
     "   Use a general strength only where no project answers a requirement.\n"
     "5. A short opening line before the five and a short close after them. No 'I am writing to\n"
     "   apply', no restating the resume, no adjectives standing in for evidence.\n"
@@ -870,7 +870,7 @@ def cover_user(profile_txt: str, jd: dict, fmt: str = "letter") -> str:
             '  "opening": "ONE sentence: %s",\n'
             '  "reasons": [\n'
             '    {"headline": "a few words naming the reason or the past PROJECT, ending with a full stop",\n'
-            '     "why": "1-2 sentences of proof from the profile or portfolio: what he did, where, the result '
+            '     "why": "1-2 sentences of proof from the profile or portfolio, written as I: what I did, where, the result '
             'with a number where the profile gives one"}\n'
             "    // EXACTLY 5, each answering a DIFFERENT requirement of the posting\n"
             "  ],\n"
@@ -880,7 +880,7 @@ def cover_user(profile_txt: str, jd: dict, fmt: str = "letter") -> str:
             "No sentence may contain a fact absent from the profile."
             % (fit_profile(profile_txt, 14000), jd.get("title", ""), jd.get("company", ""),
                jd.get("location", ""), (jd.get("text") or "")[:6000],
-               "their main task (above) and that he has handled this kind of work." if _task else
+               "their main task (above) and that I have handled this kind of work." if _task else
                "the essence of what he has delivered that this role needs.")) + COVER_TOP5_RULES
     return (
         "CANDIDATE PROFILE (the ONLY permitted source of facts):\n%s\n\n"

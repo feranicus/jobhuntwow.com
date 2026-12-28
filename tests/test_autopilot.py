@@ -1145,6 +1145,11 @@ def _dead(proxy):
         raise OSError("connection refused")
     return "165.245.244.174"
 ck(w.home_state(force=True, fetch=_dead)["state"] == "down", "a bridge that does not answer is DOWN, with the reason")
+w._HOME["ts"] = time.time() - 40        # 28 Dec 2026: "down" stayed red for 5 minutes after Tailscale was back
+ck(w.home_state(fetch=lambda proxy: "84.1.2.3" if proxy else "165.245.244.174")["state"] == "on", "a bridge that was down is looked at again after 30 s")
+w._HOME["ts"] = time.time() - 40
+ck(w.home_state(fetch=_dead)["state"] == "on", "...a working one every 5 minutes, as before")
+ck("if HOME_PROXY and home_due():" in open(w.__file__, encoding="utf-8").read(), "WIRED: the loop asks the same clock")
 _env_apply = {}
 class _P:
     stdout = iter(())

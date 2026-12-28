@@ -753,6 +753,56 @@ async def contacts_upload(file: UploadFile = File(...), _user: str = Depends(req
     return {"ok": True, "count": n}
 
 
+@router.get("/linkedin/todo")
+def linkedin_todo(_user: str = Depends(require_user)):
+    """His open cards at a company where he knows somebody, or whose responsible people were found (linkedin.py)."""
+    from . import linkedin as _li
+    return _li.todo(_user)
+
+
+@router.get("/linkedin/job/{job_id}")
+def linkedin_job(job_id: str, _user: str = Depends(require_user)):
+    from . import linkedin as _li, tracker as _tk
+    row = _tk.get(job_id) or {}
+    if str(row.get("email") or "").lower() != str(_user).lower():
+        raise HTTPException(404, "No such job for this account.")
+    return _li.view(_user, row)
+
+
+class LinkedInSent(BaseModel):
+    job_id: str
+    who: str = ""
+    what: str = "sent"             # sent, undo, follow, replied, call, no
+    slot: str = ""
+
+
+@router.post("/linkedin/sent")
+def linkedin_sent(req: LinkedInSent, _user: str = Depends(require_user)):
+    """He pressed Send on LinkedIn himself and says so here."""
+    from . import linkedin as _li, tracker as _tk
+    if str((_tk.get(req.job_id) or {}).get("email") or "").lower() != str(_user).lower():
+        raise HTTPException(404, "No such job for this account.")
+    return {"ok": _li.mark(_user, req.job_id, req.who, req.what)}
+
+
+@router.post("/linkedin/find")
+def linkedin_find(req: LinkedInSent, _user: str = Depends(require_user)):
+    """Look for VP, HR and manager of this job now (Exa.ai search). Nothing is sent."""
+    from . import linkedin as _li, tracker as _tk
+    if str((_tk.get(req.job_id) or {}).get("email") or "").lower() != str(_user).lower():
+        raise HTTPException(404, "No such job for this account.")
+    return _li.search(_user, req.job_id)
+
+
+@router.post("/linkedin/email")
+def linkedin_email(req: LinkedInSent, _user: str = Depends(require_user)):
+    """The email to this one person, on his click."""
+    from . import linkedin as _li, tracker as _tk
+    if str((_tk.get(req.job_id) or {}).get("email") or "").lower() != str(_user).lower():
+        raise HTTPException(404, "No such job for this account.")
+    return _li.email(_user, req.job_id, req.slot)
+
+
 @router.post("/contacts/forget")
 def contacts_forget(_user: str = Depends(require_user)):
     from . import network as _net, works as _wk
@@ -1184,13 +1234,33 @@ async def generate(req: GenerateReq, _user: str = Depends(require_user)):
                                     "the posting names no clear task - the letter opens as before"))
     jd_for_models = dict(jd, _lang=lang, _signature=sig, _signature_translate=sig_translate, _region_note=region_note,
                          _main_task=main_task.get("quote", ""))
-    con = await RC.tailor(ptxt, jd_for_models, cover_format=req.cover_format, on_event=_chain_event)
+    # THE KIND OF ROLE (28 Dec 2026, his words: "the resumes and cover letter need to be adjusted"): his own facts for presales, director, business development, innovation, telecom
+    from . import wanted as _wa
+    role_kind, role_block = _wa.focus(str(jd.get("title") or ""), str(jd.get("text") or ""), ptxt)
+    if role_kind:
+        runlog.line(rid, "[role] %s role%s" % (role_kind, ": your facts for it lead the profile" if role_block else " - no facts for it in ## role_focus"))
+    con = await RC.tailor(role_block + ptxt, jd_for_models, cover_format=req.cover_format, on_event=_chain_event)
     runlog.progress(rid, 70, "documents drafted, audited and revised")
     tailored = con["resume"] or {}
     cover = con["cover"] or {}
     sig_pair = doclang.split_reason(sig) if (sig and not sig_translate) else None
     if sig_pair:
         cover = fix_first_reason(cover, sig_pair)
+    # "I", NOT "HE", AND THE RIGHT HOME (28 Dec 2026, firsthand.py): letters had gone out with "he moved 400 applications" and with his Israeli number
+    from . import firsthand as _fh
+    _me = _basics(req.profile)
+    _home, _tel = (", ".join(x for x in (_me.get("city") or "Germany", _me.get("country")) if x), str(_me.get("phone") or "")) if country != "IL" else ("", "")
+    _place = lambda t: _fh.at_home(t, country, _home, _tel)  # noqa: E731
+    _keep1 = dict((cover.get("reasons") or [{}])[0]) if sig_pair and cover.get("reasons") else None
+    _was = json.dumps(cover, ensure_ascii=False, sort_keys=True, default=str)
+    cover = _fh.everywhere(cover, lambda t: _place(_fh.i_say(t, _me.get("name", "")) if lang.startswith("en") else t))
+    tailored = _fh.everywhere(tailored, _place)
+    if _keep1:
+        cover["reasons"][0] = _keep1
+    if json.dumps(cover, ensure_ascii=False, sort_keys=True, default=str) != _was:
+        runlog.line(rid, "[letter] put right by code: written as I, without a passport line, with the address of this country")
+    if not str(cover.get("close") or "").strip() and con["cover"]:
+        cover["close"] = _cg.END.get(lang[:2], _cg.END["en"])
     cover, _gone = _cg.clean(cover, lang, first_is_his=bool(sig_pair))
     for _g in _gone:
         runlog.line(rid, "[letter] taken out or ended properly: %s" % _g)
@@ -1213,6 +1283,11 @@ async def generate(req: GenerateReq, _user: str = Depends(require_user)):
     # A NORTH AMERICAN JOB GETS HIS US CONTACT BLOCK ON BOTH DOCUMENTS (2026-12-20, his Masabi job): CyberGod
     # LLC's Delaware address and his US phone, from `## us_presence` - by code, never left to a model.
     us_contact = _us.us_contact(_us.presence(ptxt)) if na else _us.il_contact(_us.presence(ptxt, "il_presence")) if country == "IL" else {}
+    if not us_contact and not na and country != "IL":
+        # GERMANY AND THE EU: his full address (28 Dec 2026, his words)
+        _ct = _us.presence(ptxt, "contact")
+        if _ct.get("address_line") and _ct.get("city"):
+            basics = dict(basics, location=", ".join(x for x in (_ct["address_line"], ("%s %s" % (_ct.get("postal_code", ""), _ct["city"])).strip(), _ct.get("country", "")) if x))
     if us_contact:
         basics = dict(basics, **us_contact)
         runlog.line(rid, "[region] header uses his %s address: %s" % ("US" if na else "Israeli", us_contact.get("location")))
@@ -1317,6 +1392,10 @@ async def generate(req: GenerateReq, _user: str = Depends(require_user)):
     # THE GUARDRAIL READS THE DELIVERED FILES (class: read the delivered artifact). A US/Canadian job whose
     # documents lack his US address or his paragraph is named on the card - never silently shipped again.
     region_problems = region_check(na, region_note, us_contact, written.get("files") or {})
+    for _p in (written.get("files") or {}).values():
+        _bad = _fh.wrong_home(_docx_text(_p), country) if str(_p).endswith(".docx") else ""
+        if _bad:
+            region_problems.append("his Israeli address or phone (%s) stands in %s, a job that is not in Israel" % (_bad, os.path.basename(str(_p))))
     for rp in region_problems:
         runlog.line(rid, "[region] CHECK FAILED: %s" % rp)
     _cv = next((p for p in (written.get("files") or {}).values()
@@ -1373,7 +1452,7 @@ async def generate(req: GenerateReq, _user: str = Depends(require_user)):
         "region_note_used": bool(region_note),
         "approach": approach_rec,
         "b2b": b2b,
-        "cover_clean": 1,             # coverguard.clean has read this letter
+        "cover_clean": _cg.CLEAN_V,             # coverguard.clean has read this letter
         "baseline_sha": bl_sha,
         "baseline_roles": bl_roles_n,
         "region_contact": us_contact.get("location", ""),

@@ -166,7 +166,7 @@ def shown(result: dict, p: dict, company: str) -> bool:
 def find(company: str, domain: str, title: str, country: str = "", jd: str = "", item: str = "", api=None, ask=None, fetch=None, look=None, log=print) -> dict:
     """{people: [{slot, name, role, source, addresses, how}], why: {slot: reason}, shape, off}. Never raises."""
     fetch, lines, by, emails = fetch or safe_fetch, [], {}, []
-    key = "%s|%s|%s" % (domain, country.lower(), PM.field(title)[0].lower())
+    key = "%s|%s|%s" % (domain or "-" + "".join(EM.words(company)), country.lower(), PM.field(title)[0].lower())
     sorry, paid = {}, {}
 
     def note(x):
@@ -200,7 +200,7 @@ def find(company: str, domain: str, title: str, country: str = "", jd: str = "",
         return s
 
     def own_pages(s):
-        if ask is None:
+        if ask is None or not domain:
             return s
         texts = []
         try:
@@ -377,15 +377,16 @@ def find(company: str, domain: str, title: str, country: str = "", jd: str = "",
         note("the search stopped: %s: %s" % (type(e).__name__, str(e)[:120]))
         for k in missing(s):
             sorry.setdefault(k, "search failed: %s" % type(e).__name__)
-    people = [{"slot": k, "name": p["name"], "role": p["role"], "source": p["source"], "how": p["how"], "addresses": PM.addresses(p["name"], domain, s["shape"])} for k, p in ((k, s["got"][k]) for k in SLOTS if k in s["got"])]
+    people = [{"slot": k, "name": p["name"], "role": p["role"], "source": p["source"], "how": p["how"], "addresses": PM.addresses(p["name"], domain, s["shape"]) if domain else []} for k, p in ((k, s["got"][k]) for k in SLOTS if k in s["got"])]
+    everyone = people                                      # for LinkedIn a profile is enough (28 Dec 2026)
     people = [p for p in people if p["addresses"]]
     why = {k: sorry.get(k) or "nobody found" for k in SLOTS if k not in {p["slot"] for p in people}}
     note("RESULT: %d of 3%s" % (len(people), "".join(". %s: %s" % x for x in why.items())))
     try:
-        api("/api/autopilot/worker/people-done", {"item": item, "key": key, "result": {"people": people, "shape": s["shape"]}, "by": by, "lines": lines})
+        api("/api/autopilot/worker/people-done", {"item": item, "key": key, "result": {"people": everyone, "shape": s["shape"]}, "by": by, "lines": lines})
     except Exception as e:
         log("[people] the log was not sent: %s" % type(e).__name__)
-    return {"people": people, "why": why, "shape": s["shape"], "off": s["off"]}
+    return {"people": people, "profiles": everyone, "why": why, "shape": s["shape"], "off": s["off"]}
 
 
 def _run(steps: dict, more, missing, s: dict, note) -> dict:

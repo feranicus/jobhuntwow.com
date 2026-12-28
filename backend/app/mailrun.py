@@ -243,9 +243,9 @@ def holds(c, worker: str, item_id: str, now=None) -> bool:
 
 
 def is_mine(worker: str, item_id: str) -> bool:
-    from . import autopilot as AP
+    from . import autopilot as AP, linkedin as LI
     with AP._lock, AP._con() as c:
-        return holds(c, worker, item_id)
+        return holds(c, worker, item_id) or LI.holds(c, worker, item_id)
 
 
 def release(c, worker: str) -> None:

@@ -202,6 +202,15 @@ class LLMHTTPError(Exception):
         super().__init__("HTTP %d: %s" % (self.status, self.body[:300]))
 
 
+_REAL_CLIENT = httpx.AsyncClient
+
+
+def _no_test() -> None:
+    """A TEST NEVER ASKS A REAL MODEL (28 Dec 2026): on his PC the key is there, so a suite waited 5 to 8 s for a real answer, its clock ran out and the release stopped; and he paid for it. A stubbed client is let through."""
+    if os.environ.get("JHW_TEST") == "1" and httpx.AsyncClient is _REAL_CLIENT:
+        raise RuntimeError("this is a test: no real model is asked")
+
+
 async def chat(payload: dict, *, timeout: float = 120.0) -> dict:
     """POST an EXPLICIT OpenAI-compatible payload and return the parsed response.
 
@@ -214,6 +223,7 @@ async def chat(payload: dict, *, timeout: float = 120.0) -> dict:
     """
     if not DO_KEY:
         raise RuntimeError("DO_INFERENCE_KEY is not set on the server")
+    _no_test()
     # THE BUDGET GATE, BEFORE THE REQUEST. Counting afterwards buys nothing: the money is spent
     # by the time the response arrives. llm_meter fails OPEN on a storage fault and CLOSED on the
     # budget, and it raises its own type so a model-failover chain cannot walk the ladder and
@@ -247,6 +257,7 @@ async def complete(role: str, messages: list[dict], *, temperature: float = 0.3,
     Non-streaming completion for backend tasks (tailoring, extraction, field mapping)."""
     if not DO_KEY:
         raise RuntimeError("DO_INFERENCE_KEY is not set on the server")
+    _no_test()
     payload: dict = {
         "model": model_for(role),
         "messages": messages,

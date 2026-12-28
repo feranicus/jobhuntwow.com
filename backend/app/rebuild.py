@@ -139,6 +139,8 @@ def stale_reasons(manifest: dict, card: dict) -> list:
         if far:
             out.append("a %s job without his paragraph about his own company" % far)
     out += [x for x in card.get("_letter") or []]
+    if not na and m.get("region_check") == "FAILED":
+        out.append("the wrong address or phone for this country stands in the papers")
     if na and m.get("region_check") != "ok":
         out.append("a %s job without his US paragraph and US address" % na)
     return out
@@ -190,7 +192,7 @@ _READ: dict = {}                 # (file, mtime) -> what is wrong with that lett
 def letter_defects(owner: str, job_id: str, m: dict, his: list) -> list:
     """A LETTER WRITTEN BEFORE 26 DEC 2026 was never checked for what it says against him: its own file is read, once."""
     from . import coverguard as _cg, electronic as _el
-    if (m or {}).get("cover_clean"):
+    if int((m or {}).get("cover_clean") or 0) >= _cg.CLEAN_V:
         return []
     try:
         d = _el.job_dir(owner, job_id)

@@ -501,6 +501,11 @@ _saved_dlock = ship._deploy_lock
 ship._deploy_lock = lambda: __import__("contextlib").nullcontext(True)      # nor production's
 import autopilot_deploy as _apd_snap  # noqa: E402
 _saved_snap = _apd_snap.snapshot
+# 28 Dec 2026: this block really sent his resumes to jobhw.org and wrote into candidate.md, from a TEST
+import learned_sync as _lsync  # noqa: E402
+_saved_ls = (_lsync.sync, _lsync.sync_candidate_from_baseline, _lsync.sync_documents, _lsync.push_baseline)
+_real = []
+_lsync.sync = _lsync.sync_candidate_from_baseline = _lsync.sync_documents = _lsync.push_baseline = lambda *a_, **k_: _real.append(1)
 _apd_snap.snapshot = lambda say, runner=None: ""      # nor photograph the real twin over ssh
 try:
     ship.do_tests = lambda: True
@@ -585,6 +590,7 @@ finally:
     ship._twin_lock_take = _saved_twin
     ship._deploy_lock = _saved_dlock
     _apd_snap.snapshot = _saved_snap
+    (_lsync.sync, _lsync.sync_candidate_from_baseline, _lsync.sync_documents, _lsync.push_baseline) = _saved_ls
     (ship.do_tests, ship.do_git, ship.do_stage, ship.do_deploy, ship.do_verify,
      ship.pack_fingerprint, ship.tag_known_good, sys.argv) = _saved
 

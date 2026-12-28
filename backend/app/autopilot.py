@@ -303,6 +303,30 @@ def rescore(owner: str) -> dict:
 #   requalify - a job whose verdict never happened (Models disagree / Models unavailable / the AI allowance):
 #               screened again, and tailored if it qualifies.
 #   untouched - applied, rejected (by the models or by him), skipped, and any card he moved past Tailored.
+def requalify_wanted(c, owners, now: int) -> int:
+    """HIS NEW WORDS REACH THE OLD REJECTIONS (28 Dec 2026: "all jobs that were rejected based on those qualifications need to be requalified"). Once per job: the new score carries the new version.
+    Never: his own no, a job that is gone, a rejection the same rule would repeat (wanted.STAYS), a card he moved himself."""
+    from . import wanted as _wa
+    osql, oargs = _owner_sql(owners)
+    rows = c.execute("SELECT i.* FROM items i WHERE i.state='rejected'" + osql, oargs).fetchall()
+    pick = [r for r in rows if is_main(r["owner"]) and retryable("rejected", r["why"], r["score"]) and _wa.again(r["title"], r["location"], fit_of(r["score"], "rejected", r["why"])["why"] or r["why"])
+            and not (r["job_id"] and _card_moved(r["job_id"]))]
+    for owner in sorted({r["owner"] for r in pick}):
+        mine = [r for r in pick if r["owner"] == owner]
+        cp = c.execute("SELECT id FROM campaigns WHERE owner=? AND state='active' AND params NOT LIKE '%retailor_only%' ORDER BY created DESC LIMIT 1", (owner,)).fetchone()
+        cid = cp["id"] if cp else "ap-" + uuid.uuid4().hex[:10]
+        if not cp:
+            c.execute("INSERT INTO campaigns VALUES (?,?,?,?,?,?)", (cid, owner, now, "presales, director, innovation and telecom roles, scored again", "{}", "active"))
+        for r in mine:
+            c.execute("UPDATE items SET campaign=?, state='queued', stage='', attempts=0, lease_until=0, worker='', why='', updated=? WHERE id=?", (cid, now, r["id"]))
+            _event(c, r["id"], cid, "SCORED AGAIN by your words of 28 Dec: %s - %s, it was rejected as: %s" % (r["title"], r["company"], str(r["why"] or "")[:120]))
+        _event(c, "", cid, "%d old rejection(s) are scored again: presales, sales engineering, director, business development, innovation and telecom roles" % len(mine))
+    if pick:
+        _log(evt="requalify_wanted", n=len(pick))
+    return len(pick)
+
+
+_REQUALIFIED = [0.0]          # looked through once an hour, not on every claim
 REPAIR_HOLDS = ("Models disagree", "Models unavailable", "AI allowance")
 
 
@@ -1153,6 +1177,12 @@ def claim(worker: str, owners=None, mail: bool = False) -> dict:
         # A HOLD ABOUT OUR CAPACITY RETRIES BY ITSELF (2026-12-15): 'Models unavailable' / the AI allowance
         # are not facts about the job. After RETRY_HOLD_S they go back in the queue - no Start needed.
         dedupe(c, owners)                          # a duplicate is never screened, tailored or sent
+        if time.time() - _REQUALIFIED[0] > 3600 and (owners is None or any(is_main(o) for o in owners)):
+            _REQUALIFIED[0] = time.time()
+            try:
+                requalify_wanted(c, owners, now)
+            except Exception as e:                 # looking back must never stop the work in front
+                print("[autopilot] requalify: %s: %s" % (type(e).__name__, str(e)[:160]), flush=True)
         from .qualify import RETRY_ITSELF
         for _w in RETRY_ITSELF:
             # a job of a search that was stopped comes into the newest one that runs, else nobody would ever score it
@@ -1178,7 +1208,8 @@ def claim(worker: str, owners=None, mail: bool = False) -> dict:
         # HIS BUTTON "Send alt emails" (28 Dec 2026): that one job is next, whatever is being scored
         if mail:
             from . import mailrun as _mr0
-            ml = _mr0.take(c, worker, owners, time.time(), his=True)
+            from . import linkedin as _li0
+            ml = _li0.take(c, worker, owners, time.time()) or _mr0.take(c, worker, owners, time.time(), his=True)
             if ml:
                 card = _t.get(ml["job_id"]) if ml.get("job_id") else {}
                 return {"item": dict(ml, jd=str((card or {}).get("jd_text") or "")[:20000], route=_route(c, ml["owner"]))}
@@ -1378,7 +1409,8 @@ def report(worker: str, item_id: str, state: str = "working", stage: str = "", w
         if not r:
             return {"ok": False, "why": "no such item"}
         from . import mailrun as _mr
-        if _mr.holds(c, worker, item_id):                    # a letters run: its lines are kept, the job's state is not its business
+        from . import linkedin as _li
+        if _mr.holds(c, worker, item_id) or _li.holds(c, worker, item_id):                    # a letters run: its lines are kept, the job's state is not its business
             if line:
                 _event(c, item_id, r["campaign"], line)
             return {"ok": True, "go": True, "stop": ""}
@@ -1685,6 +1717,8 @@ def release_own(worker: str) -> int:
     with _lock, _con() as c:
         from . import mailrun as _mr
         _mr.release(c, worker)
+        from . import linkedin as _li
+        _li.release(c, worker)
         for r in c.execute("SELECT * FROM items WHERE state='working' AND worker=?", (str(worker)[:60],)).fetchall():
             end = c.execute("SELECT outcome FROM handoffs WHERE item=?", (r["id"],)).fetchone() if r["handoff"] else None
             if end:                                  # he pressed a button while the agent was down: his word counts, nothing reopens

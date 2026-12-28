@@ -136,6 +136,8 @@ def in_title(title: str) -> str:
     return m.group(0) if m and not _ELSE.search(t) else ""
 _SEG = re.compile(r"\s*(?:;|\||/| or | and |\n|•)\s*", re.I)
 
+# HIS WORDS, 28 Dec 2026: "all presale and sales engineering jobs need to pass". A "Presales Consultant" is presales, not a consultant
+PRESALES = re.compile(r"\bpre-?\s?sales?\b|\bsales engineer\w*|\btechnical sales\b|\btechnical (pre-?sales|account solutions)\b|\bvertriebsingenieur\w*|\btechnische[rn]? vertrieb\w*|\bbid manager\b", re.I)
 CONSULTANT = re.compile(r"\b(consultants?|berater(in)?)\b", re.I)
 
 
@@ -161,12 +163,14 @@ def _region(location: str) -> str:
     return "%s (%s)" % (found[0][1], found[0][0]) if found else ""
 
 
-_CUR = r"(?P<cur>€|\$|eur\b|euro?s?\b|usd\b|us\$)"
+# pounds and francs too (28 Dec 2026): compared at a rate ABOVE every rate of the last years, so only a salary that is under 120k EUR for certain is refused
+_CEIL = {"GBP": 1.30, "CHF": 1.15}
+_CUR = r"(?P<cur>€|\$|£|eur\b|euro?s?\b|usd\b|us\$|gbp\b|chf\b)"
 _BAD_CUR_PREFIX = re.compile(r"(c|ca|cad|a|au|aud|nz|hk|s|sg|r|mx)\$\s*$", re.I)
 _NUM = r"(?P<{n}>\d{{1,3}}(?:[.,\s]\d{{3}})+|\d+(?:[.,]\d+)?)\s*(?P<{n}k>k\b|K\b|thousand)?"
 _AMT_RX = re.compile(
-    r"(?:" + _CUR + r"\s*" + _NUM.format(n="a") + r"(?:\s*(?:-|–|—|to|bis)\s*(?:€|\$|eur|usd|us\$)?\s*" + _NUM.format(n="b") + r")?"
-    r"|" + _NUM.format(n="c") + r"(?:\s*(?:-|–|—|to|bis)\s*" + _NUM.format(n="d") + r")?\s*(?P<cur2>€|eur\b|euros?\b|usd\b)"
+    r"(?:" + _CUR + r"\s*" + _NUM.format(n="a") + r"(?:\s*(?:-|–|—|to|bis)\s*(?:€|\$|£|eur|usd|us\$|gbp|chf)?\s*" + _NUM.format(n="b") + r")?"
+    r"|" + _NUM.format(n="c") + r"(?:\s*(?:-|–|—|to|bis)\s*" + _NUM.format(n="d") + r")?\s*(?P<cur2>€|£|eur\b|euros?\b|usd\b|gbp\b|chf\b)"
     r")", re.I)
 _PAY_WORDS = re.compile(r"salary|compensation|pay\b|pay range|base\b|ote\b|on-target|range|per year|annual|annually|/\s*y(ea)?r|"
                         r"a year|per annum|p\.?\s?a\.?|brutto|gehalt|jahresgehalt|vergütung|verguetung|hourly|per hour|/\s*h(ou)?r|"
@@ -240,7 +244,7 @@ def salaries(text: str) -> list:
         annual = top * {"year": 1, "month": 12, "day": 220, "hour": 2080}[unit]
         if not 15000 <= annual <= 2000000:
             continue
-        c = "EUR" if cur in ("€", "eur", "euro", "euros") else "USD"
+        c = "EUR" if cur in ("€", "eur", "euro", "euros") else "GBP" if cur in ("£", "gbp") else "CHF" if cur == "chf" else "USD"
         how = "" if unit == "year" else " (%s %g/%s x %d)" % (c, top, unit, {"month": 12, "day": 220, "hour": 2080}[unit])
         out.append((annual, c, how))
     return out
@@ -276,7 +280,7 @@ def reject(title: str = "", location: str = "", text: str = "") -> str:
         fl = foreign(title, text)
         if fl:
             return fl
-        if CONSULTANT.search(str(title or "")):
+        if CONSULTANT.search(str(title or "")) and not PRESALES.search(str(title or "")):
             return "Low pay: consultant role"
         rg = _region(location)
         if rg:
@@ -291,8 +295,8 @@ def reject(title: str = "", location: str = "", text: str = "") -> str:
             return "Low pay: %s" % rg
         sal = salaries(text)
         if sal:
-            best = max(sal, key=lambda x: x[0])
-            if best[0] < FLOOR:
+            best = max(sal, key=lambda x: x[0] * _CEIL.get(x[1], 1))
+            if best[0] * _CEIL.get(best[1], 1) < FLOOR:
                 return "Low pay: salary up to %s %s%s, below %dk" % (best[1], format(int(best[0]), ","), best[2], FLOOR // 1000)
         h = hybrid(title, location, text)
         if h:
@@ -326,6 +330,8 @@ def _selftest() -> int:
     R = reject
     ck(R("Senior Solution Consultant").startswith("Low pay: consultant"), "a consultant title")
     ck(R("SAP Berater (m/w/d)").startswith("Low pay: consultant"), "a German Berater title")
+    ck(R("PM", "London", "Salary: £70,000 per year").startswith("Low pay: salary up to GBP 70,000") and R("PM", "Zurich", "Salary: CHF 95,000 - 100,000 per year").startswith("Low pay") and R("PM", "Zurich", "Salary: CHF 130,000 per year") == "", "pounds and francs under his floor for certain", R("PM", "London", "Salary: £70,000 per year"))
+    ck(R("Senior Presales Consultant") == "" and R("Presales Consultant", "Warsaw, Poland").startswith("Low pay: Eastern"), "a presales consultant is presales; in a low-pay country it stays a no")
     ck(R("Consulting Manager") == "" and R("Project Manager") == "", "'Consulting Manager' is not 'consultant'; a PM is fine")
     for loc in ("Warsaw, Poland", "Remote - Poland", "Riga, Latvia", "Budapest", "Sofia, Bulgaria", "Kyiv, Ukraine",
                 "Bucharest, Romania", "Prague, Czech Republic"):
@@ -352,7 +358,7 @@ def _selftest() -> int:
         got = R("PM", "Remote", t)
         ck(got.startswith("Low pay: salary") == low, "salary %r -> %s" % (t[:40], "low" if low else "ok"), got)
     for t in ("We raised $50M in Series B funding.", "Sign-on bonus of $20,000.", "401(k) matching up to 4%.",
-              "Manage a portfolio of $5M in annual revenue.", "Salary: £70,000 per year", "Salary: C$90,000 per year",
+              "Manage a portfolio of $5M in annual revenue.", "Salary: £95,000 per year", "Salary: C$90,000 per year",
               "Learning budget of €2,000 per year.", "Competitive base salary plus a $25,000 sign-on bonus.",
               "Annual salary is competitive; we raised $40,000,000 in funding."):
         ck(R("PM", "Remote", t) == "", "never a salary: %r" % t[:40], R("PM", "Remote", t))

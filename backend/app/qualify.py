@@ -26,7 +26,7 @@ import re
 # man who ran a bank's OpenStack IaaS platform, a private bank's digital-asset platform and Cargill's
 # payment integration. v2 judges against HIS PROJECT LIST; a model rejection made by an older version
 # is re-judged on the next Start (autopilot.retryable).
-QUALIFIER_V = 3
+QUALIFIER_V = 4          # 28 Dec 2026: the roles he named (wanted.py) and telecom count as his field
 # v3 (2026-12-12, the night run: 137 jobs, 116 rejected, 0 applied). 13 of the rejections were ONE
 # mistral-3-14B call deciding alone ("one clear no ends it"), and that model called "Software dev PM",
 # "Generic IT project manager", "Finance/SAP procurement PM" and "French government IT project"
@@ -66,7 +66,7 @@ SOFT_VETO = [
 TECH_TITLE = re.compile(
     r"\b(it|ict|tech|technical|technology|software|cloud|infra|infrastructure|network|security|cyber|"
     r"data|digital|platform|systems?|sap|erp|crm|devops|telecom|saas|migration|integration|"
-    r"informatique|si|dsi|edv|informatik|digitali[sz]ation|transformation num[eé]rique)\b", re.I)
+    r"ftth|fttx|glasfaser|fib(er|re)|telekommunikation|innovation|informatique|si|dsi|edv|informatik|digitali[sz]ation|transformation num[eé]rique)\b", re.I)
 TECH_MIN_SCORE = int(os.getenv("AUTOPILOT_TECH_MIN_SCORE", "5"))
 # A CONTRACT IS SCORED ON ITS OWN TRACK (2026-12-18). An agency places a contractor for a SPECIFIC
 # delivery from day one, so the bar does not drop for a technical title: it is the contract bar.
@@ -146,7 +146,7 @@ def _vote_prompt_base(title: str, company: str, jd: str, profile: str) -> list:
          "You screen job postings for ONE candidate. Score how well the job fits what he has REALLY "
          "delivered - judge against his PROJECT LIST and CV below, not against a narrow keyword list. "
          "His field is technical/IT project and programme management in ANY industry: cloud, data centre, "
-         "networks/SD-WAN, security, telecom, banking/payments IT, ERP, databases, migrations, edge/"
+         "networks/SD-WAN, security, telecom (fibre and FTTH rollout, DWDM, ISP and carrier networks: he worked for four carriers and vendors), banking/payments IT, ERP, databases, migrations, edge/"
          "Kubernetes, digital transformation. If the role's work resembles a project he delivered, score "
          "6 or more even when the industry differs. "
          "Reply with ONLY a JSON object: {\"score\": <0-10 integer>, \"why\": \"<at most 8 words>\"}. "
@@ -160,7 +160,7 @@ def _vote_prompt_base(title: str, company: str, jd: str, profile: str) -> list:
          "software development / delivery PM 7; SAP / ERP / CRM rollout PM 7; banking or payments IT "
          "PM 8; data / AI / automation PM 6; public-sector IT PM 7; digital transformation PM 6. "
          "A project manager job whose work is marketing, events, clinical trials, construction sites, "
-         "electrical/power hardware or creative production is a 1-3. If the description is short or "
+         "electrical/power hardware or creative production is a 1-3; building a TELECOM network is his field, not construction. If the description is short or "
          "missing, judge the title and employer."},
         {"role": "user", "content":
          "CANDIDATE PROFILE AND PROJECT LIST:\n%s\n\nJOB: %s at %s\n\nJOB DESCRIPTION:\n%s"
@@ -270,8 +270,10 @@ async def qualify(title: str, company: str, jd: str, profile: str, ask=None, jev
     from . import usjob as _us
     na = _us.north_america(location, jd, title)
     tag = {"engagement": _e.small(eng), "track": _track(eng), "ev": _e.ENGAGEMENT_V, "region": na}
+    from . import wanted as _wa
+    want = _wa.kind(title, jd) if owner_rules else ""
     v = title_veto(title)
-    if v:
+    if v and (v.startswith("level:") or not want):
         return dict(tag, verdict="rejected", why=short_why("rejected", "", [], veto=v),
                     rule="title is outside his field ('%s')" % v, votes=[], domain=[], qv=QUALIFIER_V)
     # WHAT HE TAUGHT IT BY REJECTING (2026-12-20, lessons.py, every account its own): a skill he said he
@@ -300,6 +302,9 @@ async def qualify(title: str, company: str, jd: str, profile: str, ask=None, jev
     if cf:
         return dict(tag, verdict="rejected", why=cf, rule="engagement: " + cf, votes=[], domain=[], qv=QUALIFIER_V)
     hits = domain_hits(" ".join([title or "", jd or ""]))
+    # THE ROLES HE NAMED (28 Dec 2026): every rule of his that says no has been asked above. No model is asked: they had called presales "not tech delivery"
+    if want:
+        return dict(tag, verdict="qualified", why="Fits: " + _wa.LABEL[want], rule="his word: %s roles are good to go" % want, votes=[{"model": "your rule", "score": 9, "why": _wa.LABEL[want]}], domain=hits, qv=QUALIFIER_V, wanted=want)
     if len(str(jd or "")) >= DOMAIN_READ_MIN and len(hits) < DOMAIN_MIN:
         return dict(tag, verdict="rejected", why=short_why("rejected", "", [], no_tech=True),
                     rule="the posting mentions his field %d time(s) (< %d): %s"

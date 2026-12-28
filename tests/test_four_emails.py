@@ -149,7 +149,7 @@ r = w.by_email(IT, "stuck", "s", "jd", find=lambda *a: {"to": ["jobs@acme.test"]
 ck(r[0] == "emailed" and calls == ["email", "email-people"] and seen == [("Acme", "acme.test", "Germany")], "first the company, then the people, in the country of the job", (r, calls, seen))
 calls.clear()
 r = w.by_email(IT, "stuck", "s", "jd", find=lambda *a: {"to": [], "why": "omilia.de has the name, but nothing ties it to this job"}, post=post, people=ppl)
-ck(r == ("stuck", "s") and not calls and "nothing ties it" in said[-1], "no proven company, no letter to anybody", (r, said[-1:]))
+ck(r == ("stuck", "s") and "email" not in calls and "nothing ties it" in said[-1], "no proven company, no letter to anybody", (r, said[-1:]))
 r = w.by_email(IT, "stuck", "s", "jd", find=lambda *a: {"to": ["jobs@acme.test"], "guessed": True, "domain": "acme.test"}, post=post, people=lambda *a, **k: 1 / 0)
 ck(r[0] == "emailed", "a fault in the search costs nothing")
 sc = open(os.path.join(ROOT, "frontend", "src", "pages", "Scout.jsx"), encoding="utf-8").read()

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { getJSON, postJSON, openElectronic } from "../api.js";
 import ProfileBanner from "../components/ProfileBanner.jsx";
+import LinkedInPeople from "../components/LinkedInPeople.jsx";
 
 // Every value from the backend is coerced to text before it renders (CLAUDE.md rule 5): the
 // jobs come from a third-party feed, so a shape change must never white-screen the page.
@@ -231,6 +232,8 @@ function RestartTwin() {
         title="restart Chrome + noVNC, then the worker and Stagehand that live in its network">Restart browser</button>
       <button className="btn sm ghost" disabled={st === "pending"} onClick={() => go("all")}
         title="restart the whole Electronic stack on the twin">Restart everything</button>
+      <button className="btn sm ghost" disabled={st === "pending"} onClick={() => go("tailscale")}
+        title="restart only the Tailscale home bridge (your home address for the job sites); the worker and the browser go on">Restart Tailscale</button>
       {st === "pending" && <span className="page-sub" style={{ margin: 0 }}>restart of {txt(r.what)} requested - the twin picks it up within 30 s…</span>}
       {st === "ok" && <span className="page-sub" style={{ margin: 0, color: "#16a34a" }}>last restart ({txt(r.what)}) done</span>}
       {st === "failed" && <span className="page-sub" style={{ margin: 0, color: "#b91c1c" }} title={txt(r.out)}>
@@ -796,6 +799,7 @@ function JobDetail({ id, onBack }) {
           <button className="btn sm" style={{ background: "#c0392b" }} onClick={rejectMyself}>Reject{rejWhy.trim() ? "" : " (no reason)"}</button>
           <button className="btn sm ghost" onClick={() => { setRejOpen(false); setRejWhy(""); }}>Cancel</button>
         </div>)}
+      {txt(d.job_id) && <LinkedInPeople jobId={txt(d.job_id)} />}
       <Letters d={d} />
       <h4 style={{ margin: "14px 0 4px" }}>What happened, newest first</h4>
       <pre style={{ background: "#0b1020", color: "#d7e3ff", padding: 10, borderRadius: 8, maxHeight: 360, overflow: "auto",

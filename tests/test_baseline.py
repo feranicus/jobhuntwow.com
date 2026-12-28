@@ -123,7 +123,7 @@ class _R:
 
 def poster(req, timeout=0):
     sent.append((req.full_url, json.loads(req.data)))
-    return _R(json.dumps({HIM: {"roles": 6}}).encode())
+    return _R(json.dumps({HIM: {"roles": 6, "country": json.loads(req.data).get("country", "")}}).encode())
 
 lines = []
 ck(LS.push_baseline(say=lines.append, poster=poster, base="https://jobhw.example", token="t") == "sent"

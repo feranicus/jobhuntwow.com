@@ -238,11 +238,12 @@ def desired() -> dict:
 # host agent (pool_agent.py, every 30 s, master token) can. So the button stores ONE pending request, the
 # agent picks it up from /pool/desired, runs it and reports back through /pool/restarted.
 RESTART_WHAT = ("worker", "browser", "all")
+BRIDGE = "tailscale"                       # HIS stack only (28 Dec 2026): a slot has no home bridge
 
 
 def restart_ok(what: str) -> bool:
     """worker|browser|all (HIS stack) or slotN:worker|browser|all (one user's slot) - nothing else."""
-    if what in RESTART_WHAT:
+    if what in RESTART_WHAT or what == BRIDGE:
         return True
     slot, _, part = str(what or "").partition(":")
     return slot in SLOTS and part in RESTART_WHAT
@@ -259,7 +260,7 @@ def request_restart(what: str, by: str, target: str = "") -> dict:
         # ONE PENDING PER STACK: his stack (worker|browser|all) is one group, each slot another
         grp = what.partition(":")[0] + ":%" if ":" in what else None
         p = (c.execute("SELECT * FROM restarts WHERE state='pending' AND what LIKE ? ORDER BY ts DESC LIMIT 1", (grp,))
-             if grp else c.execute("SELECT * FROM restarts WHERE state='pending' AND what IN ('worker','browser','all') "
+             if grp else c.execute("SELECT * FROM restarts WHERE state='pending' AND what IN ('worker','browser','all','tailscale') "
                                    "ORDER BY ts DESC LIMIT 1")).fetchone()
         if p:
             return {"ok": True, "id": p["id"], "what": p["what"], "state": "pending", "already": True}
@@ -304,7 +305,7 @@ def restart_view(prefix: str = "") -> dict:
         if prefix:
             r = c.execute("SELECT * FROM restarts WHERE what LIKE ? ORDER BY ts DESC LIMIT 1", (prefix + "%",)).fetchone()
         else:
-            r = c.execute("SELECT * FROM restarts WHERE what IN ('worker','browser','all') ORDER BY ts DESC LIMIT 1").fetchone()
+            r = c.execute("SELECT * FROM restarts WHERE what IN ('worker','browser','all','tailscale') ORDER BY ts DESC LIMIT 1").fetchone()
     if not r:
         return {}
     st = "pending" if r["state"] == "pending" else ("ok" if r["ok"] else "failed")

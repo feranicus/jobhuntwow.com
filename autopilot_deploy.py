@@ -132,6 +132,11 @@ if [ -n "$O" ]; then
   ( cd /opt/jhw-autopilot && docker compose -f docker-compose.autopilot.yml up -d >/dev/null 2>&1 )
 fi
 docker inspect jhw-ap-browser >/dev/null 2>&1 || exit 0
+# THE HOME BRIDGE GONE OR STOPPED (28 Dec 2026): started again by itself; its login is in a volume
+if grep -q '^COMPOSE_PROFILES=.*home' /opt/jhw-autopilot/.env 2>/dev/null && [ "$(docker inspect -f '{{.State.Running}}' jhw-ap-tailscale 2>/dev/null)" != true ] && ! pgrep -f 'docker[- ]compose' >/dev/null 2>&1; then
+  logger -t jhw-ap-watchdog "the Tailscale bridge is not running - starting it"
+  ( cd /opt/jhw-autopilot && docker compose -f docker-compose.autopilot.yml up -d --no-deps jhw-tailscale >/dev/null 2>&1 )
+fi
 # THE LOGS THE WORKER CANNOT READ ITSELF (it has no docker socket): Chromium (supervisord + its child
 # logs), Stagehand and the worker container. Written beside the worker's own logs; it uploads them to
 # jobhw.org every minute for the download buttons on Job Scout.
