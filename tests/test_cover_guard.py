@@ -76,7 +76,8 @@ ck("A FIXED PARAGRAPH" in seen[-1] and "NEVER volunteer" in seen[-1], "the write
 ck("Acme Lea Hiring Team" in t and "wlt" not in t.lower() and any("acme-lea" in f for f in m["files"]) and asked[0].endswith("/wday/cxs/wlt/c/job/UK/IM_R1"), "the employer's real name in the greeting and in the file name", (p[:9], m["files"]))
 rs = [x for x in p if re.match(r"^\d\.\s", x)]
 ck(len(rs) == 5 and all(x.endswith("production.") for x in rs), "every reason ends with a sentence", [x[-40:] for x in rs])
-ck(m["cover_shape"] == "ok" and m["b2b"] == "UK" and m["region"] == "" and m["cover_clean"] == 1, "the layout of his example letters holds", m["cover_shape_problems"])
+from app import coverguard as _CG  # noqa: E402
+ck(m["cover_shape"] == "ok" and m["b2b"] == "UK" and m["region"] == "" and m["cover_clean"] == _CG.CLEAN_V, "the layout of his example letters holds", m["cover_shape_problems"])
 print("[2] other places")
 m2, p2 = letter("Berlin, Germany", company="Acme", url="https://acme.test/1")
 ck(NOTE not in p2 and "right to work" not in "\n".join(p2) and m2["cover_shape"] == "ok", "a job in Germany: no such paragraph, and nothing against him either")

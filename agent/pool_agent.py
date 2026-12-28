@@ -206,6 +206,8 @@ def restart_cmds(what: str) -> list:
         return [["docker", "restart", "jhw-ap-browser"], ["docker", "restart", "jhw-ap-stagehand", "jhw-ap-worker"]]
     if what == "all":
         return [MAIN + ["up", "-d", "--force-recreate"]]
+    if what == "tailscale":                       # the home bridge alone (28 Dec 2026): its login is in a volume and stays; also starts it when it is gone
+        return [MAIN + ["up", "-d", "--no-deps", "--force-recreate", "jhw-tailscale"]]
     return []
 
 

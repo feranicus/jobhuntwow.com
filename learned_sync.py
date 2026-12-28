@@ -38,6 +38,11 @@ def _env(name: str) -> str:
     return ""
 
 
+def testing() -> bool:
+    """A TEST NEVER TALKS TO THE REAL SITE (28 Dec 2026): test_gate_integrity.py runs ship.main() with the steps stubbed; this module was not, so the TEST sent his resumes to jobhw.org before the release."""
+    return os.environ.get("JHW_TEST") == "1"
+
+
 def fetch(base: str = "", token: str = "", opener=None) -> tuple:
     """-> (answers, rules). THE DATABASE FIRST (2026-12-14): GET /api/autopilot/worker/learned is his profile
     store on jobhw.org (profiles.py) - every answer from Telegram, the site chat and the forms, plus his
@@ -264,8 +269,9 @@ def sync_documents(say=print, src: str = "", md: str = DOCS_MD, out: str = DOCS_
 
 def push_baseline(say=print, poster=None, base: str = "", token: str = "") -> str:
     """The main baseline, then the one per country (28 Dec 2026): agent/userdata/baseline_resume_IL.pdf leads every job in Israel."""
-    out = _push_baseline(say, poster, base, token)
+    # THE MAIN ONE LAST (28 Dec 2026): a server that did not know "country" stored the Israeli file, sent second, as THE baseline, and every job got Ashdod
     il = _push_baseline(say, poster, base, token, "IL")
+    out = _push_baseline(say, poster, base, token)
     return out if il in ("none", "unchanged") or out.startswith("error") else ("sent" if il == "sent" else il)
 
 
@@ -273,6 +279,8 @@ def _push_baseline(say=print, poster=None, base: str = "", token: str = "", coun
     """HIS BASELINE RESUME (2026-12-20): agent/userdata/baseline_resume.pdf|docx|txt (gitignored - it carries his
     contact details) is pushed to jobhw.org when it CHANGED, and every tailor of his leads with it from then on.
     Returns 'sent' / 'unchanged' / 'none' / 'error: ...'. Never raises."""
+    if poster is None and testing():
+        return "none"
     import base64
     import glob
     import hashlib
@@ -283,7 +291,7 @@ def _push_baseline(say=print, poster=None, base: str = "", token: str = "", coun
     f = files[0]
     blob = open(f, "rb").read()
     sha = hashlib.sha256(blob).hexdigest()[:16]
-    mark = os.path.join(HERE, "out", ".baseline_pushed" + (("_" + country) if country else ""))
+    mark = os.path.join(HERE, "out", ".baseline_sent" + (("_" + country) if country else ""))
     try:
         if open(mark, encoding="utf-8").read().strip() == sha:
             say("  baseline resume%s: unchanged (%s) - already on jobhw.org" % (" for " + country if country else "", os.path.basename(f)))
@@ -300,6 +308,9 @@ def _push_baseline(say=print, poster=None, base: str = "", token: str = "", coun
                                      headers={"Authorization": "Bearer " + token, "Content-Type": "application/json"})
         with (poster or urllib.request.urlopen)(req, timeout=60) as r:
             d = json.loads(r.read().decode("utf-8", "replace") or "{}")
+        if country and any(isinstance(v, dict) and v.get("country") != country for v in d.values()):
+            say("  [!] the server does not know a resume per country yet - the next ship sends it again")
+            return "error: old server"
         os.makedirs(os.path.dirname(mark), exist_ok=True)
         open(mark, "w", encoding="utf-8").write(sha)
         roles = sorted({str(v.get("roles")) for v in d.values() if isinstance(v, dict)})

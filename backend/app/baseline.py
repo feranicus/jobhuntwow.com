@@ -43,6 +43,8 @@ def _path(owner: str, country: str = "") -> str:
 def save(owner: str, name: str, text: str, country: str = "") -> dict:
     if country and country not in VARIANTS:
         raise ValueError("no baseline of its own for %r" % country)
+    if not country and re.search(r"_(%s)\.\w+$" % "|".join(VARIANTS), str(name or "")):
+        raise ValueError("%s is the resume for one country, not the main one" % name)      # 28 Dec 2026: an older server took it for the main one, and Ashdod stood in papers for the EU
     text = str(text or "").strip()
     if len(text) < 800:
         raise ValueError("only %d characters of text could be read - is it a scanned PDF? Upload a text PDF or "
@@ -54,7 +56,7 @@ def save(owner: str, name: str, text: str, country: str = "") -> dict:
     with open(p + ".part", "w", encoding="utf-8") as f:
         json.dump(rec, f)
     os.replace(p + ".part", p)
-    return {k: rec[k] for k in ("name", "sha", "ts", "roles")}
+    return dict({k: rec[k] for k in ("name", "sha", "ts", "roles")}, country=country)
 
 
 def get(owner: str, country: str = "") -> dict:

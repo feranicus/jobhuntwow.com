@@ -1627,6 +1627,7 @@ class WorkerPeopleReq(BaseModel):
     item: str
     people: list[dict] = []
     nobody: dict = {}
+    profiles: list[dict] = []        # everybody who was proven, also without an email address: for his LinkedIn messages
     name: str = ""
     phone: str = ""
     gone: bool = False
@@ -1641,6 +1642,17 @@ def autopilot_worker_email_people(req: WorkerPeopleReq, _w: str = Depends(requir
     from . import mailrun as _mr
     if (it.get("state") != "working" or it.get("worker") != req.worker[:60]) and not _mr.is_mine(req.worker, req.item):
         raise HTTPException(status_code=409, detail="this worker does not hold that item")
+    from . import linkedin as _li
+    try:
+        n = _li.record(it, req.profiles or req.people)
+        if n:
+            from . import autopilot as _ap
+            with _ap._lock, _ap._con() as c:
+                _ap._event(c, it["id"], it.get("campaign", ""), "LINKEDIN: %d responsible person(s) found, the messages are ready in this job" % n)
+    except Exception as e:
+        print('{"service": "jhw-web", "evt": "linkedin_record", "err": "%s"}' % type(e).__name__, flush=True)
+    if _li.only_search(req.worker, req.item):                 # his "Find them on LinkedIn": nobody is mailed
+        return {"sent": 0, "why": ""}
     return _ma.send_people(dict(it, gone=req.gone), req.people[:3], {str(k)[:10]: str(v) for k, v in list(req.nobody.items())[:3]}, name=req.name[:80], phone=req.phone[:40])
 
 
@@ -1700,7 +1712,8 @@ def autopilot_worker_mail_done(req: WorkerReq, _w: str = Depends(require_worker)
     _main_worker_only(_w)
     from . import mailrun as _mr
     _ap_scoped(_w, req.item)
-    return {"ok": _mr.finish(req.worker, req.item, req.state, req.why)}
+    from . import linkedin as _li
+    return {"ok": _li.finish(req.worker, req.item) or _mr.finish(req.worker, req.item, req.state, req.why)}
 
 
 @app.post("/api/autopilot/alt-email/{action}")

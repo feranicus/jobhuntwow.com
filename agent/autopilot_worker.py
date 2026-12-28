@@ -532,12 +532,17 @@ def _bridge_log(p: dict) -> None:
         pass
 
 
+def home_due() -> bool:
+    """Time to look at the bridge again? "down" after 30 s, not after 5 min (28 Dec 2026: while Tailscale restarted, one failed look stayed red on the page)."""
+    return time.time() - _HOME["ts"] >= (HOME_CHECK_S if (_HOME["state"] or {}).get("state") == "on" else min(30, HOME_CHECK_S))
+
+
 def home_state(force: bool = False, fetch=None) -> dict:
     """{state: on|off|down|not_home, ip, direct, why}. Never raises; cached HOME_CHECK_S.
     `fetch(proxy) -> ip text` is the seam the tests use."""
     if not HOME_PROXY:
         return {"state": "off", "why": "no TS_AUTHKEY in agent/.env - the home bridge is not configured"}
-    if not force and _HOME["state"] and time.time() - _HOME["ts"] < HOME_CHECK_S:
+    if not force and _HOME["state"] and not home_due():
         return _HOME["state"]
 
     p = bridge_probe(HOME_PROXY, fetch=fetch)
@@ -1695,7 +1700,7 @@ def own_site(it: dict, job: dict, state: str, why: str, find=None, run=None) -> 
 
 def to_people(it: dict, domain: str, jd: str, facts: dict, find=None, post=None) -> int:
     """THREE LETTERS MORE: VP or Head, Head of HR, the manager. After the general mail, never instead of it. A fault here costs nothing."""
-    if os.getenv("AUTOPILOT_EMAIL_PEOPLE", "1") != "1" or not domain:
+    if os.getenv("AUTOPILOT_EMAIL_PEOPLE", "1") != "1":
         return 0
     try:
         where = str(it.get("location") or "")
@@ -1706,9 +1711,9 @@ def to_people(it: dict, domain: str, jd: str, facts: dict, find=None, post=None)
         else:                                            # 27 Dec 2026: the AI search with proof and retries; DuckDuckGo's page never answered this server
             import people_graph as PG
             got = PG.find(it.get("company", ""), domain, it.get("title", ""), country, jd=jd or "", item=it["id"], api=lambda p, b: call(p, b, timeout=150), ask=ask_, log=log)
-        r = (post or call)("/api/autopilot/worker/email-people", {"worker": NAME, "item": it["id"], "people": got.get("people") or [], "nobody": got.get("why") or {},
+        r = (post or call)("/api/autopilot/worker/email-people", {"worker": NAME, "item": it["id"], "people": got.get("people") or [], "nobody": got.get("why") or {}, "profiles": got.get("profiles") or [],
                                                                 "name": str(facts.get("full_name") or ""), "phone": str(facts.get("phone") or ""), "gone": bool(it.get("gone"))}) or {}
-        if r.get("why"):
+        if r.get("why") and domain:
             report(it["id"], "working", "applying", line="ALT EMAIL not sent to people: %s" % r["why"])
         return int(r.get("sent") or 0)
     except Exception as e:
@@ -1741,6 +1746,8 @@ def by_email(it: dict, state: str, why: str, jd: str, target: str = "", find=Non
                 log("[i] posting not read again for an address: %s" % type(e).__name__)
         got = (find or EM.find)(it.get("company", ""), jd or "", page, url)
         if not got.get("to"):
+            if not it.get("gone"):
+                to_people(it, "", jd, KN.load()[0], people, post)      # no address to write to: the people are still found, for LinkedIn (28 Dec 2026)
             return no("no address found, %s" % got.get("why", ""))
         facts = KN.load()[0]
         r = (post or call)("/api/autopilot/worker/email", {"worker": NAME, "item": it["id"], "to": got["to"], "guessed": bool(got.get("guessed")),
@@ -1763,6 +1770,14 @@ def by_email(it: dict, state: str, why: str, jd: str, target: str = "", find=Non
 
 def letters(item: dict, post=None) -> str:
     """ONE JOB OF HIS "RESTART ALT EMAIL": no form, no browser, only the letters. The server keeps the job's own state."""
+    if item.get("people_only"):                              # his button "Find them on LinkedIn": the people only, no mail
+        try:
+            _flows()
+            import known as KN
+            to_people(item, "", str(item.get("jd") or ""), KN.load()[0])
+        finally:
+            (post or call_quiet)("/api/autopilot/worker/mail-done", {"worker": NAME, "item": item["id"], "state": "nothing", "why": "people only"})
+        return "nothing"
     try:
         if str(item.get("why") or "").startswith(_gone().PREFIX) or no_job(item.get("url", ""), item.get("title", "")):
             item["gone"] = True                              # the letter says so: he knows it, and asks for this or a similar job
@@ -2818,6 +2833,11 @@ def answers_json(db: str = "") -> str:
 
 def _uploader():
     while True:
+        if HOME_PROXY and home_due():          # also while a long form is being filled (28 Dec 2026)
+            try:
+                report_home()
+            except Exception as e:
+                log("[warn] home bridge report failed: %s" % type(e).__name__)
         time.sleep(UPLOAD_EVERY_S)
         try:
             os.makedirs(LOGS, exist_ok=True)
@@ -3049,7 +3069,7 @@ def loop() -> None:
                 log("[i] postmortem: %d card(s) moved to APPLIED from the saved page" % n_pm)
         except Exception as e:
             log("[warn] postmortem: %s: %s" % (type(e).__name__, str(e)[:100]))
-        if HOME_PROXY and time.time() - _HOME["ts"] >= HOME_CHECK_S:
+        if HOME_PROXY and home_due():
             try:
                 report_home()                 # Job Scout shows whether the bridge carries traffic home
             except Exception as e:

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { deleteJSON, getJSON, patchJSON, postJSON } from "../api.js";
+import LinkedInPeople, { LinkedInTodo } from "../components/LinkedInPeople.jsx";
 
 /* Pipeline — the CRM view of the SAME rows the Tailor page writes and the apply engine updates.
 
@@ -396,6 +397,7 @@ export default function Pipeline() {
               <span>record</span><b><code>{txt(open.job_id)}</code></b>
             </div>
 
+            <LinkedInPeople key={"li" + txt(open.job_id)} jobId={txt(open.job_id)} />
             <Prepare key={txt(open.job_id)} id={txt(open.job_id)} />
 
             <h4>Correct the details</h4>
@@ -732,7 +734,8 @@ function Contacts() {
       {c && c.error && <div style={{ color: "#b91c1c" }}>{txt(c.error)}</div>}
       {cards.length > 0 && <details><summary><b>{cards.length}</b> of your cards are at a company where you know somebody</summary>
         {cards.map((k) => <div key={txt(k.job_id)}>{txt(k.company)} · {txt(k.title)}: {(k.people || []).map((p) => `${txt(p.name)}${p.position ? ` (${txt(p.position)})` : ""}`).join(", ")}{Number(k.n) > 3 ? ` and ${Number(k.n) - 3} more` : ""}</div>)}
-        <div>Open the card and press "Prepare": the two texts to send are there.</div></details>}
+        </details>}
+      <LinkedInTodo />
     </div>
   );
 }

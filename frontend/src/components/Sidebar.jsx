@@ -14,6 +14,15 @@ const items = [
 const adminItems = [["/security", "🛡 Security"], ["/users", "👥 Users"]];
 export default function Sidebar({ admin = false, open = false, onClose = () => {} }) {
   const [build, setBuild] = useState("");
+  const [fresh, setFresh] = useState(false);
+  // HE LOOKED FOR NEW BUTTONS ON A PAGE FROM THE RELEASE BEFORE (2026-12-28): an open tab keeps the old program. It is asked every 2 minutes and when he comes back to the tab.
+  useEffect(() => {
+    if (!build || build === "unknown") return undefined;
+    const look = () => fetch("/api/health", { credentials: "include" }).then(r => r.json()).then(d => { if (d && d.build && String(d.build) !== build) setFresh(true); }).catch(() => {});
+    const t = setInterval(look, 120000);
+    window.addEventListener("focus", look);
+    return () => { clearInterval(t); window.removeEventListener("focus", look); };
+  }, [build]);
   useEffect(() => {
     let gone = false;
     fetch("/api/health", { credentials: "include" })
@@ -37,6 +46,7 @@ export default function Sidebar({ admin = false, open = false, onClose = () => {
           guess. */}
       <div style={{marginTop:24,fontSize:12,color:"var(--muted)"}} title={build || ""}>
         v0.1 · agent preview{build ? <><br/>build {build}</> : null}
+        {fresh ? <><br/><button className="btn sm" onClick={() => window.location.reload()}>New version: reload</button></> : null}
       </div>
     </aside>
   );
