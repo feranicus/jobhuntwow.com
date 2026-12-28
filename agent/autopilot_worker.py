@@ -1725,6 +1725,8 @@ def by_email(it: dict, state: str, why: str, jd: str, target: str = "", find=Non
     def no(reason):                                      # every "no" is a line in the live window and in the "Alt email sent" log
         report(it["id"], "working", "applying", line="ALT EMAIL not sent: %s" % reason)
         return state, why
+    if it.get("mailed"):                                 # the letters went out before the form (his order, 27 Dec 2026): nothing is sent twice
+        return "emailed", "Emailed to %s before the form. The form: %s" % (it["mailed"], why[:200])
     if _pressed_submit(it["id"]):
         return no("Submit was pressed on the form, so it may have arrived; two applications are worse than one")
     try:

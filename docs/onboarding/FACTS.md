@@ -188,7 +188,7 @@ Measured with `authz_audit.iter_api_routes(main.app)` -> **102 routes** (`/api/*
   2. abandoned work (lease expired) resumes where it was;
   3. **screen** every queued job of every active run - nothing is tailored or sent while any job is unscored;
   4. **tailor** every qualified job (its Pipeline card + resume + cover letter) - rejected jobs get no card and no documents;
-  5. **apply** the tailored ones, best score first;
+  5. **email** every tailored job (`mailrun.first`), then **apply** the forms, best score first (his order, 27 Dec 2026);
   6. **improve**: up to 3 rounds on an unfinished job (`fixplan.py`), never one he moved on his Pipeline (an unreadable tracker counts as moved).
 - Result labels (`_RESULT_RULES`, `result_of`): Confirmed, Not confirmed, Captcha, Your answer, Board only, Site blocked, Gave up, Stuck, Models down, Not eligible, You skipped, Paused, plus **Site only** (amber).
 - **Mail proof** (`mail_proof`): green *Confirmed* needs a mail FILED against that application by `mailwatch`/`mailmatch`; a site thank-you page alone is *Site only*; a mailbox that is not being read says so.

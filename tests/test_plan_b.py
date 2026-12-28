@@ -395,6 +395,7 @@ def row(i, owner="me@acme.test", state="working"):
         c.execute("INSERT OR REPLACE INTO campaigns(id, owner, state, params) VALUES ('c1', 'me@acme.test', 'active', '{}')")
         c.execute("INSERT OR REPLACE INTO items(id, campaign, owner, url, title, company, state, stage, why, job_id, worker, updated, created) "
                   "VALUES (?, 'c1', ?, ?, 'PM ' || ?, 'Acme', ?, 'applying', 'Sent by email', 'j', 'twin', 1, 1)", (i, owner, "https://jobs.acme.test/" + i, i, state))
+        c.execute("UPDATE items SET score=? WHERE id=?", ('{"verdict": "qualified", "why": "his field"}', i))
     return ap.item_owner(i)
 
 

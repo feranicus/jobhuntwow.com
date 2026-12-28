@@ -180,6 +180,87 @@ MR.GAP_S = 45
 job("late3")
 MR.start(ME)
 ck(ap.claim("twin", owners=[ME], mail=True).get("item") is None, "between two letters jobs there is room for a form")
+
+print("[5] his order of 27 Dec: search, score + papers, ALL letters, only then the forms")
+MR.stop(ME)
+MR.GAP_S = 0
+with ap._lock, ap._con() as c:
+    c.execute("DELETE FROM mail_run")
+    c.execute("UPDATE items SET state='rejected'")
+    c.execute("INSERT INTO campaigns(id, owner, state, params) VALUES ('c9', ?, 'active', '{}')", (ME,))
+SENT_ = []
+PM.find_ = PM.find
+
+
+def job9(i, state="qualified", score=GOOD, jid="j", title="Program Manager", stage=""):
+    job(i, state, "", score, jid, title=title)
+    with ap._lock, ap._con() as c:
+        c.execute("UPDATE items SET campaign='c9', stage=?, attempts=0 WHERE id=?", (stage, i))
+
+
+def step(mail_=True):
+    r_ = ap.claim("twin", owners=[ME], mail=mail_)
+    return r_.get("item") or {}, r_.get("idle") or ""
+
+
+job9("new1", "queued", "", "")
+job9("ord1")
+job9("ord2")
+job9("nopaper", jid="")
+it, _ = step()
+ck(it["id"] == "new1" and it.get("phase") != "mail", "1 every job is scored first", it.get("id"))
+with ap._lock, ap._con() as c:
+    c.execute("UPDATE items SET state='rejected', worker='', lease_until=0 WHERE id='new1'")
+it, _ = step()
+ck(it["id"] == "nopaper" and it["phase"] == "tailor", "2 then every qualified job gets its papers", (it.get("id"), it.get("phase")))
+with ap._lock, ap._con() as c:
+    c.execute("UPDATE items SET state='qualified', job_id='j', stage='', worker='', lease_until=0, attempts=0 WHERE id='nopaper'")
+seen_, box[:] = [], []
+for _ in range(3):
+    it, _ = step()
+    seen_.append((it.get("id"), it.get("phase")))
+    other, why_ = step()
+    ck(not other and "emails go first" in why_, "3 while one job gets its letters, no form is opened", (other.get("id"), why_))
+    w.letters(it)
+ck({i_ for i_, _ in seen_} == {"ord1", "ord2", "nopaper"} and {p_ for _, p_ in seen_} == {"mail"}, "3 ...and every job gets its letters", seen_)
+ck(sum("jobs@" in str(m["To"]) for m in box) == 3 and len(box) > 3, "the company and the people", [str(m["To"]) for m in box])
+MR.GAP_S = 45
+it, _ = step()
+ck(it.get("phase") == "apply" and it.get("mailed", "").startswith("jobs@") and ap.item_owner(it["id"])["state"] == "working", "4 only then the forms, and the form knows that the mail is out", (it.get("phase"), it.get("mailed")))
+n_ = len(box)
+st_, why_ = w.by_email(it, "stuck", "stuck on page 3", "jd", "https://x.test")
+ck(st_ == "emailed" and "before the form" in why_ and "stuck on page 3" in why_ and len(box) == n_, "a form that fails afterwards sends nothing twice", (st_, why_))
+MR.GAP_S = 0
+job9("ord3")
+with ap._lock, ap._con() as c:
+    MR.first(c, [c.execute("SELECT * FROM items WHERE id='ord3'").fetchone()], time.time())
+    ck(MR.due(c, [ME], time.time()) == 1, "it waits for its letters")
+    c.execute("UPDATE campaigns SET state='paused' WHERE id='c9'")
+it, _ = step()
+ck(not it, "his Pause stops the letters too", it.get("id"))
+with ap._lock, ap._con() as c:
+    c.execute("UPDATE campaigns SET state='active' WHERE id='c9'")
+keep, MA.DAY_MAX = MA.DAY_MAX, 1
+it, _ = step()
+ck(it.get("phase") == "apply", "Google's daily limit: the letters wait, the forms go on meanwhile", (it.get("id"), it.get("phase")))
+MA.DAY_MAX = keep
+ck(step(False)[0].get("phase") != "mail", "an older worker is never given a letters job")
+
+print("[6] no letter for a job that is not qualified NOW")
+bad_ = json.dumps({"verdict": "rejected", "why": "Too technical", "votes": [{"model": "a", "score": 2, "why": "Too technical"}]})
+for i_, sc_, st_, word in (("tech", bad_, "qualified", "not qualified (Too technical"), ("dis", NONE, "hold", "not qualified"), ("unscored", "", "qualified", "no verdict yet"), ("rejd", GOOD, "rejected", "is rejected")):
+    job9(i_, st_, sc_)
+    r_ = MA.send(ap.item_owner(i_), ["jobs@%s.test" % i_], True, name="Me")
+    ck(not r_["ok"] and word in r_["why"] and MA.send_people(ap.item_owner(i_), [], {}, name="Me")["sent"] == 0 and word in MA.send_people(ap.item_owner(i_), [], {}, name="Me")["why"], "%s: no letter, and it says why" % i_, r_)
+n_ = len(box)
+with ap._lock, ap._con() as c:
+    c.execute("UPDATE items SET state='rejected' WHERE id='ord1'")
+    c.execute("UPDATE mail_people SET addrs=? WHERE item='ord1' AND slot='VP'", (json.dumps(["eva.example@ord1.test", "eva@ord1.test"]),))
+MA.bounce(back("eva.example@ord1.test"))
+with ap._con() as c:
+    ck(c.execute("SELECT idx FROM mail_people WHERE item='ord1' AND slot='VP'").fetchone()[0] == 1, "the next spelling was there")
+ck(len(box) == n_, "a letter that comes back after the job was rejected is not tried again")
+
 sc = open(os.path.join(ROOT, "frontend", "src", "pages", "Scout.jsx"), encoding="utf-8").read()
 ck(all(x in sc for x in (">Restart alt email</button>", ">Stop the letters</button>", "<Letters d={d} />", "/api/autopilot/alt-email/preview")), "the button, the stop and the list are on the page")
 ws = open(os.path.join(ROOT, "agent", "autopilot_worker.py"), encoding="utf-8").read()

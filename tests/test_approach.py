@@ -123,7 +123,7 @@ for lang, need in (("en", ("Dear Tom Test,", "Is this the biggest challenge")), 
 box = []
 with ap._lock, ap._con() as c:
     c.execute("INSERT INTO campaigns(id, owner, state, params) VALUES ('c1', ?, 'active', '{}')", (ME,))
-    c.execute("INSERT INTO items(id, campaign, owner, url, title, company, location, state, stage, why, score, job_id, worker, handoff, updated, created) VALUES ('m1','c1',?,'https://jobs.acme.test/1','ERP Programme Manager','Acme GmbH','Berlin','working','','','{}',?,'w',0,1,1)", (ME, JID))
+    c.execute("INSERT INTO items(id, campaign, owner, url, title, company, location, state, stage, why, score, job_id, worker, handoff, updated, created) VALUES ('m1','c1',?,'https://jobs.acme.test/1','ERP Programme Manager','Acme GmbH','Berlin','working','','','{\"verdict\": \"qualified\", \"why\": \"his field\"}',?,'w',0,1,1)", (ME, JID))
 r = MA.send(ap.item_owner("m1"), ["jobs@acme.test"], True, name="Jane Roe", mail=lambda raw: box.append(email.message_from_bytes(raw, policy=email.policy.default)) or "g1")
 body = box[0].get_body(("plain",)).get_content() if box else ""
 ck(r["ok"] and found[0]["quote"] in " ".join(body.split()) and len(list(box[0].iter_attachments())) == 2, "the mail that really leaves carries it, with both papers", (r, body[:300]))

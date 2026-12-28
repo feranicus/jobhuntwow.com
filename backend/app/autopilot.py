@@ -699,7 +699,7 @@ def status(owner: str, events: int = 60, page: int = 0, state: str = "", track: 
             if tags.get(r["id"], {}).get("state") in _ma.SHOWN:
                 r["alt_email"] = dict(tags[r["id"]], **_ma.status_of(c, r["id"]))
                 if r["state"] in ("hold", "needs_human", "failed") and r["alt_email"]["sent"]:      # "Not confirmed" about the form hid that the mails are out
-                    r["result"] = {"state": r["state"], "short": "Emailed %d of 4" % r["alt_email"]["sent"], "tone": "ok", "why": "sent by email because the form did not take it. The form: %s" % (r.get("why") or "")}
+                    r["result"] = {"state": r["state"], "short": "Emailed %d of 4" % r["alt_email"]["sent"], "tone": "ok", "why": "sent by email. The form: %s" % (r.get("why") or "")}
         out["recent_track"] = track if track in TRACKS else ""
         out["track_counts"] = {t: c.execute("SELECT COUNT(*) FROM items WHERE owner=? AND score LIKE ?",
                                             (owner, '%%"track": "%s"%%' % t)).fetchone()[0] for t in TRACKS}
@@ -1110,10 +1110,33 @@ def _no_send_campaigns(c) -> set:
     return out
 
 
+def _mailed(c, item_id: str) -> str:
+    """The addresses that already have this job's letter: a form that fails afterwards needs no second one."""
+    try:
+        r = c.execute("SELECT rcpt FROM mail_apply WHERE item=? AND state IN ('sent', 'unknown')", (item_id,)).fetchone()
+        return r["rcpt"] if r else ""
+    except Exception:                                          # no mail was ever sent here: the table is made with the first one
+        return ""
+
+
+def may_mail(item: dict) -> str:
+    """'' or why no letter may leave for this job: the LAST question before every letter, whatever road led there (27 Dec 2026, his words: "you literary sent emails to all the jobs that were classifed as not appropriate").
+    Only a job that is qualified NOW. A job he finishes himself (his button) is his own decision."""
+    if int(item.get("handoff") or 0):
+        return ""
+    no = his_no(item)
+    if no:
+        return "your own rule: %s" % no
+    if item.get("state") == "rejected":
+        return "this job is rejected: %s" % str(item.get("why") or "")[:120]
+    f = fit_of(item.get("score"), "", "")
+    return "" if f["verdict"] == "qualified" else "this job is not qualified (%s)" % (f["short"] or "no verdict yet")
+
+
 def claim(worker: str, owners=None, mail: bool = False) -> dict:
     """Abandoned work first (its lease expired), then SCREENING (every queued job of every active run is
     scored before anything is applied), then TAILORING every qualified job (its Pipeline card + resume +
-    cover letter), then APPLYING the tailored ones, best score first.
+    cover letter), then THE LETTERS of every tailored job (mailrun.py), then the FORMS, best score first.
     An item that has used MAX_ATTEMPTS fails with its last reason instead of looping forever."""
     now = int(time.time())
     # WHOSE JOBS (2026-12-13, the standby pool): his worker claims only his accounts' jobs, a slot worker
@@ -1147,12 +1170,6 @@ def claim(worker: str, owners=None, mail: bool = False) -> dict:
             d.update(state="working", attempts=1, epoch=int(ho["epoch"] or 0) + 1, phase="handoff", session=int(ho["handoff"] or 0) in (2, 3), auto=auto)
             d["route"] = _route(c, ho["owner"]) if is_main(ho["owner"]) else "server"
             return {"item": d}
-        # HIS "RESTART ALT EMAIL" (27 Dec 2026): one job's letters between two forms; the job's own state is not touched
-        from . import mailrun as _mr
-        ml = _mr.take(c, worker, owners, time.time()) if mail else {}      # only to a worker that knows this kind of job: an older one would open the form
-        if ml:
-            card = _t.get(ml["job_id"]) if ml.get("job_id") else {}
-            return {"item": dict(ml, jd=str((card or {}).get("jd_text") or "")[:20000], route=_route(c, ml["owner"]))}
         rows = c.execute("SELECT i.* FROM items i JOIN campaigns cp ON cp.id=i.campaign "
                          "WHERE cp.state='active' AND (i.state='queued' OR (i.state='working' AND i.lease_until<?))" + osql +
                          " ORDER BY CASE WHEN i.state='working' THEN 0 ELSE 1 END, i.created LIMIT 20", [now] + oargs).fetchall()
@@ -1165,6 +1182,17 @@ def claim(worker: str, owners=None, mail: bool = False) -> dict:
             untailored = [r for r in waiting if not r["job_id"] or r["stage"] == RETAILOR]
             # A REPAIR RUN SENDS NOTHING (2026-12-19): its jobs are re-tailored and parked until he presses Send
             parked = _no_send_campaigns(c)
+            # HIS ORDER (27 Dec 2026): "1.search, 2 clasification and tailoring, 3. then all emails sent per job and only then 4. filling out forms ... because now the forms take all the time". While one letter can still go out, no form is opened
+            from . import mailrun as _mr
+            if mail and not untailored:                    # only to a worker that knows this kind of job: an older one would open the form
+                _mr.first(c, [r for r in waiting if r["campaign"] not in parked], now)
+                ml = _mr.take(c, worker, owners, time.time())
+                if ml:
+                    card = _t.get(ml["job_id"]) if ml.get("job_id") else {}
+                    return {"item": dict(ml, jd=str((card or {}).get("jd_text") or "")[:20000], route=_route(c, ml["owner"]))}
+                left = _mr.due(c, owners, time.time())
+                if left:
+                    return {"item": None, "idle": "the emails go first: %d job(s) still get their letters, then the forms start" % left, "route": _route(c, sorted(USERS)[0]) if USERS else "auto"}
             sendable = [r for r in waiting if r["campaign"] not in parked and not braked(c, r["owner"], now)]
             # WHAT CAN GO OUT ALONE GOES FIRST (2026-12-23): a site whose recent forms all ended at a captcha is sent
             # after the others - never dropped, best score first within each group.
@@ -1204,7 +1232,7 @@ def claim(worker: str, owners=None, mail: bool = False) -> dict:
                 "  [order: %s]" % points[r["id"]][1] if points.get(r["id"], (0, ""))[1] else ""))
             d = dict(r)
             d.update(state="working", attempts=r["attempts"] + 1, epoch=int(r["epoch"] or 0) + 1, phase=phase_for(r["state"], r["stage"], r["job_id"]),
-                     retailor=(r["state"] == "qualified" and r["stage"] == RETAILOR))
+                     retailor=(r["state"] == "qualified" and r["stage"] == RETAILOR), mailed=_mailed(c, r["id"]))
             d["route"] = _route(c, r["owner"]) if is_main(r["owner"]) else "server"
             return {"item": d}
         if owners is not None and not all(is_main(o) for o in owners):
@@ -1414,7 +1442,7 @@ def confirm_applied(worker: str, item_id: str, why: str = "") -> bool:
         # + queued (2026-12-13): a failed ATTEMPT goes back to the queue, and that is exactly the Primus case -
         # the engine timed out, he finished the form himself in noVNC, the site said "Vielen Dank". The
         # evidence is the SITE's own page on the job's own URL; applied/rejected/skipped stay final.
-        if not r or r["state"] not in ("hold", "needs_human", "failed", "queued"):
+        if not r or r["state"] not in ("hold", "needs_human", "failed", "queued", "qualified"):      # qualified: the letter to the posting's own address goes before the form
             return False
         c.execute("UPDATE items SET state='applied', lease_until=0, worker='', why=?, updated=? WHERE id=?",
                   (str(why or "the site confirmed it - seen on the saved page")[:500], now, item_id))

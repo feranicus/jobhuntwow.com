@@ -41,7 +41,7 @@ docs = lambda o, j: ([("resume_a.pdf", b"%PDF-1"), ("cover_letter_a.pdf", b"%PDF
 def job(i, title="Program Manager", state="working", loc="Berlin, Germany", jid="j", handoff=0):
     with ap._lock, ap._con() as c:
         c.execute("INSERT OR IGNORE INTO campaigns(id, owner, state, params) VALUES ('c1', ?, 'active', '{}')", (ME,))
-        c.execute("INSERT OR REPLACE INTO items(id, campaign, owner, url, title, company, location, state, stage, why, score, job_id, worker, handoff, updated, created) VALUES (?, 'c1', ?, ?, ?, 'Acme', ?, ?, 'applying', 'x', '{}', ?, 'twin', ?, 1, 1)",
+        c.execute("INSERT OR REPLACE INTO items(id, campaign, owner, url, title, company, location, state, stage, why, score, job_id, worker, handoff, updated, created) VALUES (?, 'c1', ?, ?, ?, 'Acme', ?, ?, 'applying', 'x', '{\"verdict\": \"qualified\", \"why\": \"his field\"}', ?, 'twin', ?, 1, 1)",
                   (i, ME, "https://jobs.acme.test/" + i, title, loc, state, jid, handoff))
     return ap.item_owner(i)
 
