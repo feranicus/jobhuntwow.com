@@ -270,8 +270,7 @@ async def _closed_waiting(owner: str, wait: list, look, now: float) -> list:
             st = closed(page)
             why = "Job closed: the posting is no longer online" if st else ""
             if not st and page.get("status") == "ok":          # the page is open here, so his rules read it too: language, place, pay
-                from . import lowpay as _lp
-                why = _lp.reject(r["title"], str(page.get("location") or r["location"] or ""), str(page.get("text") or ""))
+                why = _ap._refuse(owner, r["title"], str(page.get("location") or r["location"] or ""), str(page.get("text") or ""))
                 from . import usjob as _us
                 loc = str(page.get("location") or "")
                 if not why and loc and not _us.place_unknown(loc) and r.get("job_id") and _us.place_unknown((_t.get(r["job_id"]) or {}).get("location")):
@@ -300,16 +299,21 @@ async def _closed_waiting(owner: str, wait: list, look, now: float) -> list:
     return out
 
 
-async def run(mail: bool = True) -> dict:
-    """Every main account, one study at a time."""
+async def run(mail: bool = True, only: str = "") -> dict:
+    """The main account and every member, one study at a time."""
     from . import autopilot as _ap, llm_meter as _lm
     if _BUSY.locked():
         return {"ok": False, "why": "a study is running already"}
     async with _BUSY:
         out = {"ok": False, "why": "no account"}
-        for owner in sorted(u for u in _ap.USERS if _ap.is_main(u)):
+        from . import members as _mb
+        for owner in [only] if only else sorted(u for u in _ap.USERS if _ap.is_main(u)) + sorted(m for m in _mb.listed() if _mb.member(m)):
             _lm.set_current_user(owner, lane="electronic")
-            out = await study(owner)
+            got = await study(owner)
+            if not _ap.is_main(owner):          # a member reads it under "What Electronic learned"; no mail about somebody else goes to him
+                out = got if only else out
+                continue
+            out = got
             if mail and (out["new"] or out["closed"] or int((out["swept"] or {}).get("rejected") or 0)):
                 from . import notify
                 notify.fire_and_forget(notify.email, "[jobhw.org] what Electronic learned from your rejections", out["text"])

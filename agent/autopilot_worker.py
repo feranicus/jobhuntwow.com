@@ -51,7 +51,7 @@ API = os.getenv("JHW_AUTOPILOT_API", "https://jobhw.org").rstrip("/")
 TOKEN = os.getenv("AUTOPILOT_TOKEN", "")
 NAME = os.getenv("AUTOPILOT_WORKER", "twin")
 # A STANDBY SLOT (2026-12-13, pool.py): this worker runs for ANOTHER user. It has none of his things - no
-# Telegram, no home IP, no log uploads into his store, no candidate.md of his; it writes its leaseholder's
+# Telegram, no log uploads into his store, no candidate.md of his. His home address and letters only for a member he named: the website says so in the kit. It writes its leaseholder's
 # facts (the kit) into its own, wiped-after-use folders. '' = his own worker, exactly as before.
 SLOT = os.getenv("JHW_SLOT", "").strip()
 PROFILE = os.getenv("JHW_PROFILE", "/agent/userdata/candidate.md")
@@ -456,7 +456,22 @@ def _adblock():
 # Tailscale node beside this worker, whose traffic leaves through HIS PC (the exit node). It is
 # MEASURED, never assumed: an IP echo fetched directly and through the bridge must DIFFER, or the
 # bridge is not carrying traffic home (a userspace node can silently ignore its exit node).
-HOME_PROXY = "" if SLOT else os.getenv("JHW_HOME_PROXY", "")   # his PC's address is never a slot's
+HOME_PROXY = "" if SLOT else os.getenv("JHW_HOME_PROXY", "")   # a slot starts without it; member() switches it on
+SLOT_HOME_PROXY = os.getenv("JHW_SLOT_HOME_PROXY", "") if SLOT else ""
+_MAY = {"home": False, "mail": False, "people": False}         # what the website allows THIS slot's user (members.py), asked again before every job
+
+
+def member(k: dict) -> None:
+    """A slot works for a named member: his home address (28 Dec 2026, his order) and letters from the member's own mailbox. Anybody else: neither."""
+    global HOME_PROXY
+    _MAY.update({x: bool((k or {}).get(x)) and bool((k or {}).get("owner")) for x in _MAY})
+    want = SLOT_HOME_PROXY if _MAY["home"] else ""
+    if want != HOME_PROXY:
+        HOME_PROXY = want
+        _HOME.update(ts=0.0, state={})
+        log("[i] home address: %s" % ("allowed for this user" if want else "off"))
+
+
 HOME_CHECK_S = int(os.getenv("JHW_HOME_CHECK_S", "300"))
 IP_ECHO = os.getenv("JHW_IP_ECHO", "https://api.ipify.org")
 _HOME = {"ts": 0.0, "state": {}}
@@ -1724,7 +1739,7 @@ def to_people(it: dict, domain: str, jd: str, facts: dict, find=None, post=None)
 
 def by_email(it: dict, state: str, why: str, jd: str, target: str = "", find=None, post=None, people=None) -> tuple:
     """-> (state, why): 'applied' for an address the posting gives, 'emailed' for a guessed one, else unchanged."""
-    if SLOT or os.getenv("AUTOPILOT_EMAIL_APPLY", "1") != "1":
+    if (SLOT and not _MAY["mail"]) or os.getenv("AUTOPILOT_EMAIL_APPLY", "1") != "1":
         return state, why
 
     def no(reason):                                      # every "no" is a line in the live window and in the "Alt email sent" log
@@ -2994,6 +3009,8 @@ def sync_kit(fetch=None) -> str:
         return "main"
     k = (fetch or (lambda: call("/api/autopilot/worker/kit")))()
     r = write_kit(k)
+    if r != "refused":
+        member(k)
     if r == "refused":
         log("[ERR] this slot already worked for another user and was not wiped - refusing to continue")
         os._exit(5)

@@ -114,7 +114,7 @@ ck(tracker.get("job-3")["stage"] == "rejected" and tracker.get("job-manual")["st
    "Pipeline cards: the rejected ones move to Rejected (Tailor-page card too), the rest stay")
 ck(any(cp["id"] == r["campaign"] and cp["parked"] for cp in ap.status(HIM)["campaigns"]), "the re-score run sends nothing")
 jsx = open(os.path.join(ROOT, "frontend", "src", "pages", "Scout.jsx"), encoding="utf-8").read()
-ck("/api/autopilot/lowpay?dry_run=true" in jsx and "s && s.main && <button" in jsx and ">Low Pay Reject<" in jsx,
-   "the 'Low Pay Reject' button: his account only, previewed and confirmed")
+ck("/api/autopilot/lowpay?dry_run=true" in jsx and "s && s.full && <button" in jsx and '"Low Pay Reject" : "Reject by my rules"' in jsx,
+   "the 'Low Pay Reject' button: him and the members (each by own rules, 28 Dec 2026), previewed and confirmed")
 print("test_lowpay: %d failure(s)" % len(FAILS))
 sys.exit(1 if FAILS else 0)

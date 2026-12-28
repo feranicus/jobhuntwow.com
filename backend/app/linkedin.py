@@ -46,7 +46,7 @@ def record(item: dict, people: list, now=None) -> int:
     from . import autopilot as AP
     now, n = now or time.time(), 0
     owner = str(item.get("owner") or "").lower()
-    if not AP.is_main(owner):
+    if not AP.full(owner):
         return 0
     with AP._lock, AP._con() as c:
         _table(c)
@@ -213,7 +213,7 @@ def view(owner: str, row: dict) -> dict:
         r = c.execute("SELECT s.* FROM li_search s JOIN items i ON i.id=s.item WHERE i.job_id=? AND s.owner=? ORDER BY s.ts DESC LIMIT 1", (row["job_id"], str(owner).lower())).fetchone()
         it = c.execute("SELECT id FROM items WHERE job_id=? AND LOWER(owner)=? ORDER BY updated DESC LIMIT 1", (row["job_id"], str(owner).lower())).fetchone()
     words = {"VP": "VP OR Head", "HR": "Head of HR OR Talent Acquisition", "MANAGER": "Director OR Manager"}
-    return {"people": ps, "missing": [{"slot": k, "label": lb, "url": find_url(words[k], co)} for k, lb in SLOTS if k not in have], "search": {"state": r["state"], "result": r["result"]} if r else {}, "can_search": bool(it) and AP.is_main(owner)}
+    return {"people": ps, "missing": [{"slot": k, "label": lb, "url": find_url(words[k], co)} for k, lb in SLOTS if k not in have], "search": {"state": r["state"], "result": r["result"]} if r else {}, "can_search": bool(it) and AP.full(owner)}
 
 
 def todo(owner: str, limit: int = 40, now=None) -> dict:
@@ -271,8 +271,8 @@ def mark(owner: str, job_id: str, who: str, what: str = "sent", now=None) -> boo
 def search(owner: str, job_id: str) -> dict:
     from . import autopilot as AP, mailapply as MA, mailrun as MR, people_search as PS
     owner, now = str(owner).lower(), time.time()
-    if not AP.is_main(owner):
-        return {"ok": False, "why": "the search runs for the owner's jobs only"}
+    if not AP.full(owner):
+        return {"ok": False, "why": "the search is not part of this account"}
     with AP._lock, AP._con() as c:
         _table(c)
         MA._table(c)
@@ -295,8 +295,9 @@ def take(c, worker: str, owners, now: float) -> dict:
     from . import autopilot as AP
     _table(c)
     c.execute("UPDATE li_search SET state='done', result='the worker stopped, please press again' WHERE state='running' AND lease<?", (now,))
-    r = c.execute("SELECT s.item, i.owner FROM li_search s JOIN items i ON i.id=s.item WHERE s.state='waiting' AND i.state<>'working' ORDER BY s.ts LIMIT 1").fetchone()
-    if not r or not AP.is_main(r["owner"]) or (owners is not None and r["owner"].lower() not in [str(o).lower() for o in owners]):
+    mine = None if owners is None else [str(o).lower() for o in owners]
+    r = next((r for r in c.execute("SELECT s.item, i.owner FROM li_search s JOIN items i ON i.id=s.item WHERE s.state='waiting' AND i.state<>'working' ORDER BY s.ts").fetchall() if AP.full(r["owner"]) and (mine is None or r["owner"].lower() in mine)), None)
+    if not r:
         return {}
     c.execute("UPDATE li_search SET state='running', worker=?, lease=? WHERE item=?", (str(worker)[:60], now + LEASE_S, r["item"]))
     return dict(c.execute("SELECT * FROM items WHERE id=?", (r["item"],)).fetchone(), phase="mail", people_only=True)
@@ -333,8 +334,9 @@ def email(owner: str, job_id: str, slot: str) -> dict:
     import json
     from . import autopilot as AP, mailapply as MA, mailrun as MR
     owner = str(owner).lower()
-    if not AP.is_main(owner):
-        return {"ok": False, "why": "emails go out from the owner's mailbox only"}
+    from . import members as MB
+    if MB.mail_off(owner):
+        return {"ok": False, "why": MB.mail_off(owner)}
     with AP._lock, AP._con() as c:
         MA._table(c)
         it = c.execute("SELECT * FROM items WHERE job_id=? AND LOWER(owner)=? ORDER BY updated DESC LIMIT 1", (job_id, owner)).fetchone()

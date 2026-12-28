@@ -205,10 +205,11 @@ const AP_LOGS = [
 // list on the server: autopilot.USER_LOG_KINDS (asserted equal by tests/test_fleet.py).
 const USER_LOG_KINDS = ["candidate", "answers", "all", "worker", "graph", "engine", "events", "llm", "chromium", "improve", "improve_jobs"];
 const USER_LOGS = AP_LOGS.filter(([k]) => USER_LOG_KINDS.includes(k));
+const MEMBER_LOGS = AP_LOGS.filter(([k]) => USER_LOG_KINDS.includes(k) || k === "alt_email" || k === "whyno");   // the server decides the same way: user_kinds()
 
 // HIS RESTART BUTTON (2026-12-14): the website cannot touch docker - it stores ONE request, the twin's host agent
 // (every 30 s) runs it and reports back. His account only, checked on the server. Polls only while one is pending.
-function RestartTwin() {
+function RestartTwin({ own }) {
   const [r, setR] = useState(null);
   const [err, setErr] = useState("");
   const load = () => getJSON("/api/autopilot/restart").then((x) => setR((x && x.restart) || {})).catch(() => {});
@@ -232,8 +233,8 @@ function RestartTwin() {
         title="restart Chrome + noVNC, then the worker and Stagehand that live in its network">Restart browser</button>
       <button className="btn sm ghost" disabled={st === "pending"} onClick={() => go("all")}
         title="restart the whole Electronic stack on the twin">Restart everything</button>
-      <button className="btn sm ghost" disabled={st === "pending"} onClick={() => go("tailscale")}
-        title="restart only the Tailscale home bridge (your home address for the job sites); the worker and the browser go on">Restart Tailscale</button>
+      {own && <button className="btn sm ghost" disabled={st === "pending"} onClick={() => go("tailscale")}
+        title="restart only the Tailscale home bridge (your home address for the job sites); the worker and the browser go on">Restart Tailscale</button>}
       {st === "pending" && <span className="page-sub" style={{ margin: 0 }}>restart of {txt(r.what)} requested - the twin picks it up within 30 s…</span>}
       {st === "ok" && <span className="page-sub" style={{ margin: 0, color: "#16a34a" }}>last restart ({txt(r.what)}) done</span>}
       {st === "failed" && <span className="page-sub" style={{ margin: 0, color: "#b91c1c" }} title={txt(r.out)}>
@@ -441,15 +442,15 @@ function AutopilotPanel({ runId, count, sourcesButton }) {
         <button className="btn sm" disabled={!runId || !(Number(count) > 0)} onClick={start}
           title={runId ? "" : "run a search first"}>Start Qualifying &amp; Applying{Number(count) > 0 ? ` (${Number(count)} jobs)` : ""}</button>
         <a className="btn sm ghost" href="/novnc/live" target="_blank" rel="noopener noreferrer">NoVNC Live Browser</a>
-        {s.main && <RestartTwin />}
+        {(s.main || (s.full && txt((s.pool || {}).mode) === "slot")) && <RestartTwin own={!!s.main} />}
         {camp && <button className="btn sm ghost" onClick={() => setOpen(!open)}>{open ? "Hide" : "Show"} applying progress</button>}
-        {s && s.main && <button className="btn sm ghost" onClick={lowPay}
-          title="consultant roles, Eastern Europe, LATAM and any stated salary under 120k EUR/USD -> rejected as Low pay; clearly hybrid jobs -> rejected as Hybrid. The same rules now run on every job Electronic scores.">Low Pay Reject</button>}
+        {s && s.full && <button className="btn sm ghost" onClick={lowPay}
+          title={!s.main ? "rejects what you said no to in your profile: languages you do not speak, places, a stated salary below your lowest one, hybrid jobs. The same rules run on every job Electronic scores." : "consultant roles, Eastern Europe, LATAM and any stated salary under 120k EUR/USD -> rejected as Low pay; clearly hybrid jobs -> rejected as Hybrid. The same rules now run on every job Electronic scores."}>{s.main ? "Low Pay Reject" : "Reject by my rules"}</button>}
         <button className="btn sm ghost" onClick={repair} title="every unsent job whose documents are older than the header fix is re-scored and re-tailored in place; every 'Models disagree / unavailable' job is re-scored. Nothing is sent until you press Send.">Repair: re-score + re-tailor unsent jobs</button>
-        {s.main && <button className="btn sm ghost" onClick={altEmail}
+        {s.full && <button className="btn sm ghost" onClick={altEmail}
           title="letters to jobs@ or info@, email2VP or email2Head, email2HR and email2Manager for every job on failed and on hold, and for every job whose company got only the general mail. Jobs without a verdict (Models down) are scored again first.">Restart alt email</button>}
         {s.main && <a className="btn sm ghost" href="/api/autopilot/logs/people" download title="every search for the people a letter goes to: which model, what it asked, what it found, what was proven or refused, and why somebody is missing">⬇ Email search log</a>}
-        {s.main && Number((s.mail_run || {}).left) > 0 && <button className="btn sm ghost" onClick={stopAltEmail}>Stop the letters</button>}
+        {s.full && Number((s.mail_run || {}).left) > 0 && <button className="btn sm ghost" onClick={stopAltEmail}>Stop the letters</button>}
         <button className="btn sm ghost" onClick={() => setShowLessons(!showLessons)}
           title="every job you reject WITH a reason teaches Electronic: a skill you say you do not have is rejected by code next time, and the scoring models read your reasons">{showLessons ? "Hide" : "What Electronic learned"}</button>
         <button className="btn sm ghost" onClick={rescore} title="re-judge every job an older qualifier rejected - each gets the current rules and a plain one-line reason (your Skips stay skipped)">Re-score old rejections</button>
@@ -463,18 +464,19 @@ function AutopilotPanel({ runId, count, sourcesButton }) {
               : m === "waiting" ? <b style={{ color: "#b45309" }}>all {Number(p.slots) || 0} browsers are busy - you are number {Number(p.position) || 0} in the queue</b>
               : "none yet - press Start to get one"} · everything in it is deleted when you pause, stop or log out
           </span>; })()}
-        {s.main && <span className="page-sub" style={{ margin: 0 }} title={txt((s.home || {}).why)}>
+        {s.mailbox && <span className="page-sub" style={{ margin: 0 }}>emails from: {txt(s.mailbox.off) ? <b style={{ color: "#b45309" }}>{txt(s.mailbox.box) || "nobody"} · off: {txt(s.mailbox.off)}</b> : <b style={{ color: "#16a34a" }}>{txt(s.mailbox.box)}</b>}</span>}
+        {s.full && <span className="page-sub" style={{ margin: 0 }} title={txt((s.home || {}).why)}>
           home bridge: {(() => { const h = s.home || {}; const st = txt(h.state);
             return st === "on" ? <b style={{ color: "#16a34a" }}>active · exit IP {txt(h.ip)}</b>
               : st === "off" ? "not configured"
               : <b style={{ color: "#c0392b" }}>{st === "not_home" ? "up, but NOT leaving through your PC" : st === "down" ? "down" : "unknown"}</b>; })()}
         </span>}
-        {s.main && <label className="page-sub" style={{ margin: 0 }} title="which address the job sites see">
+        {s.full && <label className="page-sub" style={{ margin: 0 }} title="which address the job sites see">
           sites see:{" "}
           <select value={txt(s.route) || "auto"} onChange={(e) => setRoute(e.target.value)}>
             <option value="auto">server IP (Germany) - home IP only if a site blocks it</option>
-            <option value="home">my home IP (Tailscale) for every site</option>
-            <option value="server">server IP (Germany) only - never my PC</option>
+            <option value="home">{s.main ? "my" : "the"} home IP (Tailscale) for every site</option>
+            <option value="server">server IP (Germany) only - never {s.main ? "my" : "the home"} PC</option>
           </select>
         </label>}
         <span className="page-sub" style={{ margin: 0 }}>worker: {worker ? (worker.alive ? `alive (${txt(worker.note) || "idle"})` : `silent for ${Number(worker.seen_s)}s`) : "never seen"}</span>
@@ -486,7 +488,7 @@ function AutopilotPanel({ runId, count, sourcesButton }) {
       </div>}
       {!s.main && <div className="row" style={{ gap: 8, flexWrap: "wrap", alignItems: "center", margin: "0 0 14px" }}>
         <span className="page-sub" style={{ margin: 0 }}>Download logs:</span>
-        {USER_LOGS.map(([k, label, hint]) => (
+        {(s.full ? MEMBER_LOGS : USER_LOGS).map(([k, label, hint]) => (
           <a key={k} className="btn sm ghost" href={`/api/autopilot/logs/${k}`} download title={hint}>{label}</a>))}
       </div>}
       {needProfile && (
@@ -496,7 +498,7 @@ function AutopilotPanel({ runId, count, sourcesButton }) {
         </div>
       )}
       {msg && <p className="page-sub">{msg}</p>}
-      {s.main && s.mail_run && (Number(s.mail_run.left) > 0 || Number(s.mail_run.done) > 0) && <p className="page-sub">
+      {s.full && s.mail_run && (Number(s.mail_run.left) > 0 || Number(s.mail_run.done) > 0) && <p className="page-sub">
         Alt email run: <b>{Number(s.mail_run.left)} job(s) left</b>, letters sent for {Number(s.mail_run.sent)}, nothing sent for {Number(s.mail_run.nothing)} (open the job to see why){Number(s.mail_run.stopped) > 0 ? `, ${Number(s.mail_run.stopped)} stopped by you` : ""}
         {txt(s.mail_run.now) ? ` · now: ${txt(s.mail_run.now)}` : ""}{txt(s.mail_run.waits) ? <b style={{ color: "#b45309" }}> · waiting: {txt(s.mail_run.waits)}</b> : null}</p>}
       {open && camp && (
@@ -527,7 +529,7 @@ function AutopilotPanel({ runId, count, sourcesButton }) {
             {camp.state === "active" ? <button className="btn sm ghost" onClick={() => act(camp.id, "pause")}>Pause</button>
               : camp.state === "paused" ? <button className="btn sm ghost" onClick={() => act(camp.id, "resume")}>Resume</button> : null}
             {camp.state !== "stopped" && <button className="btn sm ghost" onClick={() => act(camp.id, "stop")}>Stop</button>}
-            {s.main && camp.state === "active" && <button className="btn sm" title="opens every application that waits only for your captcha tick, one after another, in the live browser"
+            {s.full && camp.state === "active" && <button className="btn sm" title="opens every application that waits only for your captcha tick, one after another, in the live browser"
               onClick={ticks}>Tick the captchas now</button>}
             {camp.parked && <button className="btn sm" title="the re-tailored documents are on their Pipeline cards - send them now, best score first"
               onClick={() => { if (confirm("Send the repaired applications now?")) act(camp.id, "send"); }}>Send the repaired ones</button>}
@@ -539,7 +541,7 @@ function AutopilotPanel({ runId, count, sourcesButton }) {
             <span className="page-sub" style={{ margin: 0 }}>Live window:</span>
             {/* EVERY LOG IS BOTH: shown in the window AND downloadable as a FILE (2026-12-12, his words: "I need
                 files for better trouble shooting"). The label shows it live; the arrow beside it downloads the whole file. */}
-            {[["live", "Live events"], ...(s.main ? AP_LOGS : USER_LOGS).map(([k, label]) => [k, label])].map(([k, label]) => (
+            {[["live", "Live events"], ...(s.main ? AP_LOGS : s.full ? MEMBER_LOGS : USER_LOGS).map(([k, label]) => [k, label])].map(([k, label]) => (
               <span key={k} style={{ display: "inline-flex", gap: 2 }}>
                 <button className={`btn sm ${view === k ? "" : "ghost"}`} onClick={() => setView(k)} title={`show the ${label} log in the window`}>{label}</button>
                 {k === "live"
@@ -554,7 +556,7 @@ function AutopilotPanel({ runId, count, sourcesButton }) {
               : txt(viewText)}</pre>
           <div className="row" style={{ gap: 6, flexWrap: "wrap", alignItems: "center", margin: "10px 0 4px" }}>
             <span className="page-sub" style={{ margin: 0 }}>Results:</span>
-            {[["", "all"], ["qualified", "qualified, waiting"], ["applied", "applied"], ["needs_human", "needs you"], ["hold", "on hold"], ["failed", "failed"], ["rejected", "rejected"], ...(s.main ? [["alt_email", "alt email sent"]] : [])].map(([k, label]) => (
+            {[["", "all"], ["qualified", "qualified, waiting"], ["applied", "applied"], ["needs_human", "needs you"], ["hold", "on hold"], ["failed", "failed"], ["rejected", "rejected"], ...(s.full ? [["alt_email", "alt email sent"]] : [])].map(([k, label]) => (
               <button key={k || "all"} className={`btn sm ${filter === k ? "" : "ghost"}`} onClick={() => { setFilter(k); setPage(0); }}>
                 {label}{k ? ` (${Number((s.recent_counts || {})[k]) || 0})` : ""}</button>))}
             {/* TWO TRACKS (2026-12-18): contracts are scored on their own rubric and bar - see them apart */}

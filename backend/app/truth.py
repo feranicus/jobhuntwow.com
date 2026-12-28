@@ -254,7 +254,8 @@ def reach(pres: dict, country: str, lang: str = "en", contract: bool = False) ->
     sal = p.get("min_salary_%s_%s" % (k, "de" if lang.startswith("de") else "en")) or p.get("min_salary_%s_en" % k) or ""
     if sal and contract:
         sal = sal.rstrip(". ") + t["contract"]
-    return {"whatsapp": wa, "line": t["wa"] % wa if wa else "", "salary": sal, "links": [(t[x], _links(p.get(x))) for x in ("portfolio", "references", "certificates") if _links(p.get(x))]}
+    line = "WhatsApp: %s" if p.get("plain") else t["wa"]                              # "I travel constantly" is true for him, not for a member
+    return {"whatsapp": wa, "line": line % wa if wa else "", "salary": sal, "links": [(t[x], _links(p.get(x))) for x in ("portfolio", "references", "certificates") if _links(p.get(x))]}
 
 
 def missing(text: str, r: dict, letter: bool = True) -> list:

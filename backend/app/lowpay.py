@@ -307,6 +307,31 @@ def reject(title: str = "", location: str = "", text: str = "") -> str:
         return ""
 
 
+def own(r: dict, title: str = "", location: str = "", text: str = "") -> str:
+    """A MEMBER'S OWN RULES (28 Dec 2026, members.rules): their languages, places, lowest salary, hybrid. Nothing of the lists above. '' = nothing speaks against it. Never raises."""
+    try:
+        r = r or {}
+        lang = written_in(text)
+        if r.get("speaks"):
+            if not lang:
+                lang = next((k for k, rx in TITLE_LANG if rx.search(str(title or ""))), "")
+            if lang and not any(x in lang.split() for x in r["speaks"]):
+                return "Posting in %s" % lang
+        if r.get("places"):
+            rx = re.compile(r"(?<!\w)(%s)(?!\w)" % "|".join(re.escape(p) for p in r["places"]), re.I)
+            segs = [s for s in _SEG.split(str(location or "")) if re.search(r"\w{2,}", s) and not re.fullmatch(r"\W*(remote|hybrid|on-?site|office)\W*", s, re.I)]
+            if segs and all(rx.search(s) for s in segs):       # "Berlin; Warsaw" is kept when only Warsaw is refused
+                return "Place: %s, you do not want jobs there" % rx.search(segs[0]).group(0)
+        sal = [x for x in salaries(text) if x[1] == str(r.get("currency") or "").upper()] if r.get("floor") else []      # another currency is not compared: no invented rate
+        if sal and max(sal)[0] < r["floor"]:
+            return "Low pay: salary up to %s %s%s, below your %s" % (max(sal)[1], format(int(max(sal)[0]), ","), max(sal)[2], format(r["floor"], ","))
+        h = hybrid(title, location, text) if r.get("hybrid") else ""
+        return "Hybrid: %s" % h if h else ""
+    except Exception as e:
+        print("[lowpay] own: %s: %s" % (type(e).__name__, str(e)[:120]), flush=True)
+        return ""
+
+
 def _selftest() -> int:
     fails = []
 

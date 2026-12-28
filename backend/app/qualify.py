@@ -130,9 +130,18 @@ def domain_hits(text: str) -> list:
     return sorted({w.strip() for w in DOMAIN if w in t})
 
 
-def _vote_prompt(title: str, company: str, jd: str, profile: str, eng: dict | None = None) -> list:
+OWN_FIELD = (
+    "You screen job postings for ONE candidate. Judge against the CV, the projects and the words about the jobs they want below, nothing else. "
+    "Reply with ONLY a JSON object: {\"score\": <0-10 integer>, \"why\": \"<at most 8 words>\"}. `why` says in plain words what the role REALLY is and whether it fits. No scores, no hedging. "
+    "10 = exactly the kind of job they want and have done, at their level; 6 = they can do it and it is close to what they want; 3 or lower = another field, another level, or a job they do not want. "
+    "If the description is short or missing, judge the title and employer. THE JOBS THEY WANT: %s.")
+
+
+def _vote_prompt(title: str, company: str, jd: str, profile: str, eng: dict | None = None, own: dict | None = None) -> list:
     contract = (eng or {}).get("group") == "contract"
     m = _vote_prompt_base(title, company, jd, profile)
+    if own:                                   # somebody else's field and history are never told about a member
+        m[0]["content"] = OWN_FIELD % (", ".join(own.get("wants") or []) or "see the profile")
     if contract:
         from . import engagement as _e
         m[0]["content"] += CONTRACT_RUBRIC
@@ -260,7 +269,7 @@ def _track(eng: dict) -> str:
 
 async def qualify(title: str, company: str, jd: str, profile: str, ask=None, jev_vote=None,
                   engagement_mode: str = "any", location: str = "", owner_rules: bool = False,
-                  lessons: dict | None = None) -> dict:
+                  lessons: dict | None = None, own: dict | None = None) -> dict:
     """-> {verdict: qualified|rejected|hold, why, votes:[...], domain:[...], engagement, track}. Never raises.
     `ask(role, messages) -> text` is the model seam (tests inject it; default = llm.complete).
     TWO TRACKS (2026-12-18): a contract is gated by HIS contract preferences (rate floor, minimum
@@ -273,7 +282,11 @@ async def qualify(title: str, company: str, jd: str, profile: str, ask=None, jev
     from . import wanted as _wa
     want = _wa.kind(title, jd) if owner_rules else ""
     v = title_veto(title)
-    if v and (v.startswith("level:") or not want):
+    named = False
+    if own:                                   # a member's own words decide what their field is, not the main account's lists
+        from . import members as _mb
+        named = _mb.wanted(own, title)
+    if v and (v.startswith("level:") or not (want or named)):
         return dict(tag, verdict="rejected", why=short_why("rejected", "", [], veto=v),
                     rule="title is outside his field ('%s')" % v, votes=[], domain=[], qv=QUALIFIER_V)
     # WHAT HE TAUGHT IT BY REJECTING (2026-12-20, lessons.py, every account its own): a skill he said he
@@ -289,13 +302,18 @@ async def qualify(title: str, company: str, jd: str, profile: str, ask=None, jev
         lp = _lp.reject(title, location, jd)
         if lp:
             return dict(tag, verdict="rejected", why=lp, rule="his rule: " + lp, votes=[], domain=[], qv=QUALIFIER_V)
+    elif own:
+        from . import lowpay as _lp
+        lp = _lp.own(own, title, location, jd)
+        if lp:
+            return dict(tag, verdict="rejected", why=lp, rule="your rule: " + lp, votes=[], domain=[], qv=QUALIFIER_V)
     # HIS CONTRACT RULES, IN CODE (never a model): what he wrote in `## contract_preferences` against what
     # the posting SAYS. An unstated rate, duration or kind is never refused.
     cf = _e.contract_fit(eng, _e.prefs_from_text(profile if isinstance(profile, str) else ""), engagement_mode)
     # A US / CANADIAN JOB (his rule, 2026-12-19): he works from Germany as a B2B freelancer through CyberGod
     # LLC, covers US/Canadian hours, needs no visa. What a posting can demand that he cannot give - living
     # there, citizenship, a clearance, employees only, on-site - is refused by CODE, before any model.
-    if not cf and na:
+    if not cf and na and not own:             # his way of working for America (B2B from Germany); a member has other papers
         _x = _us.excludes(jd)
         if _x:
             cf = "%s - you work remotely from Germany, B2B" % _x
@@ -305,7 +323,7 @@ async def qualify(title: str, company: str, jd: str, profile: str, ask=None, jev
     # THE ROLES HE NAMED (28 Dec 2026): every rule of his that says no has been asked above. No model is asked: they had called presales "not tech delivery"
     if want:
         return dict(tag, verdict="qualified", why="Fits: " + _wa.LABEL[want], rule="his word: %s roles are good to go" % want, votes=[{"model": "your rule", "score": 9, "why": _wa.LABEL[want]}], domain=hits, qv=QUALIFIER_V, wanted=want)
-    if len(str(jd or "")) >= DOMAIN_READ_MIN and len(hits) < DOMAIN_MIN:
+    if not named and len(str(jd or "")) >= DOMAIN_READ_MIN and len(hits) < DOMAIN_MIN:
         return dict(tag, verdict="rejected", why=short_why("rejected", "", [], no_tech=True),
                     rule="the posting mentions his field %d time(s) (< %d): %s"
                     % (len(hits), DOMAIN_MIN, ", ".join(hits) or "none"), votes=[], domain=hits, qv=QUALIFIER_V)
@@ -317,17 +335,17 @@ async def qualify(title: str, company: str, jd: str, profile: str, ask=None, jev
             # kimi refuses any temperature but its own (the gateway names 0.6) - asking anyway is a 400
             t = 0.6 if role == "answer3" else 0.1
             return await llm.complete(role, messages, temperature=t, max_tokens=700, quiet=role in QUIET)
-    msgs = _vote_prompt(title, company, jd, profile, eng)
+    msgs = _vote_prompt(title, company, jd, profile, eng, own)
     if (lessons or {}).get("block"):
         msgs[0]["content"] += lessons["block"]     # the models see his own rejections, in his words
-    if na:
+    if na and not own:
         msgs[0]["content"] += NA_RUBRIC % {"US": "US", "CA": "Canadian"}[na]
     tech = bool(TECH_TITLE.search(str(title or "")))
     bar = CONTRACT_MIN_SCORE if tag["track"] == "contract" else None
     votes = []
     # JEV FIRST, when configured (2026-12-12): a calibrated scorer in ~0.1-0.5 s for a fraction of a cent.
     # It is ONE vote - an unsure Jev abstains, and it can never reject alone (decide() needs two).
-    if jev_vote is None and ask_is_default:
+    if jev_vote is None and ask_is_default and not own:      # Jev's question describes the main account's field
         from . import jev as _jev
         jev_vote = _jev.vote if _jev.enabled() else None
     if jev_vote is not None:

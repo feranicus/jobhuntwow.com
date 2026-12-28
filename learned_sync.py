@@ -267,6 +267,22 @@ def sync_documents(say=print, src: str = "", md: str = DOCS_MD, out: str = DOCS_
     return changed
 
 
+def mailboxes(say=print, opener=None) -> list:
+    """After a release: may the server send from every person's own address? (backend/app/members.py asks Google.) Never raises."""
+    if opener is None and testing():
+        return []
+    try:
+        req = urllib.request.Request((_env("JHW_AUTOPILOT_API") or "https://jobhw.org").rstrip("/") + "/api/autopilot/worker/mailboxes", headers={"Authorization": "Bearer " + _env("AUTOPILOT_TOKEN")})
+        with (opener or urllib.request.urlopen)(req, timeout=60) as r:
+            boxes = json.loads(r.read().decode("utf-8", "replace") or "{}").get("boxes") or []
+    except Exception as e:
+        say("  mailboxes: not checked (%s)" % type(e).__name__)
+        return []
+    for b in boxes:
+        say("  mailbox %s: %s%s%s" % (b.get("box"), "can send" if b.get("send") else "CANNOT SEND", ", answers can be read" if b.get("read") else "", ". " + b["why"] if b.get("why") else ""))
+    return boxes
+
+
 def push_baseline(say=print, poster=None, base: str = "", token: str = "") -> str:
     """The main baseline, then the one per country (28 Dec 2026): agent/userdata/baseline_resume_IL.pdf leads every job in Israel."""
     # THE MAIN ONE LAST (28 Dec 2026): a server that did not know "country" stored the Israeli file, sent second, as THE baseline, and every job got Ashdod

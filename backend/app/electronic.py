@@ -793,7 +793,8 @@ def linkedin_find(req: LinkedInSent, _user: str = Depends(require_user)):
     from . import linkedin as _li, tracker as _tk
     if str((_tk.get(req.job_id) or {}).get("email") or "").lower() != str(_user).lower():
         raise HTTPException(404, "No such job for this account.")
-    return _li.search(_user, req.job_id)
+    from .main import _browser_for      # at call time: main imports this module
+    return _browser_for(_user, _li.search(_user, req.job_id))
 
 
 @router.post("/linkedin/email")
@@ -802,7 +803,8 @@ def linkedin_email(req: LinkedInSent, _user: str = Depends(require_user)):
     from . import linkedin as _li, tracker as _tk
     if str((_tk.get(req.job_id) or {}).get("email") or "").lower() != str(_user).lower():
         raise HTTPException(404, "No such job for this account.")
-    return _li.email(_user, req.job_id, req.slot)
+    from .main import _browser_for      # at call time: main imports this module
+    return _browser_for(_user, _li.email(_user, req.job_id, req.slot))
 
 
 @router.post("/contacts/forget")

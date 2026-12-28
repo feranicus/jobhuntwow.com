@@ -106,6 +106,12 @@ def is_main(email: str) -> bool:
     return str(email or "").strip().lower() in USERS
 
 
+def full(email: str) -> bool:
+    """Every FEATURE the main account has: himself and the named members (members.py). is_main() stays the question for HIS things."""
+    from . import members
+    return is_main(email) or members.member(email)
+
+
 def allowed(email: str) -> bool:
     """May this signed-in account START an autopilot search? His, always; anybody else through the
     standby pool (pool.py) unless AUTOPILOT_POOL=0. Everything that is HIS (logs, route, Telegram,
@@ -462,24 +468,31 @@ def repair(owner: str, dry_run: bool = False) -> dict:
 # whose Submit was clicked (it may already be with the employer), cards he moved past Tailored.
 def his_no(item: dict) -> str:
     """'' or the reason HIS rules refuse this job (country, pay, language, role, what he taught it). Asked again before anything is sent: a job is scored once
-    and the rules change. The posting's text is the one on its Pipeline card. His account only; a rule that cannot be read refuses nothing."""
+    and the rules change. The posting's text is the one on its Pipeline card. The main account and the members, each by their own rules; a rule that cannot be read refuses nothing."""
     owner = str(item.get("owner") or "").lower()
-    if not is_main(owner):
+    if not full(owner):
         return ""
     try:
-        from . import lowpay as _lp, lessons as _les, tracker as _t
+        from . import lessons as _les, tracker as _t
         jd = str((_t.get(item["job_id"]) or {}).get("jd_text") or "") if item.get("job_id") else ""
-        return _lp.reject(item.get("title") or "", item.get("location") or "", jd) or _les.title_reason(_les.for_owner(owner), item.get("title") or "", item.get("location") or "")
+        return _refuse(owner, item.get("title") or "", item.get("location") or "", jd) or _les.title_reason(_les.for_owner(owner), item.get("title") or "", item.get("location") or "")
     except Exception as e:
         _log(evt="his_no", result="error", err="%s: %s" % (type(e).__name__, str(e)[:120]))
         return ""
 
 
+def _refuse(owner: str, title: str, location: str, jd: str, own=None) -> str:
+    """The main account's rules, or a member's own (their answers)."""
+    from . import lowpay as _lp, members as _mb
+    return _lp.reject(title, location, jd) if is_main(owner) else _lp.own(_mb.rules(owner) if own is None else own, title, location, jd)
+
+
 def lowpay_reject(owner: str, dry_run: bool = False, rescore: bool = True) -> dict:
-    from . import lowpay as _lp
+    from . import members as _mb
     owner = str(owner or "").strip().lower()
-    if not is_main(owner):
-        return {"ok": False, "why": "Low Pay Reject is his own rule set"}
+    if not full(owner):
+        return {"ok": False, "why": "Low Pay Reject is not part of this account"}
+    own = _mb.rules(owner)
     now = int(time.time())
     try:
         from . import tracker as _t
@@ -510,7 +523,7 @@ def lowpay_reject(owner: str, dry_run: bool = False, rescore: bool = True) -> di
             cd = card(r.get("job_id") or "")
             if cd and _t.canon_stage(cd.get("stage") or "tailored") not in ("tailored", ""):
                 continue                                   # he moved that card himself
-            reason = _lp.reject(r.get("title") or "", r.get("location") or "", cd.get("jd_text") or "") \
+            reason = _refuse(owner, r.get("title") or "", r.get("location") or "", cd.get("jd_text") or "", own) \
                 or _les.title_reason(learned, r.get("title") or "", r.get("location") or "")
             if reason:
                 rej.append((r, reason))
@@ -525,8 +538,8 @@ def lowpay_reject(owner: str, dry_run: bool = False, rescore: bool = True) -> di
                 if not jid or jid in held or int(t.get("sent_ts") or 0) > 0 or \
                         _t.canon_stage(t.get("stage") or "tailored") != "tailored":
                     continue
-                full = card(jid)
-                reason = _lp.reject(t.get("title") or "", t.get("location") or "", full.get("jd_text") or "") \
+                posting = card(jid)
+                reason = _refuse(owner, t.get("title") or "", t.get("location") or "", posting.get("jd_text") or "", own) \
                     or _les.title_reason(learned, t.get("title") or "", t.get("location") or "")
                 if reason:
                     cards.append((jid, reason))
@@ -670,7 +683,7 @@ def status(owner: str, events: int = 60, page: int = 0, state: str = "", track: 
                                      "working": cur, "baseline": bl, "found": _pp.get("found") if isinstance(_pp, dict) else None,
                                      "parked": bool(isinstance(_pp, dict) and _pp.get("retailor_only"))})
         now = time.time()
-        out["main"] = is_main(owner)
+        out["main"], out["full"] = is_main(owner), full(owner)
         try:
             from . import pool as _pool
             pv = _pool.view(owner)
@@ -683,7 +696,7 @@ def status(owner: str, events: int = 60, page: int = 0, state: str = "", track: 
                            "alive": now - r["seen"] < 180} for r in c.execute("SELECT * FROM workers ORDER BY seen DESC")
                           if out["main"] and not any(str(r["name"]).startswith("slot%d:" % i) for i in range(1, 10))
                           or (mine and str(r["name"]).startswith(mine))]
-        if out["main"]:
+        if out["full"]:                            # the bridge is one for all: the main worker measures it, a member uses the same
             b = c.execute("SELECT * FROM bridge ORDER BY ts DESC LIMIT 1").fetchone()
             # NEVER RENDER "I COULD NOT LOOK" AS "OFF": no row = the twin never reported; old row = stale, said so
             out["home"] = dict(json.loads(b["state"]), age_s=int(now - b["ts"])) if b else {"state": "unknown", "why": "the twin has not reported the home bridge yet"}
@@ -733,7 +746,10 @@ def status(owner: str, events: int = 60, page: int = 0, state: str = "", track: 
         out["recent_counts"] = {st: n for st, n in c.execute(
             "SELECT state, COUNT(*) FROM items WHERE owner=? AND state IN (%s) GROUP BY state"
             % ",".join("?" * len(FINAL_VIEW)), [owner] + list(FINAL_VIEW))}
-        if out.get("main"):
+        if out["full"] and not out["main"]:
+            from . import members as _mb
+            out["mailbox"] = {"box": _mb.mailbox(owner), "off": _mb.mail_off(owner), "test": _mb.test_account(owner)}
+        if out.get("full"):
             from . import mailrun as _mr
             out["mail_run"] = _mr.view(c, owner)
         out["recent_counts"]["alt_email"] = c.execute("SELECT COUNT(*) FROM items WHERE owner=? AND " + mailed, (owner,)).fetchone()[0]
@@ -818,6 +834,11 @@ def _route(c, owner) -> str:
         return r[0] if r and r[0] in ROUTES else "auto"
     except Exception:
         return "auto"
+
+
+def route_for(c, owner) -> str:
+    """The main account and the members may leave through his PC (the switch is each one's own); a slot of anybody else goes out from the server."""
+    return _route(c, owner) if full(owner) else "server"
 
 
 def route_mode(owner: str) -> str:
@@ -974,7 +995,7 @@ def result_of(state: str, why: str = "", stage: str = "", mail: dict | None = No
                     "short": "Confirmed", "tone": "ok"}
         return {"state": state, "tone": "warn", "short": "Site only",
                 "why": "%s | NO email from the employer yet - %s" % (
-                    w, "not proven sent until one arrives in feranicus@ / evgeny@" if mail.get("checked")
+                    w, "not proven sent until one arrives in the mailbox you apply with" if mail.get("checked")
                     else "and the mailbox is NOT being read (%s), so it cannot be proven" % mail.get("why", ""))}
     if state == "rejected":
         w = str(why or "")
@@ -1203,7 +1224,7 @@ def claim(worker: str, owners=None, mail: bool = False) -> dict:
                    "FINISH-IT-YOURSELF: refilling %s - %s in the live browser, then waiting for you") % (ho["title"], ho["company"]))
             d = dict(ho)
             d.update(state="working", attempts=1, epoch=int(ho["epoch"] or 0) + 1, phase="handoff", session=int(ho["handoff"] or 0) in (2, 3), auto=auto)
-            d["route"] = _route(c, ho["owner"]) if is_main(ho["owner"]) else "server"
+            d["route"] = route_for(c, ho["owner"])
             return {"item": d}
         # HIS BUTTON "Send alt emails" (28 Dec 2026): that one job is next, whatever is being scored
         if mail:
@@ -1235,7 +1256,7 @@ def claim(worker: str, owners=None, mail: bool = False) -> dict:
                     return {"item": dict(ml, jd=str((card or {}).get("jd_text") or "")[:20000], route=_route(c, ml["owner"]))}
                 left = _mr.due(c, owners, time.time())
                 if left:
-                    return {"item": None, "idle": "the emails go first: %d job(s) still get their letters, then the forms start" % left, "route": _route(c, sorted(USERS)[0]) if USERS else "auto"}
+                    return {"item": None, "idle": "the emails go first: %d job(s) still get their letters, then the forms start" % left, "route": route_for(c, owners[0]) if owners else "auto"}
             sendable = [r for r in waiting if r["campaign"] not in parked and not braked(c, r["owner"], now)]
             # WHAT CAN GO OUT ALONE GOES FIRST (2026-12-23): a site whose recent forms all ended at a captcha is sent
             # after the others - never dropped, best score first within each group.
@@ -1253,7 +1274,7 @@ def claim(worker: str, owners=None, mail: bool = False) -> dict:
                     rnd, IMPROVE_ROUNDS, r["title"], r["company"], (r["why"] or "")[:160]))
                 d = dict(r)
                 d.update(state="working", attempts=1, epoch=int(r["epoch"] or 0) + 1, improve=rnd, phase="improve")
-                d["route"] = _route(c, r["owner"]) if is_main(r["owner"]) else "server"
+                d["route"] = route_for(c, r["owner"])
                 return {"item": d}
         for r in rows:
             no = his_no(dict(r)) if r["state"] == "qualified" and not int(r["handoff"] or 0) else ""
@@ -1276,11 +1297,11 @@ def claim(worker: str, owners=None, mail: bool = False) -> dict:
             d = dict(r)
             d.update(state="working", attempts=r["attempts"] + 1, epoch=int(r["epoch"] or 0) + 1, phase=phase_for(r["state"], r["stage"], r["job_id"]),
                      retailor=(r["state"] == "qualified" and r["stage"] == RETAILOR), mailed=_mailed(c, r["id"]))
-            d["route"] = _route(c, r["owner"]) if is_main(r["owner"]) else "server"
+            d["route"] = route_for(c, r["owner"])
             return {"item": d}
         if owners is not None and not all(is_main(o) for o in owners):
-            # a slot's log never sees anyone else's counts, and a slot never uses his home IP
-            return {"item": None, "idle": "nothing left to do for this search", "route": "server"}
+            # a slot's log never sees anyone else's counts, and only a member's slot uses the home address
+            return {"item": None, "idle": "nothing left to do for this search", "route": route_for(c, owners[0]) if owners else "server"}
         idle = _idle_reason(c, now)
         # THE SWITCH REACHES AN IDLE WORKER TOO (2026-12-13): the route travelled only on a claimed job,
         # so his "home IP for every site" did nothing to the live browser while no job was handed out.
@@ -2376,7 +2397,13 @@ def read_user_log(owner: str, kind: str, tail: int = 0) -> bytes:
     owner = str(owner or "").strip().lower()
     if is_main(owner):
         return read_log(kind, tail) if kind in LOG_KINDS else b""
-    if kind == "llm":
+    if kind == "whyno" and full(owner):
+        from . import whyno as _w
+        data = _w.log_text(owner).encode("utf-8")
+    elif kind == "alt_email" and full(owner):
+        from . import mailapply as _ma
+        data = _ma.log_text(owner=owner).encode("utf-8")
+    elif kind == "llm":
         data = llm_usage_text(users=[owner]).encode("utf-8")
     elif kind == "candidate":
         try:
@@ -2400,11 +2427,16 @@ def read_user_log(owner: str, kind: str, tail: int = 0) -> bytes:
     return data
 
 
+def user_kinds(owner: str) -> list:
+    """The logs this account may read: the main account all, a member also its own mails, anybody else what the slot wrote."""
+    return list(LOG_KINDS) if is_main(owner) else list(USER_LOG_KINDS) + (["alt_email", "whyno"] if full(owner) else [])
+
+
 def user_log_index(owner: str) -> list:
     """[{kind, label, bytes, ts}] - what the admin page offers for this user (bytes None = computed on read)."""
     owner = str(owner or "").strip().lower()
     out = []
-    kinds = [k for k in LOG_KINDS] if is_main(owner) else list(USER_LOG_KINDS)
+    kinds = user_kinds(owner)
     for k in kinds:
         size, ts = None, None
         if k not in COMPUTED_LOGS and k not in USER_COMPUTED:

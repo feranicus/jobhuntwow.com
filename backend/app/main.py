@@ -485,6 +485,13 @@ def admin_fleet(request: Request, admin: str = Depends(require_admin)):
     return _pool.fleet_view()
 
 
+@app.get("/api/admin/mailboxes")
+def admin_mailboxes(request: Request, admin: str = Depends(require_admin)):
+    """May this server send from each person's own address? Google is asked, no mail is sent (members.check)."""
+    from . import members as _mb
+    return {"boxes": _mb.check()}
+
+
 @app.get("/api/admin/users/{email}/electronic")
 def admin_user_electronic(email: str, request: Request, admin: str = Depends(require_admin)):
     from . import autopilot as _ap, pool as _pool
@@ -513,7 +520,7 @@ def admin_user_log(email: str, kind: str, request: Request, tail: int = 0, admin
     from . import autopilot as _ap
     from .auth import log as _alog
     email = str(email or "").strip().lower()
-    if kind not in (_ap.LOG_KINDS if _ap.is_main(email) else _ap.USER_LOG_KINDS):
+    if kind not in _ap.user_kinds(email):
         raise HTTPException(status_code=404, detail="unknown log")
     if not tail:
         _alog(evt="admin_log_read", admin=admin, owner=email, kind=kind)
@@ -529,15 +536,15 @@ def admin_user_reset_profile(email: str, request: Request, admin: str = Depends(
     """His test account, for a re-run or an education video: the Electronic profile and conversation start over
     (the onboarding asks again from question 1). Searches, jobs and documents stay. NEVER his own account - his
     candidate.md is a file he wrote, not this store."""
-    from . import autopilot as _ap, profiles as _prof, electronic_chat as _ec
+    from . import members as _mb
     from .auth import log as _alog
     email = str(email or "").strip().lower()
-    if _ap.is_main(email):
-        raise HTTPException(status_code=403, detail="the main account's candidate.md is a file, never reset from here")
-    p = _prof.reset(email)
-    c = _ec.reset_owner(email)
+    out = _mb.start_over(email)
+    if not out["ok"]:
+        raise HTTPException(status_code=403, detail=out["why"])
+    p, c = out["profile"], out["chat"]
     _alog(evt="admin_reset_profile", admin=admin, owner=email, answers=p.get("answers"), chat=c.get("chat_msgs"))
-    return {"ok": True, "profile": p, "chat": c, "state": _prof.state(email)}
+    return out
 
 
 class AdminRestartReq(BaseModel):
@@ -811,6 +818,21 @@ def require_worker(request: Request) -> str:
     return ident
 
 
+def _full_worker_only(ident: str) -> None:
+    """Emails and the search for people: his worker, and the slot of a member he named (members.py). Which job it may touch is asked by _ap_scoped."""
+    from . import autopilot as _ap, pool as _pool
+    if ident != "main" and not _ap.full(_pool.owner_for(ident)):
+        raise HTTPException(status_code=403, detail="not for a standby slot")
+
+
+def _browser_for(user: str, out: dict, started: bool = True) -> dict:
+    """A member asked for something only the worker can do: their private browser is taken now, or they wait in the queue."""
+    from . import autopilot as _ap, pool as _pool
+    if started and out.get("ok") and not _ap.is_main(user):
+        out = dict(out, pool=_pool.acquire(user))
+    return out
+
+
 def _main_worker_only(ident: str) -> None:
     """His Telegram, his logs, his learned answers, his home bridge: never a standby slot's business."""
     if ident != "main":
@@ -870,7 +892,7 @@ def autopilot_log_download(kind: str, tail: int = 0, user: str = Depends(require
     if not _ap.is_main(user):
         if not _ap.allowed(user):
             raise HTTPException(status_code=403, detail="the autopilot is not enabled for this account")
-        if kind not in _ap.USER_LOG_KINDS:
+        if kind not in _ap.user_kinds(user):
             raise HTTPException(status_code=404, detail="unknown log")
         if tail:
             return _Resp(content=_ap.read_user_log(user, kind, tail=min(max(int(tail), 1000), 1_000_000)),
@@ -923,8 +945,8 @@ def autopilot_lowpay(dry_run: bool = False, user: str = Depends(require_user)):
     stated salary under 120k EUR/USD, clearly hybrid jobs -> rejected with 'Low pay' / 'Hybrid'; jobs whose
     posting the server has never read are re-scored (the same rules run in the qualifier). Nothing is sent."""
     from . import autopilot as _ap
-    if not _ap.is_main(user):
-        raise HTTPException(status_code=403, detail="Low Pay Reject is his own rule set")
+    if not _ap.full(user):
+        raise HTTPException(status_code=403, detail="Low Pay Reject is not part of this account")
     out = _ap.lowpay_reject(user, dry_run=dry_run)
     if out.get("campaign"):
         from . import pool as _pool
@@ -1026,10 +1048,10 @@ class RouteReq(BaseModel):
 
 @app.post("/api/autopilot/route")
 def autopilot_route(req: RouteReq, user: str = Depends(require_user)):
-    """auto | home | server - which address the job sites see (the Job Scout switch). HIS only: the
-    home address is his PC, and a standby slot never uses it."""
+    """auto | home | server - which address the job sites see (the Job Scout switch). The home address is his PC: for the
+    main account and the members he named (members.py), each with a switch of their own."""
     from . import autopilot as _ap
-    if not _ap.is_main(user):
+    if not _ap.full(user):
         raise HTTPException(status_code=403, detail="the autopilot is not enabled for this account")
     if not _ap.set_route(user, req.mode):
         raise HTTPException(status_code=400, detail="mode must be one of: auto, home, server")
@@ -1088,7 +1110,7 @@ def autopilot_item_reject(item_id: str, req: RejectReq, user: str = Depends(requ
 def autopilot_item_letters(item_id: str, user: str = Depends(require_user)):
     """HIS "Send alt emails" on one job: jobs@/info@, VP or Head, HR and the manager, now. The rules of a letter stay in mailapply."""
     from . import mailrun as _mr
-    return _mr.one(user, item_id)
+    return _browser_for(user, _mr.one(user, item_id))
 
 
 class CountryReq(BaseModel):
@@ -1207,7 +1229,7 @@ def autopilot_claim(req: WorkerReq, _w: str = Depends(require_worker)):
     if req.fresh:
         _ap.release_own(name)
     owners = sorted(_ap.USERS) if _w == "main" else [o for o in [_pool.owner_for(_w)] if o]
-    return _ap.claim(name, owners=owners, mail=_w == "main" and req.note == "letters")
+    return _ap.claim(name, owners=owners, mail=req.note == "letters" and bool(owners) and _ap.full(owners[0]))
 
 
 @app.post("/api/autopilot/worker/heartbeat")
@@ -1215,6 +1237,14 @@ def autopilot_heartbeat(req: WorkerReq, _w: str = Depends(require_worker)):
     from . import autopilot as _ap
     _ap.heartbeat(req.worker, req.item, req.note)
     return {"ok": True}
+
+
+@app.get("/api/autopilot/worker/mailboxes")
+def autopilot_mailboxes(_w: str = Depends(require_worker)):
+    """The same for `python ship.py`, printed after every release."""
+    _main_worker_only(_w)
+    from . import members as _mb
+    return {"boxes": _mb.check()}
 
 
 @app.post("/api/autopilot/worker/home")
@@ -1236,7 +1266,7 @@ def autopilot_report(req: WorkerReq, _w: str = Depends(require_worker)):
 @app.post("/api/autopilot/worker/qualify")
 async def autopilot_qualify(req: WorkerReq, _w: str = Depends(require_worker)):
     """The DECISION is made here, deterministically, from the models' scores (qualify.py)."""
-    from . import qualify as _q, llm_meter as _lm, autopilot as _ap
+    from . import qualify as _q, llm_meter as _lm, autopilot as _ap, members as _mb
     it = _ap_item_held(req, _w)
     _lm.set_current_user(it.get("owner", ""), lane="electronic")   # the item OWNER's budget, Electronic's lane
     # THE SEARCH'S ENGAGEMENT GOES WITH IT (2026-12-18): a contract search refuses a posting that says
@@ -1250,7 +1280,7 @@ async def autopilot_qualify(req: WorkerReq, _w: str = Depends(require_worker)):
         prof += _prof.contract_section(it.get("owner", ""))
     return await _q.qualify(it.get("title", ""), it.get("company", ""), req.jd_text, prof,
                             engagement_mode=mode, location=it.get("location", ""),
-                            owner_rules=_ap.is_main(it.get("owner", "")),
+                            owner_rules=_ap.is_main(it.get("owner", "")), own=_mb.rules(it.get("owner", "")),
                             lessons=_focus(prof, _lessons_for(it.get("owner", ""))))
 
 
@@ -1362,14 +1392,14 @@ def autopilot_lessons_rule(req: RuleReq, user: str = Depends(require_user)):
 
 @app.post("/api/autopilot/lessons/study")
 async def autopilot_lessons_study(user: str = Depends(require_user)):
-    """The daily study of his rejections, now. His account only; it runs in the background and writes the log "What it learned"."""
+    """The daily study of the rejections of this account, now. It runs in the background and writes the log "What it learned"."""
     import asyncio as _aio
     from . import autopilot as _ap, whyno as _w
-    if not _ap.is_main(user):
-        raise HTTPException(status_code=403, detail="the study runs on the main account")
+    if not _ap.full(user):
+        raise HTTPException(status_code=403, detail="the study is not part of this account")
     if _w._BUSY.locked():
         return {"ok": False, "why": "a study is running already"}
-    _STUDY.append(_aio.create_task(_w.run()))
+    _STUDY.append(_aio.create_task(_w.run(only="" if _ap.is_main(user) else user.lower())))
     del _STUDY[:-3]
     return {"ok": True}
 
@@ -1572,12 +1602,17 @@ class RestartReq(BaseModel):
 
 @app.post("/api/autopilot/restart")
 def autopilot_restart(req: RestartReq, user: str = Depends(require_user)):
-    """HIS restart button: worker | browser | all on the twin. His account only - checked HERE, server-side."""
-    from . import autopilot as _ap
-    if not _ap.is_main(user):
+    """The restart button: worker | browser | all. The main account: his stack on the twin. A member: the private browser they hold, never more."""
+    from . import autopilot as _ap, pool as _pool
+    if not _ap.full(user):
         raise HTTPException(status_code=403, detail="only the owner of the twin may restart it")
-    from . import pool as _pool
-    out = _pool.request_restart(req.what, user)
+    if _ap.is_main(user):
+        out = _pool.request_restart(req.what, user)
+    else:
+        slot = _pool.slot_of(user)
+        if not slot or req.what not in _pool.RESTART_WHAT:
+            raise HTTPException(status_code=409, detail="you hold no browser right now, press Start or Resume first" if not slot else "this part is restarted by the owner")
+        out = _pool.request_restart("%s:%s" % (slot, req.what), user, target=user)
     if not out.get("ok"):
         raise HTTPException(status_code=400, detail=out.get("why") or "refused")
     return out
@@ -1585,11 +1620,10 @@ def autopilot_restart(req: RestartReq, user: str = Depends(require_user)):
 
 @app.get("/api/autopilot/restart")
 def autopilot_restart_view(user: str = Depends(require_user)):
-    from . import autopilot as _ap
-    if not _ap.is_main(user):
+    from . import autopilot as _ap, pool as _pool
+    if not _ap.full(user):
         raise HTTPException(status_code=403, detail="only the owner of the twin may restart it")
-    from . import pool as _pool
-    return {"restart": _pool.restart_view()}
+    return {"restart": _pool.restart_view("" if _ap.is_main(user) else (_pool.slot_of(user) or "none") + ":")}
 
 
 class SkipTextReq(BaseModel):
@@ -1609,7 +1643,7 @@ class WorkerMailReq(BaseModel):
 @app.post("/api/autopilot/worker/email")
 def autopilot_worker_email(req: WorkerMailReq, _w: str = Depends(require_worker)):
     """APPLY BY EMAIL (his order, 2026-12-24): this job's resume and cover letter from his mailbox. His worker only."""
-    _main_worker_only(_w)
+    _full_worker_only(_w)
     from . import mailapply as _ma
     it = _ap_scoped(_w, req.item)
     from . import mailrun as _mr
@@ -1636,7 +1670,7 @@ class WorkerPeopleReq(BaseModel):
 @app.post("/api/autopilot/worker/email-people")
 def autopilot_worker_email_people(req: WorkerPeopleReq, _w: str = Depends(require_worker)):
     """The three letters to people (VP or Head, HR, manager) of a job whose general mail went out. His worker only."""
-    _main_worker_only(_w)
+    _full_worker_only(_w)
     from . import mailapply as _ma
     it = _ap_scoped(_w, req.item)
     from . import mailrun as _mr
@@ -1672,7 +1706,7 @@ class PeopleReq(BaseModel):
 @app.post("/api/autopilot/worker/people-search")
 async def autopilot_people_search(req: PeopleReq, _w: str = Depends(require_worker)):
     """One AI web search for the people a letter goes to (people_search.py). His worker only: it is paid."""
-    _main_worker_only(_w)
+    _full_worker_only(_w)
     from . import llm_meter as _lm, people_search as _ps
     it = _ap_scoped(_w, req.item)
     _lm.set_current_user(it.get("owner", ""), lane="electronic")
@@ -1684,14 +1718,14 @@ async def autopilot_people_search(req: PeopleReq, _w: str = Depends(require_work
 
 @app.post("/api/autopilot/worker/people-cache")
 def autopilot_people_cache(req: PeopleReq, _w: str = Depends(require_worker)):
-    _main_worker_only(_w)
+    _full_worker_only(_w)
     from . import people_search as _ps
     return _ps.cache_get(req.key)
 
 
 @app.post("/api/autopilot/worker/people-done")
 def autopilot_people_done(req: PeopleReq, _w: str = Depends(require_worker)):
-    _main_worker_only(_w)
+    _full_worker_only(_w)
     from . import people_search as _ps
     _ap_scoped(_w, req.item)
     _ps.finished(req.item, req.key, req.result, req.by, req.lines)
@@ -1709,7 +1743,7 @@ def autopilot_worker_gone(req: WorkerReq, _w: str = Depends(require_worker)):
 @app.post("/api/autopilot/worker/mail-done")
 def autopilot_worker_mail_done(req: WorkerReq, _w: str = Depends(require_worker)):
     """One job of a letters run is finished (mailrun.py). His worker only."""
-    _main_worker_only(_w)
+    _full_worker_only(_w)
     from . import mailrun as _mr
     _ap_scoped(_w, req.item)
     from . import linkedin as _li
@@ -1720,11 +1754,11 @@ def autopilot_worker_mail_done(req: WorkerReq, _w: str = Depends(require_worker)
 def autopilot_alt_email(action: str, user: str = Depends(require_user)):
     """His button 'Restart alt email': preview (numbers only), start, stop."""
     from . import autopilot as _ap, mailrun as _mr
-    if not _ap.is_main(user):
-        raise HTTPException(status_code=403, detail="letters go out from the owner's mailbox only")
+    if not _ap.full(user):
+        raise HTTPException(status_code=403, detail="letters are not part of this account")
     if action not in ("preview", "start", "stop"):
         raise HTTPException(status_code=404, detail="unknown action")
-    return _mr.stop(user) if action == "stop" else _mr.start(user, dry=action == "preview")
+    return _mr.stop(user) if action == "stop" else _browser_for(user, _mr.start(user, dry=action == "preview"), action == "start")
 
 
 @app.post("/api/autopilot/worker/send-repaired")

@@ -161,8 +161,12 @@ def parse_message(d: dict) -> dict:
 def fetch_all(days=None, fetch=None) -> tuple:
     """Every mailbox in BOXES -> (messages, note). One box failing never loses another's mail."""
     msgs, notes = [], []
-    for box in (BOXES or [SENDER]):
+    from . import members
+    extra = [b for b in members.read_boxes() if b not in [x.lower() for x in BOXES]]      # a member who said yes to it
+    for box in (BOXES or [SENDER]) + extra:
         m, n = fetch_recent(days=days, fetch=fetch, box=box)
+        for x in m:
+            x["box"] = box
         msgs += m
         notes.append("%s: %s" % (box, n))
     return msgs, "; ".join(notes)

@@ -40,6 +40,9 @@ def _view(user: str) -> dict:
         v = dict(v, complete=True, missing_required=0, next=None, main=True,
                  note="Your profile is candidate.md on the twin - it answers every form. Download it from Job Scout "
                       "(the candidate.md button); everything Electronic learns is added to it.")
+    from . import members
+    v["more"] = members.member(user) and bool(v["next"])          # the optional questions of a full member are asked too, after the required ones
+    v["can_restart"] = members.test_account(user)
     return v
 
 
@@ -86,6 +89,16 @@ def r_skip(req: SkipReq, user: str = Depends(require_user)):
 def r_forget(key: str, user: str = Depends(require_user)):
     P.forget(user, key)
     return _view(user)
+
+
+@router.post("/api/profile/start-over")
+def r_start_over(user: str = Depends(require_user)):
+    """A TEST ACCOUNT shows the onboarding from question 1, again and again (28 Dec 2026). Its own profile only."""
+    from . import members
+    if not members.test_account(user):
+        raise HTTPException(status_code=403, detail="only a test account may delete its whole profile")
+    n = members.start_over(user).get("paused", 0)        # first, then the empty profile is read
+    return dict(_view(user), paused=n)
 
 
 @router.get("/api/profile/contract")
