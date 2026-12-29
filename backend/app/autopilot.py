@@ -475,16 +475,16 @@ def his_no(item: dict) -> str:
     try:
         from . import lessons as _les, tracker as _t
         jd = str((_t.get(item["job_id"]) or {}).get("jd_text") or "") if item.get("job_id") else ""
-        return _refuse(owner, item.get("title") or "", item.get("location") or "", jd) or _les.title_reason(_les.for_owner(owner), item.get("title") or "", item.get("location") or "")
+        return _refuse(owner, item.get("title") or "", item.get("location") or "", jd, url=item.get("url") or "") or _les.title_reason(_les.for_owner(owner), item.get("title") or "", item.get("location") or "")
     except Exception as e:
         _log(evt="his_no", result="error", err="%s: %s" % (type(e).__name__, str(e)[:120]))
         return ""
 
 
-def _refuse(owner: str, title: str, location: str, jd: str, own=None) -> str:
+def _refuse(owner: str, title: str, location: str, jd: str, own=None, url: str = "") -> str:
     """The main account's rules, or a member's own (their answers)."""
     from . import lowpay as _lp, members as _mb
-    return _lp.reject(title, location, jd) if is_main(owner) else _lp.own(_mb.rules(owner) if own is None else own, title, location, jd)
+    return _lp.reject(title, location, jd, url) if is_main(owner) else _lp.own(_mb.rules(owner) if own is None else own, title, location, jd, url)
 
 
 def lowpay_reject(owner: str, dry_run: bool = False, rescore: bool = True) -> dict:
@@ -511,7 +511,7 @@ def lowpay_reject(owner: str, dry_run: bool = False, rescore: bool = True) -> di
     except Exception:
         learned = {}
     with _lock, _con() as c:
-        rows = [dict(r) for r in c.execute("SELECT id, state, why, score, job_id, campaign, title, location, url_key "
+        rows = [dict(r) for r in c.execute("SELECT id, state, why, score, job_id, campaign, title, location, url, url_key "
                                            "FROM items WHERE owner=? AND state IN ('queued','qualified','needs_human',"
                                            "'hold','failed')", (owner,))]
         active = {r["id"] for r in c.execute("SELECT id FROM campaigns WHERE state='active'")}
@@ -523,7 +523,7 @@ def lowpay_reject(owner: str, dry_run: bool = False, rescore: bool = True) -> di
             cd = card(r.get("job_id") or "")
             if cd and _t.canon_stage(cd.get("stage") or "tailored") not in ("tailored", ""):
                 continue                                   # he moved that card himself
-            reason = _refuse(owner, r.get("title") or "", r.get("location") or "", cd.get("jd_text") or "", own) \
+            reason = _refuse(owner, r.get("title") or "", r.get("location") or "", cd.get("jd_text") or "", own, r.get("url") or cd.get("jd_url") or "") \
                 or _les.title_reason(learned, r.get("title") or "", r.get("location") or "")
             if reason:
                 rej.append((r, reason))
@@ -539,7 +539,7 @@ def lowpay_reject(owner: str, dry_run: bool = False, rescore: bool = True) -> di
                         _t.canon_stage(t.get("stage") or "tailored") != "tailored":
                     continue
                 posting = card(jid)
-                reason = _refuse(owner, t.get("title") or "", t.get("location") or "", posting.get("jd_text") or "", own) \
+                reason = _refuse(owner, t.get("title") or "", t.get("location") or "", posting.get("jd_text") or "", own, posting.get("jd_url") or "") \
                     or _les.title_reason(learned, t.get("title") or "", t.get("location") or "")
                 if reason:
                     cards.append((jid, reason))
@@ -547,7 +547,7 @@ def lowpay_reject(owner: str, dry_run: bool = False, rescore: bool = True) -> di
             print("[autopilot] lowpay: pipeline unreadable (%s)" % type(e).__name__, flush=True)
         again = again if rescore else []                       # the daily study cleans, it starts no run
         n_tec = sum(1 for _, w in rej + cards if w.startswith("Too technical"))
-        n_lng = sum(1 for _, w in rej + cards if w.startswith("Posting in "))
+        n_lng = sum(1 for _, w in rej + cards if w.startswith(("Posting in ", "Requires ", "Job in France")))
         n_low = sum(1 for _, w in rej if w.startswith("Low pay")) + sum(1 for _, w in cards if w.startswith("Low pay"))
         n_hyb = sum(1 for _, w in rej if w.startswith("Hybrid")) + sum(1 for _, w in cards if w.startswith("Hybrid"))
         n_les = sum(1 for _, w in rej + cards if w.startswith(("Like a job you rejected", "Not your role")))
@@ -867,6 +867,9 @@ _STOP = {"to", "of", "the", "a", "an", "and", "for", "in", "on", "at", "with", "
 
 def short2(text: str) -> str:
     """At most TWO words: the first clause of a reason, without a 'Fits:'-style lead or a trailing stopword."""
+    m = re.match(r"(?:Posting in|Requires) ([A-Z][a-z]+)|(Job in France)|(Duplicate) of", str(text or ""))      # "Posting" said nothing (29 Dec 2026)
+    if m:
+        return m.group(1) + " needed" if m.group(1) else m.group(2) or m.group(3)
     t = re.sub(r"^\s*(fits|fit|rejected|qualified|hold|failed|skipped|stuck|blocked)\s*[:\-]\s*", "", str(text or ""), flags=re.I)
     t = re.split(r"\s*(?:[,;(]|\s-\s|\.\s|:)\s*", t.strip(), maxsplit=1)[0]
     words = [w for w in t.split() if w][:2]

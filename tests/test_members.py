@@ -94,7 +94,7 @@ ck(not P.answer_bank(NICK, "mail_consent", "yes maybe")[0], "a consent is one of
 ck("not asked you yet" in MB.mail_off(NICK), "no answer = no mail", MB.mail_off(NICK))
 P.answer_bank(NICK, "mail_consent", MB.NO)
 ck("you said no" in MB.mail_off(NICK), "No = no mail")
-fill(NICK, mail_consent=MB.YES_SEND, jobs_wanted="Project Manager, Delivery Manager", jobs_not_wanted="developer jobs", min_salary="80,000", reject_places="Brazil, Paris", reject_hybrid="Yes",
+fill(NICK, mail_consent=MB.YES_SEND, jobs_wanted="Project Manager, Delivery Manager", jobs_not_wanted="developer jobs", min_salary="80,000", reject_places="Brazil, Rome", reject_hybrid="Yes",
      whatsapp="+49 151 00000000", website="https://nick.example.org/", reference_links="https://nick.example.org/a.pdf https://nick.example.org/b.pdf")
 ck(P.complete(NICK) and MB.mail_off(NICK) == "" and not MB.read_on(NICK), "Yes, send only: he sends, his mailbox is not read")
 md = P.render_candidate_md(NICK, NICK)
@@ -104,12 +104,12 @@ ck(r["line"] == "WhatsApp: +49 151 00000000" and "travel" not in r["line"] and [
 
 print("[3] his own rules")
 R = MB.rules(NICK)
-for t, l, x, want in (("Project Manager", "Paris", "", "Place"), ("Project Manager", "Warsaw, Poland", "", ""), ("Project Manager", "Berlin; Paris", "", ""), ("Project Manager", "Berlin (Hybrid)", "", "Hybrid"),
+for t, l, x, want in (("Project Manager", "Rome", "", "Place"), ("Project Manager", "Warsaw, Poland", "", ""), ("Project Manager", "Berlin; Rome", "", ""), ("Project Manager", "Berlin (Hybrid)", "", "Hybrid"),
                       ("Project Manager", "Berlin", "Salary: EUR 60,000 - 70,000 per year", "Low pay"), ("Project Manager", "Berlin", "Salary: EUR 85,000 per year", ""), ("Project Manager", "Berlin", "Salary: USD 60,000 per year", ""),
                       ("Consultant", "Berlin", "", ""), ("Jefe de Proyecto IT", "", "", "Posting in Spanish"), ("Kierownik projektu", "", "", "")):
     got = LP.own(R, t, l, x)
     ck(got.startswith(want) if want else got == "", "%s / %s / %s -> %s" % (t, l, x[:24], want or "stays"), got)
-ck(LP.own({}, "Consultant", "Paris", "") == "" and MB.rules(HIS) == {} and MB.rules(ALICE) == {}, "no answers, no rule")
+ck(LP.own({}, "Consultant", "Rome", "") == "" and MB.rules(HIS) == {} and MB.rules(ALICE) == {}, "no answers, no rule")
 ck(MB.wanted(R, "Senior Marketing Project Manager") and not MB.wanted(R, "Product Owner"), "his titles are his field")
 seen = []
 
@@ -121,7 +121,7 @@ v = asyncio.run(Q.qualify("Marketing Project Manager", "Acme", "We run campaigns
 sys_ = seen[0][0]["content"]
 ck(v["verdict"] == "qualified" and "Delivery Manager" in sys_ and not any(x in sys_ for x in ("CyberGod", "four carriers", "FTTH")), "the models are told HIS field, nothing of the owner's life", v["why"])
 seen.clear()
-ck(asyncio.run(Q.qualify("Project Manager", "Acme", "x", md, ask=ask, own=R, location="Paris"))["verdict"] == "rejected" and not seen, "his rule is code, no model is asked")
+ck(asyncio.run(Q.qualify("Project Manager", "Acme", "x", md, ask=ask, own=R, location="Rome"))["verdict"] == "rejected" and not seen, "his rule is code, no model is asked")
 
 from app import whyno  # noqa: E402
 with ap._lock, ap._con() as c:
@@ -164,9 +164,9 @@ ck(call("POST", "/api/autopilot/route", {"mode": "home"}, user=NICK)[0] == 200 a
 got = claim(NICK)["item"]
 with ap._lock, ap._con() as c:
     p1 = a[NICK]
-    c.execute("UPDATE items SET location='Paris', state='working', worker=? WHERE id=?", (T[NICK][0] + ":twin", p1))
+    c.execute("UPDATE items SET location='Rome', state='working', worker=? WHERE id=?", (T[NICK][0] + ":twin", p1))
 qv = call("POST", "/api/autopilot/worker/qualify", {"worker": T[NICK][0] + ":twin", "item": p1, "jd_text": "x", "profile": md}, token=T[NICK][1])[1]
-ck(qv.get("why", "").startswith("Place: Paris"), "WIRED: the scoring route asks his rules", qv.get("why"))
+ck(qv.get("why", "").startswith("Place: Rome"), "WIRED: the scoring route asks his rules", qv.get("why"))
 with ap._lock, ap._con() as c:
     c.execute("UPDATE items SET location='Berlin', state='qualified', worker='' WHERE id=?", (p1,))
 ck(got["id"] == a[NICK] and got["phase"] == "mail" and got["route"] == "home", "his slot gets his job, letters first, through the home address", (got.get("phase"), got.get("route")))

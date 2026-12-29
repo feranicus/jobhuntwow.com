@@ -150,6 +150,7 @@ def domain_hits(text: str) -> list:
     return sorted({w.strip() for w in DOMAIN if w in t})
 
 
+LANGUAGE_SURE = 0.75
 OWN_FIELD = (
     "You screen job postings for ONE candidate. Judge against the CV, the projects and the words about the jobs they want below, nothing else. "
     "Reply with ONLY a JSON object: {\"score\": <0-10 integer>, \"why\": \"<at most 8 words>\"}. `why` says in plain words what the role REALLY is and whether it fits. No scores, no hedging. "
@@ -297,7 +298,7 @@ def _track(eng: dict) -> str:
 
 async def qualify(title: str, company: str, jd: str, profile: str, ask=None, jev_vote=None,
                   engagement_mode: str = "any", location: str = "", owner_rules: bool = False,
-                  lessons: dict | None = None, own: dict | None = None) -> dict:
+                  lessons: dict | None = None, own: dict | None = None, url: str = "", jev_yes=None) -> dict:
     """-> {verdict: qualified|rejected|hold, why, votes:[...], domain:[...], engagement, track}. Never raises.
     `ask(role, messages) -> text` is the model seam (tests inject it; default = llm.complete).
     TWO TRACKS (2026-12-18): a contract is gated by HIS contract preferences (rate floor, minimum
@@ -327,14 +328,25 @@ async def qualify(title: str, company: str, jd: str, profile: str, ask=None, jev
     # salary under 120k EUR/USD -> "Low pay"; a clearly hybrid job -> "Hybrid". Code, before any model.
     if owner_rules:
         from . import lowpay as _lp
-        lp = _lp.reject(title, location, jd)
+        lp = _lp.reject(title, location, jd, url)
         if lp:
             return dict(tag, verdict="rejected", why=lp, rule="his rule: " + lp, votes=[], domain=[], qv=QUALIFIER_V)
     elif own:
         from . import lowpay as _lp
-        lp = _lp.own(own, title, location, jd)
+        lp = _lp.own(own, title, location, jd, url)
         if lp:
             return dict(tag, verdict="rejected", why=lp, rule="your rule: " + lp, votes=[], domain=[], qv=QUALIFIER_V)
+    # THE POSTING NAMES A LANGUAGE HE DOES NOT SPEAK, and the words do not say if it is needed: one yes/no question to Jev (29 Dec 2026, his idea). No answer = the job goes on.
+    if owner_rules or own:
+        from . import jev as _jev2, lowpay as _lp2
+        speaks = tuple((own or {}).get("speaks") or ()) or _lp2.SPEAKS
+        lang = _lp2.names_other("%s\n%s" % (title, jd), speaks)
+        if lang and (jev_yes or (ask is None and _jev2.enabled())):
+            import asyncio
+            p = (await asyncio.to_thread(jev_yes or _jev2.yes, {"job_title": str(title)[:200], "location": str(location)[:120], "job_description": _lp2.own_part(jd)[:7000]},
+                                         {"need": "This job cannot be done without speaking %s: the posting requires it, or the daily work with customers and colleagues is in %s" % (lang, lang)}, "qualify.language")).get("need")
+            if p is not None and p >= LANGUAGE_SURE:
+                return dict(tag, verdict="rejected", why="Requires %s" % lang, rule="Jev: %s is needed (%.2f)" % (lang, p), votes=[], domain=[], qv=QUALIFIER_V)
     # HIS CONTRACT RULES, IN CODE (never a model): what he wrote in `## contract_preferences` against what
     # the posting SAYS. An unstated rate, duration or kind is never refused.
     cf = _e.contract_fit(eng, _e.prefs_from_text(profile if isinstance(profile, str) else ""), engagement_mode)

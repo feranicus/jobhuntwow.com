@@ -14,6 +14,11 @@ above the version here is left alone, so a later upstream commit that fixes it m
 24 Dec 2026: domutils has no fixed 3.x release, and version 4 dropped seven names cheerio still calls:
 443 of 463 operations threw. BRIDGE gives the names back; then all 463 gave the same bytes as version 3 and 4,561
 of upstream's own tests passed on Node 26. The build itself is made lighter too, see build_files().
+29 Dec 2026: the running image showed 7 HIGH that are not in the lockfile at all: busybox, busybox-binsh and ssl_client
+1.37.0-r31 from the Alpine base (fixed in r35), and tar, undici, http-cache-semantics and brace-expansion inside the npm
+the node base image bundles. The service starts with `node dist/apps/api/main.js` and never calls npm, so the runtime
+stage upgrades its Alpine packages and drops the bundled npm (critfix did the same on the droplet, and it was undone by
+every jobhw.org deploy). See RUNTIME_SLIM.
 """
 import json
 import os
@@ -90,6 +95,11 @@ BRIDGE_RUN = "RUN printf '%s\\n' " + " ".join("'%s'" % ln for ln in BRIDGE) + " 
 # UTC: the build stood still on production and the whole deploy ran into its 30 minutes. Without that process the
 # peak is 1.2 GB and the compiled files are byte for byte the same. Upstream checks the types of every commit itself.
 OPTIONS = "    ...options,\n"
+# The runtime stage: Alpine fixes from the day of the build, and no npm (the server only runs node). The build stage keeps
+# npm, it needs it for npm ci.
+RUNTIME_FROM = re.compile(r"^FROM [^\n]+ AS runtime\n", re.M | re.I)
+RUNTIME_SLIM = ("RUN apk upgrade --no-cache && rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx\n")
+NPM_START = re.compile(r"^(?:CMD|ENTRYPOINT)\b[^\n]*\b(?:npm|npx|yarn|pnpm|corepack)\b", re.M)
 NO_TYPE_CHECK = "    plugins: (options.plugins || []).filter((p) => p.constructor.name !== 'ForkTsCheckerWebpackPlugin'),\n"
 
 
@@ -100,6 +110,13 @@ def build_files(docker, webpack, bridge):
         if docker.count(NPM_CI) != 1:
             raise ValueError("the Dockerfile has no single 'RUN npm ci'")
         docker = docker.replace(NPM_CI, NPM_CI + BRIDGE_RUN)
+    if RUNTIME_SLIM not in docker:
+        found = RUNTIME_FROM.findall(docker)
+        if len(found) != 1:
+            raise ValueError("the Dockerfile has no single 'FROM ... AS runtime' stage")
+        if NPM_START.search(docker.split(found[0], 1)[1]):
+            raise ValueError("the runtime stage starts with npm, so its npm cannot be dropped")
+        docker = docker.replace(found[0], found[0] + RUNTIME_SLIM, 1)
     if NO_TYPE_CHECK not in webpack and webpack.count(OPTIONS) == 1:
         webpack = webpack.replace(OPTIONS, OPTIONS + NO_TYPE_CHECK)
     return docker, webpack

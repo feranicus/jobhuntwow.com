@@ -117,6 +117,23 @@ def system_one(state, questions: dict, caller: str = "jev.system_one", post=None
         _meter.record(caller, model, usage, ms=int((time.time() - t0) * 1000), status=status)
 
 
+def yes(state: dict, questions: dict, caller: str = "jev.yes", post=None) -> dict:
+    """YES/NO QUESTIONS IN PLAIN WORDS (29 Dec 2026): {name: a statement} -> {name: probability that it is true}. {} when Jev is off, tired or down: the caller then does nothing. Never raises."""
+    if post is None and not enabled():
+        return {}
+    try:
+        got = system_one(state, {k: {"type": "noul", "instructions": v} for k, v in questions.items()}, caller, post)
+        out = {}
+        for k in questions:
+            p = float((got.get(k) or {}).get("noul"))
+            if 0.0 <= p <= 1.0:
+                out[k] = p
+        return out
+    except Exception as e:
+        print(json.dumps({"service": "jhw-web", "evt": "jev_yes", "caller": caller, "err": "%s: %s" % (type(e).__name__, str(e)[:120])}), flush=True)
+        return {}
+
+
 async def vote(title: str, company: str, jd: str, profile: str, post=None) -> tuple:
     """(score|None, why) - the qualifier's Jev vote. Never raises."""
     if not enabled():

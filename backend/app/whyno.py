@@ -270,7 +270,7 @@ async def _closed_waiting(owner: str, wait: list, look, now: float) -> list:
             st = closed(page)
             why = "Job closed: the posting is no longer online" if st else ""
             if not st and page.get("status") == "ok":          # the page is open here, so his rules read it too: language, place, pay
-                why = _ap._refuse(owner, r["title"], str(page.get("location") or r["location"] or ""), str(page.get("text") or ""))
+                why = _ap._refuse(owner, r["title"], str(page.get("location") or r["location"] or ""), str(page.get("text") or ""), url=r.get("url") or "")
                 from . import usjob as _us
                 loc = str(page.get("location") or "")
                 if not why and loc and not _us.place_unknown(loc) and r.get("job_id") and _us.place_unknown((_t.get(r["job_id"]) or {}).get("location")):
