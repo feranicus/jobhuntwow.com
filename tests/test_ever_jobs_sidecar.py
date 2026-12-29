@@ -105,7 +105,8 @@ check(pins.apply({}, _new) == [] and _new["packages"]["node_modules/parse5"]["ve
 # --- the build files (24 Dec 2026) -----------------------------------------------------------------------
 import json                                                                    # noqa: E402
 import tempfile                                                                # noqa: E402
-_D = "FROM node AS builder\nCOPY package*.json ./\nRUN npm ci\nCOPY . .\nRUN npx nest build\n"
+_D = ("FROM node AS builder\nCOPY package*.json ./\nRUN npm ci\nCOPY . .\nRUN npx nest build\n"
+      "FROM node:26-alpine AS runtime\nRUN apk add --no-cache curl\nCMD [\"node\", \"dist/apps/api/main.js\"]\n")
 _W = "module.exports = (options) => {\n  return {\n    ...options,\n    externals: [],\n  };\n};\n"
 with tempfile.TemporaryDirectory() as _t:
     def _put(name, text):
@@ -126,6 +127,19 @@ with tempfile.TemporaryDirectory() as _t:
           "a second run over the same source changes nothing (the droplet keeps the source between deploys)")
     check(_d1.index("RUN npm ci") < _d1.index("node_modules/domutils/dist/index.js") < _d1.index("nest build"),
           "domutils 4 gets back the names cheerio calls, after npm ci and before the build")
+    check(_d1.count(pins.RUNTIME_SLIM) == 1 and _d1.index("AS runtime") < _d1.index(pins.RUNTIME_SLIM) < _d1.index("CMD")
+          and _d1.index("RUN npm ci") < _d1.index("AS runtime"),
+          "the runtime stage upgrades Alpine and drops the bundled npm once; the build stage keeps npm for npm ci")
+    check("apk upgrade" in pins.RUNTIME_SLIM and "/usr/local/lib/node_modules/npm" in pins.RUNTIME_SLIM,
+          "busybox (Alpine) and tar, undici, http-cache-semantics, brace-expansion (bundled npm) are what it removes")
+    for _bad, _why in ((_D.replace(" AS runtime", ""), "no runtime stage"),
+                       (_D.replace('CMD [\"node\"', 'CMD [\"npm\", \"start\"'), "a runtime that starts with npm")):
+        try:
+            pins.build_files(_bad, _W, False)
+            _e2 = ""
+        except ValueError as e:
+            _e2 = str(e)
+        check(bool(_e2), "%s: the pins stop instead of building an image that cannot start" % _why, _e2)
     check("ForkTsCheckerWebpackPlugin" in _w1 and _w1.index("...options") < _w1.index("plugins:"),
           "the build runs without the second process that needed 2.7 GB")
     # a changed upstream Dockerfile: nothing at all is written, so package.json and the lockfile still agree

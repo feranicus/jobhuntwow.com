@@ -406,15 +406,31 @@ def _manifest(owner: str, job_id: str) -> dict:
         return {}
 
 
-def plan(owner: str) -> list:
+AUTO_EVERY_S = int(os.environ.get("JHW_REBUILD_CARD_EVERY_S", str(24 * 3600)))
+
+
+def _auto(owner: str, jid: str, it: dict, active: set) -> bool:
+    """MAY THE SERVER WRITE THIS CARD AGAIN BY ITSELF? (29 Dec 2026: on 28 Dec four releases wrote every old card four times, French ones and jobs mailed long ago too: 351 papers for 176 jobs.)
+    Only a job that is about to go out, and once a day. Everything else is written when it is used: `fresh()` before a mail or a form, his button, "Rebuild them now"."""
+    from . import electronic as _el
+    if it.get("state") != "qualified" or it.get("campaign") not in active:
+        return False
+    try:
+        return time.time() - os.path.getmtime(os.path.join(_el.job_dir(owner, jid), "job.json")) > AUTO_EVERY_S
+    except OSError:
+        return True
+
+
+def plan(owner: str, auto: bool = False) -> list:
     """[{job_id, title, company, location, why:[...]}] - the stale, unsent cards of this account, US jobs first."""
     from . import tracker as _t, autopilot as _ap, electronic as _el
     owner = str(owner or "").strip().lower()
-    items = {}
+    items, active = {}, set()
     try:
         with _ap._lock, _ap._con() as c:
-            for r in c.execute("SELECT job_id, why, id, campaign FROM items WHERE owner=? AND COALESCE(job_id,'')<>''", (owner,)):
-                items[r["job_id"]] = dict(r)
+            for r in c.execute("SELECT job_id, why, id, campaign, state FROM items WHERE owner=? AND COALESCE(job_id,'')<>'' ORDER BY state<>'rejected'", (owner,)):
+                items[r["job_id"]] = dict(r)              # a living item of the card wins over a rejected one
+            active = {r[0] for r in c.execute("SELECT id FROM campaigns WHERE state='active'")}
     except Exception:
         pass
     out = []
@@ -431,6 +447,8 @@ def plan(owner: str) -> list:
         if not jid or int(row.get("sent_ts") or 0) > 0 or _t.canon_stage(row.get("stage") or "tailored") != "tailored":
             continue
         it = items.get(jid) or {}
+        if it.get("state") == "rejected" or (auto and not _auto(owner, jid, it, active)):
+            continue
         if not os.path.isdir(_el.job_dir(owner, jid)):
             continue
         m = _manifest(owner, jid)
@@ -645,7 +663,7 @@ def _budget_refused(why: str) -> bool:
     return bool(re.search(r"BudgetExceeded|budget|allowance|429", str(why or ""), re.I))
 
 
-async def run(owner: str, generate=None, limit: int = 0) -> dict:
+async def run(owner: str, generate=None, limit: int = 0, auto: bool = False) -> dict:
     owner = str(owner or "").strip().lower()
     if owner in _running:
         return dict(_state.get(owner) or {}, note="already running")
@@ -657,6 +675,7 @@ async def run(owner: str, generate=None, limit: int = 0) -> dict:
         gave_up = st.setdefault("gave_up", {})
         if st.pop("requested", False):
             gave_up.clear()
+            auto = False                              # his button means every card
         try:
             await backfill_locations(owner)
         except Exception as e:
@@ -665,7 +684,7 @@ async def run(owner: str, generate=None, limit: int = 0) -> dict:
             await asyncio.to_thread(refresh_names, owner)
         except Exception as e:
             say(owner, "=== the web addresses were not checked (%s: %s)" % (type(e).__name__, str(e)[:160]))
-        jobs = [j for j in plan(owner) if j["job_id"] not in gave_up]
+        jobs = [j for j in plan(owner, auto) if j["job_id"] not in gave_up]
         if limit:
             jobs = jobs[:limit]
         st.update(state="running", total=len(jobs), done=0, failed=0, left=len(jobs), current="", note="",
@@ -735,6 +754,11 @@ async def scheduler():
             from . import autopilot as _ap
             await asyncio.to_thread(release_refused)
             owners = set(_ap.USERS) | {o for o, s in _state.items() if s.get("requested")}
+            from . import members as _mb, samejob as _sj
+            for o in sorted(set(_ap.USERS) | {m for m in _mb.listed() if _mb.member(m)}):       # duplicates and jobs his rules refuse leave the list BEFORE a paper is written again
+                got = await asyncio.to_thread(_sj.tidy, o)
+                if any(got.values()):
+                    say(o, "=== the waiting jobs: %(rules)d refused by the rules, %(same)d the same job twice, %(closed)d cards of jobs that were rejected before" % got)
             for o in sorted(owners):
                 if o in _running:
                     continue
@@ -742,8 +766,8 @@ async def scheduler():
                 await backfill_locations(o)          # a 'Remote' card may be a US job: ask its posting first
                 await asyncio.to_thread(refresh_names, o)     # a web address that is gone leaves the unsent documents
                 await asyncio.to_thread(report_nameless, o)
-                if plan(o):
-                    await run(o)
+                if (_state.get(o) or {}).get("requested") or plan(o, auto=True):
+                    await run(o, auto=True)
         except Exception as e:
             _log(evt="rebuild_auto", result="error", err="%s: %s" % (type(e).__name__, str(e)[:160]))
         await asyncio.sleep(REBUILD_EVERY_S)

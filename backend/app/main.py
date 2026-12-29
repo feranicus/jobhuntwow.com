@@ -1278,9 +1278,15 @@ async def autopilot_qualify(req: WorkerReq, _w: str = Depends(require_worker)):
     if "## contract_preferences" not in prof:
         from . import profiles as _prof
         prof += _prof.contract_section(it.get("owner", ""))
+    # THE SAME JOB AGAIN? Asked before any model is paid (samejob.py)
+    import asyncio as _aio
+    from . import samejob as _sj
+    same = await _aio.to_thread(_sj.check, it, req.jd_text)
+    if same:
+        return {"verdict": "rejected", "why": same, "rule": "one job, one application", "votes": [], "domain": [], "qv": _q.QUALIFIER_V, "engagement": {}, "track": ""}
     return await _q.qualify(it.get("title", ""), it.get("company", ""), req.jd_text, prof,
                             engagement_mode=mode, location=it.get("location", ""),
-                            owner_rules=_ap.is_main(it.get("owner", "")), own=_mb.rules(it.get("owner", "")),
+                            owner_rules=_ap.is_main(it.get("owner", "")), own=_mb.rules(it.get("owner", "")), url=it.get("url", ""),
                             lessons=_focus(prof, _lessons_for(it.get("owner", ""))))
 
 

@@ -129,6 +129,79 @@ def foreign(title: str, text: str = "") -> str:
     return next(("Posting in %s" % k for k, rx in TITLE_LANG if rx.search(str(title or ""))), "")
 
 
+# A LANGUAGE HE DOES NOT SPEAK IS REQUIRED (29 Dec 2026, "I saw lots of french jobs again"). The worker asks this once, when a job is scored (agent/flows/standing.py); cards from before that
+# rule, and roles that qualify by their title ("Pre-Sales Engineer - France"), were never asked. Names are matched with their capital letter: "polish the slides" is no language.
+NAMES = {"French": r"French|Fran\u00e7ais\w*|Francais\w*|Franz\u00f6sisch\w*|Francophone", "Spanish": r"Spanish|Espa\u00f1ol|Spanisch\w*", "Italian": r"Italian|Italiano|Italienisch\w*", "Portuguese": r"Portuguese|Portugu\u00eas|Portugiesisch\w*",
+         "Dutch": r"Dutch|Nederlands|Niederl\u00e4ndisch\w*|Flemish", "Polish": r"Polish(?! (?:the|your|our|up)\b)|Polnisch\w*", "Swedish": r"Swedish|Svenska|Schwedisch\w*", "Danish": r"Danish|Dansk|D\u00e4nisch\w*", "Norwegian": r"Norwegian|Norsk|Norwegisch\w*",
+         "Finnish": r"Finnish|Finnisch\w*", "Czech": r"Czech|Tschechisch\w*", "Japanese": r"Japanese|Japanisch\w*", "Chinese": r"Chinese|Mandarin|Cantonese", "Korean": r"Korean", "Arabic": r"Arabic|Arabisch\w*", "Turkish": r"Turkish|T\u00fcrkisch\w*",
+         "German": r"German|Deutsch\w*", "Russian": r"Russian|Russisch\w*", "Hebrew": r"Hebrew|Hebr\u00e4isch\w*", "English": r"English|Englisch\w*"}
+_NEED = (r"(?i:fluent|fluency|native|mother tongue|proficien\w*|business[- ]level|required|mandatory|must|essential|speaking|speaker|bilingual|verhandlungssicher|flie(?:\u00df|ss)end|kenntnisse|erforderlich|"
+         r"courant|requis|exig\u00e9e?|obligatoire|niveau [bc][12]|[bc][12]\b|language skills|language proficiency)")
+_NEED_BEFORE = (r"(?i:fluent(?: in)?|native|excellent|very good|strong|good command of|working knowledge of|proficien\w+ in|fluency in|speaks?|speaking|business[- ]fluent|sehr gute|gute|flie(?:\u00df|ss)ende?s?|"
+                r"verhandlungssichere?s?|bilingual(?: in)?|written and spoken|spoken and written)")
+_NICE = re.compile(r"\b(plus|nice to have|nice-to-have|advantage\w*|bonus|von vorteil|w\u00fcnschenswert|un atout|preferred|desirable|optional|beneficial|an asset|ideally|idealerweise|not required|not necessary|not a must|no french)\b", re.I)
+_OR = re.compile(r"\b(or|oder|ou|and/or|und/oder)\b|/", re.I)
+_NOUN = r"(?!\s+(?:customers?|clients?|markets?|teams?|bank|company|companies|subsidiary|office|law|government|group|entity|entities|colleagues|start-?ups?|authorities|public|leader|based))"
+
+
+def needs(title: str, text: str = "", speaks=SPEAKS) -> str:
+    """'' or the language this job cannot be done without and he does not speak. "German or Spanish" is fine: one of the two is his."""
+    mine = "|".join(NAMES[x] for x in speaks if x in NAMES) or r"(?!x)x"
+    other = [k for k in NAMES if k not in speaks and k != "English"]
+    t = str(title or "")
+    for k in other:
+        if re.search(r"\b(?:%s)\b" % NAMES[k], t) and not (_OR.search(t) and re.search(r"\b(?:%s)\b" % mine, t)):
+            return k
+    for s in re.split(r"(?<=[.;!?])\s+|\n|\u2022", own_part(text)[:20000]):
+        if len(s) < 8 or _NICE.search(s) or (_OR.search(s) and re.search(r"\b(?:%s)\b" % mine, s)):
+            continue
+        for k in other:
+            if re.search(r"\b(?:%s)\b%s[^.;\n]{0,40}?%s" % (NAMES[k], _NOUN, _NEED), s) or re.search(r"\b%s\s+(?:(?:in|of|the|both|English and|German and)\s+)*(?:%s)\b%s" % (_NEED_BEFORE, NAMES[k], _NOUN), s):
+                return k
+    return ""
+
+
+def names_other(text: str, speaks=SPEAKS) -> str:
+    """The first language he does not speak that the posting names at all, or ''. Then Jev is asked if the job needs it."""
+    t = own_part(text)[:20000]
+    hits = [(m.start(), k) for k in NAMES if k not in speaks and k != "English" for m in [re.search(r"\b(?:%s)\b" % NAMES[k], t)] if m]
+    return min(hits)[1] if hits else ""
+
+
+# A JOB IN FRANCE: never for him, also when the posting says that English is enough (HIS WORDS, 29 Dec 2026: "France have low salaries and french is always required"). Only when EVERY place it names
+# is there. For a member who speaks no French a posting that says English is enough stays: the pay rule is his, not theirs.
+_FR_CITY = (r"paris|lyon|marseille|toulouse|nantes|lille|bordeaux|rennes|strasbourg|grenoble|montpellier|sophia[- ]antipolis|courbevoie|la d\u00e9fense|puteaux|boulogne[- ]billancourt|levallois(?:-perret)?|issy[- ]les[- ]moulineaux|"
+            r"villejuif|guyancourt|niort|brest|tours|rouen|nancy|metz|dijon|clermont-ferrand|aix-en-provence|\u00eele[- ]de[- ]france|ile[- ]de[- ]france")
+_FRANCE = re.compile(r"\b(?:france|%s|nice|le mans|angers|reims|orl\u00e9ans)\b" % _FR_CITY, re.I)
+_FR_TITLE = re.compile(r"\b(?:france|%s)\b" % _FR_CITY.replace("|brest|tours", "").replace("|nancy", ""), re.I)
+_NOT_FR = re.compile(r"\b(germany|deutschland|dach|europe|emea|uk|united kingdom|spain|italy|netherlands|belgium|austria|switzerland|ireland|sweden|denmark|norway|finland|portugal|israel|united states|usa|us|canada|worldwide|global|anywhere|texas|tx|"
+                     r"kentucky|ky|luxembourg|poland|benelux|london|berlin|munich|dublin|amsterdam|madrid|zurich|geneva)\b", re.I)
+_EN_ONLY = re.compile(r"\bno french\b|\bfrench (?:is )?not (?:required|necessary|needed|mandatory)|\b(?:working|company|business|office|corporate) language is english\b|\bwork(?:ing)? (?:fully |entirely |only )?in english\b|\benglish[- ]speaking (?:team|environment|company)\b", re.I)
+
+
+def in_france(title: str, location: str = "", text: str = "", url: str = "", never: bool = True) -> str:
+    """'' or the French place of the job."""
+    loc, t = str(location or ""), str(title or "")
+    line = re.search(r"(?im)^\W*(?:job |work )?location\W{1,4}([^\n]{3,60})$", str(text or "")[:3000])
+    slug = re.search(r"welcometothejungle\.com/.*?/jobs/[^/?#]*?_([a-z-]{3,40})(?:_[A-Za-z0-9]+)*(?:[/?#]|$)", str(url or ""))
+    vague = not re.sub(r"(?i)\W|remote|hybrid|on-?site|office", "", loc)
+    places = [loc] if not vague else [x for x in (line.group(1) if line else "", slug.group(1).replace("-", " ") if slug else "") if x]
+    hit = next((m for m in [_FRANCE.search(p) for p in places] if m), None) if places else None
+    hit = hit if hit and not any(_NOT_FR.search(p) for p in places) else None
+    if not hit and (vague or not _NOT_FR.search(loc)):
+        hit = _FR_TITLE.search(t) if not _NOT_FR.search(t) else None
+    return hit.group(0).title() if hit and (never or not _EN_ONLY.search(str(text or ""))) else ""
+
+
+def tongue(title: str, location: str = "", text: str = "", url: str = "", speaks=SPEAKS, never: bool = True) -> str:
+    """The whole question in one answer: '' / 'Requires French' / 'Job in France: Paris'."""
+    k = needs(title, text, speaks)
+    if k:
+        return "Requires %s" % k
+    fr = in_france(title, location, text, url, never) if "French" not in speaks else ""
+    return "Job in France: %s" % fr if fr else ""
+
+
 def in_title(title: str) -> str:
     """A low-pay country in the job's NAME: "Principal Security Engineer (India)". Not when the title names another place beside it."""
     t = _NOT.sub(" ", str(title or ""))
@@ -274,10 +347,10 @@ def hybrid(title: str, location: str, text: str) -> str:
     return ""
 
 
-def reject(title: str = "", location: str = "", text: str = "") -> str:
+def reject(title: str = "", location: str = "", text: str = "", url: str = "") -> str:
     """'' or 'Low pay: ...' / 'Hybrid: ...'. Never raises."""
     try:
-        fl = foreign(title, text)
+        fl = foreign(title, text) or tongue(title, location, text, url)
         if fl:
             return fl
         if CONSULTANT.search(str(title or "")) and not PRESALES.search(str(title or "")):
@@ -307,7 +380,7 @@ def reject(title: str = "", location: str = "", text: str = "") -> str:
         return ""
 
 
-def own(r: dict, title: str = "", location: str = "", text: str = "") -> str:
+def own(r: dict, title: str = "", location: str = "", text: str = "", url: str = "") -> str:
     """A MEMBER'S OWN RULES (28 Dec 2026, members.rules): their languages, places, lowest salary, hybrid. Nothing of the lists above. '' = nothing speaks against it. Never raises."""
     try:
         r = r or {}
@@ -317,6 +390,9 @@ def own(r: dict, title: str = "", location: str = "", text: str = "") -> str:
                 lang = next((k for k, rx in TITLE_LANG if rx.search(str(title or ""))), "")
             if lang and not any(x in lang.split() for x in r["speaks"]):
                 return "Posting in %s" % lang
+            fl = tongue(title, location, text, url, tuple(r["speaks"]), never=False)
+            if fl:
+                return fl
         if r.get("places"):
             rx = re.compile(r"(?<!\w)(%s)(?!\w)" % "|".join(re.escape(p) for p in r["places"]), re.I)
             segs = [s for s in _SEG.split(str(location or "")) if re.search(r"\w{2,}", s) and not re.fullmatch(r"\W*(remote|hybrid|on-?site|office)\W*", s, re.I)]
