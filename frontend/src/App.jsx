@@ -13,6 +13,7 @@ import Tailor from "./pages/Tailor.jsx";
 import Security from "./pages/Security.jsx";
 import Users from "./pages/Users.jsx";
 import Credits from "./pages/Credits.jsx";
+import Privacy from "./pages/Privacy.jsx";
 import Login from "./pages/Login.jsx";
 import Signup from "./pages/Signup.jsx";
 import { me as fetchMe, logout as apiLogout } from "./api.js";
@@ -64,6 +65,7 @@ export default function App() {
         <Route path="/signup" element={<Signup />} />
         {/* the licence attribution is public: the licences ask for it to be shown to everyone */}
         <Route path="/credits" element={<Credits />} />
+        <Route path="/privacy" element={<Privacy />} />
         <Route path="*" element={<Navigate to="/login" replace />} />
       </Routes>
       </ErrorBoundary>
@@ -106,6 +108,7 @@ export default function App() {
           <Route path="/security" element={<Security />} />
           <Route path="/users" element={<Users />} />
           <Route path="/credits" element={<Credits />} />
+          <Route path="/privacy" element={<Privacy />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
         </ErrorBoundary>

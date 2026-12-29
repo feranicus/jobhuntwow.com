@@ -36,7 +36,9 @@ WANT = ["DO_INFERENCE_KEY", "DO_INFERENCE_BASE_URL", "AGENT_PROXY_TOKEN",
         # the autopilot worker's shared secret with jobhw.org (autopilot_deploy.ensure_token)
         "AUTOPILOT_TOKEN",
         # Jev (TypeSafe), the calibrated scorer the qualifier asks FIRST when the key is present (jev.py)
-        "JEV_API_KEY", "JEV_URL", "JEV_MODEL"]
+        "JEV_API_KEY", "JEV_URL", "JEV_MODEL",
+        # "Connect my email" (backend/app/mailconnect.py, docs/EMAIL_CONNECT.md)
+        "GOOGLE_OAUTH_CLIENT_ID", "GOOGLE_OAUTH_CLIENT_SECRET", "MS_OAUTH_CLIENT_ID", "MS_OAUTH_CLIENT_SECRET"]
 
 # sensible production defaults when a key isn't in any source file
 DEFAULTS = {

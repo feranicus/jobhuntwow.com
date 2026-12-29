@@ -1,6 +1,7 @@
 """build_architecture_svg.py - docs/autopilot_architecture.svg (+ .png) for jobhw.org / Electronic.
 
-Every label is read from docs/onboarding/FACTS.md (the traced inventory). Text is wrapped by MEASURING it with
+Labels follow docs/onboarding/FACTS.md (the traced inventory); model names, budgets and limits are READ from the code. tests/test_architecture_docs.py stops a
+release whose code has a part this drawing or FACTS.md does not know. Text is wrapped by MEASURING it with
 the same DejaVu Sans font the renderer uses, and box heights are computed from the wrapped text, so nothing can
 overflow or overlap. Re-run after FACTS.md changes:   python docs/build_architecture_svg.py
 """
@@ -30,6 +31,22 @@ def model_lines() -> list:
         by.setdefault(m, []).append(role)
     return ["%s: %s" % (m, ", ".join(r)) for m, r in by.items()]
 
+
+def num(path: str, rx: str) -> str:
+    """A NUMBER IS READ FROM THE CODE, never typed here (29 Dec 2026: the drawing said $34 a day while the code said $40). No match stops the build."""
+    m = re.search(rx, open(os.path.join(HERE, "..", path), encoding="utf-8").read())
+    if not m:
+        raise SystemExit("build_architecture_svg: %s no longer has %s" % (path, rx))
+    v = m.group(1)
+    return v[:-3] if v.endswith(".00") else v
+
+
+def usd(name: str) -> str:
+    return "$" + num("backend/app/llm_meter.py", r'"%s", "([\d.]+)"' % name)
+
+
+SEARCHES = "{:,}".format(int(num("backend/app/people_search.py", r'"JHW_PEOPLE_DAILY_SEARCHES", "(\d+)"')))
+MAILS = "{:,}".format(int(num("backend/app/mailapply.py", r'"AUTOPILOT_EMAIL_DAY_MAX", "(\d+)"')))
 
 FONT_DIR = "/usr/share/fonts/truetype/dejavu"
 _F = {}
@@ -181,6 +198,53 @@ RX = PX + PW + 60                    # right column
 RW = W - RX - 20
 TOP = 92
 
+# ---------------------------------------------------------------- THE BUSINESS PROCESS, the first thing a reader sees (29 Dec 2026, his words: "fetch, qualify, tailor, browser, apply, finish is now wrong because we changed it")
+PROCESS = [   # (step, what happens, which AI, who decides, look)
+    ("1 FIND", ["Job Scout searches job boards and the companies' own applicant systems; last 30 days", "a new job enters with its real employer, not the job board (resolve.py)"],
+     "no AI", "he presses Start", "host"),
+    ("2 SORT OUT + SCORE", ["the same job twice is removed (samejob.py)", "his rules: languages he does not speak, France, low pay, roles he never wants (lowpay.py, lessons.py)", "then 2 yes votes qualify it, 2 no votes reject it (qualify.py)"],
+     "Jev: same job? language needed? score. Then DeepSeek, Mistral, Nemotron, Kimi until two agree", "code counts the votes", "green"),
+    ("3 TAILOR", ["resume and cover letter from his baseline resume; roles and dates are kept by code", "a card on the Pipeline"],
+     "DeepSeek writes, a model of another vendor checks", "code refuses a bad draft", "green"),
+    ("4 FIND THE COMPANY AND ITS PEOPLE", ["the company's website and mail address (employer_mail.py)", "VP or Head, HR, hiring manager (people_graph.py)", "a hidden employer behind an agency"],
+     "Exa.ai web search through DigitalOcean; DeepSeek, Nemotron, Kimi read the results", "code: no proof, no mail", "violet"),
+    ("5 EMAILS", ["up to 4 letters a job: jobs@ / info@ and three people, before any form is opened (mailrun.py)", "from the person's OWN mailbox: company Workspace, connected Gmail or Outlook, or the person presses Send (mailconnect.py)"],
+     "no AI", "code asks may_mail before every letter", "orange"),
+    ("6 LINKEDIN", ["people he knows there, and the three found people, each with a finished message (linkedin.py, network.py)"],
+     "no AI", "HE presses Send on LinkedIn; no program writes there", "blue"),
+    ("7 FORMS", ["the employer's own applicant system in a real Chrome, best score first; never a job board", "a site that blocks the server is opened through his home"],
+     "his stored answers first, then Jev, Nemotron (sees the page), DeepSeek", "code presses Submit; salary and personal questions never by AI", "orange"),
+    ("8 PROOF", ["APPLIED only when the site confirms it; CONFIRMED when the employer's mail arrives (confirm.py, mailmatch.py)", "one message per job on Telegram and in the chat on the site"],
+     "no AI", "the employer's words", "green"),
+    ("9 LEARN", ["an unfinished form: up to 3 repair rounds (fixplan.py)", "once a day: why he rejected jobs (whyno.py), what brought interviews (works.py)"],
+     "three vendors propose a repair", "code; his answers are kept for every next job", "green"),
+]
+
+
+def process_band(y0):
+    sub = "one job from left to right. Steps 2 and 3 are finished for ALL jobs before 4 and 5 start, and all emails go out before the first form is opened (his order, 27 Dec 2026)"
+    w, g = W - 40, 22
+    hh = head_h(w, sub)
+    n = len(PROCESS)
+    sw = (w - 24 - g * (n - 1)) / n
+    cards = [(t, d + ["# AI: " + ai, "# Decides: " + who], sty) for t, d, ai, who, sty in PROCESS]
+    sh = max(card_h(sw, t, d) for t, d, s in cards)
+    side = ["Rejected in step 2: no papers, no mail, no form.", "No website proven in step 4: no mail; the form still goes, a search that was down is repeated a day later.",
+            "The posting is gone: no form; if the job fits and its papers are ready, the company gets the letters.", "The posting names its own mail address: that letter IS the application, no form.",
+            "LinkedIn and the home address: the main account and the named members (members.py). Every other user has steps 1, 2, 3, 7, 8 and the repair rounds of 9, and steps 4 and 5 after connecting a mailbox."]
+    lines = [x for s in side for x in wrap("- " + s, w - 40, 11, False, "  ")]
+    h = hh + 12 + sh + 14 + 15 * len(lines) + 10
+    panel(20, y0, w, h, "THE BUSINESS PROCESS - what happens to one job", sub)
+    for i, (t, d, sty) in enumerate(cards):
+        x = 32 + i * (sw + g)
+        card(x, y0 + hh + 12, sw, sh, t, d, sty)
+        if i:
+            arrow([(x - g + 2, y0 + hh + 12 + sh / 2), (x - 2, y0 + hh + 12 + sh / 2)])
+    for i, s in enumerate(lines):
+        T(34, y0 + hh + 12 + sh + 26 + 15 * i, s, 11, False, BODY)
+    return y0 + h
+
+
 # ---------------------------------------------------------------- left column
 def left_column():
     y = TOP
@@ -203,13 +267,18 @@ def left_column():
                 "skip / reject <job>, pause, resume, stop run BEFORE any model",
                 "claim guard: never 'done' unless it ran",
                 "tabs: Chat, Questions, Jobs, Profile"], "blue")]),
+        ("MEMBERS", "named accounts with every feature, each with THEIR OWN mailbox and rules (members.py)", "blue", [
+            ("nick@ and evgeny@s4biz.io", [
+                "a private browser of the standby pool, letters from their own mailbox after a yes, home address, LinkedIn",
+                "their messages: in the chat on the site, never on his Telegram"], "blue")]),
         ("OTHER USERS", "open self-signup + 6-digit email OTP on every login", "grey", [
             ("Onboarding Q&A with Electronic", [
                 "38 questions, 22 required, 10 sensitive, 8 groups",
                 "salary + self-declarations ARE asked ('Prefer not to say' allowed) - their own answer, never generated",
                 "Start refused until complete: 409 profile_incomplete",
                 "their candidate.md: download on Job Scout",
-                "run on a standby slot; questions in the site chat, no Telegram"], "blue")]),
+                "run on a standby slot; questions in the site chat, no Telegram",
+                "Connections, My email: Gmail, Outlook or 'I send it myself' -> letters from their own mailbox"], "blue")]),
         ("TELEGRAM (his only)", "his phone <-> jhw-ap-bot on the twin", "host", [
             ("Talk to Electronic", [
                 "engine questions from out/asks, rewritten in plain words (a model may rephrase, never answer)",
@@ -217,7 +286,7 @@ def left_column():
                 "next / skip / stop / pause, /password",
                 "'never apply to French jobs' -> stored rule (rules.json)",
                 "'reject <job>' -> worker/skip-by-text; says 'Skipped' only when it ran",
-                "TICK NEEDED, READY FOR YOU, APPLIED",
+                "TICK NEEDED, READY FOR YOU, EMAILED (one per job, with every address), APPLIED",
                 "everything said here also stands in the site chat"], "orange")]),
         ("HIS PC", "Windows; no Docker needed for the website", "grey", [
             ("python ship.py", ["the ONE command: live search test, tests, pull request, then GitHub", "Electronic ships with it when agent/ changed"], "host"),
@@ -241,7 +310,7 @@ def left_column():
 # ---------------------------------------------------------------- production
 def production():
     sub = ("shared Caddy :443 -> jhw-web (FastAPI + React 18/Vite; 1g, cap_drop ALL, uid 10001, no published port) "
-           "+ ever-jobs sidecar (1g, read-only, pinned) - 160 routes, 7 public, every other one 401 to a stranger - "
+           "+ ever-jobs sidecar (1g, read-only, pinned) - every route except 7 public ones answers 401 to a stranger - "
            "all state in SQLite under /data")
     hh = head_h(PW, sub)
     y0 = TOP
@@ -263,8 +332,9 @@ def production():
             "states: queued, working, qualified, applied, rejected, hold, needs_human, failed"], "green"),
           ("Qualifier (qualify.py)", [
             "title veto + keyword gate (free, no model)",
-            "French veto (standing.py) before any model",
-            "votes: Jev, deepseek first, mistral, kimi on a split",
+            "samejob.check, his rules (lowpay.py, wanted.py, lessons.py) before any model",
+            "one yes/no to Jev when the posting names a language he does not speak",
+            "votes: Jev, deepseek, mistral; nemotron, then kimi only on a split",
             "2 yes win, 2 no reject - one model never decides alone",
             "bar 6 (5 for a technical title)",
             "why = two words on Job Scout; every vote on the job's screen"], "host"),
@@ -275,21 +345,23 @@ def production():
             "a revision that drops an employer or loses >20% is refused",
             "portfolio selected by arithmetic, labelled matched",
             "DOCX + PDF + run log: resume_<employer>_<role>[_N]",
-            "US job: + his US paragraph (usjob.py)"], "host"),
+            "his baseline resume leads (baseline.py); the letter opens with THEIR task (approach.py)",
+            "last look: coverguard.py, firsthand.py, truth.py",
+            "US job: + his US paragraph (usjob.py); wrong country corrected by him (countryfix.py)"], "host"),
           ("Worker API (Bearer token)", [
             "claim, heartbeat, report, qualify, tailor, attach, artifact, resolve, pause, requeue, confirm, kit, skip-by-text, learned",
             "his token only: logs, baseline, answers, home, pool/desired, pool/wiped, pool/restarted",
-            "his token only, for the letters: email, email-people, people-search, people-cache, people-done, mail-done",
+            "his token only, for the letters: email, email-people, people-search, people-cache, people-done, employer, mail-done",
             "gone: no job behind the link -> letters or rejected",
             "items scoped by _ap_scoped: a slot token sees only its leaseholder's",
             "report -> stop: stopped / handoff:gave_up / handoff:superseded / not_holder"], "green"),
           ("LLM proxy /v1 + the wallet", [
             "/v1/chat/completions, /v1/models, /v1/systemone (Jev)",
             "llm_meter gates BEFORE every call, 4 chokepoints",
-            "$34/day global; per user $0.75/day + 120 calls/h",
-            "his account + the twin: $10/day, 1500 calls/h",
-            "people search: its own purse, $14/day and 1,000 searches",
-            "a pool user's Electronic work: $5/day, 450 calls/h",
+            "%s/day for everything; per user %s/day" % (usd("JHW_DAILY_USD"), usd("JHW_USER_DAILY_USD")),
+            "his account + the twin: %s/day" % usd("JHW_AUTOPILOT_DAILY_USD"),
+            "web search for companies and people: its own purse, %s/day and %s searches" % (usd("JHW_PEOPLE_DAILY_USD"), SEARCHES),
+            "a pool user's Electronic work: %s/day" % usd("JHW_ELECTRONIC_DAILY_USD"),
             "unknown tokens charged $0.01 (estimated)",
             "refusal = 429 + Retry-After; spend_watch vs DO balance"], "red")],
         [("Electronic chat (electronic_chat.py)", [
@@ -348,26 +420,33 @@ def production():
             "ever-jobs live: 107 boards, 39 ATS, 15 other, 100 per board",
             "last 30 days only; a title in 32 forms"], "host")],
         [("Application by email (mailapply.py)", [
-            "from his Gmail mailbox, his account only, with this job's resume and cover letter",
+            "from the mailbox of the account itself, with this job's resume and cover letter; members.route decides the road",
+            "mailconnect.py: Gmail and Outlook of any user, send only, %s mails a day; or 'I send it myself'" % num("backend/app/mailconnect.py", r'"JHW_CONNECTED_MAILS_DAY", "(\d+)"'),
             "up to 4 letters a job: jobs@/info@ or the posting's address, VP or Head, HR, manager",
-            "1,900 mails in 24 h (Google allows 2,000)",
+            "%s mails in 24 h per mailbox (Google allows 2,000)" % MAILS,
+            "never to a job board",
             "a guessed address that comes back gets the next pattern, three at most"], "orange"),
           ("Letters queue (mailrun.py)", [
             "table mail_run in autopilot.sqlite; one job at a time, 15 s apart",
             "no form while a letter can still go out; Google's limit or the guess brake -> forms go on",
-            "'Restart alt email' on Job Scout: preview, start, stop"], "orange"),
+            "'Send all missing emails' (fill), 'Restart alt email', 'Send alt emails' on one job",
+            "again(): a job without an address has one more turn with the web search"], "orange"),
           ("May this letter leave? (autopilot.may_mail)", [
             "asked before every letter: qualified NOW, his own rules, not rejected",
             "papers from an old CV are never mailed (rebuild.py)",
             "his own 'Finish it' stays his decision"], "red"),
-          ("People search (people_search.py)", [
-            "DigitalOcean's web_search tool (Exa behind it): $10 per 1,000 searches",
+          ("Web search: companies + people (people_search.py)", [
+            "Exa.ai through DigitalOcean's web_search tool: $10 per 1,000 searches",
+            "kind site: the company's website, when code alone can not prove it",
+            "kind search / confirm: the three people, and a second vendor as proof",
             "three models take turns, their order is measured",
             "the same company, country and field is remembered 30 days",
             "refused -> a try every 30 min, the general mail still goes"], "violet"),
-          ("No job behind the link", [
-            "the worker reports gone: no form, no scoring",
-            "it fits and has papers -> the letters go to the company; else rejected"], "host")],
+          ("LinkedIn: who can open the door (linkedin.py + network.py)", [
+            "his contacts from LinkedIn's own export; the proven people with their profile link",
+            "a finished personal message per person; HE presses Send",
+            "one person is asked once in 21 days; a follow-up after 6 days",
+            "'Find them on LinkedIn': the people only, no mail"], "blue")],
     ]
     # measure
     hs = [max(card_h(colw, t, l) for t, l, s in r) for r in rows]
@@ -388,19 +467,20 @@ def production():
     gy = y + 2
     gw = PW - 24
     R(x0, gy, gw, graph_h, "#fafcff", "#b8c6d6", 1.5, dash="6,4")
-    T(x0 + 12, gy + 22, "ELECTRONIC, PER JOB - LangGraph on the twin (SqliteSaver checkpoint), every decision made here on jobhw.org",
+    T(x0 + 12, gy + 22, "HOW THE WORKER RUNS STEPS 2 TO 9 - LangGraph on the twin (SqliteSaver checkpoint), every decision made here on jobhw.org",
       13, True, "#2b4a6f")
     nodes = [("fetch", "posting text; gone? WAF page -> home bridge"), ("qualify", "jobhw.org decides; models advise"),
-             ("tailor", "his documents + Pipeline card"), ("browser_ok", "Chrome answers CDP?"),
+             ("tailor", "his documents + Pipeline card"),
+             ("letters", "company, people, emails, LinkedIn texts"), ("browser_ok", "Chrome answers CDP?"),
              ("apply", "engine under watchdogs"), ("finish", "report, proof, Telegram if APPLIED")]
-    nw, ng = 200, 46
+    nw, ng = 178, 34
     tot = len(nodes) * nw + (len(nodes) - 1) * ng
     nx = x0 + (gw - tot) / 2
     ny = gy + 42
     centers = []
     for i, (n, d) in enumerate(nodes):
         xx = nx + i * (nw + ng)
-        sty = "orange" if n == "apply" else "green"
+        sty = "orange" if n == "apply" else "violet" if n == "letters" else "green"
         R(xx, ny, nw, 62, STY[sty][1], STY[sty][2], 1.5)
         T(xx + nw / 2, ny + 22, n, 14, True, INK, "middle")
         for j, s in enumerate(wrap(d, nw - 14, 10)):
@@ -409,15 +489,16 @@ def production():
         if i:
             arrow([(xx - ng + 2, ny + 31), (xx - 2, ny + 31)])
     # reset loop apply -> browser_ok
-    ax, bx = centers[4] + nw / 2, centers[3] + nw / 2
+    ax, bx = centers[5] + nw / 2, centers[4] + nw / 2
     SVG.append("<path d='M%.1f,%.1f C%.1f,%.1f %.1f,%.1f %.1f,%.1f' fill='none' stroke='#d08a2c' stroke-width='2' "
                "stroke-dasharray='5,4' marker-end='url(#ah)'/>" % (ax, ny + 62, ax, ny + 100, bx, ny + 100, bx, ny + 66))
     T((ax + bx) / 2, ny + 112, "reset_browser (stalled -> retry once)", 11, False, "#b0651a", "middle")
     # phase lanes
     py = ny + 128
     lanes = [("SCREEN (every job first)", "fetch + qualify, then parked as 'qualified'", 0, 1),
-             ("TAILOR-ALL", "documents + Pipeline card, parked", 2, 2),
-             ("LETTERS, then FORMS (best score first)", "letters need no browser and no graph; a form: browser_ok -> apply -> finish", 3, 5)]
+             ("TAILOR-ALL", "papers + card, parked", 2, 2),
+             ("LETTERS-ALL", "own graph, no browser", 3, 3),
+             ("FORMS (best score first)", "browser_ok -> apply -> finish, only when no letter can still go out", 4, 6)]
     for name, d, a, b in lanes:
         xa, xb = centers[a], centers[b] + nw
         R(xa, py, xb - xa, 38, "#e8f0f9", "#9fb4cc", 1, rx=4)
@@ -451,12 +532,25 @@ def right_column():
                 "$0.042 per million input tokens, output free",
                 "his JEV_API_KEY (asked once by ship.py); no key = OFF",
                 "# used for",
-                "qualifier vote - intents routing to his stored answers - PlayJev placement - jev-step next action"], "violet")]),
+                "- is this the same job? (samejob.py)",
+                "- does the job need a language he does not speak? (qualify.py)",
+                "- one vote on the score (qualify.py)",
+                "- which stored answer fits this form question (intents.py)",
+                "- where values go on the form (PlayJev), the next step on it (jevstep.py)"], "violet")]),
+        ("EXA.AI - WEB SEARCH", "called as the web_search tool of DigitalOcean, with the same key and one bill", "violet", [
+            ("What it finds", [
+                "the company's own website, and the employer behind an agency (employer_mail.py)",
+                "the VP or Head, the HR lead, the hiring manager (people_graph.py)",
+                "it returns whole pages and profiles; CODE reads them and decides what is proven",
+                "$0.01 a search, %s a day; without an answer nobody is written to" % SEARCHES], "violet")]),
+        ("LINKEDIN", "read by the search engine and by him; no program signs in to write", "blue", [
+            ("People", [
+                "his contacts: the export he uploads", "messages: written here, sent by him"], "blue")]),
         ("THE INTERNET", "where the jobs are, and the mailboxes", "grey", [
             ("Job data + Gmail", [
                 "storesignalhq boards, job-board-aggregator, Stapply, Israeli Tech Map, startup-db, ever-co/jobs (7 credited sources)",
-                "Gmail (readonly): feranicus@s4biz.io, evgeny@s4biz.io",
-                "Gmail (send): the letters to employers"], "host"),
+                "Gmail (send) and Outlook (Mail.Send): the letters, from the account's own mailbox",
+                "Gmail (readonly): the employers' answers; nick@ and evgeny@ after their yes"], "host"),
             ("Employer ATS (applied ON)", [
                 "Workday, Greenhouse, Ashby, Lever, iCIMS, Rippling, BambooHR, Breezy, Personio, Phenom, LinkedIn Easy Apply ...",
                 "schema-first: Greenhouse API, Ashby GraphQL, Rippling, Lever baseTemplate",
@@ -498,7 +592,7 @@ def twin(y0):
     colA = [("jhw-ap-worker (autopilot_worker.py, 768m)", [
                 "first every pass: learn_sync (push + pull), then claim",
                 "LangGraph per job; idle poll 10 s; outage back-off max 60 s",
-                "a letters job (phase mail) runs without the graph and the browser: letters()",
+                "a letters job (phase mail) runs without the form graph and the browser: letters() -> employer_mail.py -> people_graph.py",
                 "gone.py: is the job still there? asked at fetch and right before the form",
                 "watchdogs: no progress 240 s, silence 420 s, human check held 300 s, loop 600 s",
                 "web_ask: relays open questions to the site every 5 s",
@@ -625,7 +719,8 @@ def flow_legend(x, y, w):
              "5 Only a question his file does not answer reaches Telegram (his) or the site chat (everyone).",
              "6 He watches or finishes a job in the live browser (noVNC, VPC only).",
              "7 Sites that block the server see his home IP through Tailscale.",
-             "8 Job feeds and the employers' replies (Gmail, readonly) flow in."]
+             "8 Job feeds and the employers' replies (Gmail, readonly) flow in.",
+             "9 Companies and people are searched with Exa.ai; the letters leave from the account's own mailbox."]
     lines = []
     for s in items:
         lines.extend(wrap(s, w - 40, 11, False, "    "))
@@ -638,8 +733,9 @@ def flow_legend(x, y, w):
 
 
 def build():
-    global SVG
+    global SVG, TOP
     SVG = []
+    TOP = process_band(92) + 24
     lb, la = left_column()
     pb, prow, (x0, colw, cgap) = production()
     rb, ra = right_column()
@@ -679,6 +775,12 @@ def build():
     yy = ly_ + lh_ / 2
     arrow([(lx_ + lw_, yy), (RX, yy)])
     badge(gr2, yy, 3)
+    # 9 web search -> Exa
+    sx, sy, sw_, sh_ = prow[3][3]
+    xy, xh = ra["EXA.AI - WEB SEARCH"]
+    y9 = sy + sh_ - 24
+    arrow([(sx + sw_ / 2, sy + sh_), (sx + sw_ / 2, sy + sh_ + 5), (gr1 + 10, sy + sh_ + 5), (gr1 + 10, xy + 60), (RX, xy + 60)], dashed=True, both=True)
+    badge(gr1 + 10, (sy + xy) / 2, 9)
     # 8 Job Scout / mail <- internet feeds + Gmail
     jx, jy, jw, jh = prow[2][4]
     dy, dh = ra["Job data + Gmail"]
@@ -704,7 +806,7 @@ def build():
 
     title = "jobhw.org - ELECTRONIC: THE 24/7 JOB-APPLICATION AGENT (code name: autopilot)"
     subt = ("As built, @DATE@ (docs/onboarding/FACTS.md + the code) - website and control plane on the production droplet, "
-            "Electronic's browsers on the staging twin, five LLM vendors + Jev on DigitalOcean Serverless Inference")
+            "Electronic's browsers on the staging twin, five LLM vendors, Jev and Exa.ai web search through DigitalOcean Serverless Inference")
     rules = ("Rules that hold everywhere: models advise, code decides every side effect | APPLIED only on the site's confirmation; Confirmed needs the employer's email | "
              "salary and self-declarations only from the user's own answer | never apply on a job board | a reply never claims an action that did not run | "
              "secrets never in git, a log or argv - the repo is PUBLIC | one home per value")

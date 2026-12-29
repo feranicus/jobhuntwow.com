@@ -67,7 +67,7 @@ def run_once(fetch=None, rows=None, messages=None, tell=None, now=None) -> dict:
     out["read"] = len(messages or [])
     if rows is None:
         try:
-            rows = tr.recent(days=365, limit=400)
+            rows = tr.rows(since_ts=int((now or time.time()) - 365 * 86400), limit=400)      # tracker.recent() never existed: no reply and no bounce was ever read (29 Dec 2026)
         except Exception as e:
             out["note"] = "the pipeline could not be read (%r)" % (e,)
             return out

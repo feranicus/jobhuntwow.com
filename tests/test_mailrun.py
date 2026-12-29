@@ -281,6 +281,119 @@ with ap._lock, ap._con() as c:
     ck(not str((MR.view(c, ME) or {}).get("run", "")).startswith("his"), "the numbers of a big run are not replaced by one click")
     c.execute("DELETE FROM items WHERE id IN ('q9', 'wait1', 'press', 'tech2', 'nop')")
 
+print("[5c] his button Send all missing emails (29 Dec 2026)")
+from app import linkedin as LI, tracker as T_  # noqa: E402
+with ap._lock, ap._con() as c:
+    LI._table(c)
+    for t_ in ("mail_run", "mail_apply", "mail_people", "li_people", "li_search", "items"):
+        c.execute("DELETE FROM " + t_)
+    c.execute("INSERT INTO campaigns(id, owner, state, params, query) VALUES ('cp', ?, 'paused', '{}', 'project manager')", (ME,))
+
+
+def got_(i, *slots, state="sent", src="https://www.linkedin.com/in/x"):
+    mailed(i)
+    with ap._lock, ap._con() as c:
+        for s_ in slots:
+            c.execute("INSERT INTO mail_people(item, slot, name, role, source, addrs, idx, rcpt, ts, state) VALUES (?,?,'Old Friend','Head',?,'[]',0,?,?,?)", (i, s_, src, "%s@%s.test" % (s_.lower(), i), time.time() - 9e5, state))
+
+
+def parkit(i):
+    with ap._lock, ap._con() as c:
+        c.execute("UPDATE items SET campaign='cp' WHERE id=?", (i,))
+
+
+job9("pz1")
+job9("pz2")
+job9("pz3")
+for i_ in ("pz1", "pz2", "pz3"):
+    parkit(i_)
+job("stuckx")
+job("half")
+got_("half", "VP")
+job("onlyg", "applied", "confirmed")
+got_("onlyg", "VP", "HR", state="nobody")
+job("refused")
+got_("refused", "HR", "MANAGER")
+with ap._lock, ap._con() as c:
+    c.execute("INSERT INTO mail_people(item, slot, name, role, source, addrs, idx, rcpt, ts, state) VALUES ('refused','VP','A B','x','','[]',0,'a@refused.test',?,'failed')", (time.time() - 9e5,))
+job("full3")
+got_("full3", "VP", "HR", "MANAGER")
+job("noli")
+got_("noli", "VP", "HR", "MANAGER", src="https://acme.test/team")
+job("formed", "applied", "the site confirmed it")
+job("maybe2", "hold", "Submit was clicked, no confirmation")
+job("mine", "hold", "Skipped by you: no")
+job("noverdict", "failed", "Models unavailable", NONE, "")
+job("talks", "applied", "ok", jid="jtalk")
+job("notfit", "hold", "x", json.dumps({"verdict": "rejected", "why": "Too technical", "votes": [{"model": "a", "score": 2, "why": "x"}]}))
+job("strange", owner="other@example.org")
+job("halfway")
+with ap._lock, ap._con() as c:
+    c.execute("INSERT INTO mail_apply VALUES ('halfway',1,'jobs@halfway.test','halfway.test',1,'','unknown')")
+    c.execute("INSERT INTO mail_run VALUES ('pz3', ?, 'first-1', 1, 'waiting', '', 0, 0, '', 0)", (ME,))
+keep_get, T_.get = T_.get, lambda j: {"stage": "tech"} if j == "jtalk" else {}
+v = ap.status(ME)
+ck(v["mail_run"]["left"] == 0 and v["mail_run"]["held"] == 1, "a letter in a paused search is not 'left', it is held", v["mail_run"])
+ck("Nothing is running" in v["idle"]["text"] and '3 job(s) wait in the search "project manager", it is paused' in v["idle"]["text"] and v["idle"]["search"] == "cp", "the page says why nothing happens, and which search to resume", v["idle"])
+p = MR.fill_plan(ME)
+names = {k: sorted(r["id"] for r in x) for k, x in p.items() if k != "busy"}
+ck(names == {"new": ["pz1", "pz2", "pz3", "stuckx"], "partly": ["half", "onlyg", "refused"], "sent": ["formed", "maybe2"], "again": ["noverdict"], "li": ["noli"], "tried": [], "left": ["halfway", "mine", "notfit", "talks"]}, "new, partly, form sent, LinkedIn only, and who is left alone", names)
+r_ = MR.fill(ME, dry=True)
+with ap._con() as c:
+    ck(r_["new"] == 4 and c.execute("SELECT COUNT(*) FROM mail_run").fetchone()[0] == 1, "the preview starts nothing", r_)
+ck(not MR.fill("other@example.org")["ok"], "nobody else")
+box[:] = []
+r_ = MR.fill(ME)
+ck(r_["letters"] == 7 and MR.fill(ME, dry=True)["new"] == 0 and MR.fill(ME, dry=True)["busy"] == 8, "a second press adds nothing twice", (r_, MR.fill(ME, dry=True)))
+ck(ap.status(ME)["mail_run"]["left"] == 7 and ap.status(ME)["idle"] == {}, "now they can go out, also from the paused search", ap.status(ME)["mail_run"])
+from app import people_search as PS_  # noqa: E402
+PS_._set_off("the search is down")
+with ap._lock, ap._con() as c:
+    ck(LI.take(c, "twin", [ME], time.time()) == {}, "the search is down: the LinkedIn jobs wait")
+PS_._set_off("")
+ran = []
+for _ in range(12):
+    it, _w2 = step()
+    if not it:
+        break
+    ran.append((it["id"], it.get("phase"), bool(it.get("people_only"))))
+    if it.get("people_only"):
+        LI.finish("twin", it["id"])
+        continue
+    ck(it["phase"] == "mail" and bool(it.get("his")) == (it["id"] in ("half", "onlyg", "refused")), "%s: letters only, no form; a pressed Submit still counts for a job that had no mail" % it["id"])
+    w.letters(it)
+ck(ran[0] == ("noli", "mail", True) and sorted(x[0] for x in ran[1:]) == ["half", "onlyg", "pz1", "pz2", "pz3", "refused", "stuckx"], "each once, the paused search too", ran)
+to = [str(m["To"]) for m in box]
+ck("jobs@pz1.test, info@pz1.test" in to and "eva.example@pz1.test" in to and "jobs@half.test, info@half.test" not in to and "ina.sample@half.test" in to and "eva.example@half.test" not in to and "eva.example@refused.test" in to, "the company once, and only the people who were missing", to)
+ck(ap.item_owner("pz1")["state"] == "qualified" and ap.item_owner("onlyg")["state"] == "applied" and not any("formed" in x or "maybe2" in x for x in to), "the job keeps its state, and the submitted forms wait for his second yes")
+r_ = MR.fill(ME, dry=True)
+ck((r_["new"], r_["partly"]) == (0, 0) and r_["tried"] >= 1 and r_["sent"] == 2 and r_["li"] == 0, "pressed again in the same week: nobody is searched for twice", r_)
+keep_, w._pressed_submit, n_ = w._pressed_submit, lambda i: i in ("formed", "maybe2"), len(box)
+ck(MR.fill(ME, sent=True)["letters"] == 2, "his second yes")
+for _ in range(2):
+    it, _w2 = step()
+    ck(it.get("his") is True, "%s: his yes counts for a pressed Submit" % it.get("id"))
+    w.letters(it)
+ck(sum("jobs@" in str(m["To"]) for m in box[n_:]) == 2 and ap.item_owner("formed")["state"] == "applied", "their companies got the emails", [str(m["To"]) for m in box[n_:]])
+w._pressed_submit = keep_
+job("again2")
+with ap._lock, ap._con() as c:
+    c.execute("INSERT INTO mail_run VALUES ('again2', ?, 'all-1', 1, 'done', '', 0, 1, 'no address found, the web search did not answer', ?)", (ME, time.time()))
+ck(MR.fill(ME, dry=True)["new"] == 1, "a search that did not answer is not a try")
+MR.fill(ME)
+with ap._lock, ap._con() as c:
+    c.execute("INSERT OR REPLACE INTO li_search VALUES ('noli', ?, 1, 'waiting', '', 0, '')", (ME,))
+ck(MR.stop(ME)["stopped"] == 2 and not step()[0], "his Stop ends it")
+T_.get = keep_get
+with ap._lock, ap._con() as c:
+    c.execute("DELETE FROM items")
+    c.execute("DELETE FROM campaigns WHERE id='cp'")
+job9("ord1")
+mailed("ord1x")
+with ap._lock, ap._con() as c:
+    c.execute("INSERT INTO mail_apply VALUES ('ord1', ?, 'jobs@ord1.test', 'ord1.test', 1, 'o', 'sent')", (time.time(),))
+    c.execute("INSERT INTO mail_people(item, slot, name, role, source, addrs, idx, rcpt, ts, state, msg_id, why, sign) VALUES ('ord1','VP','Eva Example','Head','x','[]',0,'eva.example@ord1.test',?,'sent','','','{}')", (time.time(),))
+
 print("[6] no letter for a job that is not qualified NOW")
 bad_ = json.dumps({"verdict": "rejected", "why": "Too technical", "votes": [{"model": "a", "score": 2, "why": "Too technical"}]})
 for i_, sc_, st_, word in (("tech", bad_, "qualified", "not qualified (Too technical"), ("dis", NONE, "hold", "not qualified"), ("unscored", "", "qualified", "no verdict yet"), ("rejd", GOOD, "rejected", "is rejected")):
@@ -297,7 +410,7 @@ with ap._con() as c:
 ck(len(box) == n_, "a letter that comes back after the job was rejected is not tried again")
 
 sc = open(os.path.join(ROOT, "frontend", "src", "pages", "Scout.jsx"), encoding="utf-8").read()
-ck(all(x in sc for x in (">Restart alt email</button>", ">Stop the letters</button>", "<Letters d={d} />", "/api/autopilot/alt-email/preview")), "the button, the stop and the list are on the page")
+ck(all(x in sc for x in (">Restart alt email</button>", ">Send all missing emails</button>", "missing-preview", "s.idle.text", ">Stop the letters</button>", "<Letters d={d} />", "/api/autopilot/alt-email/preview")), "the button, the stop and the list are on the page")
 ws = open(os.path.join(ROOT, "agent", "autopilot_worker.py"), encoding="utf-8").read()
 ck('"note": "letters"' in ws and ws.index('item.get("phase") == "mail":\n                letters(item)') < ws.index("one(item, profile)\n"), "the worker says it can, and never opens a form for it")
 print("test_mailrun: " + ("ALL OK" if not FAILS else "%d FAILED: %s" % (len(FAILS), FAILS)))

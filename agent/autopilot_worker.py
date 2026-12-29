@@ -1807,6 +1807,10 @@ def by_email(it: dict, state: str, why: str, jd: str, target: str = "", find=Non
         if not r.get("ok"):
             return no(r.get("why", "no answer from jobhw.org"))
         to = ", ".join(r.get("to") or got["to"])
+        if r.get("yours"):                               # "I send it myself" (mailconnect.py): written, nothing left. After a form it changes nothing about the form
+            if state != "nothing":
+                return state, "%s The letters are written: open the job and press Send in your own email" % why
+            return "ready", "The letters are written. Open the job on jobhw.org, Job Scout, and press Send in your own email"
         if got.get("guessed"):
             return "emailed", "Emailed to %s (guessed from the company's website, delivery not confirmed). The form: %s" % (to, why[:160])
         return "applied", "Sent by email to %s, the address in the posting (Gmail took it, id %s)" % (to, r.get("id", ""))
@@ -1818,9 +1822,9 @@ def by_email(it: dict, state: str, why: str, jd: str, target: str = "", find=Non
 
 def letters_news(item: dict, state: str, why: str, mails) -> str:
     """PURE. One message per job: to whom its letters went."""
-    out = [m for m in mails or [] if isinstance(m, dict) and m.get("state") == "sent"]
+    out = [m for m in mails or [] if isinstance(m, dict) and m.get("state") == ("yours" if state == "ready" else "sent")]
     who = ["- %s%s" % (("%s, " % m["name"]) if m.get("name") else "", m.get("to", "")) for m in out]
-    return "%s: %s - %s\n%s" % ("SENT BY EMAIL" if state == "applied" else "EMAILED", item.get("title", ""), item.get("company", ""),
+    return "%s: %s - %s\n%s" % ("SENT BY EMAIL" if state == "applied" else "READY, YOU PRESS SEND" if state == "ready" else "EMAILED", item.get("title", ""), item.get("company", ""),
                                "\n".join(who + ["The form comes later." if item.get("state") == "qualified" and state != "applied" else ""]).strip() if who else why)
 
 
@@ -1847,7 +1851,7 @@ def letters(item: dict, post=None) -> str:
     except Exception as e:
         st, why = "nothing", type(e).__name__
     got = (post or call_quiet)("/api/autopilot/worker/mail-done", {"worker": NAME, "item": item["id"], "state": st, "why": why}) or {}
-    if st in ("emailed", "applied"):                         # 29 Dec 2026, "I see emails going out but no messages on telegram": the letters moved before the form on 27 Dec, the message stayed with the form
+    if st in ("emailed", "applied", "ready"):                         # 29 Dec 2026, "I see emails going out but no messages on telegram": the letters moved before the form on 27 Dec, the message stayed with the form
         try:
             tell(letters_news(item, st, why, got.get("mails")))
         except Exception as e:                               # the mails are out: a message that fails changes nothing

@@ -295,6 +295,9 @@ def take(c, worker: str, owners, now: float) -> dict:
     from . import autopilot as AP
     _table(c)
     c.execute("UPDATE li_search SET state='done', result='the worker stopped, please press again' WHERE state='running' AND lease<?", (now,))
+    from . import people_search as PS
+    if PS.off(c, now):                                     # the search is down: they wait, instead of "nobody could be proven" for all of them
+        return {}
     mine = None if owners is None else [str(o).lower() for o in owners]
     r = next((r for r in c.execute("SELECT s.item, i.owner FROM li_search s JOIN items i ON i.id=s.item WHERE s.state='waiting' AND i.state<>'working' ORDER BY s.ts").fetchall() if AP.full(r["owner"]) and (mine is None or r["owner"].lower() in mine)), None)
     if not r:

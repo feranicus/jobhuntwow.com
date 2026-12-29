@@ -59,7 +59,7 @@ def safe_fetch(url: str) -> str:
 
 
 def plain(page: str) -> str:
-    return " ".join(html.unescape(re.sub(r"<[^>]+>", " ", re.sub(r"(?is)<(script|style)\b.*?</\1>", " ", str(page or "")))).split())
+    return " ".join(html.unescape(re.sub(r"<[^>]+>", " ", re.sub(r"(?is)<(script|style)\b.*?</\1[^>]*>", " ", str(page or "")))).split())
 
 
 def same(a: str, b: str) -> bool:

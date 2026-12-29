@@ -154,6 +154,25 @@ r = w.by_email(IT, "stuck", "s", "jd", find=lambda *a: {"to": ["jobs@acme.test"]
 ck(r[0] == "emailed", "a fault in the search costs nothing")
 sc = open(os.path.join(ROOT, "frontend", "src", "pages", "Scout.jsx"), encoding="utf-8").read()
 ck("<Mails list={r.alt_email.mails}" in sc and "<Mails list={d.mails} full" in sc, "both screens show them")
+print("[8] the reader of the mailbox really reaches the bounce (29 Dec 2026: tracker.recent() did not exist, every pass stopped before the first mail)")
+import base64  # noqa: E402
+from app import gmail_read as GR, mailwatch as MW  # noqa: E402
+job("w8")
+MA.send(ap.item_owner("w8"), ["jobs@bounce.test"], True, name="Me", mail=mail, docs=docs)
+MA.send_people(ap.item_owner("w8"), [P("VP", "Vera Probe", "VP Delivery", "vera.probe@bounce.test"), P("HR", "Udo Voll", "Head of People", "udo.voll@bounce.test")], {}, name="Me", mail=mail, docs=docs)
+GR.BOXES = [ME]
+
+
+def came(i, who, words):
+    page = base64.urlsafe_b64encode(("<p>Your message to %s %s</p>" % (who, words)).encode()).decode()
+    return {"id": i, "threadId": i, "internalDate": str(int(time.time() * 1000)), "payload": {"mimeType": "multipart/report", "headers": [{"name": "From", "value": "postmaster@bounce.test"}, {"name": "Subject", "value": "Undeliverable: Application"}],
+                                                                                           "parts": [{"mimeType": "text/html", "body": {"data": page}}]}}
+
+
+inbox = {"b1": came("b1", "vera.probe@bounce.test", "couldn't be delivered."), "b2": came("b2", "udo.voll@bounce.test", "failed: the recipient's mailbox is full")}
+out = MW.run_once(fetch=lambda u, headers=None, params=None, timeout=0: (200, {"messages": [{"id": k} for k in inbox]} if u.endswith("/messages") else inbox[u.rsplit("/", 1)[1]]), tell=lambda *a: None)
+ck(out["read"] == 2 and out.get("bounced") == 1 and st("w8")["email2VP"] == "bounced", "a mail that came back is counted, through the real reader", (out, st("w8")))
+ck(st("w8")["email2HR"] == "sent", "a full mailbox is not a wrong address", st("w8"))
 
 print("\n%s" % ("ALL OK" if not FAILS else "FAILED: %d\n  - %s" % (len(FAILS), "\n  - ".join(FAILS))))
 sys.exit(1 if FAILS else 0)

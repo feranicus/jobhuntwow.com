@@ -81,6 +81,44 @@ function Vault() {
     </div>);
 }
 
+// CONNECT MY EMAIL (29 Dec 2026, backend/app/mailconnect.py): Google or Microsoft ask the person, we never see a password, and the site may only SEND.
+function MyEmail() {
+  const [m, setM] = useState(null);
+  const [msg, setMsg] = useState("");
+  const load = () => getJSON("/api/mail").then(setM).catch(() => setM({}));
+  useEffect(() => {
+    load();
+    const q = new URLSearchParams(window.location.search).get("mail");
+    if (q) { setMsg(q === "ok" ? "Connected. Press \"Send me a test\" to see that it works." : q.slice(0, 300)); window.history.replaceState({}, "", "/connections"); }
+  }, []);
+  const go = async (path, after) => {
+    setMsg("");
+    try {
+      const r = await postJSON("/api/mail/" + path, {});
+      if (r && r.url && /^https:\/\/(accounts\.google\.com|login\.microsoftonline\.com)\//.test(text(r.url))) { window.location.assign(text(r.url)); return; }
+      setMsg(r && r.ok ? after : text(r && (r.why || r.detail)) || "it did not work"); load();
+    } catch (e) { setMsg(text(e && e.message) || "it did not work"); }
+  };
+  const p = text(m && m.provider), on = p && text(m.state) === "on";
+  const who = p === "google" ? "Gmail" : p === "microsoft" ? "Outlook" : "";
+  return (
+    <div className="card" style={{ gridColumn: "1 / -1" }}>
+      <h3>📧 My email <span className={"pill " + (m && (on || text(m.fixed)) ? "on" : "off")}>{!m ? "loading" : text(m.fixed) || (on ? (p === "self" ? "I send it myself" : text(m.address)) : p ? "connect again" : "not connected")}</span></h3>
+      <p>Before Electronic fills out a form, it writes to the company: to its general address and to up to three people there (head of the department, HR, hiring manager), each with your resume and cover letter. These emails leave from <b>your own</b> mailbox, so the answers come to you.</p>
+      {m && text(m.fixed) && <p>Your letters leave from <b>{text(m.fixed)}</b> through the company's own Google Workspace. Nothing to do here.</p>}
+      {m && p && !on && <p style={{ color: "#b45309" }}>{text(m.why)}. No letters go out until you connect again.</p>}
+      {m && !text(m.fixed) && <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+        <button className="btn sm" disabled={!m.google} title={m.google ? "" : "not switched on yet"} onClick={() => go("connect/google", "")}>Connect Gmail{m.google ? "" : " (soon)"}</button>
+        <button className="btn sm" disabled={!m.microsoft} title={m.microsoft ? "" : "not switched on yet"} onClick={() => go("connect/microsoft", "")}>Connect Outlook{m.microsoft ? "" : " (soon)"}</button>
+        <button className="btn sm ghost" onClick={() => go("connect/self", "Done. Electronic writes the letters, you find them in each job on Job Scout and press Send yourself.")}>Proton or another mailbox: I send it myself</button>
+        {on && who && <button className="btn sm ghost" onClick={() => go("test", "A test email is on its way to " + text(m.address))}>Send me a test</button>}
+        {p && <button className="btn sm ghost" onClick={() => { if (window.confirm("Disconnect this mailbox? No more letters go out from it.")) go("disconnect", "Disconnected. The permission is deleted."); }}>Disconnect</button>}
+      </div>}
+      {msg && <p><b>{msg}</b></p>}
+      <p className="page-sub">You never type your password here. jobhw.org may only send: it can not read, change or delete your mail.{m && Number(m.jobs_a_day) > 0 ? ` Per day: letters for up to ${Number(m.jobs_a_day)} jobs, up to ${Number(m.mails_a_day)} emails.` : ""} <a href="/privacy">What we do with it</a></p>
+    </div>);
+}
+
 export default function Connections() {
   const [c, setC] = useState({});
   const [li, setLi] = useState("");
@@ -100,6 +138,7 @@ export default function Connections() {
       <h1 className="page-h">Connections</h1>
       <p className="page-sub">What Electronic is connected to, read live from each service. Secrets stay on the server.</p>
       <div className="cards" style={{gridTemplateColumns:"repeat(auto-fit,minmax(280px,1fr))"}}>
+        <MyEmail />
         <div className="card">
           <h3>🤖 Electronic's AI models <Pill s={c.electronic} /></h3>
           <p>{text(c?.electronic?.detail)}</p>

@@ -84,7 +84,7 @@ Nine services, measured with `yaml.safe_load`:
 
 ## 2. The website (`backend/app`, FastAPI + `frontend/`, React/Vite)
 
-### 2.1 Backend modules - 61 files (`ls backend/app/*.py`), first docstring line each
+### 2.1 Backend modules (`ls backend/app/*.py`; line counts of 14 Dec 2026)
 
 | module | lines | role |
 |---|---|---|
@@ -122,9 +122,38 @@ Nine services, measured with `yaml.safe_load`:
 | `perseus_client.py` | 2048 | the estate's shield client (copied file, stdlib only) |
 | `store.py`, `settings.py` | 49 / 24 | small JSON store, settings |
 
+### 2.1b The other backend modules (29 Dec 2026, first sentence of each file)
+
+| module | role |
+|---|---|
+| `approach.py` | the letter opens with the employer's most important task and one case of his for it |
+| `baseline.py` | HIS BASELINE RESUME, for EVERY job. |
+| `botcheck.py` | every hour: errors of the Telegram bot, new failed forms, and is anything going out? |
+| `countryfix.py` | "WRONG COUNTRY RESUME": he says which country a job is in, and the papers follow. |
+| `coverguard.py` | code takes out of a letter what speaks against him |
+| `doclang.py` | THE DOCUMENT'S LANGUAGE AND ITS FIXED WORDING. |
+| `engagement.py` | WHAT KIND OF ENGAGEMENT IS THIS JOB? |
+| `firsthand.py` | A LETTER SPEAKS AS "I", FROM THE RIGHT HOME. |
+| `lessons.py` | Electronic LEARNS from every job he rejects, with his reason. |
+| `linkedin.py` | WHO CAN OPEN THE DOOR: for every open application the people he already knows at that company, and the people who are responsible for the job, each with a finished person |
+| `mailconnect.py` | "Connect my email": Gmail and Outlook of any user (send only), or "I send it myself"; `docs/EMAIL_CONNECT.md` |
+| `lowpay.py` | his reject rules: low-pay countries, consultants, hybrid, languages he does not speak, France |
+| `members.py` | FULL MEMBERS: named people who get every feature the main account has, each with THEIR OWN things. |
+| `names.py` | a web address that is gone is never printed in a document |
+| `network.py` | his LinkedIn contacts (his export) at the company of a job, with texts to copy |
+| `rebuild.py` | every unsent Pipeline card whose documents are OLD is rebuilt, in place, on jobhw.org itself. |
+| `samejob.py` | is this the job he already has? words first, Jev when they are not sure |
+| `ship_log.py` | the log of a release step that ran on GitHub, sent to the owner as a file (email + Telegram). |
+| `truth.py` | WHAT THE PAPERS CLAIM STANDS IN HIS OWN FACTS, AND THEY ARE CLEAN TEXT. |
+| `vault.py` | THE CREDENTIAL VAULT - ATS accounts only. |
+| `vault_routes.py` | The vault's doors (backend/app/vault.py holds the rules). |
+| `wanted.py` | the roles he asked for by name (presales, director ...) |
+| `whyno.py` | ONCE A DAY: WHY DID HE REJECT THESE JOBS, AND WHICH NEW ONES ARE THE SAME? |
+| `works.py` | which applications brought interviews; those go first |
+
 ### 2.2 The route table
 
-Measured with `authz_audit.iter_api_routes(main.app)` -> **160 routes** (28 Dec 2026) (`/api/*`, `/v1/*`, `/novnc/*`).
+Measured with `authz_audit.iter_api_routes(main.app)` -> **177 routes** (29 Dec 2026) (`/api/*`, `/v1/*`, `/novnc/*`).
 `authz_audit.PUBLIC_OK` names the 7 public ones; every other route answers 401 to an anonymous caller
 (the `authz` phase of `python ship.py --test`, "every non-public route refuses an anonymous caller").
 
@@ -142,10 +171,11 @@ Measured with `authz_audit.iter_api_routes(main.app)` -> **160 routes** (28 Dec 
 | | `GET|POST /api/autopilot/worker/learned` | worker token (scoped) |
 | Electronic (user) | `GET /api/autopilot/status`, `POST /start`, `/rescore`, `/campaign/{campaign}/{action}`, `/baseline/{campaign}`, `GET /item/{id}`, `POST /item/{id}/letters` (Send alt emails), `/item/{id}/country` (Wrong country resume), `POST /item/{id}/skip`, `/item/{id}/handoff`, `/item/{id}/handoff/{outcome}` | session (owner-scoped) |
 | Electronic (his account only) | `GET /api/autopilot/logs/{kind}`, `POST /api/autopilot/route`, `POST|GET /api/autopilot/restart` | session + `autopilot.is_main` checked in the handler |
-| worker API | `claim`, `heartbeat`, `report`, `qualify`, `tailor`, `attach`, `artifact/{item}/{filename}`, `resolve`, `pause`, `requeue`, `confirm`, `kit`, `skip-by-text`, `gone`, `fresh-docs` | worker token (`require_worker` -> identity `main` or `slotN`; items scoped by `_ap_scoped`) |
-| worker API, his token only: the letters (27 Dec 2026) | `worker/email`, `email-people`, `people-search`, `people-cache`, `people-done`, `mail-done` | `_main_worker_only` |
+| worker API | `claim`, `heartbeat`, `report`, `qualify`, `tailor`, `attach`, `artifact/{item}/{filename}`, `resolve`, `pause`, `requeue`, `confirm`, `kit`, `skip-by-text`, `gone`, `fresh-docs`, `consent`, `send-repaired`, `reject-by-text`, `applied-by-text` | worker token (`require_worker` -> identity `main` or `slotN`; items scoped by `_ap_scoped`) |
+| worker API, his token only: the letters (27 Dec 2026) | `worker/email`, `email-people`, `people-search`, `people-cache`, `people-done`, `employer`, `mail-done` | `_main_worker_only` |
 | Electronic chat, two windows | `POST /api/electronic-chat/bot/sync`, `GET .../bot/file/{fid}` (his worker only), `POST .../worker/say` (scoped); `GET .../unread`, `GET .../file/{fid}`, `POST .../upload` (session) | see left |
-| worker API, his token only | `worker/logs`, `worker/baseline`, `worker/answers`, `worker/home`, `pool/desired`, `pool/wiped`, `pool/restarted` | `_main_worker_only` |
+| worker API, his token only | `worker/logs`, `worker/baseline`, `worker/account-baseline`, `worker/answers`, `worker/home`, `pool/desired`, `pool/wiped`, `pool/restarted` | `_main_worker_only` |
+| my email | `GET /api/mail`, `POST /api/mail/connect/{provider}`, `GET /api/mail/callback/{provider}`, `POST /api/mail/disconnect`, `/test`, `/i-sent-it` | session |
 | admin | `GET /api/security/overview`, `GET /api/admin/users`, `/api/admin/users/{email}`, `/api/admin/users/{email}/artifacts/{job_id}/{filename}` | `require_admin` |
 | other | `GET /api/visitors` (session), `POST /api/apply` (session), `GET /novnc/{path}` (session; his browser or his slot's) | |
 | LLM proxy | `GET /v1/models`, `POST /v1/chat/completions`, `POST /v1/systemone` | agent proxy token (`proxy._check_auth`) or slot-derived token; charged to the caller |
@@ -215,10 +245,10 @@ Measured with `authz_audit.iter_api_routes(main.app)` -> **160 routes** (28 Dec 
 
 ### 4.2b The letters (26-27 Dec 2026)
 
-- `mailapply.py`: from his Gmail mailbox, his account only; up to 4 letters a job (jobs@/info@ or the posting's address, VP or Head, HR, manager); `AUTOPILOT_EMAIL_DAY_MAX` 1900 mails in 24 h.
+- `mailapply.py`: from the account's own Gmail mailbox (main account and members); up to 4 letters a job (jobs@/info@ or the posting's address, VP or Head, HR, manager); `AUTOPILOT_EMAIL_DAY_MAX` 1900 mails in 24 h.
 - `mailrun.py`: the queue (`mail_run` in `autopilot.sqlite`), one job at a time, `GAP_S` 15 s apart; `autopilot.may_mail()` is asked before every letter.
 - `flows/people_graph.py`: a second LangGraph, `remembered -> own_pages -> web -> prove -> (web again, `JHW_PEOPLE_ROUNDS` 3) -> classic -> address`. A model is not a proof.
-- `people_search.py`: DigitalOcean's `web_search` tool (Exa), $10 per 1,000 searches, `JHW_PEOPLE_DAILY_SEARCHES` 1000, 30 days of memory per company, country and field.
+- `people_search.py`: DigitalOcean's `web_search` tool (Exa), $10 per 1,000 searches, `JHW_PEOPLE_DAILY_SEARCHES` 1400, 30 days of memory per company, country and field.
 
 ### 4.3 The apply engine (`agent/agent.py` -> drivers), routing order (read from `agent.py` around lines 545-760)
 
@@ -297,6 +327,74 @@ web onboarding / chat answer -> profiles.learn (source 'onboarding' / 'web')
 
 ---
 
+### 4.10 The company, its people and LinkedIn (28-29 Dec 2026)
+
+- `flows/employer_mail.py`: the website and address of the company. Order: the posting's own address, the applicant system's record, a link on the posting, a guess proven by the text of the site, then ONE Exa.ai search (`by_search`, kind `site`). `uncover` looks for the employer behind an agency. No proof, no mail.
+- `backend/app/resolve.py::true_employer`: the employer out of "X at Deepgram - Jobicy". `BOARD_NAME`: a job board is never the employer.
+- `mailrun.fill` (button "Send all missing emails", `POST /api/autopilot/alt-email/missing-preview|missing-start|missing-start-all`): jobs without emails or with a part of them, in any search, also paused; LinkedIn people too. `mailrun.idle`: the sentence that says why nothing runs.
+- `mailrun.again`: jobs without an address have one more turn; `mailrun.employer`: the name an agency had hidden.
+- `backend/app/linkedin.py` + `network.py`: people he knows at the company and the proven people, each with a finished message. HE presses Send; nothing signs in to LinkedIn to write. One person once in 21 days.
+- `backend/app/members.py`: who has letters, home address and LinkedIn: the main account and the named members, each from their own mailbox after a yes. Everybody else: letters after they connected a mailbox.
+- `backend/app/mailconnect.py`: any user connects Gmail or Outlook (send only, the permission encrypted), or chooses "I send it myself". `members.route(owner)` decides the road, never the From line. 100 mails a day per mailbox, 10 jobs with letters per user, 100 for all connected users.
+- `backend/app/samejob.py` (Jev: the same job?) and `lowpay.py` (languages, France, low pay; Jev: is the language needed?) run before scoring.
+
+### 4.11 The files of the engine (`agent/flows/*.py`, `agent/*.py`; first sentence of each file not named above)
+
+| module | role |
+|---|---|
+| `answer_ladder.py` | Answer ladder for closed-list and short-text ATS questions. |
+| `answerbook.py` | THE ANSWER BOOK: a question his file has no line for is ANSWERED FROM HIS DOCUMENTS, not sent to his phone. |
+| `ashby.py` | ASHBY — deterministic driver for jobs.ashbyhq.com. |
+| `ashby_form.py` | THE WHOLE ASHBY FORM, QUESTION BY QUESTION. |
+| `autofill.py` | Generic ATS autofill — the 'password-manager' engine, done ours + open. |
+| `bench.py` | EVERY FORM THAT ONCE BEAT US IS FILLED AGAIN BEFORE A RELEASE. |
+| `canary.py` | one line per application, and a comparison of kept browser sessions with new ones |
+| `conduct.py` | CONDUCT — how this engine behaves TOWARD a target site, and when it must stop and hand over. |
+| `converse.py` | A REAL CONVERSATION WITH CLEAR ACTIONS — not a password prompt with nowhere to go. |
+| `deepdom.py` | ONE home for reading a page that is built from web components. |
+| `easyapply.py` | Deterministic LinkedIn EASY APPLY — built from a REAL codegen recording (agent/recordings/easyapply.py). |
+| `employer_mail.py` | WHERE CAN THIS EMPLOYER BE WRITTEN TO?. |
+| `episodes.py` | ONE FAILED RUN, ONE RECORD, WITH ITS KIND DECIDED BY CODE. |
+| `failures.py` | THE FAILED APPLICATIONS IN ONE FILE. |
+| `formagent.py` | THE FORM AGENT: NVIDIA Nemotron 3.5 Super VL looks at the page ONCE and plans every field still open on it. |
+| `gone.py` | IS THERE A JOB BEHIND THIS LINK AT ALL? |
+| `google_in.py` | "SIGN IN WITH GOOGLE" WITH THE SESSION HE OPENED HIMSELF. |
+| `greenhouse.py` | GREENHOUSE — written from two REAL human recordings, not from guesses. |
+| `icims.py` | Deterministic iCIMS apply — built from a REAL codegen recording (agent/recordings/icims.py, Atlassian). |
+| `improve.py` | THE SELF-IMPROVEMENT LEDGER. |
+| `known.py` | WHAT HE HAS ALREADY TOLD US, ANSWERED BY CODE. |
+| `learned.py` | LEARNED ANSWERS — what the human told us once, reused forever. |
+| `learnsync.py` | LEARN ONCE, KNOW EVERYWHERE. |
+| `linkedin.py` | Deterministic LinkedIn navigation + login via Playwright (connect to the running Chrome over CDP). |
+| `linkedin_search.py` | Deterministic LinkedIn job SEARCH — built from a REAL Playwright codegen recording (agent/recordings/linkedin_search.py), not from guesses. |
+| `llm_driver.py` | Server-side text-DOM LLM driver — 'page-agent, but ours' (no CDN, no screenshots, no vision). |
+| `memory.py` | MEMORY — one SQLite database: the audit trail, and everything the engine learns from it. |
+| `onefile.py` | ONE UPLOAD BOX = ONE FILE WITH BOTH. |
+| `page_agent.py` | Alibaba page-agent integration — https://github.com/alibaba/page-agent |
+| `people_graph.py` | FIND THE PEOPLE, PROVE THEM, TRY AGAIN. |
+| `people_mail.py` | WHO DECIDES THERE? |
+| `people_text.py` | the JSON object of a model's answer, with or without words around it. |
+| `phenom.py` | deterministic helpers for Phenom People career sites (see skills/ats-phenom). |
+| `probe.py` | Ground-truth DOM inspector — connect to the sandbox Chrome over CDP and dump the REAL form fields, buttons, and data-automation-ids of whatever ATS page is currently open |
+| `question_class.py` | Classify ATS screening questions by TEXT, not by control name or employer. |
+| `quickfill.py` | A PLAIN FORM IS FILLED IN SECONDS, WITHOUT A MODEL. |
+| `recorder.py` | RECORD THE FORM OF A FAILED JOB WITH PLAYWRIGHT. |
+| `session_keep.py` | THE BROWSER REMEMBERS ITS SESSIONS. |
+| `speaker.py` | THE FOURTH MODEL — the one that talks to the candidate, and only that. |
+| `stagehand.py` | AI fallback layer of the apply stack — thin client for the Stagehand sidecar. |
+| `tabs.py` | ONE JOB, ONE TAB. |
+| `testbrowser.py` | ONE home for "how does a DOM self-test get a browser", and why it must not be the one you watch. |
+| `workday.py` | Deterministic Workday driver — built on VERIFIED research (see agent/RESEARCH_ATS_AUTOMATION.md). |
+| `workday_gevernova.py` | GE Vernova Workday adapter — DETERMINISTIC, built from the real recording (recordings/workday_gevernova.py). |
+| `workday_questions.py` | Application-question fill for Workday (dates, salary). |
+| `workday_smart.py` | Workday Application Questions — smart fill for ANY tenant. |
+| `workday_upload.py` | hands-off resume upload for Workday apply flows. |
+| `workday_wd.py` | Workday adapter (see userdata/skills/ats-workday/SKILL.md). |
+| `apply_all.py` | ONE command, every job. |
+| `gitops.py` | GIT AS A SECOND SOURCE OF TRUTH — and a guard so it can never leak the candidate. |
+| `pool_agent.py` | THE STANDBY POOL'S HOST AGENT - runs ON THE TWIN (systemd timer, every 30 s), never in a container. |
+| `scrape_job.py` | Scrape a LinkedIn job posting by ID, using the candidate's real logged-in session. |
+
 ## 5. Models
 
 | what | value | source |
@@ -316,12 +414,12 @@ web onboarding / chat answer -> profiles.learn (source 'onboarding' / 'web')
 - Breaker: a 401/402/403/404 pauses Jev for `JEV_BREAK_S` 3600 s, `evt=jev_refused`.
 - Price: `$0.042` per million input tokens, output free; key prefix `jev` / `typesafe-jev` (`llm_events.py`).
 - The engine reaches it only through `jobhw.org/v1/systemone` (token required, metered) (`proxy.py::systemone`).
-- Uses: qualifier vote (`qualify.py`), intents routing (`flows/intents.py`), PlayJev placement (`@filed/playjev 0.1.0` in `agent/stagehand-svc/package.json`), next-step policy (`flows/jevstep.py`, from browser-use/jev-ultrafast, MIT).
+- Uses: the same job? (`samejob.py`), a language he does not speak needed? (`qualify.py`, `lowpay.py`), qualifier vote (`qualify.py`), intents routing (`flows/intents.py`), PlayJev placement (`@filed/playjev 0.1.0` in `agent/stagehand-svc/package.json`), next-step policy (`flows/jevstep.py`, from browser-use/jev-ultrafast, MIT).
 
 ### 5.2 The wallet (`llm_meter.py`)
 
 - Gated BEFORE the call, recorded after, at four chokepoints: `llm.chat`, `llm.complete`, `qwen.chat_stream`, `proxy.chat_completions` (`tests/test_security_console.py`).
-- Caps (code defaults): `JHW_DAILY_USD` 34.00 global (his `JHW_AUTOPILOT_DAILY_USD` 10.00; a pool user's Electronic work `JHW_ELECTRONIC_DAILY_USD` 5.00 and 450 calls/h); `JHW_USER_DAILY_USD` 0.75 per user; `JHW_USER_CALLS_PER_HOUR` 120; his account and the twin's proxy calls `JHW_AUTOPILOT_CALLS_PER_HOUR` 1500 and the whole $10; the people search has its own purse `JHW_PEOPLE_DAILY_USD` 14.00; unknown tokens charged `JHW_UNKNOWN_CALL_USD` 0.01 and marked `estimated`.
+- Caps (code defaults): `JHW_DAILY_USD` 40.00 global (his `JHW_AUTOPILOT_DAILY_USD` 20.00; companies and people `JHW_PEOPLE_DAILY_USD` 20.00; a pool user's Electronic work `JHW_ELECTRONIC_DAILY_USD` 5.00 and 450 calls/h); `JHW_USER_DAILY_USD` 0.75 per user; `JHW_USER_CALLS_PER_HOUR` 120; his account and the twin's proxy calls `JHW_AUTOPILOT_CALLS_PER_HOUR` 1500 and the whole $10; the people search has its own purse `JHW_PEOPLE_DAILY_USD` 14.00; unknown tokens charged `JHW_UNKNOWN_CALL_USD` 0.01 and marked `estimated`.
 - Fails OPEN on a storage fault, CLOSED on the budget; a refusal is 429 + `Retry-After`, `evt=llm_budget_refused`.
 - `spend_watch.py`: our ledger says who, DO's balance says whether; median baseline excluding today; a model seen for the first time today is itself a finding.
 

@@ -73,9 +73,14 @@ def answers(owner) -> dict:
 # ------------------------------------------------------------------------------------------ the mailbox
 def mailbox(owner) -> str:
     """The address an account's mails leave from. A member's own address, only inside the domain the delegation is for."""
-    from . import mailapply as MA
-    if not member(owner):
+    from . import autopilot as AP, mailapply as MA, mailconnect as MC
+    if AP.is_main(owner) or not _o(owner):
         return MA.sender()
+    b = MC.of(owner)
+    if b:
+        return b["address"]                                  # the mailbox this person connected (29 Dec 2026)
+    if not member(owner):
+        return ""
     return _o(owner) if MA.sender() and _o(owner).split("@")[1] == _o(MA.sender()).split("@")[-1] else ""
 
 
@@ -84,8 +89,12 @@ def mail_off(owner) -> str:
     from . import autopilot as AP
     if AP.is_main(owner):
         return ""
+    from . import mailconnect as MC
+    b = MC.of(owner)
+    if b:                                                    # connecting it WAS the yes
+        return "" if b["state"] == "on" else "your email connection ended (%s). Connect again: Connections, My email" % b["why"]
     if not member(owner):
-        return "emails go out from the owner's own mailbox, and this account has none here"
+        return "you have not connected your email yet: Connections, My email"
     box = mailbox(owner)
     if not box:
         return "%s is not a mailbox of our domain" % _o(owner)
@@ -96,8 +105,24 @@ def mail_off(owner) -> str:
     return "" if s.get("ok", True) or time.time() - s["ts"] > REFUSED_S else s["why"]
 
 
+def route(owner) -> str:
+    """How this ACCOUNT's letters leave: workspace (the company's service account) / google / microsoft / self. Decided by the account, never by the From line."""
+    from . import autopilot as AP, mailconnect as MC
+    if AP.is_main(owner):
+        return "workspace"
+    b = MC.of(owner)
+    return b["provider"] if b else "workspace" if member(owner) else ""
+
+
+def own_box(owner) -> bool:
+    """Counts and answers of this account are its own, not the main account's."""
+    from . import autopilot as AP
+    return bool(_o(owner)) and not AP.is_main(owner) and (member(owner) or bool(mailbox(owner)))
+
+
 def read_on(owner) -> bool:
-    return member(owner) and bool(mailbox(owner)) and answers(owner).get("mail_consent") == YES_READ
+    from . import mailconnect as MC
+    return member(owner) and not MC.of(owner) and bool(mailbox(owner)) and answers(owner).get("mail_consent") == YES_READ
 
 
 def read_boxes() -> list:

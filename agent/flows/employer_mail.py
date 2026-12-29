@@ -65,7 +65,7 @@ manager management position positions years strong skills support global world l
 
 def terms(text: str) -> set:
     """The words that say what a company does."""
-    t = html.unescape(re.sub(r"<[^>]+>", " ", re.sub(r"(?is)<(script|style)\b.*?</\1>", " ", str(text or "")))).lower()
+    t = html.unescape(re.sub(r"<[^>]+>", " ", re.sub(r"(?is)<(script|style)\b.*?</\1[^>]*>", " ", str(text or "")))).lower()
     return {w[:9] for w in re.findall(r"[a-z\u00e0-\u00ff]{6,}", t) if w not in STOP}
 
 
@@ -93,7 +93,7 @@ def hidden(company: str) -> bool:
 def named(page: str, company: str) -> bool:
     """PURE. Does this home page belong to the company? Its title or first part has to carry the whole name."""
     w = words(company)
-    t = html.unescape(re.sub(r"<[^>]+>", " ", re.sub(r"(?is)<(script|style)\b.*?</\1>", " ", str(page or "")))).lower()
+    t = html.unescape(re.sub(r"<[^>]+>", " ", re.sub(r"(?is)<(script|style)\b.*?</\1[^>]*>", " ", str(page or "")))).lower()
     if re.search(r"domain (is )?(for sale|parked)|parked domain|buy this domain|domain steht zum verkauf|launching soon|coming soon|under construction|your company logo here|hier entsteht", t[:4000]):
         return False
     head = " ".join(re.findall(r"(?is)<title[^>]*>(.*?)</title>", str(page or ""))).lower() + " " + t[:6000]
@@ -185,7 +185,7 @@ def _where(title: str, place: str) -> str:
 
 
 def _plain(s: str) -> str:
-    return " ".join(html.unescape(re.sub(r"<[^>]+>", " ", re.sub(r"(?is)<(script|style)\b.*?</\1>", " ", str(s or "")))).split())
+    return " ".join(html.unescape(re.sub(r"<[^>]+>", " ", re.sub(r"(?is)<(script|style)\b.*?</\1[^>]*>", " ", str(s or "")))).split())
 
 
 def by_search(company: str, jd: str, api, get=fetch, title: str = "", place: str = "") -> tuple:

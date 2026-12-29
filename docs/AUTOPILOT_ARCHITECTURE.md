@@ -1,4 +1,4 @@
-# jobhw.org 24/7 Autopilot: architecture (as built, 2026-12-11)
+# jobhw.org 24/7 Autopilot: architecture (sections 2 to 14 as built 2026-12-11, drawing and section 1 current)
 
 > **Newer and complete: read [onboarding/SYSTEM-DEEP-DIVE.md](onboarding/SYSTEM-DEEP-DIVE.md).** This page describes the
 > autopilot as built on 2026-12-11. The deep dive covers the system as of 2026-12-14 (the agent is now called
@@ -15,12 +15,19 @@
 He runs one search on **Job Scout** and presses **Start Qualifying & Applying**. From then on the
 autopilot works through the results, one job at a time, around the clock:
 
-1. **Read** the posting.
-2. **Qualify** it against his profile.
-3. **Tailor** his resume and cover letter for it.
-4. **Email** the company and up to three people there (since 27 Dec 2026, before any form).
-5. **Apply** on the employer's own ATS in a real browser.
-6. **Record** the outcome in his Pipeline.
+| Step | What happens | AI used | Who decides |
+|---|---|---|---|
+| 1 Find | Job Scout searches boards and the companies' own systems | none | he presses Start |
+| 2 Sort out + score | doubles, languages, France, low pay leave the list; then the vote | Jev, DeepSeek, Mistral, Nemotron, Kimi | code counts: 2 yes or 2 no |
+| 3 Tailor | resume and cover letter from his baseline resume | DeepSeek writes, another vendor checks | code refuses a bad draft |
+| 4 Find the company and its people | website, address, VP or Head, HR, manager | Exa.ai search through DigitalOcean | code: no proof, no mail |
+| 5 Emails | up to 4 letters from the person's own mailbox, before any form | none | `may_mail` |
+| 6 LinkedIn | finished messages to contacts and to the found people | none | HE presses Send |
+| 7 Forms | the employer's own ATS in a real browser | stored answers first, then Jev, Nemotron, DeepSeek | code presses Submit |
+| 8 Proof | the site's confirmation, then the employer's mail | none | the employer's words |
+| 9 Learn | repair rounds; daily: why rejected, what brought interviews | three vendors propose | code |
+
+Steps 2 and 3 are finished for all jobs before 4 starts. LinkedIn and the home address: main account and named members. Letters: they, and every user who connected a mailbox (`docs/EMAIL_CONNECT.md`).
 
 He watches it live (noVNC), steers it from the page or from Telegram, and is messaged only when it truly
 needs him, or when an application was confirmed submitted.
@@ -110,6 +117,7 @@ The qualifier works in three steps:
 ## 5. One job, end to end (the graph)
 
 ```
+(the graph of the worker; the letters, steps 4 to 6, run between tailor and browser_ok as their own phase: letters() -> people_graph.py)
 fetch -> qualify -> tailor -> browser_ok -> apply -> finish
                                    ^          |
                                    '- reset_browser (stalled: retry once in a clean browser)
