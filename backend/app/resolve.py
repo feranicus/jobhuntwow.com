@@ -21,6 +21,20 @@ BOARD_HOSTS = ("jobicy.com", "himalayas.app", "jooble.", "adzuna.", "talent.com"
                "jobsbylevel.com", "arbeitsagentur.de")
 
 
+# the names a board writes where the employer belongs; agent/flows/employer_mail.py::BOARD_NAME is the same list (tests/test_employer_site.py compares them)
+BOARD_NAME = re.compile(r"\s*(jobicy|jobgether|himalayas(\.app)?|remote ?ok|we ?work ?remotely|working ?nomads|jobs ?by ?level|jooble|adzuna|remotive|built ?in)(\.(com|io|co))?\s*", re.I)
+
+
+def true_employer(title: str, company: str) -> tuple:
+    """PURE. (title, employer). "Director of Research at Deepgram - Jobicy", company "Jobicy" -> "Director of Research", "Deepgram" (29 Dec 2026: Jobicy got the letters for Deepgram and Prime Intellect). Everything else stays as it is."""
+    t, c = " ".join(str(title or "").split()), str(company or "").strip()
+    if not BOARD_NAME.fullmatch(c):
+        return title, company
+    m = re.fullmatch(r"(.{3,}?)\s*(?:[-|\u2013\u2014]\s*)?(?:%s)?" % BOARD_NAME.pattern.replace(r"\s*", ""), t, re.I)
+    m = re.fullmatch(r"(.{3,})\s+(?:at|@|bei)\s+([A-Z0-9][^|]{1,60})", m.group(1) if m else t)
+    return (m.group(1).strip(" -|"), m.group(2).strip(" -|")) if m and not BOARD_NAME.fullmatch(m.group(2)) else (title, company)
+
+
 def norm_title(t: str) -> str:
     t = _NOISE.sub(" ", str(t or "").lower())
     return " ".join(re.findall(r"[a-z0-9À-ɏЀ-ӿ]+", t))

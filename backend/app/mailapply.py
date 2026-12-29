@@ -36,7 +36,7 @@ NOT_FOR_US = re.compile(r"^(no-?_?reply|do-?not-?reply|noreply|mailer-daemon|pos
                         r"support|help(desk)?|security|press|presse|media|billing|sales|accommodations?|accessibility|disability|eeo|webmaster|compliance|fraud)\b", re.I)
 NOT_AN_EMPLOYER = re.compile(r"(^|\.)(greenhouse\.io|lever\.co|ashbyhq\.com|myworkday(jobs)?\.com|workable\.com|workablemail\.com|smartrecruiters\.com|personio\.\w+|"
                              r"recruitee\.com|teamtailor\.com|bamboohr\.com|breezy\.hr|icims\.com|jobvite\.com|rippling\.com|linkedin\.com|indeed\.\w+|glassdoor\.\w+|"
-                             r"stepstone\.\w+|xing\.com|arbeitsagentur\.de|jobgether\.com|himalayas\.app|builtin\.com|example\.(com|org|net)|sentry\.io|w3\.org|schema\.org)$", re.I)
+                             r"stepstone\.\w+|xing\.com|arbeitsagentur\.de|jobgether\.com|himalayas\.app|builtin\.com|jobicy\.com|jooble\.\w+|adzuna\.[\w.]+|talent\.com|remoteok\.(com|io)|weworkremotely\.com|remotive\.(com|io)|workingnomads\.\w+|jobsbylevel\.com|wellfound\.com|welcometothejungle\.\w+|otta\.com|example\.(com|org|net)|sentry\.io|w3\.org|schema\.org)$", re.I)
 # a form's sample text is nobody (jane@yourcompany.com, 26 Dec 2026); the worker has the same list
 SAMPLE = re.compile(r"@(your-?(company|domain|email|name|work|business)|my-?(company|domain)|company(name)?|domain(name)?|email|firma|beispiel|muster(firma)?|sample)\.[a-z.]{2,8}$|^(jane|john|max|erika)(\.?(doe|smith|mustermann))?@|"
                     r"^(name|first\.?last|firstname|vorname|your\.?name|someone|example)@", re.I)

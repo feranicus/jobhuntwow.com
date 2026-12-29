@@ -1737,6 +1737,39 @@ def to_people(it: dict, domain: str, jd: str, facts: dict, find=None, post=None)
         return 0
 
 
+def read_site(url: str) -> str:
+    """A company's page for the address finder. A site that refuses the server's address is read through his home address, like a posting (29 Dec 2026: Humana, Coinbase, Assurant, Aya "could not be read")."""
+    import people_graph as PG
+    try:
+        return PG.safe_fetch(url)
+    except Exception as e:
+        no = isinstance(e, urllib.error.HTTPError) and e.code in (401, 403, 406, 429, 503) or isinstance(e, TimeoutError)
+        if not no or not HOME_PROXY or (home_state() or {}).get("state") != "on":
+            raise
+        import employer_mail as EM
+        return EM.fetch(url, _opener(HOME_PROXY).open)
+
+
+def search_door(it: dict, post=None):
+    """The website's paid search for ONE job, as employer_mail asks for it."""
+    return lambda path, body: (post or call)(path, dict(body, item=it["id"]), **({} if post else {"timeout": 150}))
+
+
+def uncovered(it: dict, post=None, get=None) -> str:
+    """'' or why the employer behind an agency's posting is still unknown. Found: the job, its card and its papers get the real name before anything is mailed."""
+    import employer_mail as EM
+    if not EM.hidden(it.get("company", "")):
+        return ""
+    got = EM.uncover(it.get("title", ""), str(it.get("jd") or ""), search_door(it, post), get or read_site)
+    if not got.get("company"):
+        return got.get("why") or "not found"
+    if ((post or call)("/api/autopilot/worker/employer", {"worker": NAME, "item": it["id"], "why": got["company"]}) or {}).get("ok"):
+        report(it["id"], "working", "applying", line="the employer behind %s is %s: %s" % (it["company"], got["company"], got["url"][:160]))
+        it["company"] = got["company"]
+        return ""
+    return "the web search found %s, but the job could not take the name" % got["company"]
+
+
 def by_email(it: dict, state: str, why: str, jd: str, target: str = "", find=None, post=None, people=None) -> tuple:
     """-> (state, why): 'applied' for an address the posting gives, 'emailed' for a guessed one, else unchanged."""
     if (SLOT and not _MAY["mail"]) or os.getenv("AUTOPILOT_EMAIL_APPLY", "1") != "1":
@@ -1759,11 +1792,11 @@ def by_email(it: dict, state: str, why: str, jd: str, target: str = "", find=Non
                 page = EM.fetch(url)
             except Exception as e:
                 log("[i] posting not read again for an address: %s" % type(e).__name__)
-        got = (find or EM.find)(it.get("company", ""), jd or "", page, url)
+        got = find(it.get("company", ""), jd or "", page, url) if find else EM.find(it.get("company", ""), jd or "", page, url, get=read_site, api=search_door(it), title=it.get("title", ""), place=it.get("location", ""))
         if not got.get("to"):
-            if not it.get("gone"):
+            if not it.get("gone") and not got.get("hidden"):     # the people of an agency or a job board are not the people of the employer
                 to_people(it, "", jd, KN.load()[0], people, post)      # no address to write to: the people are still found, for LinkedIn (28 Dec 2026)
-            return no("no address found, %s" % got.get("why", ""))
+            return no("no address found, %s%s" % (it["not_uncovered"] + "; " if got.get("hidden") and it.get("not_uncovered") else "", got.get("why", "")))
         facts = KN.load()[0]
         r = (post or call)("/api/autopilot/worker/email", {"worker": NAME, "item": it["id"], "to": got["to"], "guessed": bool(got.get("guessed")),
                                                          "name": str(facts.get("full_name") or ""), "phone": str(facts.get("phone") or ""), "gone": bool(it.get("gone"))}) or {}
@@ -1783,6 +1816,14 @@ def by_email(it: dict, state: str, why: str, jd: str, target: str = "", find=Non
         return state, why
 
 
+def letters_news(item: dict, state: str, why: str, mails) -> str:
+    """PURE. One message per job: to whom its letters went."""
+    out = [m for m in mails or [] if isinstance(m, dict) and m.get("state") == "sent"]
+    who = ["- %s%s" % (("%s, " % m["name"]) if m.get("name") else "", m.get("to", "")) for m in out]
+    return "%s: %s - %s\n%s" % ("SENT BY EMAIL" if state == "applied" else "EMAILED", item.get("title", ""), item.get("company", ""),
+                               "\n".join(who + ["The form comes later." if item.get("state") == "qualified" and state != "applied" else ""]).strip() if who else why)
+
+
 def letters(item: dict, post=None) -> str:
     """ONE JOB OF HIS "RESTART ALT EMAIL": no form, no browser, only the letters. The server keeps the job's own state."""
     if item.get("people_only"):                              # his button "Find them on LinkedIn": the people only, no mail
@@ -1796,6 +1837,8 @@ def letters(item: dict, post=None) -> str:
     try:
         if str(item.get("why") or "").startswith(_gone().PREFIX) or no_job(item.get("url", ""), item.get("title", "")):
             item["gone"] = True                              # the letter says so: he knows it, and asks for this or a similar job
+        _flows()
+        item["not_uncovered"] = uncovered(item)              # before the papers are checked: a letter to jobgether is then written again, to the employer
         now = fresh_documents(item, []) if item.get("job_id") else {"ok": True}
         if not now["ok"]:                                    # an old CV is never mailed (27 Dec 2026): redone first, or not sent
             report(item["id"], "working", "applying", line="ALT EMAIL not sent: its documents are old and could not be redone (%s)" % str(now["why"])[:160])
@@ -1803,7 +1846,12 @@ def letters(item: dict, post=None) -> str:
         why = re.sub(r" ?The form: ?$", "", why)
     except Exception as e:
         st, why = "nothing", type(e).__name__
-    (post or call_quiet)("/api/autopilot/worker/mail-done", {"worker": NAME, "item": item["id"], "state": st, "why": why})
+    got = (post or call_quiet)("/api/autopilot/worker/mail-done", {"worker": NAME, "item": item["id"], "state": st, "why": why}) or {}
+    if st in ("emailed", "applied"):                         # 29 Dec 2026, "I see emails going out but no messages on telegram": the letters moved before the form on 27 Dec, the message stayed with the form
+        try:
+            tell(letters_news(item, st, why, got.get("mails")))
+        except Exception as e:                               # the mails are out: a message that fails changes nothing
+            log("[warn] the message about the letters: %s" % type(e).__name__)
     log("[letters] %s: %s %s" % (item["id"], st, why))
     return st
 
@@ -3114,7 +3162,7 @@ def loop() -> None:
         except Exception as e:
             log("[warn] the question list: %s: %s" % (type(e).__name__, str(e)[:100]))
         try:
-            got = call("/api/autopilot/worker/claim", {"worker": NAME, "fresh": bool(t_start), "note": "letters"})
+            got = call("/api/autopilot/worker/claim", {"worker": NAME, "fresh": bool(t_start), "note": "letters", "why": "web search"})
             backoff = IDLE_S
             if t_start:
                 log("[i] first claim reached jobhw.org %.0fs after the worker started" % (time.time() - t_start))

@@ -1229,7 +1229,7 @@ def autopilot_claim(req: WorkerReq, _w: str = Depends(require_worker)):
     if req.fresh:
         _ap.release_own(name)
     owners = sorted(_ap.USERS) if _w == "main" else [o for o in [_pool.owner_for(_w)] if o]
-    return _ap.claim(name, owners=owners, mail=req.note == "letters" and bool(owners) and _ap.full(owners[0]))
+    return _ap.claim(name, owners=owners, mail=req.note == "letters" and bool(owners) and _ap.full(owners[0]), site=req.why == "web search")
 
 
 @app.post("/api/autopilot/worker/heartbeat")
@@ -1746,6 +1746,15 @@ def autopilot_worker_gone(req: WorkerReq, _w: str = Depends(require_worker)):
     return {"did": _mr.gone(req.worker, req.item, req.why, req.job_id)}
 
 
+@app.post("/api/autopilot/worker/employer")
+def autopilot_worker_employer(req: WorkerReq, _w: str = Depends(require_worker)):
+    """The employer an agency's posting had hidden (employer_mail.uncover). His worker only."""
+    _full_worker_only(_w)
+    from . import mailrun as _mr
+    _ap_scoped(_w, req.item)
+    return {"ok": _mr.employer(req.worker, req.item, req.why)}
+
+
 @app.post("/api/autopilot/worker/mail-done")
 def autopilot_worker_mail_done(req: WorkerReq, _w: str = Depends(require_worker)):
     """One job of a letters run is finished (mailrun.py). His worker only."""
@@ -1753,7 +1762,10 @@ def autopilot_worker_mail_done(req: WorkerReq, _w: str = Depends(require_worker)
     from . import mailrun as _mr
     _ap_scoped(_w, req.item)
     from . import linkedin as _li
-    return {"ok": _li.finish(req.worker, req.item) or _mr.finish(req.worker, req.item, req.state, req.why)}
+    ok = _li.finish(req.worker, req.item) or _mr.finish(req.worker, req.item, req.state, req.why)
+    from . import autopilot as _ap, mailapply as _ma
+    with _ap._lock, _ap._con() as c:
+        return {"ok": ok, "mails": _ma.status_of(c, req.item)["mails"]}         # for the message on Telegram
 
 
 @app.post("/api/autopilot/alt-email/{action}")
