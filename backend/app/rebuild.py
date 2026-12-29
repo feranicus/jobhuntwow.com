@@ -100,6 +100,9 @@ def stale_reasons(manifest: dict, card: dict) -> list:
         h = {}
     if re.search(r"certified|practitioner|candidate$", str(h.get("name") or ""), re.I):
         out.append("the header's name is '%s'" % h.get("name"))
+    from .resolve import BOARD_NAME as _board
+    if card.get("employer") and _board.fullmatch(str((m.get("jd") or {}).get("company") or "")) and not _board.fullmatch(str(card["employer"])):
+        out.append("the letter is written to the job board %s, the employer is %s" % (m["jd"]["company"], card["employer"]))
     if m.get("cover_format") != "top5":
         out.append("the cover letter is not the top-5 format")
     # HIS EXAMPLE LETTERS ARE THE LAYOUT (2026-12-20): a letter made before that rule, or one whose rendered

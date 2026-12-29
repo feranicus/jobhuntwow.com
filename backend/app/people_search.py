@@ -306,14 +306,14 @@ async def check(post=None) -> str:
 async def ask(req: dict, post=None) -> dict:
     """The worker's one door. kind=search: round 0, 1, 2 takes the next best model. kind=confirm: a model of ANOTHER vendor than the one that found the person."""
     from . import llm
-    kind, item = "confirm" if req.get("kind") == "confirm" else "search", str(req.get("item") or "")
+    kind, item = req.get("kind") if req.get("kind") in ("confirm", "site") else "search", str(req.get("item") or "")      # site = the company's website (employer_mail.by_search): not counted when the models are compared for people
     no = off()
     if not no and searches_today() >= DAY_SEARCHES:
         no = "today's %d searches are used, it goes on by itself tomorrow" % DAY_SEARCHES
         _set_off(no)
     if no:
         return {"ok": False, "why": no, "off": True}
-    if kind == "confirm":
+    if kind == "confirm" or req.get("not_model"):
         maker = lambda m: re.split(r"[-/]", str(m))[0]  # noqa: E731
         ms, got = list(dict.fromkeys(m for m in [llm.model_for("confirm")] + order() if maker(m) != maker(req.get("not_model") or ""))), {}
         t0 = time.time()

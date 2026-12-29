@@ -224,6 +224,7 @@ def start(owner: str, jobs: list, query: str = "", params: dict | None = None) -
     cid = "ap-" + uuid.uuid4().hex[:10]
     now = int(time.time())
     release_brake(owner)                          # he pressed Start: his word opens it
+    from . import resolve as _res
     added, dup, bad, requeued, carried = 0, 0, 0, 0, 0
     with _lock, _con() as c:
         c.execute("INSERT INTO campaigns VALUES (?,?,?,?,?,?)",
@@ -254,10 +255,10 @@ def start(owner: str, jobs: list, query: str = "", params: dict | None = None) -
                 dup += 1
                 continue
             iid = "it-" + uuid.uuid4().hex[:12]
+            role, firm = _res.true_employer(str(j.get("role") or j.get("title") or ""), str(j.get("company") or ""))
             c.execute("INSERT INTO items (id, campaign, owner, url, url_key, title, company, location, ats,"
                       " state, stage, created, updated) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                      (iid, cid, owner, url[:1000], k, str(j.get("role") or j.get("title") or "")[:300],
-                       str(j.get("company") or "")[:200], str(j.get("location") or "")[:200],
+                      (iid, cid, owner, url[:1000], k, role[:300], firm[:200], str(j.get("location") or "")[:200],
                        str(j.get("ats") or "")[:40], "queued", "", now, now))
             added += 1
         dups = dedupe(c, [owner])
@@ -1184,7 +1185,7 @@ def may_mail(item: dict) -> str:
     return "" if f["verdict"] == "qualified" else "this job is not qualified (%s)" % (f["short"] or "no verdict yet")
 
 
-def claim(worker: str, owners=None, mail: bool = False) -> dict:
+def claim(worker: str, owners=None, mail: bool = False, site: bool = False) -> dict:
     """Abandoned work first (its lease expired), then SCREENING (every queued job of every active run is
     scored before anything is applied), then TAILORING every qualified job (its Pipeline card + resume +
     cover letter), then THE LETTERS of every tailored job (mailrun.py), then the FORMS, best score first.
@@ -1251,6 +1252,8 @@ def claim(worker: str, owners=None, mail: bool = False) -> dict:
             parked = _no_send_campaigns(c)
             # HIS ORDER (27 Dec 2026): "1.search, 2 clasification and tailoring, 3. then all emails sent per job and only then 4. filling out forms ... because now the forms take all the time". While one letter can still go out, no form is opened
             from . import mailrun as _mr
+            if mail and site:
+                _mr.again(c, owners, time.time())
             if mail and not untailored:                    # only to a worker that knows this kind of job: an older one would open the form
                 _mr.first(c, [r for r in waiting if r["campaign"] not in parked], now)
                 ml = _mr.take(c, worker, owners, time.time())

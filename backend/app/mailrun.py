@@ -173,7 +173,67 @@ def first(c, rows: list, now: float) -> int:
 
 # a letter that waits: not the ones of a paused run, of a job that is no longer qualified, or (while the search for people is down) of a company that has its general mail
 _WAITING = ("m.state='waiting' AND i.state NOT IN ('working', 'rejected') AND (? OR m.item NOT IN (SELECT item FROM mail_apply WHERE state IN ('sent', 'bounced'))) "
-            "AND (m.run NOT LIKE 'first-%' OR (i.state='qualified' AND i.campaign IN (SELECT id FROM campaigns WHERE state='active')))")
+            "AND ((m.run NOT LIKE 'first-%' AND m.run NOT LIKE 'again-%') OR (m.run LIKE 'again-%' AND i.state IN ('hold', 'failed', 'needs_human')) OR (i.state='qualified' AND i.campaign IN (SELECT id FROM campaigns WHERE state='active')))")
+
+
+_AGAIN: dict = {}
+
+
+def again(c, owners, now: float) -> int:
+    """29 Dec 2026, "Really its impossible to find wix.com?": jobs that got no letter because the company's website was not found have ONE more turn with the better search. Only a worker that has that search triggers it (it says so when it
+    claims). A search that did not answer is tried again after a day. And a job that was mailed to a job board gets its real employer from the title, new papers and its letters."""
+    from . import autopilot as AP, linkedin as LI, mailapply as MA, tracker as T
+    from .resolve import true_employer
+    who = [str(o).lower() for o in owners or []]
+    if not who or now - _AGAIN.get(tuple(who), 0) < 1800:
+        return 0
+    _AGAIN[tuple(who)] = now
+    _table(c)
+    MA._table(c)
+    LI._table(c)
+    inq, day, n = "LOWER(i.owner) IN (%s)" % ",".join("?" * len(who)), "again-" + time.strftime("%Y%m%d", time.gmtime(now)), 0
+    may = lambda r: not (_LEFT.search(str(r["why"] or "")) or AP.MAYBE_SENT.search(str(r["why"] or "")) or int(r["handoff"] or 0) or AP.may_mail(dict(r)))  # noqa: E731
+    for r in c.execute("SELECT i.* FROM items i WHERE i.state IN ('queued', 'qualified', 'hold', 'failed', 'needs_human') AND " + inq, who).fetchall():
+        title, firm = true_employer(r["title"], r["company"])
+        if firm == r["company"]:
+            continue
+        c.execute("UPDATE items SET title=?, company=? WHERE id=?", (title, firm, r["id"]))
+        if r["job_id"]:
+            T.set_fields(r["job_id"], employer=firm, title=title)
+        AP._event(c, r["id"], r["campaign"], "THE EMPLOYER IS %s, not the job board %s: %s" % (firm, r["company"], title))
+        g = c.execute("SELECT domain FROM mail_apply WHERE item=?", (r["id"],)).fetchone()
+        if g and MA.NOT_AN_EMPLOYER.search(g["domain"] or ""):           # the board had the letters, the employer has nothing yet
+            c.execute("UPDATE mail_apply SET state='failed' WHERE item=?", (r["id"],))
+            c.execute("DELETE FROM mail_people WHERE item=?", (r["id"],))
+            c.execute("DELETE FROM li_people WHERE item=?", (r["id"],))
+            if r["job_id"] and may(dict(r, title=title, company=firm)):
+                c.execute("INSERT OR REPLACE INTO mail_run VALUES (?,?,?,?,'waiting','',0,0,'',0)", (r["id"], r["owner"].lower(), day, now))
+                n += 1
+    for r in c.execute("SELECT i.*, m.result FROM mail_run m JOIN items i ON i.id=m.item WHERE m.state='done' AND i.state IN ('qualified', 'hold', 'failed', 'needs_human') AND m.result LIKE 'no address found%' AND " + inq +
+                       " AND (m.result NOT LIKE '%web search%' OR (m.result LIKE '%web search did not answer%' AND m.done<? AND m.done>?))", who + [now - 72000, now - 14 * 86400]).fetchall():
+        if r["job_id"] and may(r):
+            c.execute("UPDATE mail_run SET run=?, ts=?, state='waiting', worker='', lease=0, tries=0, result='', done=0 WHERE item=?", (day, now, r["id"]))
+            AP._event(c, r["id"], r["campaign"], "ALT EMAIL: the company's website is looked for once more, now with a web search")
+            n += 1
+    if n:
+        AP._log(evt="mailrun_again", jobs=n)
+    return n
+
+
+def employer(worker: str, item_id: str, name: str) -> bool:
+    """The worker found the employer an agency had hidden (its own page carries the same text). Only a name that hides somebody is replaced."""
+    from . import autopilot as AP, tracker as T
+    from .resolve import BOARD_NAME
+    name = " ".join(str(name or "").split())[:80]
+    with AP._lock, AP._con() as c:
+        r = c.execute("SELECT * FROM items WHERE id=?", (item_id,)).fetchone()
+        if not r or not holds(c, worker, item_id) or len(name) < 2 or not BOARD_NAME.fullmatch(r["company"] or "") or BOARD_NAME.fullmatch(name):
+            return False
+        c.execute("UPDATE items SET company=? WHERE id=?", (name, item_id))
+        AP._event(c, item_id, r["campaign"], "THE EMPLOYER IS %s, %s had hidden it: its own page carries the same text" % (name, r["company"]))
+    if r["job_id"]:
+        T.set_fields(r["job_id"], employer=name)
+    return True
 
 
 def due(c, owners, now: float) -> int:

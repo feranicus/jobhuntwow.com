@@ -99,7 +99,7 @@ import known as KN  # noqa: E402
 import people_graph as PM  # noqa: E402
 KN.load = lambda p="": ({"full_name": "Me Myself", "phone": ""}, [])
 EM.fetch = lambda u: ""
-EM.find = lambda co, jd, page, url: {"to": [], "why": "nothing ties a website to this job"} if co == "Failed" else {"to": ["jobs@%s.test" % co.lower(), "info@%s.test" % co.lower()], "guessed": True, "domain": co.lower() + ".test"}
+EM.find = lambda co, jd, page, url, **k: {"to": [], "why": "nothing ties a website to this job"} if co == "Failed" else {"to": ["jobs@%s.test" % co.lower(), "info@%s.test" % co.lower()], "guessed": True, "domain": co.lower() + ".test"}
 PM.find = lambda co, dom, title, country, **k: {"people": [{"slot": "VP", "name": "Eva Example", "role": "Head of PMO", "source": "x", "addresses": ["eva.example@" + dom]}, {"slot": "HR", "name": "Ina Sample", "role": "Head of People", "source": "x", "addresses": ["ina.sample@" + dom, "ina@" + dom]}],
                                                               "why": {"MANAGER": "nobody found in public search results"}}
 state_seen, fresh_ = {}, []
@@ -115,12 +115,14 @@ def call(path, body=None, **k):
         fresh_.append(i)
         return {"ok": i != "closed", "why": "old CV", "files": ["resume_a.pdf"]}
     if v == "mail-done":
-        return {"ok": MR.finish(body["worker"], i, body["state"], body["why"])}
+        from app import main as MAIN_
+        return MAIN_.autopilot_worker_mail_done(MAIN_.WorkerReq(**{k_: body[k_] for k_ in ("worker", "item", "state", "why")}), "main")      # the real route
     assert ck_held, "not held"
     return MA.send(ap.item_owner(i), body["to"], body["guessed"], name=body["name"]) if v == "email" else MA.send_people(ap.item_owner(i), body["people"], body["nobody"], name=body["name"])
 
 
-w.call = call
+w.call, told_ = call, []
+w.tell = told_.append
 ck(ap.claim("twin", owners=[ME]).get("item") is None, "an older worker is never given a letters job: it would open the form")
 MR.GAP_S = 0
 order = []
@@ -133,6 +135,12 @@ for _ in range(9):
     order.append(it["id"])
     w.letters(it)
 ck(sorted(order) == ["closed", "failed", "gone", "sentby", "stuck"], "each once", order)
+# 29 Dec 2026, his words: "why I see emails going out but no messages what so ever on telegram?"
+news_ = next((x for x in told_ if "eva.example@stuck.test" in x), "")
+ck(news_.startswith("EMAILED: ") and "- jobs@stuck.test" in news_ and "ina.sample@stuck.test" in news_ and "None" not in news_, "Telegram: one message per job, with everybody who got a letter", news_)
+ck(len(told_) == 3 and not any("Closed" in x or "Failed" in x for x in told_), "a job whose letters did not go out sends none", [x.split("\n")[0] for x in told_])
+ck(w.letters_news({"title": "PM", "company": "Acme", "state": "qualified"}, "emailed", "Emailed to jobs@a.test", None) == "EMAILED: PM - Acme\nEmailed to jobs@a.test", "a website of yesterday: the old words")
+ck(w.letters_news({"title": "PM", "company": "Acme", "state": "qualified"}, "emailed", "", [{"to": "a@b.c", "state": "sent"}, {"to": "x@b.c", "state": "bounced"}, {"to": "e@b.c", "name": "Eva, HR", "state": "sent"}]).split("\n")[1:] == ["- a@b.c", "- Eva, HR, e@b.c", "The form comes later."], "what came back is not called sent")
 to = [m["To"] for m in box]
 ck(to.count("jobs@stuck.test, info@stuck.test") == 1 and "eva.example@stuck.test" in to and "ina.sample@stuck.test" in to, "the company and its people", to)
 ck("jobs@gone.test, info@gone.test" not in to and "eva.example@gone.test" in to and "eva.example@sentby.test" in to, "who had jobs@/info@ before gets only the people", to)
