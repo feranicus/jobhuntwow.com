@@ -98,7 +98,7 @@ CREATE TABLE IF NOT EXISTS restarts(id TEXT PRIMARY KEY, what TEXT, ts REAL, req
 
 
 def _has_work(c, owner: str) -> bool:
-    if ap.full(owner):                      # letters that wait, and people somebody asked for, need the member's browser too
+    if ap.letters(owner):                   # letters that wait, and people somebody asked for, need the member's browser too
         from . import linkedin as _li, mailrun as _mr
         _mr._table(c)
         _li._table(c)

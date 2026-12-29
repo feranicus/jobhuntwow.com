@@ -114,6 +114,18 @@ def ask_all(autopilot: bool, ask=None, prove=None, say=print) -> list:
                 done.append(("JEV_API_KEY", verdict))
         else:
             say("  skipped - Jev stays off; the next ship asks again")
+    # "CONNECT MY EMAIL" (29 Dec 2026): asked while a client id waits without its secret, so nobody is asked at every ship. docs/EMAIL_CONNECT.md says where both come from
+    for pre, who in (("GOOGLE_OAUTH", "Google"), ("MS_OAUTH", "Microsoft")):
+        if has(ROOT_ENV, pre + "_CLIENT_ID") and not has(ROOT_ENV, pre + "_CLIENT_SECRET"):
+            say("\n  CONNECT MY EMAIL, %s: paste the client SECRET that belongs to the client id in .env, or press Enter to skip." % who)
+            k = (ask("  %s client secret (hidden): " % who) or "").strip()
+            if k and re.fullmatch(r"[\w.~+/=-]{16,200}", k):
+                store(ROOT_ENV, pre + "_CLIENT_SECRET", k)
+                say("  [ok] saved to .env (gitignored). The button \"Connect\" works after this release")
+                done.append((pre + "_CLIENT_SECRET", "ok"))
+            else:
+                say("  [X] NOT saved: that does not look like a client secret" if k else "  skipped - the next ship asks again")
+                done += [(pre + "_CLIENT_SECRET", "refused")] if k else []
     if autopilot and not has(AGENT_ENV, "TS_AUTHKEY"):
         say("\n  HOME BRIDGE (Tailscale): paste the auth key for the twin (tskey-auth-...), or press Enter to skip.")
         k = (ask("  Tailscale auth key (hidden): ") or "").strip()

@@ -364,6 +364,22 @@ function AutopilotPanel({ runId, count, sourcesButton }) {
       setS(await getJSON(statusUrl()));
     } catch (e) { setMsg(txt(e?.message || e)); }
   };
+  // SEND ALL MISSING EMAILS (2026-12-29, mailrun.fill): jobs without letters and jobs with a part of them, in any search, and their people on LinkedIn.
+  const missingEmails = async () => {
+    try {
+      const p = await postJSON("/api/autopilot/alt-email/missing-preview", {});
+      const n = (k) => Number(p[k]) || 0;
+      if (!p.ok) { setMsg(txt(p.why)); return; }
+      const more = `${n("busy") ? `\n${n("busy")} job(s) are already waiting.` : ""}${n("tried") ? `\n${n("tried")} job(s) had this in the last 7 days and nobody else was found.` : ""}${n("again") ? `\n${n("again")} job(s) have no verdict or no papers: use Restart alt email for them.` : ""}${n("left") ? `\n${n("left")} job(s) are left alone (refused by your rules, your own no, or already in talks).` : ""}`;
+      if (!(n("new") || n("partly") || n("sent") || n("li"))) { setMsg(`No email is missing.${more.replace(/\n/g, " ")}`); return; }
+      if ((n("new") || n("partly") || n("li")) && !confirm(`Send all missing emails:\n\n${n("new")} job(s) have no email yet, also in paused searches: jobs@/info@, VP or Head, HR and manager, as far as they are found.\n${n("partly")} job(s) got only a part: the missing people are looked for again. Nobody gets the same email twice.${s.full ? `\n${n("li")} job(s) have all emails but no LinkedIn person: only looked up, you press Send there.` : ""}${more}\n\nReal emails go out from your mailbox. Forms are not touched. Go on?`)) return;
+      const all = n("sent") > 0 && confirm(`${n("sent")} more job(s): the form was already sent or may have been sent, but nobody got an email.\n\nOK = these companies get the emails too.\nCancel = leave them out.`);
+      if (!all && !(n("new") || n("partly") || n("li"))) return;
+      const r = await postJSON(`/api/autopilot/alt-email/missing-start${all ? "-all" : ""}`, {});
+      setMsg(r.ok ? `Started: ${Number(r.letters) || 0} job(s) get emails${Number(r.li) ? `, ${Number(r.li)} are looked up on LinkedIn` : ""}. One after another, you see each one here.` : txt(r.why));
+      setS(await getJSON(statusUrl()));
+    } catch (e) { setMsg(txt(e?.message || e)); }
+  };
   const stopAltEmail = async () => {
     try { const r = await postJSON("/api/autopilot/alt-email/stop", {}); setMsg(`Stopped: ${Number(r.stopped)} job(s) get no letters.`); setS(await getJSON(statusUrl())); }
     catch (e) { setMsg(txt(e?.message || e)); }
@@ -447,10 +463,12 @@ function AutopilotPanel({ runId, count, sourcesButton }) {
         {s && s.full && <button className="btn sm ghost" onClick={lowPay}
           title={!s.main ? "rejects what you said no to in your profile: languages you do not speak, places, a stated salary below your lowest one, hybrid jobs. The same rules run on every job Electronic scores." : "consultant roles, Eastern Europe, LATAM and any stated salary under 120k EUR/USD -> rejected as Low pay; clearly hybrid jobs -> rejected as Hybrid. The same rules now run on every job Electronic scores."}>{s.main ? "Low Pay Reject" : "Reject by my rules"}</button>}
         <button className="btn sm ghost" onClick={repair} title="every unsent job whose documents are older than the header fix is re-scored and re-tailored in place; every 'Models disagree / unavailable' job is re-scored. Nothing is sent until you press Send.">Repair: re-score + re-tailor unsent jobs</button>
-        {s.full && <button className="btn sm ghost" onClick={altEmail}
+        {(s.full || s.letters) && <button className="btn sm" onClick={missingEmails}
+          title="every job without emails and every job where only jobs@/info@ or some of the people got one, also in paused searches. The people are looked up for LinkedIn too. First the numbers, then your yes.">Send all missing emails</button>}
+        {(s.full || s.letters) && <button className="btn sm ghost" onClick={altEmail}
           title="letters to jobs@ or info@, email2VP or email2Head, email2HR and email2Manager for every job on failed and on hold, and for every job whose company got only the general mail. Jobs without a verdict (Models down) are scored again first.">Restart alt email</button>}
         {s.main && <a className="btn sm ghost" href="/api/autopilot/logs/people" download title="every search for the people a letter goes to: which model, what it asked, what it found, what was proven or refused, and why somebody is missing">⬇ Email search log</a>}
-        {s.full && Number((s.mail_run || {}).left) > 0 && <button className="btn sm ghost" onClick={stopAltEmail}>Stop the letters</button>}
+        {(s.full || s.letters) && (Number((s.mail_run || {}).left) > 0 || Number((s.mail_run || {}).li) > 0) && <button className="btn sm ghost" onClick={stopAltEmail}>Stop the letters</button>}
         <button className="btn sm ghost" onClick={() => setShowLessons(!showLessons)}
           title="every job you reject WITH a reason teaches Electronic: a skill you say you do not have is rejected by code next time, and the scoring models read your reasons">{showLessons ? "Hide" : "What Electronic learned"}</button>
         <button className="btn sm ghost" onClick={rescore} title="re-judge every job an older qualifier rejected - each gets the current rules and a plain one-line reason (your Skips stay skipped)">Re-score old rejections</button>
@@ -464,7 +482,7 @@ function AutopilotPanel({ runId, count, sourcesButton }) {
               : m === "waiting" ? <b style={{ color: "#b45309" }}>all {Number(p.slots) || 0} browsers are busy - you are number {Number(p.position) || 0} in the queue</b>
               : "none yet - press Start to get one"} · everything in it is deleted when you pause, stop or log out
           </span>; })()}
-        {s.mailbox && <span className="page-sub" style={{ margin: 0 }}>emails from: {txt(s.mailbox.off) ? <b style={{ color: "#b45309" }}>{txt(s.mailbox.box) || "nobody"} · off: {txt(s.mailbox.off)}</b> : <b style={{ color: "#16a34a" }}>{txt(s.mailbox.box)}</b>}</span>}
+        {s.mailbox && <span className="page-sub" style={{ margin: 0 }}>emails from: {txt(s.mailbox.off) ? <b style={{ color: "#b45309" }}>{txt(s.mailbox.box) || "nobody"} · off: {txt(s.mailbox.off)} <a href="/connections">open</a></b> : <b style={{ color: "#16a34a" }}>{txt(s.mailbox.box)}</b>}</span>}
         {s.full && <span className="page-sub" style={{ margin: 0 }} title={txt((s.home || {}).why)}>
           home bridge: {(() => { const h = s.home || {}; const st = txt(h.state);
             return st === "on" ? <b style={{ color: "#16a34a" }}>active · exit IP {txt(h.ip)}</b>
@@ -498,8 +516,11 @@ function AutopilotPanel({ runId, count, sourcesButton }) {
         </div>
       )}
       {msg && <p className="page-sub">{msg}</p>}
-      {s.full && s.mail_run && (Number(s.mail_run.left) > 0 || Number(s.mail_run.done) > 0) && <p className="page-sub">
-        Alt email run: <b>{Number(s.mail_run.left)} job(s) left</b>, letters sent for {Number(s.mail_run.sent)}, nothing sent for {Number(s.mail_run.nothing)} (open the job to see why){Number(s.mail_run.stopped) > 0 ? `, ${Number(s.mail_run.stopped)} stopped by you` : ""}
+      {s.idle && txt(s.idle.text) && <div className="banner">{txt(s.idle.text)}{" "}
+        {txt(s.idle.search) && <button className="btn sm" type="button" onClick={() => act(txt(s.idle.search), "resume")} title="emails and forms of this search go on">Resume &quot;{txt(s.idle.name)}&quot;</button>}
+      </div>}
+      {(s.full || s.letters) && s.mail_run && (Number(s.mail_run.left) > 0 || Number(s.mail_run.done) > 0) && <p className="page-sub">
+        Alt email run: <b>{Number(s.mail_run.left)} job(s) left</b>, letters sent for {Number(s.mail_run.sent)}, nothing sent for {Number(s.mail_run.nothing)} (open the job to see why){Number(s.mail_run.stopped) > 0 ? `, ${Number(s.mail_run.stopped)} stopped by you` : ""}{Number(s.mail_run.held) > 0 ? `, ${Number(s.mail_run.held)} wait in a search that is not running` : ""}{Number(s.mail_run.li) > 0 ? `, ${Number(s.mail_run.li)} looked up on LinkedIn` : ""}
         {txt(s.mail_run.now) ? ` · now: ${txt(s.mail_run.now)}` : ""}{txt(s.mail_run.waits) ? <b style={{ color: "#b45309" }}> · waiting: {txt(s.mail_run.waits)}</b> : null}</p>}
       {open && camp && (
         <div className="card" style={{ marginBottom: 14 }}>
@@ -606,13 +627,28 @@ function Label({ color, word, tip, onClick }) {
 }
 
 // EVERY MAIL OF A JOB (26 Dec 2026): jobs@, info@, email2VP or email2Head, email2HR, email2Manager. Green = Gmail took it, red = it came back, grey = nobody was written to.
-const MAIL_STATE = { sent: ["#0d9488", "sent"], bounced: ["#b91c1c", "came back"], failed: ["#b91c1c", "not sent"], unknown: ["#b45309", "not known if sent"], sending: ["#b45309", "not known if sent"], waiting: ["#b45309", "next spelling"], skipped: ["#64748b", "not sent"], nobody: ["#64748b", "nobody found"] };
+const MAIL_STATE = { yours: ["#b45309", "written, you press Send"], sent: ["#0d9488", "sent"], bounced: ["#b91c1c", "came back"], failed: ["#b91c1c", "not sent"], unknown: ["#b45309", "not known if sent"], sending: ["#b45309", "not known if sent"], waiting: ["#b45309", "next spelling"], skipped: ["#64748b", "not sent"], nobody: ["#64748b", "nobody found"] };
 function Mails({ list, full }) {
   return (<span style={{ display: full ? "block" : "inline" }}>
     {(Array.isArray(list) ? list : []).map((m, i) => { const [color, word] = MAIL_STATE[txt(m.state)] || ["#64748b", txt(m.state)]; return (
       <span key={i} className="tag" style={{ marginLeft: full ? 0 : 6, marginRight: full ? 6 : 0, color, display: full ? "inline-block" : undefined }}
         title={[txt(m.name), txt(m.to), txt(m.why)].filter(Boolean).join(" · ")}>{txt(m.label)}: {word}{full && (m.name || m.to) ? ` · ${[txt(m.name), txt(m.to)].filter(Boolean).join(" · ")}` : ""}</span>); })}
   </span>);
+}
+
+// "I SEND IT MYSELF" (29 Dec 2026, mailconnect.py): the letter opens in the person's own mail program. A browser may not attach files by itself, so the two papers are downloaded here.
+function SendMyself({ d, m }) {
+  const [done, setDone] = useState("");
+  const names = (m.files || []).map((f) => txt(f).replace(/ \(\d+ kB\)$/, ""));
+  const sent = async () => {
+    try { const r = await postJSON("/api/mail/i-sent-it", { item: txt(d.id), to: txt(m.to) }); setDone(r && r.ok ? "marked as sent" : txt(r && r.detail) || "not saved"); }
+    catch (e) { setDone(txt(e && e.message) || "not saved"); }
+  };
+  return (<div className="row" style={{ gap: 8, flexWrap: "wrap", alignItems: "center", margin: "6px 0" }}>
+    {names.map((f) => <a key={f} className="btn sm ghost" download href={"/api/electronic/artifacts/" + encodeURIComponent(txt(d.job_id)) + "/" + encodeURIComponent(f)}>1. Download {f.startsWith("cover") ? "cover letter" : "resume"}</a>)}
+    <a className="btn sm" href={`mailto:${encodeURIComponent(txt(m.to)).replace(/%40/g, "@").replace(/%2C%20/g, ",")}?subject=${encodeURIComponent(txt(m.subject))}&body=${encodeURIComponent(txt(m.body).replace(/\r?\n/g, "\r\n"))}`}>2. Open in my email, attach both, press Send</a>
+    {done ? <b>{done}</b> : <button className="btn sm ghost" onClick={sent}>3. I sent it</button>}
+  </div>);
 }
 
 // WHAT WAS REALLY SENT (2026-12-27, his order): every mail of this job with its address, time, papers and text, and who got none and why.
@@ -624,14 +660,15 @@ function Letters({ d }) {
     <h4 style={{ margin: "14px 0 4px" }}>Emails sent for this job ({list.filter((m) => txt(m.state) === "sent").length})</h4>
     {txt(run.state) === "waiting" && <div className="page-sub">This job waits for its letters.</div>}
     {txt(run.state) === "running" && <div className="page-sub">The company and its people are being looked up right now.</div>}
-    {txt(run.state) === "done" && txt(run.result) !== "sent" && <div className="page-sub">Last letters run: nothing new went out: {txt(run.result)}</div>}
+    {txt(run.state) === "done" && !["sent", "written, you press Send"].includes(txt(run.result)) && <div className="page-sub">Last letters run: nothing new went out: {txt(run.result)}</div>}
     {list.length === 0 && <div className="page-sub">No email went out for this job.</div>}
     {list.map((m, i) => { const [color, word] = MAIL_STATE[txt(m.state)] || ["#64748b", txt(m.state)]; return (
-      <details key={i} style={{ borderTop: "1px solid #e2e8f0", padding: "6px 0" }}>
+      <details key={i} open={txt(m.state) === "yours"} style={{ borderTop: "1px solid #e2e8f0", padding: "6px 0" }}>
         <summary><b>{txt(m.label)}</b> · {txt(m.name) ? `${txt(m.name)} · ` : ""}{txt(m.to)} · <b style={{ color }}>{word}</b>{txt(m.back) && txt(m.state) !== "bounced" ? <span style={{ color: "#b91c1c" }}> · came back: {txt(m.back)}</span> : null} · {m.ts ? new Date(Number(m.ts) * 1000).toLocaleString() : ""}</summary>
         {txt(m.subject) && <div><b>Subject:</b> {txt(m.subject)}</div>}
         {(m.files || []).length > 0 && <div><b>Attached:</b> {m.files.map(txt).join(", ")}</div>}
         {txt(m.why) && <div className="page-sub">{txt(m.why)}</div>}
+        {txt(m.state) === "yours" && <SendMyself d={d} m={m} />}
         {txt(m.body) && <pre style={{ whiteSpace: "pre-wrap", fontSize: 12, border: "1px solid #e2e8f0", borderRadius: 8, padding: 10, margin: "6px 0" }}>{txt(m.body)}</pre>}
         {/^https:\/\/mail\.google\.com\//.test(txt(m.link)) && <a href={txt(m.link)} target="_blank" rel="noopener noreferrer">open it in Gmail</a>}
       </details>); })}

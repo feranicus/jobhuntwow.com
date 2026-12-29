@@ -127,7 +127,7 @@ def card(result: dict) -> dict:
     url, title, text = str(result.get("url") or ""), " ".join(str(result.get("title") or "").split())[:200], str(result.get("text") or "")
     out = {"url": url, "title": title}
     if not re.search(r"linkedin\.com/in/|xing\.com/profile/", url, re.I):
-        return dict(out, text=text[:3000]) if "linkedin.com" not in url.lower() else out
+        return dict(out, text=text[:3000]) if not re.search(r"linkedin\.com", url, re.I) else out
     head = [x.strip() for x in text.split("## ")[0].split("\n") if x.strip()]
     name = (head[0].lstrip("# ") if head and head[0].startswith("#") else title).split(",")[0].strip()
     out["name"] = name.title() if name.islower() or name.isupper() else name

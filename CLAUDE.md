@@ -340,7 +340,7 @@ a diagnostic. `grep` the history file for the phrase if you need the incident.
 
 # WHAT LIVES WHERE
 
-`ls` the trees rather than reading a list here; these are the non-obvious homes:
+Homes. **New part or step = `docs/build_architecture_svg.py` + FACTS.md in the SAME change (tested).**
 
 - `agent/jhw.py` — the apply-sandbox orchestrator (every verb, `_SELFTESTS`, the safepoint).
   `agent/flows/` — the ATS drivers, readers, the answer ladder, the guards and their `test_*.py`.

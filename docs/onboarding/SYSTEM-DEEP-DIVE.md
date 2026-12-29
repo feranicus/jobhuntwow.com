@@ -147,7 +147,7 @@ Backend: 61 modules in `backend/app`. Frontend: 11 pages and 4 components in `fr
 
 ### 3.2 The route table
 
-160 routes (`authz_audit.iter_api_routes`). Seven are public by design (`authz_audit.PUBLIC_OK`): health,
+177 routes (`authz_audit.iter_api_routes`). Seven are public by design (`authz_audit.PUBLIC_OK`): health,
 signup, login, verify, logout, the browser probe and the credits page. Every other route answers 401 to
 an anonymous caller, and the `authz` phase of `python ship.py --test` proves that on every run.
 
@@ -218,8 +218,10 @@ The order of work is the candidate's own process, encoded in `phase_for()` and `
  2  SCREEN   every queued job of every active run      nothing is tailored or sent while one is unscored
  3  TAILOR   every qualified job                        its Pipeline card + resume + cover letter;
                                                         rejected jobs get no card and no documents
- 4  EMAILS   every tailored job: jobs@/info@, VP or Head, HR, manager. Then APPLY the forms, best score first
- 5  IMPROVE  up to 3 rounds on an unfinished job        never one he moved on his Pipeline himself;
+ 4  EMAILS   every tailored job: find the company's website and three people (Exa.ai), then up to 4 letters
+             LINKEDIN: finished messages to the same people and to his contacts there; HE sends them
+ 5  FORMS    the employer's own system, best score first; only when no letter can still go out
+ 6  IMPROVE  up to 3 rounds on an unfinished job        never one he moved on his Pipeline himself;
                                                         an unreadable tracker counts as moved
 ```
 
@@ -291,7 +293,7 @@ Before that the employer's own posting is looked for: first in our ATS index (`r
 DuckDuckGo X-ray search that counts a hit only if the page names the company and every word of the title.
 
 **The letters come before the forms (27 Dec 2026).** When every qualified job has its papers, `claim()` hands out
-letters jobs (phase `mail`, `mailrun.py`): no graph, no browser. Up to four emails leave from his own mailbox
+letters jobs (phase `mail`, `mailrun.py`): no graph, no browser. Up to four emails leave from the account's own mailbox
 (`mailapply.py`): the general or posting address, the VP or Head, HR, the manager. `autopilot.may_mail()` is asked before
 every one. The people are found by a second LangGraph, `flows/people_graph.py` (remembered, own_pages, web, prove, up to
 three rounds, classic, address), which searches through jobhw.org's `people_search.py` (DigitalOcean's web search tool,
@@ -585,7 +587,7 @@ browser-use/jev-ultrafast, MIT).
 
 | cap | code default |
 |---|---|
-| service per day | $34.00 (`JHW_DAILY_USD`), $14 of it for the people search - his account $10, each pool user's Electronic work $5 / 450 calls per hour |
+| service per day | $40.00 (`JHW_DAILY_USD`), $20 of it for the search for companies and people - his account $20, each pool user's Electronic work $5 / 450 calls per hour |
 | per user per day | $0.75 (`JHW_USER_DAILY_USD`) |
 | per user per hour | 120 calls |
 | his account and the twin's proxy calls | the whole $10 and 1500 calls an hour |

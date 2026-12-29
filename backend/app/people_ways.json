@@ -9,15 +9,19 @@
  ],
  [
   "nemotron-3.5-super-vl",
-  "chat"
+  "chat-quiet"
  ],
  [
   "kimi-k2.6",
   "chat-quiet"
  ],
  [
-  "deepseek-v4.1-flash-1214",
-  "responses-quiet"
+  "kimi-k2.6",
+  "chat"
+ ],
+ [
+  "nemotron-3.5-super-vl",
+  "chat"
  ],
  [
   "deepseek-v4.1-flash-1214",
@@ -28,11 +32,7 @@
   "responses"
  ],
  [
-  "kimi-k2.6",
-  "responses"
- ],
- [
-  "kimi-k2.6",
+  "deepseek-v4.1-flash-1214",
   "responses-quiet"
  ]
 ]

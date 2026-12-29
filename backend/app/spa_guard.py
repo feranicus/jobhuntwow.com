@@ -61,6 +61,7 @@ CLIENT_ROUTES = frozenset({
     "/connections",
     "/security",     # the operator's console: a normal SPA route here, admin-only at the API
     "/users",        # the administrator's user view: same rule
+    "/privacy",      # what is done with a connected mailbox: Google asks for a public page
     "/credits",      # the licence attribution page, public in both route trees
 })
 

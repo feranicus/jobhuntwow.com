@@ -98,6 +98,8 @@ from .profile_routes import router as profile_router  # noqa: E402  every answer
 app.include_router(profile_router)
 from .vault_routes import router as vault_router  # noqa: E402  ATS passwords, per user, encrypted
 app.include_router(vault_router)
+from .mailconnect import router as mailconnect_router  # noqa: E402
+app.include_router(mailconnect_router)
 
 # WHO IS ACTUALLY USING THIS — visitors against bots, three buckets, plus the browser probe.
 # Its own middleware (see visitors.py: observability.py is read-only on the operator's machine) and
@@ -821,7 +823,7 @@ def require_worker(request: Request) -> str:
 def _full_worker_only(ident: str) -> None:
     """Emails and the search for people: his worker, and the slot of a member he named (members.py). Which job it may touch is asked by _ap_scoped."""
     from . import autopilot as _ap, pool as _pool
-    if ident != "main" and not _ap.full(_pool.owner_for(ident)):
+    if ident != "main" and not _ap.letters(_pool.owner_for(ident)):
         raise HTTPException(status_code=403, detail="not for a standby slot")
 
 
@@ -1229,7 +1231,7 @@ def autopilot_claim(req: WorkerReq, _w: str = Depends(require_worker)):
     if req.fresh:
         _ap.release_own(name)
     owners = sorted(_ap.USERS) if _w == "main" else [o for o in [_pool.owner_for(_w)] if o]
-    return _ap.claim(name, owners=owners, mail=req.note == "letters" and bool(owners) and _ap.full(owners[0]), site=req.why == "web search")
+    return _ap.claim(name, owners=owners, mail=req.note == "letters" and bool(owners) and _ap.letters(owners[0]), site=req.why == "web search")
 
 
 @app.post("/api/autopilot/worker/heartbeat")
@@ -1770,12 +1772,14 @@ def autopilot_worker_mail_done(req: WorkerReq, _w: str = Depends(require_worker)
 
 @app.post("/api/autopilot/alt-email/{action}")
 def autopilot_alt_email(action: str, user: str = Depends(require_user)):
-    """His button 'Restart alt email': preview (numbers only), start, stop."""
+    """His buttons 'Restart alt email' (preview, start, stop) and 'Send all missing emails' (missing-preview, missing-start, missing-start-all = also jobs whose form went out)."""
     from . import autopilot as _ap, mailrun as _mr
-    if not _ap.full(user):
-        raise HTTPException(status_code=403, detail="letters are not part of this account")
-    if action not in ("preview", "start", "stop"):
+    if not _ap.letters(user):
+        raise HTTPException(status_code=403, detail="connect your email first: Connections, My email")
+    if action not in ("preview", "start", "stop", "missing-preview", "missing-start", "missing-start-all"):
         raise HTTPException(status_code=404, detail="unknown action")
+    if action.startswith("missing"):
+        return _browser_for(user, _mr.fill(user, dry=action == "missing-preview", sent=action.endswith("all")), action != "missing-preview")
     return _mr.stop(user) if action == "stop" else _browser_for(user, _mr.start(user, dry=action == "preview"), action == "start")
 
 

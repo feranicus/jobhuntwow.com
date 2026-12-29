@@ -112,6 +112,12 @@ def full(email: str) -> bool:
     return is_main(email) or members.member(email)
 
 
+def letters(email: str) -> bool:
+    """May this account's jobs get emails: everybody with every feature, and everybody who connected a mailbox (mailconnect.py, 29 Dec 2026). LinkedIn and the home address stay with full()."""
+    from . import mailconnect
+    return full(email) or bool(mailconnect.of(email))
+
+
 def allowed(email: str) -> bool:
     """May this signed-in account START an autopilot search? His, always; anybody else through the
     standby pool (pool.py) unless AUTOPILOT_POOL=0. Everything that is HIS (logs, route, Telegram,
@@ -747,12 +753,14 @@ def status(owner: str, events: int = 60, page: int = 0, state: str = "", track: 
         out["recent_counts"] = {st: n for st, n in c.execute(
             "SELECT state, COUNT(*) FROM items WHERE owner=? AND state IN (%s) GROUP BY state"
             % ",".join("?" * len(FINAL_VIEW)), [owner] + list(FINAL_VIEW))}
-        if out["full"] and not out["main"]:
+        out["letters"] = letters(owner)
+        if not out["main"]:
             from . import members as _mb
             out["mailbox"] = {"box": _mb.mailbox(owner), "off": _mb.mail_off(owner), "test": _mb.test_account(owner)}
-        if out.get("full"):
+        if out["letters"]:
             from . import mailrun as _mr
             out["mail_run"] = _mr.view(c, owner)
+            out["idle"] = _mr.idle(c, owner)
         out["recent_counts"]["alt_email"] = c.execute("SELECT COUNT(*) FROM items WHERE owner=? AND " + mailed, (owner,)).fetchone()[0]
     return out
 

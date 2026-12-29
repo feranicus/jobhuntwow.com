@@ -213,7 +213,7 @@ def selftest() -> int:
         return [("Eva Example - VP Delivery - Acme Lea | LinkedIn", L, ""), ("Tom Test - VP Finance - Acme Lea | LinkedIn", L, ""), ("Ole Muster - Director Operations - Acme Lea | LinkedIn", L, "")]
     r = find("Acme Lea", "acme.test", "Project Manager (m/w/d)", "Germany", look=look, ask=lambda q: asked.append(q) or "7", pause=0, log=lambda t: None)
     ck([(p["slot"], p["name"]) for p in r["people"]] == [("VP", "Eva Example"), ("HR", "Ina Sample"), ("MANAGER", "Ole Muster")], "three people, a number that is not on the list changes nothing", r)
-    ck(len(asked) == 1 and "xing.com" in queries("A", "PM", "Germany", "a.test")["HR"] and "xing" not in queries("A", "PM", "France", "a.test")["HR"], "the model is asked only when there is a choice; XING only where it is used")
+    ck(len(asked) == 1 and re.search(r"xing\.com", queries("A", "PM", "Germany", "a.test")["HR"]) and "xing" not in queries("A", "PM", "France", "a.test")["HR"], "the model is asked only when there is a choice; XING only where it is used")
     r = find("Acme Lea", "acme.test", "PM", look=lambda q: 1 / 0, pause=0, log=lambda t: None)
     ck(r["people"] == [] and set(r["why"]) == {"VP", "HR", "MANAGER"}, "no search, no people, and each says why", r)
     print("people mail selftest: %d check(s) failed" % len(bad))

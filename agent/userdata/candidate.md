@@ -965,3 +965,33 @@
 - My Experience * Indicates a required field Work Experience Add Education Add Skills Type to Add Skills Expanded Resume/CV Upload a file (5MB max)* Drop files here or Select files resume.pdf 65.06 KB S :: No Items.
 - Application question needs your answer: Have you previously been employed by Haemonetics? CURRENT EMPLOYEES: Please apply via your internal Workday account instead.* Yes No Options: ['Have you previou :: No
 - Back to Job Posting Project Manager - BloodTrack Implementation completed step 1 of 5 My Information current step 2 of 5 My Experience step 3 of 5 Application Questions step 4 of 5 Voluntary Disclosur :: No Items.
+- Application question needs your answer: Have you ever been employed by Broadcom or any of the Broadcom Inc. companies?* Yes No Options: ['Have you ever been employed by Broadcom or any of the Broadcom :: No
+- Back to Job Posting Senior Manager, Field Kubernetes Engineering (EMEA) completed step 1 of 5 My Information current step 2 of 5 My Experience step 3 of 5 Application Questions step 4 of 5 Voluntary D :: No Items.
+- Application Questions * Indicates a required field Have you previously interviewed for employment with Broadcom or any of the Broadcom Inc. companies?* Select One Have you ever worked as a temporary o :: No
+- Have you previously interviewed for employment with Broadcom or any of the Broadcom Inc. companies?* Select One Have you ever worked as a temporary or contract employee through a 3rd party at Broadcom :: No
+- Back to Job Posting Senior Manager, Field Kubernetes Engineering (EMEA) current step 1 of 5 My Information step 2 of 5 My Experience step 3 of 5 Application Questions step 4 of 5 Voluntary Disclosures :: Germany (+49)
+- My Experience * Indicates a required field Work Experience Add Education Add Skills Type to Add Skills Expanded Resume/CV Upload a file (5MB max)* Drop files here or Select files resume.pdf 65.06 KB S :: No Items.
+- Application question needs your answer: Have you previously been employed by Haemonetics? CURRENT EMPLOYEES: Please apply via your internal Workday account instead.* Yes No Options: ['Have you previou :: No
+- Back to Job Posting Project Manager - BloodTrack Implementation completed step 1 of 5 My Information current step 2 of 5 My Experience step 3 of 5 Application Questions step 4 of 5 Voluntary Disclosur :: No Items.
+- By checking this box, I agree to allow Veeam Software to store and process my data for the purpose of considering my eligibility regarding my current application for employment.* :: Check the box
+- In 2-3 sentences, briefly highlight your experience as it pertains to this role and what excites you about this opportunity?* :: I'm doing cyber security for 20+ years since 2003 first as networking security and then for law enforcement as Sigint and DPI and other cyber security going now to www.herkos.net for agentic security assessments and AI Soc. Everything in cyber security
+- Application question needs your answer: Have you worked with us before?* Yes No Options: ['Have you worked with us before?*', 'Yes', 'No'] :: No
+- Back to Job Posting Business Development Director completed step 1 of 5 My Information current step 2 of 5 My Experience step 3 of 5 Application Questions step 4 of 5 Voluntary Disclosures step 5 of 5 :: No Items.
+- Are you 18 years of age or older?* Select One Options: Yes | No :: Yes
+- Are you an EU, EEA or non-EU national? (Answer No if you are a UK National)* Select One Options: Select One | Yes | No :: Yes
+- Errors Found Error-Are you 18 years of age or older? The field Are you 18 years of age or older? is required and must have a value. Options: Yes | No :: Yes
+- Error-Are you 18 years of age or older? The field Are you 18 years of age or older? is required and must have a value. Options: Select One | Yes | No :: Yes
+- Are you 18 years of age or older?* Select One Error: The field Are you 18 years of age or older? is required and must have a value. Options: Yes | No :: Yes
+- Select One Error: The field Are you 18 years of age or older? is required and must have a value. Options: Select One | Yes | No :: Yes
+- Do you have a current and valid driver's license? Select One Options: Select One | Yes | No :: No
+- Application question needs your answer: Have you previously worked for Salesforce as an employee or contractor, or are you a current Salesforce contractor? If "Yes" please provide at least one piece o :: No
+- Back to Job Posting Solutions Architect - Security current step 1 of 6 My Information step 2 of 6 My Experience step 3 of 6 Application Questions step 4 of 6 Voluntary Disclosures step 5 of 6 Self Ide :: Germany (+49)
+- Application question needs your answer: Have you worked for GDT before?* Yes No Options: ['Have you worked for GDT before?*', 'Yes', 'No'] :: No
+- Application question needs your answer: Have you previously worked at Zendesk?* Yes No Options: ['Have you previously worked at Zendesk?*', 'Yes', 'No'] :: No
+- Back to Job Posting Principal Customer Architect completed step 1 of 5 My Information current step 2 of 5 My Experience step 3 of 5 Application Questions step 4 of 5 Voluntary Disclosures step 5 of 5  :: No
+- My Experience * Indicates a required field Work Experience Add Education Add Resume/CV Upload a file (5MB max)* Drop files here or Select files resume.pdf: Successfully Uploaded! resume.pdf 8.33 KB Su :: No
+- Resume/CV Upload a file (5MB max)* Drop files here or Select files resume.pdf: Successfully Uploaded! resume.pdf 8.33 KB Successfully Uploaded! Required Options: Yes | No :: Yes
+- Are you currently a Zendesk Employee?* Select One Options: Yes | No :: No
+- Errors Found Error-Are you currently a Zendesk Employee? The field Are you currently a Zendesk Employee? is required and must have a value. Options: Yes | No :: No
+- Are you currently a Zendesk Employee?* Select One Error: The field Are you currently a Zendesk Employee? is required and must have a value. Options: Yes | No :: No
+- Select One Error: The field Are you currently a Zendesk Employee? is required and must have a value. Options: Select One | Yes | No :: No

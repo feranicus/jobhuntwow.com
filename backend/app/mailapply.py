@@ -153,6 +153,17 @@ def _from(raw: bytes) -> str:
     return parseaddr(str(message_from_bytes(raw)["From"] or ""))[1]
 
 
+def leave(owner: str, raw: bytes) -> str:
+    """THE ROAD A MAIL TAKES IS THE ROAD OF ITS ACCOUNT (members.route), never the one its From line asks for."""
+    from . import mailconnect, members
+    w = members.route(owner)
+    if w in mailconnect.P:
+        return mailconnect.send(owner, raw)
+    if w != "workspace" or _from(raw).lower() != members.mailbox(owner).lower():
+        raise NotSent("this account has no mailbox it may send from")
+    return _gmail_send(raw)
+
+
 def _gmail_send(raw: bytes) -> str:
     """-> Gmail's message id. Raises on anything but a 2xx: no id, no claim."""
     import requests
@@ -213,9 +224,10 @@ def _of(owner: str) -> str:
     """SQL: only the mails of this account's mailbox. '' as owner = the main one: everything that is not a member's."""
     from . import members
     q = lambda xs: ",".join("'%s'" % str(x).replace("'", "''") for x in xs)  # noqa: E731
-    if members.member(owner):
+    if members.own_box(owner):
         return " AND item IN (SELECT id FROM items WHERE LOWER(owner)=%s)" % q([str(owner).lower()])
-    ms = [m for m in members.listed() if members.member(m)]
+    from . import mailconnect
+    ms = sorted({m for m in list(members.listed()) + mailconnect.owners() if members.own_box(m)})
     return " AND item NOT IN (SELECT id FROM items WHERE LOWER(owner) IN (%s))" % q(ms) if ms else ""
 
 
@@ -223,7 +235,10 @@ def _room(c, now: float, more: int = 1, owner: str = "") -> bool:
     """Is there room under Google's two daily limits of this mailbox, general mails and letters to people together?"""
     w = _of(owner)
     g = c.execute("SELECT COUNT(*), COALESCE(SUM(1 + LENGTH(rcpt) - LENGTH(REPLACE(rcpt, ',', ''))), 0) FROM mail_apply WHERE ts>? AND state<>'failed'" + w, (now - 86400,)).fetchone()
-    p = c.execute("SELECT COALESCE(SUM(idx + 1), 0) FROM mail_people WHERE ts>? AND state IN ('sent', 'bounced', 'unknown', 'sending')" + w, (now - 86400,)).fetchone()[0]
+    p = c.execute("SELECT COALESCE(SUM(idx + 1), 0) FROM mail_people WHERE ts>? AND state IN ('sent', 'bounced', 'unknown', 'sending', 'yours')" + w, (now - 86400,)).fetchone()[0]
+    from . import mailconnect, members
+    if owner and members.route(owner) not in ("workspace", ""):          # a private mailbox: far under what Google or Microsoft allow
+        return g[1] + p + more <= mailconnect.DAY_MAX
     return g[0] + p + 1 <= DAY_MAX and g[1] + p + more <= RCPT_MAX
 
 
@@ -247,7 +262,7 @@ def letters_of(c, item_id: str) -> list:
     box = members.mailbox(who["owner"]) if who else sender()
 
     def link(mid):
-        return "https://mail.google.com/mail/?authuser=%s#all/%s" % (box, mid) if mid else ""
+        return "https://mail.google.com/mail/?authuser=%s#all/%s" % (box, mid) if mid and not mid.startswith(("you-", "ms-")) else ""
     out = [{"ts": r["ts"], "label": r["label"], "to": r["rcpt"], "name": r["name"], "subject": r["subject"], "body": r["body"], "files": ["%s (%d kB)" % (f, max(1, round(n / 1024))) for f, n in json.loads(r["files"] or "[]")],
             "state": "bounced" if r["back"] and len([x for x in r["back"].split(",") if x]) >= len(r["rcpt"].split(",")) else r["state"], "back": r["back"], "why": r["why"] or "", "link": link(r["msg_id"]), "id": r["msg_id"]}
            for r in c.execute("SELECT * FROM mail_letters WHERE item=? ORDER BY ts", (item_id,))]
@@ -272,12 +287,16 @@ def _message(subject: str, body: str, to: str, files: list, box: str = "") -> by
     return m.as_bytes()
 
 
-def _deliver(raw: bytes, mail=None) -> tuple:
-    """(Gmail's id, state, why). A timeout is UNKNOWN: Gmail may have it. Only its own refusal allows a second try."""
+def _deliver(raw: bytes, mail=None, owner: str = "") -> tuple:
+    """(Gmail's id, state, why). A timeout is UNKNOWN: Gmail may have it. Only its own refusal allows a second try. "yours" = written, and the person presses Send themselves."""
+    from . import mailconnect, members
+    if owner and members.route(owner) == mailconnect.SELF:
+        import uuid
+        return "you-" + uuid.uuid4().hex[:12], "yours", ""
     try:
-        return (mail or _gmail_send)(raw), "sent", ""
+        return (mail or (lambda r: leave(owner, r)))(raw), "sent", ""
     except Exception as e:
-        return "", ("failed" if isinstance(e, NotSent) or "Gmail said HTTP" in str(e) else "unknown"), "%s: %s" % (type(e).__name__, str(e)[:160])
+        return "", ("failed" if isinstance(e, NotSent) or re.search(r"(Gmail|Outlook) said HTTP", str(e)) else "unknown"), "%s: %s" % (type(e).__name__, str(e)[:160])
 
 
 def _one(item: dict, slot: str, mail=None, docs=None, now=None) -> bool:
@@ -300,7 +319,7 @@ def _one(item: dict, slot: str, mail=None, docs=None, now=None) -> bool:
         no = ""
         if not _room(c, now, owner=owner):
             no = "the limit of %d mails a day is reached" % DAY_MAX
-        elif c.execute("SELECT 1 FROM mail_people WHERE rcpt=? AND ts>? AND state IN ('sent', 'unknown') AND NOT (item=? AND slot=?) AND item NOT IN (SELECT id FROM items WHERE LOWER(owner) NOT IN (%s))" % ",".join("?" * len(members.same_person(owner))), [to, now - PERSON_DAYS * 86400, item["id"], slot] + members.same_person(owner)).fetchone():
+        elif c.execute("SELECT 1 FROM mail_people WHERE rcpt=? AND ts>? AND state IN ('sent', 'unknown', 'yours') AND NOT (item=? AND slot=?) AND item NOT IN (SELECT id FROM items WHERE LOWER(owner) NOT IN (%s))" % ",".join("?" * len(members.same_person(owner))), [to, now - PERSON_DAYS * 86400, item["id"], slot] + members.same_person(owner)).fetchone():
             no = "had a letter from you in the last %d days" % PERSON_DAYS
         c.execute("UPDATE mail_people SET rcpt=?, ts=?, state=?, why=? WHERE item=? AND slot=?", (to, now, "skipped" if no else "sending", no, item["id"], slot))
     if no:
@@ -310,13 +329,13 @@ def _one(item: dict, slot: str, mail=None, docs=None, now=None) -> bool:
         files, man = (docs or documents)(str(item.get("owner") or "").lower(), item.get("job_id") or "")
         company = str((man.get("jd") or {}).get("company") or item.get("company", ""))
         subject, body = compose_person(item.get("title", ""), company, item.get("url", ""), sign.get("name", ""), r["name"], r["role"], slot, man.get("language") or "en", _tel(man, sign.get("phone", "")), dict(man.get("mail_case") or {}, gone=bool(sign.get("gone"))))
-        mid, st, why = _deliver(_message(subject, body, to, files, members.mailbox(owner)), mail)
+        mid, st, why = _deliver(_message(subject, body, to, files, members.mailbox(owner)), mail, owner)
     except Exception as e:
         mid, st, why, subject, body, files = "", "failed", "the documents could not be read (%s)" % type(e).__name__, "", "", []
     with AP._lock, AP._con() as c:
         _keep(c, item["id"], label(slot, r["role"]), to, "%s, %s" % (r["name"], r["role"]), subject, body, files, st, mid, why, now)
         c.execute("UPDATE mail_people SET state=?, msg_id=?, why=? WHERE item=? AND slot=?", (st, mid, why, item["id"], slot))
-        AP._event(c, item["id"], item.get("campaign", ""), "ALT EMAIL SENT %s to %s (%s), guessed address %s" % (label(slot, r["role"]), r["name"], r["role"], to) if mid else "ALT EMAIL not sent, %s: %s" % (label(slot, r["role"]), why))
+        AP._event(c, item["id"], item.get("campaign", ""), "ALT EMAIL WRITTEN %s to %s (%s), you press Send" % (label(slot, r["role"]), r["name"], to) if st == "yours" else "ALT EMAIL SENT %s to %s (%s), guessed address %s" % (label(slot, r["role"]), r["name"], r["role"], to) if mid else "ALT EMAIL not sent, %s: %s" % (label(slot, r["role"]), why))
     AP._log(evt="autopilot_email_person", item=item["id"], slot=slot, ok=bool(mid))
     return bool(mid)
 
@@ -327,7 +346,7 @@ def send_people(item: dict, people: list, nobody: dict, name: str = "", phone: s
     now = now or time.time()
     owner = str(item.get("owner") or "").lower()
     from . import members
-    if not enabled() or not sender() or not str(name or "").strip():
+    if not enabled() or (members.route(owner) == "workspace" and not sender()) or not str(name or "").strip():
         return {"sent": 0, "why": "email applications are switched off, or no name to sign with"}
     if members.mail_off(owner):
         return {"sent": 0, "why": members.mail_off(owner)}
@@ -337,13 +356,13 @@ def send_people(item: dict, people: list, nobody: dict, name: str = "", phone: s
     with AP._lock, AP._con() as c:
         _table(c)
         g = c.execute("SELECT domain, state FROM mail_apply WHERE item=?", (item["id"],)).fetchone()
-        if not g or g["state"] not in ("sent", "bounced"):
+        if not g or g["state"] not in ("sent", "bounced", "yours"):
             return {"sent": 0, "why": "the general mail did not go out, so the company's domain is not proven"}
         brake = guess_brake(c, now, owner)
         if brake:
             return {"sent": 0, "why": brake}
         c.execute("DELETE FROM mail_people WHERE ts<?", (now - 90 * 86400,))         # names of strangers are not kept longer than they are needed
-        have = {r["slot"] for r in c.execute("SELECT slot FROM mail_people WHERE item=? AND state<>'nobody'", (item["id"],))}
+        have = {r["slot"] for r in c.execute("SELECT slot FROM mail_people WHERE item=? AND state NOT IN ('nobody', 'failed')", (item["id"],))}      # refused by Gmail = nobody got it
         todo = []
         for p in people or []:
             slot, who, role = str(p.get("slot") or ""), " ".join(str(p.get("name") or "").split())[:80], " ".join(str(p.get("role") or "").split())[:90]
@@ -383,7 +402,7 @@ def send(item: dict, to: list, guessed: bool, name: str = "", phone: str = "", l
     from . import members
     if members.mail_off(owner):
         return {"ok": False, "why": members.mail_off(owner)}
-    if not sender() or (mail is None and not os.environ.get("GMAIL_SA_B64")):
+    if members.route(owner) == "workspace" and (not sender() or (mail is None and not os.environ.get("GMAIL_SA_B64"))):
         return {"ok": False, "why": "the mail account is not configured"}
     if not str(name or "").strip():
         return {"ok": False, "why": "no name to sign with"}
@@ -408,7 +427,7 @@ def send(item: dict, to: list, guessed: bool, name: str = "", phone: str = "", l
         r = c.execute("SELECT rcpt, state, domain FROM mail_apply WHERE item=?", (item["id"],)).fetchone()
         # ONCE PER EMPLOYER, not once per mistake: omilia.de was a wedding agency, the job is at omilia.com (26 Dec 2026)
         if r and r["state"] != "failed" and r["domain"] == dom:
-            return {"ok": False, "why": "already emailed to %s" % r["rcpt"]}
+            return {"ok": False, "why": "the letters are written and wait for your Send" if r["state"] == "yours" else "already emailed to %s" % r["rcpt"]}
         if not _room(c, now, len(rcpt), owner):
             return {"ok": False, "why": "the limit of %d mails a day is reached" % DAY_MAX}
         if COMPANY_MAX and c.execute("SELECT COUNT(*) FROM mail_apply WHERE ts>? AND domain=? AND state<>'failed'" + _of(owner), (now - 7 * 86400, dom)).fetchone()[0] >= COMPANY_MAX:
@@ -416,14 +435,30 @@ def send(item: dict, to: list, guessed: bool, name: str = "", phone: str = "", l
         c.execute("INSERT OR REPLACE INTO mail_apply VALUES (?,?,?,?,?,?,?)", (item["id"], now, ", ".join(rcpt), dom, int(bool(guessed)), "", "sending"))
     company = str((man.get("jd") or {}).get("company") or item.get("company", ""))        # the employer the letter greets, not a link's "wlt"
     subject, body = compose(item.get("title", ""), company, item.get("url", ""), name, lang or man.get("language") or man.get("lang") or "en", _tel(man, phone), dict(man.get("mail_case") or {}, gone=bool(item.get("gone"))))      # the record says "language": every German job got an English mail
-    mid, st, why = _deliver(_message(subject, body, ", ".join(rcpt), files, members.mailbox(owner)), mail)
+    mid, st, why = _deliver(_message(subject, body, ", ".join(rcpt), files, members.mailbox(owner)), mail, owner)
     with AP._lock, AP._con() as c:
         c.execute("UPDATE mail_apply SET msg_id=?, state=? WHERE item=?", (mid, st, item["id"]))
         _keep(c, item["id"], "general address", ", ".join(rcpt), "", subject, body, files, st, mid, why, now)
-        AP._event(c, item["id"], item.get("campaign", ""), ("ALT EMAIL SENT to %s (%s): %s - %s" % (
+        AP._event(c, item["id"], item.get("campaign", ""), "ALT EMAIL WRITTEN to %s, you press Send" % ", ".join(rcpt) if st == "yours" else ("ALT EMAIL SENT to %s (%s): %s - %s" % (
             ", ".join(rcpt), "guessed address" if guessed else "address in the posting", item.get("title", ""), item.get("company", ""))) if mid else "ALT EMAIL not sent: %s" % why)
     AP._log(evt="autopilot_email", item=item["id"], domain=dom, guessed=bool(guessed), ok=bool(mid))
-    return {"ok": bool(mid), "why": why, "to": rcpt, "id": mid}
+    return {"ok": bool(mid), "why": why, "to": rcpt, "id": mid, "yours": st == "yours"}
+
+
+def sent_by_hand(owner: str, item_id: str, to: str) -> bool:
+    """The person sent this letter from their own mail program: "yours" becomes "sent". Only their own job, only a letter that waits."""
+    from . import autopilot as AP
+    owner, to = str(owner or "").strip().lower(), ", ".join(x.strip().lower() for x in str(to or "").split(",") if x.strip())
+    with AP._lock, AP._con() as c:
+        _table(c)
+        it = c.execute("SELECT campaign FROM items WHERE id=? AND LOWER(owner)=?", (item_id, owner)).fetchone()
+        if not it or not to:
+            return False
+        n = sum(c.execute("UPDATE %s SET state='sent' WHERE item=? AND rcpt=? AND state='yours'" % t, (item_id, to)).rowcount for t in ("mail_apply", "mail_people"))
+        c.execute("UPDATE mail_letters SET state='sent' WHERE item=? AND rcpt=? AND state='yours'", (item_id, to))
+        if n:
+            AP._event(c, item_id, it["campaign"], "ALT EMAIL SENT by you to %s" % to)
+    return bool(n)
 
 
 def _person_back(back: set, mail=None, docs=None, box: str = "") -> str:
@@ -450,7 +485,7 @@ def _left(c, item_id: str, box: str) -> bool:
     r = c.execute("SELECT owner FROM items WHERE id=?", (item_id,)).fetchone() if box else None
     if not r:
         return True
-    return members.mailbox(r["owner"]) == box.lower() if members.member(r["owner"]) else box.lower() in _shared()
+    return members.mailbox(r["owner"]) == box.lower() if members.own_box(r["owner"]) else box.lower() in _shared()
 
 
 def _shared() -> list:
@@ -463,8 +498,10 @@ def bounce(msg: dict, mail=None, docs=None) -> str:
     if not re.search(r"mailer-daemon|postmaster", str(msg.get("from") or ""), re.I):
         return ""
     text = "%s %s %s" % (msg.get("subject") or "", msg.get("snippet") or "", msg.get("body") or "")
-    if not re.search(r"not (be )?(delivered|found)|undeliver|unzustellbar|delivery (status|has failed|incomplete)|failure|address couldn", text, re.I):
+    if not re.search(r"not (be )?(delivered|found)|undeliver|unzustellbar|delivery (status|has failed|incomplete)|failure|address couldn|permanent fatal error", text, re.I):
         return ""
+    if re.search(r"mailbox (is |was )?(full|over quota)|quota exceeded", text, re.I):
+        return ""                                       # the address exists: a full mailbox is no wrong spelling
     back = {a.lower() for a in ADDR.findall(text)}
     from . import autopilot as AP
     box = str(msg.get("box") or "")
@@ -493,7 +530,7 @@ def bounce(msg: dict, mail=None, docs=None) -> str:
     return ""
 
 
-SHOWN = ("sent", "bounced")                              # what the page lists: mails Gmail took, also the ones that came back
+SHOWN = ("sent", "bounced", "yours")                              # what the page lists: mails Gmail took, also the ones that came back
 
 
 def tag(row) -> dict:
@@ -521,7 +558,7 @@ def log_text(now=None, owner: str = "") -> str:
                                              "WHERE (e.line LIKE 'ALT EMAIL not %' OR e.line LIKE 'ALT EMAIL CAME BACK%') AND (?='' OR LOWER(i.owner)=?) ORDER BY e.ts DESC LIMIT 500", (owner, owner))][::-1]
     except Exception as e:
         return "the mails could not be read: %s\n" % type(e).__name__
-    word = {"nobody": "NOBODY FOUND", "skipped": "NOT SENT", "waiting": "WAITING", "sent": "SENT", "bounced": "CAME BACK", "failed": "REFUSED BY GMAIL", "unknown": "NOT KNOWN IF SENT", "sending": "NOT KNOWN IF SENT"}
+    word = {"nobody": "NOBODY FOUND", "skipped": "NOT SENT", "waiting": "WAITING", "sent": "SENT", "bounced": "CAME BACK", "failed": "REFUSED BY GMAIL", "yours": "YOU PRESS SEND", "unknown": "NOT KNOWN IF SENT", "sending": "NOT KNOWN IF SENT"}
     n = {s: sum(r["state"] == s for r in rows) for s in ("sent", "bounced")}
     out = ["ALT EMAIL SENT: applications that went to the company by email. Every qualified job gets its emails first, its form comes after",
            "%s UTC   sent %d, came back %d   (limit: %d in 24 hours, %s to one company)   switch: %s" % (

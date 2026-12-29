@@ -47,6 +47,47 @@ def sort_out(rows: list, general: set, people: set) -> dict:
     return out
 
 
+OUTAGE = re.compile(r"did not answer|could not be reached|not finished|HTTP 5\d\d|limit of|switched off", re.I)
+FILL_DAYS = 7
+
+
+def missing(rows: list, seen: dict, linkedin: bool = True) -> dict:
+    """PURE. HIS BUTTON "SEND ALL MISSING EMAILS" (29 Dec 2026): every job without letters and every job that got only a part, in ANY search, also a paused one.
+    seen: general {item: state of the general mail}, people {item: how many persons were written to}, li = items with a profile, tried = items this button had in the last FILL_DAYS, moved = items whose card is past "applied" or rejected.
+    rows carry `papers` and `no` (why no letter may leave). -> {new, partly, sent (the form went out or may have, no letter yet), again, li, tried, left}"""
+    from . import autopilot as AP
+    out = {k: [] for k in ("new", "partly", "sent", "again", "li", "tried", "left")}
+    for r in rows:
+        i, st, why, g = r["id"], r["state"], str(r.get("why") or ""), seen["general"].get(r["id"], "failed")
+        fit = AP.fit_of(r.get("score"), st, "")
+        if _LEFT.search(why) or fit.get("by") == "him" or int(r.get("handoff") or 0) or i in seen["moved"] or g not in ("sent", "bounced", "yours", "failed"):
+            out["left"].append(r)
+        elif st in ("failed", "hold", "needs_human") and not AP.MAYBE_SENT.search(why) and g == "failed" and (fit["verdict"] not in ("qualified", "rejected") or _NO_VERDICT.search("%s %s" % (why, fit["why"]))):
+            out["again"].append(dict(r, to="queued"))
+        elif r.get("no"):
+            out["left"].append(r)
+        elif g != "failed" and seen["people"].get(i, 0) >= 3:
+            if linkedin and i not in seen["li"]:
+                out["li"].append(r)
+        elif not r.get("papers"):
+            if st in ("failed", "hold", "needs_human") and not AP.MAYBE_SENT.search(why):
+                out["again"].append(dict(r, to="qualified"))
+            else:
+                out["left"].append(r)
+        elif i in seen["tried"]:
+            out["tried"].append(r)
+        else:
+            out["partly" if g != "failed" else "sent" if st == "applied" or AP.MAYBE_SENT.search(why) else "new"].append(r)
+    return out
+
+
+def _box(owner: str) -> bool:
+    """Is there a way out for this account's letters? The company's service account, or the mailbox the person connected."""
+    from . import mailapply as MA, members as MB
+    w = MB.route(owner)
+    return bool(MA.sender() and os.environ.get("GMAIL_SA_B64")) if w == "workspace" else bool(w)
+
+
 def _papers(owner: str, job_id: str) -> bool:
     if not job_id:
         return False
@@ -63,13 +104,64 @@ def plan(owner: str) -> dict:
         MA._table(c)
         _table(c)
         rows = [dict(r) for r in c.execute("SELECT * FROM items WHERE owner=? AND state IN ('failed', 'hold', 'needs_human', 'applied')", (owner,))]
-        general = {r[0] for r in c.execute("SELECT item FROM mail_apply WHERE state IN ('sent', 'bounced')")}
+        general = {r[0] for r in c.execute("SELECT item FROM mail_apply WHERE state IN ('sent', 'bounced', 'yours')")}
         people = {r[0] for r in c.execute("SELECT item FROM mail_people WHERE state NOT IN ('nobody', 'failed')")}
         busy = {r[0] for r in c.execute("SELECT item FROM mail_run WHERE state IN ('waiting', 'running')")}
     rows = [r for r in rows if r["id"] not in busy]
     for r in rows:
         r["papers"] = r["state"] != "applied" and r["id"] not in general and _papers(owner, r.get("job_id") or "")
     return dict(sort_out(rows, general, people), busy=len(busy))
+
+
+def fill_plan(owner: str) -> dict:
+    from . import autopilot as AP, linkedin as LI, mailapply as MA, tracker as T
+    now = time.time()
+    with AP._lock, AP._con() as c:
+        MA._table(c)
+        _table(c)
+        LI._table(c)
+        rows = [dict(r) for r in c.execute("SELECT * FROM items WHERE LOWER(owner)=? AND state IN ('qualified', 'failed', 'hold', 'needs_human', 'applied')", (owner,))]
+        busy = {r[0] for r in c.execute("SELECT m.item FROM mail_run m JOIN items i ON i.id=m.item WHERE m.state='running' OR (" + _WAITING + ") UNION SELECT item FROM li_search WHERE state='waiting' OR (state='running' AND lease>?)", (True, now))}      # one that waits in a paused search is taken over
+        live = {r[0] for r in c.execute("SELECT id FROM campaigns WHERE state='active'")}
+        seen = {"general": {r[0]: r[1] for r in c.execute("SELECT item, state FROM mail_apply")},
+                "people": {r[0]: r[1] for r in c.execute("SELECT item, COUNT(*) FROM mail_people WHERE state NOT IN ('nobody', 'failed') GROUP BY item")},
+                "li": {r[0] for r in c.execute("SELECT item FROM li_people UNION SELECT item FROM mail_people WHERE source LIKE '%linkedin.com/in/%' UNION SELECT item FROM li_search WHERE state='done' AND ts>?", (now - FILL_DAYS * 86400,))},
+                "tried": {r[0] for r in c.execute("SELECT item, result FROM mail_run WHERE run LIKE 'all-%' AND state='done' AND done>?", (now - FILL_DAYS * 86400,)) if not OUTAGE.search(r[1] or "")}, "moved": set()}
+    n = sum(r["id"] in busy for r in rows)
+    # a qualified job without papers in a search that runs gets papers and letters by itself
+    rows = [r for r in rows if r["id"] not in busy and not (r["state"] == "qualified" and not r.get("job_id") and r["campaign"] in live)]
+    for r in rows:
+        r["papers"], r["no"] = _papers(owner, r.get("job_id") or ""), AP.may_mail(dict(r, handoff=0))
+        card = T.get(r["job_id"]) if r.get("job_id") else {}
+        if card and T.canon_stage(card.get("stage") or "tailored") not in ("tailored", "applied"):
+            seen["moved"].add(r["id"])
+    return dict(missing(rows, seen, AP.full(owner)), busy=n)
+
+
+def fill(owner: str, dry: bool = False, sent: bool = False) -> dict:
+    """The button "Send all missing emails". sent = also the jobs whose form went out before letters existed (asked separately). No form is opened by this and no search is resumed."""
+    from . import autopilot as AP, linkedin as LI, mailapply as MA, members as MB
+    owner, now = str(owner or "").strip().lower(), time.time()
+    if MB.mail_off(owner):
+        return {"ok": False, "why": MB.mail_off(owner)}
+    if not MA.enabled() or not _box(owner):
+        return {"ok": False, "why": "email applications are switched off, or the mail account is not configured"}
+    p = fill_plan(owner)
+    out = {"ok": True, "dry": dry, "busy": p["busy"], **{k: len(p[k]) for k in ("new", "partly", "sent", "again", "li", "tried", "left")}}
+    if dry:
+        return out
+    run, go = "all-" + uuid.uuid4().hex[:8], p["new"] + p["partly"] + (p["sent"] if sent else [])
+    with AP._lock, AP._con() as c:
+        _table(c)
+        LI._table(c)
+        for r in go:
+            c.execute("INSERT OR REPLACE INTO mail_run VALUES (?,?,?,?,'waiting','',0,0,'',0)", (r["id"], owner, run, now))
+            AP._event(c, r["id"], r.get("campaign") or "", "ALT EMAIL: you pressed Send all missing emails, this job waits for its letters")
+        for r in p["li"]:
+            c.execute("INSERT OR REPLACE INTO li_search VALUES (?,?,?,'waiting','',0,'')", (r["id"], owner, now))
+            AP._event(c, r["id"], r.get("campaign") or "", "LINKEDIN: you pressed Send all missing emails, the people of this job are looked up")
+    AP._log(evt="mailrun_fill", letters=len(go), li=len(p["li"]), left=len(p["left"]))
+    return dict(out, letters=len(go))
 
 
 def start(owner: str, dry: bool = False) -> dict:
@@ -79,7 +171,7 @@ def start(owner: str, dry: bool = False) -> dict:
     from . import members as MB
     if MB.mail_off(owner):
         return {"ok": False, "why": MB.mail_off(owner)}
-    if not MA.enabled() or not MA.sender() or not os.environ.get("GMAIL_SA_B64"):
+    if not MA.enabled() or not _box(owner):
         return {"ok": False, "why": "email applications are switched off, or the mail account is not configured"}
     p, now = plan(owner), int(time.time())
     out = {"ok": True, "letters": len(p["letters"]), "again": len(p["again"]), "left": len(p["left"]), "busy": p["busy"], "dry": dry}
@@ -121,7 +213,7 @@ def gone(worker: str, item_id: str, why: str, job_id: str = "") -> str:
         if letters:
             c.execute("INSERT OR REPLACE INTO mail_run VALUES (?,?,'gone',?,'waiting','',0,0,'',0)", (item_id, r["owner"], now))
         AP._event(c, item_id, r["campaign"], "%s. %s" % (why, "No form is opened, the company gets your letters" if letters else "Taken off the list, no model and no form was used for it"))
-    if jid and not letters and AP.full(r["owner"]):
+    if jid and not letters and AP.letters(r["owner"]):
         T.set_stage(jid, "rejected", note=why)
     AP._log(evt="autopilot_gone", item=item_id, letters=bool(letters))
     return "letters" if letters else "rejected"
@@ -132,12 +224,15 @@ def stop(owner: str) -> dict:
     with AP._lock, AP._con() as c:
         _table(c)
         n = c.execute("UPDATE mail_run SET state='stopped', done=? WHERE owner=? AND state='waiting'", (time.time(), str(owner or "").lower())).rowcount
+        from . import linkedin as LI
+        LI._table(c)
+        n += c.execute("DELETE FROM li_search WHERE owner=? AND state='waiting'", (str(owner or "").lower(),)).rowcount
     return {"ok": True, "stopped": n}
 
 
 def waits(c, now: float, people: bool = True, owner: str = "") -> str:
     """'' or why no letter goes out right now."""
-    from . import mailapply as MA
+    from . import autopilot as AP, mailapply as MA
     MA._table(c)
     if not MA.enabled():
         return "email applications are switched off"
@@ -149,21 +244,30 @@ def waits(c, now: float, people: bool = True, owner: str = "") -> str:
     if owner and MB.mail_off(owner):
         return MB.mail_off(owner)
     if not MA._room(c, now, 5, owner):
-        return "today's limit of Google is reached, it goes on by itself"
+        return "today's limit of %s is reached, it goes on by itself" % ("Google" if MB.route(owner) in ("workspace", "") else "your mailbox")
+    if owner and not AP.full(owner):                        # a connected user: the search for the company and its people is paid by the site
+        from . import mailconnect as MC
+        _table(c)
+        rows = c.execute("SELECT LOWER(owner) o, COUNT(*) n FROM mail_run WHERE (state='done' AND done>?) OR (state='running' AND lease>?) GROUP BY 1", (now - 86400, now)).fetchall()
+        n = {r["o"]: r["n"] for r in rows}
+        if n.get(owner, 0) >= MC.JOBS_DAY:
+            return "today's %d jobs with letters are done, it goes on by itself tomorrow" % MC.JOBS_DAY
+        if sum(v for o, v in n.items() if not AP.full(o)) >= MC.JOBS_ALL:
+            return "all free letters of today are used, it goes on by itself tomorrow"
     return MA.guess_brake(c, now, owner)
 
 
 def first(c, rows: list, now: float) -> int:
     """HIS ORDER OF 27 DEC: every qualified job with its papers gets its letters BEFORE a form is opened. Once per job; a job whose company already had a mail is not written to again by this."""
     from . import autopilot as AP, mailapply as MA
-    if not MA.enabled() or not MA.sender() or not os.environ.get("GMAIL_SA_B64"):
+    if not MA.enabled():
         return 0
     _table(c)
     MA._table(c)
     from . import members as MB
     n, day = 0, "first-" + time.strftime("%Y%m%d", time.gmtime(now))
     for r in rows:
-        if MB.mail_off(r["owner"]) or not r["job_id"] or c.execute("SELECT 1 FROM mail_run WHERE item=? UNION SELECT 1 FROM mail_apply WHERE item=? AND state<>'failed'", (r["id"], r["id"])).fetchone() or AP.may_mail(dict(r)):
+        if MB.mail_off(r["owner"]) or not _box(r["owner"]) or not r["job_id"] or c.execute("SELECT 1 FROM mail_run WHERE item=? UNION SELECT 1 FROM mail_apply WHERE item=? AND state<>'failed'", (r["id"], r["id"])).fetchone() or AP.may_mail(dict(r)):
             continue
         c.execute("INSERT INTO mail_run VALUES (?,?,?,?,'waiting','',0,0,'',0)", (r["id"], str(r["owner"]).lower(), day, now))
         AP._event(c, r["id"], r["campaign"], "ALT EMAIL: this job's letters go out now, its form comes after all letters")
@@ -243,7 +347,7 @@ def due(c, owners, now: float) -> int:
     MA._table(c)
     mine = None if owners is None else [str(o).lower() for o in owners]
     rows = c.execute("SELECT i.owner, m.state FROM mail_run m JOIN items i ON i.id=m.item WHERE (" + _WAITING + ") OR (m.state='running' AND m.lease>?)", (not PS.off(c, now), now)).fetchall()
-    ok = {o: AP.full(o) and not waits(c, now, people=False, owner=o) for o in {r["owner"].lower() for r in rows} if mine is None or o in mine}
+    ok = {o: AP.letters(o) and not waits(c, now, people=False, owner=o) for o in {r["owner"].lower() for r in rows} if mine is None or o in mine}
     return sum(ok.get(r["owner"].lower(), False) for r in rows)
 
 
@@ -254,7 +358,7 @@ def one(owner: str, item_id: str) -> dict:
     from . import members as MB
     if MB.mail_off(owner):
         return {"ok": False, "why": MB.mail_off(owner)}
-    if not MA.enabled() or not MA.sender() or not os.environ.get("GMAIL_SA_B64"):
+    if not MA.enabled() or not _box(owner):
         return {"ok": False, "why": "email applications are switched off, or the mail account is not configured"}
     with AP._lock, AP._con() as c:
         _table(c)
@@ -297,10 +401,12 @@ def take(c, worker: str, owners, now: float, his: bool = False) -> dict:
     if not r:
         return {}
     it = dict(c.execute("SELECT * FROM items WHERE id=?", (r["item"],)).fetchone())
-    if not AP.full(it["owner"]) or waits(c, now, people=False, owner=it["owner"].lower()):
+    if not AP.letters(it["owner"]) or waits(c, now, people=False, owner=it["owner"].lower()):
         return {}
     c.execute("UPDATE mail_run SET state='running', worker=?, lease=?, tries=tries+1 WHERE item=?", (str(worker)[:60], now + LEASE_S, it["id"]))
-    it["his"] = str(c.execute("SELECT run FROM mail_run WHERE item=?", (it["id"],)).fetchone()[0]).startswith("his-")
+    run = str(c.execute("SELECT run FROM mail_run WHERE item=?", (it["id"],)).fetchone()[0])
+    # his click decides about a pressed Submit: on the job itself, by his yes to "also the jobs whose form went out", or when the company has the general mail already
+    it["his"] = run.startswith("his-") or (run.startswith("all-") and (it["state"] == "applied" or bool(AP.MAYBE_SENT.search(str(it["why"] or ""))) or bool(c.execute("SELECT 1 FROM mail_apply WHERE item=? AND state IN ('sent', 'bounced', 'yours')", (it["id"],)).fetchone())))
     AP._event(c, it["id"], it["campaign"], "ALT EMAIL: looking for the company and its people: %s - %s" % (it["title"], it["company"]))
     return dict(it, phase="mail")
 
@@ -336,7 +442,9 @@ def finish(worker: str, item_id: str, state: str, why: str) -> bool:
             c.execute("UPDATE mail_run SET state='waiting', worker='', lease=0, tries=0, ts=? WHERE item=?", (now, item_id))      # its people come when the search works again
             AP._event(c, item_id, r["campaign"], "ALT EMAIL: the letters to people wait: " + PS.off(c, now))
             return True
-        if state in ("applied", "emailed"):
+        if state == "ready":
+            res = "written, you press Send"
+        elif state in ("applied", "emailed"):
             res = "sent"
         else:
             e = c.execute("SELECT line FROM events WHERE item=? AND line LIKE 'ALT EMAIL not %' AND ts>? ORDER BY ts DESC LIMIT 1", (item_id, now - LEASE_S)).fetchone()
@@ -346,7 +454,7 @@ def finish(worker: str, item_id: str, state: str, why: str) -> bool:
             c.execute("UPDATE items SET state='rejected', updated=? WHERE id=?", (int(now), item_id))
         if state == "emailed" and r["state"] in ("failed", "hold", "needs_human"):
             c.execute("UPDATE items SET state='hold', why=?, updated=? WHERE id=?", (str(why)[:500], int(now), item_id))
-        AP._event(c, item_id, r["campaign"], "ALT EMAIL: finished, %d of 4 sent%s" % (n, "" if res == "sent" else ". Nothing new went out: " + res))
+        AP._event(c, item_id, r["campaign"], "ALT EMAIL: finished, the letters are written and wait for you to press Send" if state == "ready" else "ALT EMAIL: finished, %d of 4 sent%s" % (n, "" if res == "sent" else ". Nothing new went out: " + res))
     if state == "applied" and r["state"] in ("failed", "hold", "needs_human", "qualified"):      # the posting itself names this address: that IS the application, no form as well
         AP.confirm_applied(worker, item_id, why)
     return True
@@ -359,10 +467,35 @@ def view(c, owner: str) -> dict:
     if not last:
         return {}
     n = {r["state"]: r["n"] for r in c.execute("SELECT state, COUNT(*) n FROM mail_run WHERE owner=? AND (run=? OR state IN ('waiting', 'running')) GROUP BY state", (owner, last["run"]))}
-    left = n.get("waiting", 0) + n.get("running", 0)
+    # 29 Dec 2026: "3 job(s) left" stood there for hours, they belonged to a paused search and could not go out
+    can = c.execute("SELECT COUNT(*) FROM mail_run m JOIN items i ON i.id=m.item WHERE m.owner=? AND (i.state='working' AND m.state='waiting' OR " + _WAITING + ")", (owner, True)).fetchone()[0]
+    left, held = can + n.get("running", 0), max(0, n.get("waiting", 0) - can)
     sent = c.execute("SELECT COUNT(*) FROM mail_run WHERE owner=? AND run=? AND state='done' AND result='sent'", (owner, last["run"])).fetchone()[0]
     cur = c.execute("SELECT i.title, i.company FROM mail_run m JOIN items i ON i.id=m.item WHERE m.owner=? AND m.state='running'", (owner,)).fetchone()
-    return {"left": left, "done": n.get("done", 0), "sent": sent, "nothing": n.get("done", 0) - sent, "stopped": n.get("stopped", 0), "now": "%s - %s" % (cur["title"], cur["company"]) if cur else "", "waits": waits(c, time.time(), owner=owner) if left else ""}
+    from . import linkedin as LI
+    LI._table(c)
+    li = c.execute("SELECT COUNT(*) FROM li_search WHERE owner=? AND state IN ('waiting', 'running')", (owner,)).fetchone()[0]
+    return {"left": left, "held": held, "li": li, "done": n.get("done", 0), "sent": sent, "nothing": n.get("done", 0) - sent, "stopped": n.get("stopped", 0), "now": "%s - %s" % (cur["title"], cur["company"]) if cur else "", "waits": waits(c, time.time(), owner=owner) if left else ""}
+
+
+def idle(c, owner: str) -> dict:
+    """29 Dec 2026, "the system is not doing anything since 16:19?": {text, search} in plain words when every running search is finished, {} while there is work."""
+    from . import autopilot as AP
+    parked = set(AP._no_send_campaigns(c))
+    act = [r for r in c.execute("SELECT i.state, i.campaign FROM items i JOIN campaigns cp ON cp.id=i.campaign WHERE cp.owner=? AND cp.state='active' AND i.state IN ('queued', 'qualified', 'working')", (owner,))]
+    v = view(c, owner)
+    if any(not (r["state"] == "qualified" and r["campaign"] in parked) for r in act) or v.get("left") or v.get("li"):
+        return {}
+    wait = [dict(r) for r in c.execute("SELECT cp.id, cp.query, cp.state, COUNT(*) n FROM items i JOIN campaigns cp ON cp.id=i.campaign WHERE cp.owner=? AND cp.state IN ('paused', 'stopped') AND i.state IN ('queued', 'qualified') GROUP BY cp.id ORDER BY n DESC", (owner,))]
+    if not wait and not act:
+        return {"text": "Everything is done. Start a new search to go on.", "search": "", "name": ""} if c.execute("SELECT 1 FROM campaigns WHERE owner=?", (owner,)).fetchone() else {}
+    t = "Nothing is running: every job of your running searches is finished."
+    for w in wait[:3]:
+        t += ' %d job(s) wait in the search "%s", it is %s.' % (w["n"], (w["query"] or "without a name")[:60], w["state"])
+    if act:
+        t += " %d repaired application(s) wait for your Send." % len(act)
+    first_ = next((w for w in wait if w["state"] == "paused"), {})
+    return {"text": t, "search": first_.get("id", ""), "name": str(first_.get("query") or "without a name")[:60] if first_ else ""}
 
 
 def of_item(c, item_id: str) -> dict:
