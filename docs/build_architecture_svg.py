@@ -425,7 +425,8 @@ def production():
             "up to 4 letters a job: jobs@/info@ or the posting's address, VP or Head, HR, manager",
             "%s mails in 24 h per mailbox (Google allows 2,000)" % MAILS,
             "never to a job board",
-            "a guessed address that comes back gets the next pattern, three at most"], "orange"),
+            "a guessed address that comes back gets the next pattern, three at most",
+            "one letter a week to a person; the next one waits (late)"], "orange"),
           ("Letters queue (mailrun.py)", [
             "table mail_run in autopilot.sqlite; one job at a time, 15 s apart",
             "no form while a letter can still go out; Google's limit or the guess brake -> forms go on",

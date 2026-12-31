@@ -161,6 +161,13 @@ def own_letter(baseline: str) -> dict:
     return {"opening": " ".join(m.group("open").split()), "reasons": out[1:]}
 
 
+def own_german(profile: str) -> list:
+    """PURE. His own reasons in German (candidate.md `letter_reasons_de`). Without them a German letter that lost an invented reason had four, and was never sent (Gus, valantic, 30 Dec 2026)."""
+    from .doclang import section_values
+    v = section_values(profile, "cover_letter").get("letter_reasons_de") or ""
+    return [{"headline": h.strip(), "why": w.strip()} for h, s, w in (x.partition(" | ") for x in v.split(" || ")) if h.strip() and w.strip()]
+
+
 def own_summary(baseline: str) -> str:
     m = re.search(r"(?ms)^\s*(?:EXECUTIVE SUMMARY|PROFESSIONAL SUMMARY)\s*\n(.+?)^\s*(?:CORE COMPETENCIES|WORK EXPERIENCE|KEY ACHIEVEMENTS|CORE SKILLS)\s*$", str(baseline or ""))
     s = " ".join(m.group(1).split()) if m else ""
@@ -208,7 +215,7 @@ def letter(cover: dict, ix: dict, posting: dict, own: dict, lang: str = "en", fi
         return " ".join(s for s in re.split(r"(?<=[.!?])\s+", h) if not re.search(r"\bwhats ?app\b|\broaming\b", s, re.I))      # that line stands under his name now
     o = fix(cover.get("opening") or "", both)              # it speaks about THEIR task: "Moving 40 plants" stands in the posting
     cover["opening"] = o or (own.get("opening") if en and own.get("opening") else ("I am applying for the position of %s at %s." if en else "ich bewerbe mich als %s bei %s.") % (role or "the role", company or "your company"))
-    rs, spare = [], list(own.get("reasons") or []) if en else []
+    rs, spare = [], list(own.get("reasons" if en else "reasons_de") or [])
     for i, r in enumerate(cover.get("reasons") or []):
         if not isinstance(r, dict):
             continue

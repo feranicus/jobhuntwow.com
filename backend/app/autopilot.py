@@ -745,6 +745,8 @@ def status(owner: str, events: int = 60, page: int = 0, state: str = "", track: 
                 r["alt_email"] = dict(tags[r["id"]], **_ma.status_of(c, r["id"]))
                 if r["state"] in ("hold", "needs_human", "failed") and r["alt_email"]["sent"]:      # "Not confirmed" about the form hid that the mails are out
                     r["result"] = {"state": r["state"], "short": "Emailed %d of 4" % r["alt_email"]["sent"], "tone": "ok", "why": "sent by email. The form: %s" % (r.get("why") or "")}
+            elif r["state"] in ("hold", "needs_human", "failed") and letters(owner):                 # 31 Dec 2026: "on hold" without a letter never said why
+                r["mail_no"] = _mail_no(c, r["id"])
         out["recent_track"] = track if track in TRACKS else ""
         out["track_counts"] = {t: c.execute("SELECT COUNT(*) FROM items WHERE owner=? AND score LIKE ?",
                                             (owner, '%%"track": "%s"%%' % t)).fetchone()[0] for t in TRACKS}
@@ -1191,6 +1193,22 @@ def may_mail(item: dict) -> str:
         return "this job is rejected: %s" % str(item.get("why") or "")[:120]
     f = fit_of(item.get("score"), "", "")
     return "" if f["verdict"] == "qualified" else "this job is not qualified (%s)" % (f["short"] or "no verdict yet")
+
+
+def _mail_no(c, item_id: str) -> str:
+    """Why no email left for this job, in one line. '' = nothing is known against it."""
+    try:
+        from . import mailrun as _mr
+        r = dict(c.execute("SELECT * FROM items WHERE id=?", (item_id,)).fetchone())
+        run = _mr.of_item(c, item_id)
+        if run.get("state") in ("waiting", "running"):
+            return "waits for its turn"
+        if run.get("state") == "done" and run.get("result") not in ("", "sent", None):
+            return str(run["result"])[:300]
+        return may_mail(dict(r, handoff=0)) or ("" if r["job_id"] else "no resume and cover letter yet")
+    except Exception as e:
+        _log(evt="mail_no", err=type(e).__name__)
+        return ""
 
 
 def claim(worker: str, owners=None, mail: bool = False, site: bool = False) -> dict:

@@ -225,7 +225,9 @@ _BROWSER = [("edg/", "Edge"), ("opr/", "Opera"), ("chrome/", "Chrome"), ("firefo
 def client_ip(request):
     """Real client IP. CF-Connecting-IP (Cloudflare) -> first X-Forwarded-For -> X-Real-IP -> peer.
     Trust XFF only because exactly one proxy you control sits in front; the FIRST entry is the client."""
-    cf = request.headers.get("cf-connecting-ip")
+    # Only with TRUST_CF_HEADER=1 (Cloudflare in front AND the origin closed to everybody else).
+    # Caddy passes this header on, so without the switch any client could choose its own address.
+    cf = request.headers.get("cf-connecting-ip") if os.environ.get("TRUST_CF_HEADER") == "1" else ""
     if cf:
         return cf.strip()
     xff = request.headers.get("x-forwarded-for", "")

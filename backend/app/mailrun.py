@@ -47,7 +47,7 @@ def sort_out(rows: list, general: set, people: set) -> dict:
     return out
 
 
-OUTAGE = re.compile(r"did not answer|could not be reached|not finished|HTTP 5\d\d|limit of|switched off", re.I)
+OUTAGE = re.compile(r"Submit was pressed|could not be redone|words in common|did not answer|could not be reached|not finished|HTTP 5\d\d|limit of|switched off", re.I)
 FILL_DAYS = 7
 
 
@@ -150,7 +150,7 @@ def fill(owner: str, dry: bool = False, sent: bool = False) -> dict:
     out = {"ok": True, "dry": dry, "busy": p["busy"], **{k: len(p[k]) for k in ("new", "partly", "sent", "again", "li", "tried", "left")}}
     if dry:
         return out
-    run, go = "all-" + uuid.uuid4().hex[:8], p["new"] + p["partly"] + (p["sent"] if sent else [])
+    run, go = ("all-yes-" if sent else "all-") + uuid.uuid4().hex[:8], p["new"] + p["partly"] + (p["sent"] if sent else [])
     with AP._lock, AP._con() as c:
         _table(c)
         LI._table(c)
@@ -406,7 +406,7 @@ def take(c, worker: str, owners, now: float, his: bool = False) -> dict:
     c.execute("UPDATE mail_run SET state='running', worker=?, lease=?, tries=tries+1 WHERE item=?", (str(worker)[:60], now + LEASE_S, it["id"]))
     run = str(c.execute("SELECT run FROM mail_run WHERE item=?", (it["id"],)).fetchone()[0])
     # his click decides about a pressed Submit: on the job itself, by his yes to "also the jobs whose form went out", or when the company has the general mail already
-    it["his"] = run.startswith("his-") or (run.startswith("all-") and (it["state"] == "applied" or bool(AP.MAYBE_SENT.search(str(it["why"] or ""))) or bool(c.execute("SELECT 1 FROM mail_apply WHERE item=? AND state IN ('sent', 'bounced', 'yours')", (it["id"],)).fetchone())))
+    it["his"] = run.startswith("his-") or run.startswith("all-yes-") or (run.startswith("all-") and (bool(c.execute("SELECT 1 FROM mail_apply WHERE item=? AND state IN ('sent', 'bounced', 'yours')", (it["id"],)).fetchone())))
     AP._event(c, it["id"], it["campaign"], "ALT EMAIL: looking for the company and its people: %s - %s" % (it["title"], it["company"]))
     return dict(it, phase="mail")
 

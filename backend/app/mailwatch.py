@@ -48,7 +48,7 @@ def _log(**k):
             pass
 
 
-def run_once(fetch=None, rows=None, messages=None, tell=None, now=None) -> dict:
+def run_once(fetch=None, rows=None, messages=None, tell=None, now=None, most=None) -> dict:
     """One pass. Every dependency is injectable, so the whole loop is testable with no network,
     no database of his, and no Telegram.
 
@@ -63,11 +63,11 @@ def run_once(fetch=None, rows=None, messages=None, tell=None, now=None) -> dict:
         if not gm.configured() and fetch is None:
             out["note"] = gm.status()["note"]
             return out
-        messages, out["note"] = gm.fetch_all(days=LOOKBACK_DAYS, fetch=fetch)
+        messages, out["note"] = gm.fetch_all(days=LOOKBACK_DAYS, fetch=fetch, limit=most)
     out["read"] = len(messages or [])
     if rows is None:
         try:
-            rows = tr.rows(since_ts=int((now or time.time()) - 365 * 86400), limit=400)      # tracker.recent() never existed: no reply and no bounce was ever read (29 Dec 2026)
+            rows = tr.rows(since_ts=int((now or time.time()) - 365 * 86400), limit=20000)      # 400 was not enough: the answer about a card of 16 Dec found no card on 30 Dec; tracker.recent() never existed: no reply and no bounce was ever read (29 Dec 2026)
         except Exception as e:
             out["note"] = "the pipeline could not be read (%r)" % (e,)
             return out
@@ -167,11 +167,18 @@ def _announce(row, msg, kind, verdict, tell=None):
 
 async def scheduler():
     import asyncio
+    most = 200                                            # the first pass after a start looks further back, for what an earlier version missed
     while True:
         try:
-            await asyncio.get_event_loop().run_in_executor(None, run_once)
+            await asyncio.get_event_loop().run_in_executor(None, lambda n=most: run_once(most=n))
+            most = None
         except Exception as e:
             _log(evt="mail_watch_error", err=repr(e)[:160])
+        try:
+            from . import mailapply as _ma
+            await asyncio.get_event_loop().run_in_executor(None, _ma.late)
+        except Exception as e:
+            _log(evt="mail_late_error", err=repr(e)[:160])
         await asyncio.sleep(max(120, EVERY_S))
 
 

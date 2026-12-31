@@ -790,10 +790,32 @@ try:
                           email: str = Depends(require_user)):
         since = int(time.time()) - max(1, int(days)) * 86400
         out = rows(since_ts=since, email=email if isinstance(email, str) else "",
-                   sent_only=bool(sent_only))
-        return {"count": len(out), "days": int(days),
+                   sent_only=bool(sent_only), limit=20000)
+        # 31 Dec 2026: the board stopped at the newest 500 cards, half of them rejected, and older applications were missing. Every open card, and the newest 250 rejected ones
+        no = [r for r in out if canon_stage(r.get("stage") or "") == "rejected"][250:]
+        gone = {r["job_id"] for r in no}
+        out = [r for r in out if r["job_id"] not in gone]
+        return {"count": len(out), "days": int(days), "older_rejected": len(no), "report": _is_main(email),
                 "incomplete": sum(0 if r.get("correlated") else 1 for r in out),
                 "applications": out}
+
+    def _is_main(email) -> bool:
+        try:
+            from . import autopilot as _ap
+            return bool(_ap.is_main(email))
+        except Exception as e:
+            _log(evt="tracker_error", where="is_main", err=repr(e)[:180])
+            return False
+
+    @router.get("/report/arbeitsagentur")
+    def report_arbeitsagentur(days: int = 0, email: str = Depends(require_user)):
+        """His button "Print report to Arbeitsagentur": the German PDF, his account only."""
+        if not _is_main(email):
+            raise HTTPException(status_code=403, detail="this report is not part of this account")
+        from fastapi.responses import Response
+        from . import arbeitsamt as _aa
+        return Response(_aa.report(email, max(0, min(3650, int(days)))), media_type="application/pdf",
+                        headers={"Content-Disposition": 'inline; filename="Bewerbungen_Agentur_fuer_Arbeit_%s.pdf"' % time.strftime("%Y-%m-%d"), "Cache-Control": "no-store"})
 
     @router.get("/{job_id}")
     def get_application(job_id: str, _user: str = Depends(require_user)):

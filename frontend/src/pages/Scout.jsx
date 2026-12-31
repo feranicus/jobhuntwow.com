@@ -601,7 +601,7 @@ function AutopilotPanel({ runId, count, sourcesButton }) {
                 <tr key={txt(r.id)} style={{ borderTop: "1px solid #e2e8f0" }}>
                   <td><a href={/^https?:\/\//.test(txt(r.url)) ? txt(r.url) : "#"} target="_blank" rel="noopener noreferrer">{txt(r.title)}</a> - {txt(r.company)}
                     {txt(f.track) === "contract" || txt(f.region) ? <span className="tag" title={txt(f.region) ? "a North American job: scored as remote B2B work from Germany through CyberGod LLC" : "scored on the contract track"} style={{ marginLeft: 6 }}>{txt(f.label) || "Contract"}</span> : null}
-                    {r.alt_email ? <Mails list={r.alt_email.mails} /> : null}</td>
+                    {r.alt_email ? <Mails list={r.alt_email.mails} /> : txt(r.mail_no) ? <span className="tag" style={{ marginLeft: 6, color: "#64748b" }} title={txt(r.mail_no)}>no email: {txt(r.mail_no).slice(0, 70)}</span> : null}</td>
                   <td style={{ whiteSpace: "nowrap" }}><Label color={fitColor(f)} word={txt(f.short) || "-"}
                     tip={txt(f.why)} onClick={() => openJob(r.id)} /></td>
                   <td style={{ whiteSpace: "nowrap" }}><Label color={resColor(res, r.state)} word={txt(res.short) || "-"}
@@ -630,7 +630,7 @@ function Label({ color, word, tip, onClick }) {
 const MAIL_STATE = { yours: ["#b45309", "written, you press Send"], sent: ["#0d9488", "sent"], bounced: ["#b91c1c", "came back"], failed: ["#b91c1c", "not sent"], unknown: ["#b45309", "not known if sent"], sending: ["#b45309", "not known if sent"], waiting: ["#b45309", "next spelling"], skipped: ["#64748b", "not sent"], nobody: ["#64748b", "nobody found"] };
 function Mails({ list, full }) {
   return (<span style={{ display: full ? "block" : "inline" }}>
-    {(Array.isArray(list) ? list : []).map((m, i) => { const [color, word] = MAIL_STATE[txt(m.state)] || ["#64748b", txt(m.state)]; return (
+    {(Array.isArray(list) ? list : []).map((m, i) => { const [color, word] = txt(m.why).startsWith("had a letter from you") ? ["#b45309", "goes out when their week is over"] : MAIL_STATE[txt(m.state)] || ["#64748b", txt(m.state)]; return (
       <span key={i} className="tag" style={{ marginLeft: full ? 0 : 6, marginRight: full ? 6 : 0, color, display: full ? "inline-block" : undefined }}
         title={[txt(m.name), txt(m.to), txt(m.why)].filter(Boolean).join(" · ")}>{txt(m.label)}: {word}{full && (m.name || m.to) ? ` · ${[txt(m.name), txt(m.to)].filter(Boolean).join(" · ")}` : ""}</span>); })}
   </span>);

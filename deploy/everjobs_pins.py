@@ -19,6 +19,10 @@ of upstream's own tests passed on Node 26. The build itself is made lighter too,
 the node base image bundles. The service starts with `node dist/apps/api/main.js` and never calls npm, so the runtime
 stage upgrades its Alpine packages and drops the bundled npm (critfix did the same on the droplet, and it was undone by
 every jobhw.org deploy). See RUNTIME_SLIM.
+30 Dec 2026: the 29 Dec scan still showed MEDIUM semver 6.3.1 (CVE-2026-137201) in the running image. It is not the
+top-level semver (7.8.6) but two copies NESTED under @babel/core and @babel/helper-compilation-targets, build tools
+that the runtime stage copies with the whole node_modules. 6.3.2 is the fix in the same major, so the override names
+the parent (npm's nested override form). See NESTED.
 """
 import json
 import os
@@ -86,6 +90,21 @@ LOCK = {
         "engines": {"node": ">=20.19.0"}},
 }
 
+# A package that sits NESTED under one parent at an older major than the top-level copy: the override names the parent.
+# lockfile key -> (version, advisory, parent). The entry is the one npm itself wrote for it (30 Dec 2026).
+SEMVER_6_3_2 = {
+    "version": "6.3.2",
+    "resolved": "https://registry.npmjs.org/semver/-/semver-6.3.2.tgz",
+    "integrity": "sha512-GYrCADwpu6yV5OAvchkQ27Z5wwMxWAEMg5NNWjyHh/5DboFFqbdbvYNIvZouQpxXyeMPoTOh0vdPYKlf0ZswdQ==",
+    "dev": True, "license": "ISC", "bin": {"semver": "bin/semver.js"}}
+NESTED = {
+    "node_modules/@babel/core/node_modules/semver": ("6.3.2", "CVE-2026-137201", "@babel/core"),
+    "node_modules/@babel/helper-compilation-targets/node_modules/semver":
+        ("6.3.2", "CVE-2026-137201", "@babel/helper-compilation-targets"),
+}
+for _k in NESTED:
+    LOCK[_k] = SEMVER_6_3_2
+
 # The first line is empty on purpose: the file ends in a comment without a line end.
 BRIDGE = ('', 'export { isTag, isCDATA, isText, isComment, isDocument, hasChildren } from "domhandler";',
           'export function findOneChild(test, nodes) { return nodes.find(test); }')
@@ -139,8 +158,26 @@ def apply(pkg, lock):
             if k == key or k.startswith(key + "/"):
                 entries[k] = dict(entry)
         raised.append(name)
+    overrides = pkg.get("overrides", {})
+    for key, (want, _, parent) in NESTED.items():
+        if key not in entries or ver(entries[key].get("version")) >= ver(want):
+            continue
+        if not isinstance(overrides.get(parent, {}), dict):
+            continue                    # upstream overrides the parent itself: leave it, the next scan shows it
+        child = key.rsplit("node_modules/", 1)[1]
+        pkg.setdefault("overrides", {}).setdefault(parent, {})[child] = want
+        overrides = pkg["overrides"]
+        entries[key] = dict(LOCK[key])
+        raised.append(key)
     lock["packages"] = {k: entries[k] for k in sorted(entries)}
     return raised
+
+
+def label(n):
+    if n in PINS:
+        return "%s %s (%s)" % (n, PINS[n][0], PINS[n][1])
+    want, cve, parent = NESTED[n]
+    return "%s %s under %s (%s)" % (n.rsplit("node_modules/", 1)[1], want, parent, cve)
 
 
 def main(src):
@@ -163,7 +200,7 @@ def main(src):
         with open(p + ".tmp", "w", encoding="utf-8", newline="\n") as fh:
             fh.write(text)
         os.replace(p + ".tmp", p)
-    print("  ever-jobs pins: " + (", ".join("%s %s (%s)" % (n, PINS[n][0], PINS[n][1]) for n in raised)
+    print("  ever-jobs pins: " + (", ".join(label(n) for n in raised)
                                   or "nothing to raise, the source already has them"))
     return 0
 

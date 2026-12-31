@@ -479,6 +479,37 @@ def _person_back(back: set, mail=None, docs=None, box: str = "") -> str:
     return r["item"]
 
 
+def late(now=None, mail=None, docs=None, most: int = 10) -> int:
+    """31 Dec 2026, "there are few that not all emails were sent": somebody responsible for two of his jobs gets one letter a week, and the second letter was dropped for ever. Now it goes out when the week is over, while the job
+    is still open. Three letters to one person in 30 days are the end. -> how many left."""
+    from . import autopilot as AP, rebuild as RB, tracker as T
+    now, n, seen = now or time.time(), 0, set()
+    if not enabled():
+        return 0
+    with AP._lock, AP._con() as c:
+        _table(c)
+        rows = [dict(r) for r in c.execute("SELECT p.item, p.slot, p.rcpt FROM mail_people p JOIN items i ON i.id=p.item WHERE p.state='skipped' AND p.why LIKE 'had a letter from you%' AND p.ts>? AND i.state IN ('qualified', 'hold', 'failed', 'needs_human', 'applied') "
+                                           "AND NOT EXISTS (SELECT 1 FROM mail_people x WHERE x.rcpt=p.rcpt AND x.state IN ('sent', 'unknown', 'sending', 'yours') AND x.ts>?) ORDER BY p.ts", (now - 30 * 86400, now - PERSON_DAYS * 86400))]
+        full = {r[0] for r in c.execute("SELECT rcpt FROM mail_letters WHERE ts>? GROUP BY rcpt HAVING COUNT(*)>=3", (now - 30 * 86400,))}
+    for r in rows:
+        if n >= most:
+            break
+        if r["rcpt"] in seen or r["rcpt"] in full:
+            continue
+        it = AP.item_owner(r["item"]) or {}
+        owner, jid = str(it.get("owner") or "").lower(), it.get("job_id") or ""
+        card = T.get(jid) if jid else {}
+        with AP._lock, AP._con() as c:
+            brake = guess_brake(c, now, owner)
+        if brake or not card or T.canon_stage(card.get("stage") or "tailored") not in ("tailored", "applied") or RB.old_papers(owner, jid):
+            continue
+        seen.add(r["rcpt"])
+        n += bool(_one(it, r["slot"], mail, docs, now))
+    if n:
+        AP._log(evt="mail_late", sent=n)
+    return n
+
+
 def _left(c, item_id: str, box: str) -> bool:
     """Did this job's mail leave from the mailbox the answer came to? Two people may write to the same address."""
     from . import members
