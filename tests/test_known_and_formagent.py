@@ -349,5 +349,43 @@ ck(LD._phone_may_ring({}, "Salary expectation") and not LD._phone_may_ring({}, "
    "a salary rings at once; an ordinary question only after three model passes")
 ck(count["form"] == 1 and count["jev"] <= 1 and count["text"] == 1 and res["ok"], "ONE picture for the page, one text call to finish", (count, res["note"]))
 
+print("\n[the picture gets an answer] 31 Dec 2026: 171 pictures came back as None, the model had used its room up with thinking")
+import httpx  # noqa: E402
+import importlib  # noqa: E402
+for m_ in ("vision", "formagent"):                          # the tests above put stubs into them: the real ones again
+    sys.modules.pop(m_, None)
+VIS, FAG = importlib.import_module("vision"), importlib.import_module("formagent")
+GOOD_, real_client = '{"controls":[{"text":"Apply","kind":"button"}],"dialog":""}', httpx.AsyncClient
+
+
+def server(*answers):
+    seen, left = [], list(answers)
+
+    def h(req):
+        import json as J
+        seen.append(J.loads(req.content))
+        a = left.pop(0)
+        return httpx.Response(a, text="reasoning_effort is not supported") if isinstance(a, int) else httpx.Response(200, json={"choices": [{"message": {"content": a}}]})
+    httpx.AsyncClient = lambda **k: real_client(transport=httpx.MockTransport(h))
+    return seen
+
+
+try:
+    for name, answers, n in (("a normal answer", (GOOD_,), 1), ("an empty answer", (None, GOOD_), 2), ("a server that does not know the setting", (400, GOOD_), 2)):
+        s_ = server(*answers)
+        VIS._SEEN.clear()
+        got_ = asyncio.run(VIS._ask_model(b"png", lambda *a: None))
+        ck(got_["controls"][0]["text"] == "Apply" and len(s_) == n and s_[0].get("reasoning_effort") == "none" and (n == 1 or ("reasoning_effort" not in s_[1] and s_[1]["max_tokens"] >= 3000)), "%s: %d call(s), first without thinking" % (name, n), s_)
+    s_ = server(None, None)
+    try:
+        asyncio.run(VIS._ask_model(b"png", lambda *a: None))
+        ck(False, "empty twice is a reason, not a loop")
+    except ValueError as e:
+        ck(len(s_) == 2 and "no JSON" in str(e), "empty twice: said, and no third call", len(s_))
+    s_ = server(None, '{"a":[]}')
+    ck(asyncio.run(FAG._call(b"png", "x")) == '{"a":[]}' and len(s_) == 2 and s_[0].get("reasoning_effort") == "none", "the form agent uses the same door", s_)
+finally:
+    httpx.AsyncClient = real_client
+
 print("\n%s" % ("FAILED: %s" % FAILS if FAILS else "ALL OK"))
 sys.exit(1 if FAILS else 0)
