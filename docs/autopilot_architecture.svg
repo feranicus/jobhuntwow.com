@@ -36,9 +36,9 @@
 <path d='M300.7,254.0 L318.7,254.0' fill='none' stroke='#c0392b' stroke-width='2' marker-end='url(#ah)'/>
 <rect x='609.3' y='151.0' width='266.7' height='206.0' rx='6' fill='#eef7ee' stroke='#3f8f4f' stroke-width='1.5'/>
 <text x='618.3' y='177.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='13' font-weight='bold' fill='#1d2a3a' text-anchor='start'>3 TAILOR</text>
-<text x='618.3' y='196.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>resume and cover letter from his</text>
-<text x='618.3' y='211.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  baseline resume; roles and dates are</text>
-<text x='618.3' y='226.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  kept by code</text>
+<text x='618.3' y='196.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>finished papers of a similar job are used</text>
+<text x='618.3' y='211.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  again (reuse.py); else models write</text>
+<text x='618.3' y='226.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>  from his baseline resume</text>
 <text x='618.3' y='241.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='normal' fill='#33475b' text-anchor='start'>a card on the Pipeline</text>
 <text x='618.3' y='256.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='bold' fill='#1d2a3a' text-anchor='start'>AI: DeepSeek writes, a model of</text>
 <text x='618.3' y='271.0' font-family='DejaVu Sans, Arial, sans-serif' font-size='11' font-weight='bold' fill='#1d2a3a' text-anchor='start'>another vendor checks</text>

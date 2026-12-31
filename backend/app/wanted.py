@@ -67,7 +67,7 @@ def kind(title: str, text: str = "") -> str:
 
 
 # what the models had written about a rejection that these words of his overrule: such a job is scored again, by the new rules
-OLD_WHY = re.compile(r"(?-i:\bAI\b)|artificial intelligence|machine learning|pre-?sales|sales engineer|solutions? engineer|telecom|telekom|telco|fib(er|re)|glasfaser|network (roll|build|infra)|hardware rollout|innovation|business development|biz ?dev|partnership|alliance|director|head of|\bvp\b|leadership|executive|strategy|too senior", re.I)
+OLD_WHY = re.compile(r"(?-i:\bAI\b)|artificial intelligence|machine learning|pre-?sales|sales engineer|solutions? engineer|telecom|telekom|telco|fib(er|re)|glasfaser|network (roll|build|infra)|hardware rollout|innovation|business development|biz ?dev|partnership|alliance|director|head of|\bvp\b|leadership|executive|strategy|too senior|^far away: asia-pacific", re.I)
 # these are decided by code from the posting; the same answer would come back
 STAYS = re.compile(r"^(low pay: (?!consultant)|hybrid|posting in|too technical|like a job you rejected|must live|citizens only|security clearance|employees only|on-site in|duplicate of|no longer online|rejected by you|skipped by you|paused by you|contract)", re.I)
 

@@ -103,7 +103,8 @@ def classify(path, status, body, public, method="GET"):
         head = (body or b"")[:120]
         if b"<!doctype html" in head.lower() or b"<html" in head.lower():
             return "spa-shell", "an API path answered with HTML"
-        return "SERVED", (body or b"")[:160].decode("utf-8", "replace")
+        # Never the content: this line goes to the log and the mail, and it could be a key or a person.
+        return "SERVED", "%d bytes, content not shown" % len(body or b"")
     return "other-%d" % status, (body or b"")[:120].decode("utf-8", "replace")
 
 

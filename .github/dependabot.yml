@@ -18,3 +18,5 @@ updates:
   - package-ecosystem: "docker"
     directory: "/"
     schedule: { interval: "weekly" }
+    # 24.04 -> 26.04 changes Python 3.12 to 3.14 inside the image: a planned step with its own test on the twin, not a weekly one-line pull request (31 Dec 2026, pull request 2 was red every week)
+    ignore: [{ dependency-name: "ubuntu", update-types: ["version-update:semver-major"] }]

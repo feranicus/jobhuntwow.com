@@ -243,6 +243,39 @@ def other_checks(sha, sleep=time.sleep, now=time.time, wait=900):
         sleep(POLL_S)
 
 
+def land():
+    """Stand on main exactly as GitHub has it, and keep every file that was changed meanwhile. (ok, why not).
+
+    31 Dec 2026: files were edited while a release was on its way (herkos.net #44, jobhw.org #31). `git checkout main` refused, because the old local main
+    differs in those files, nobody read the refusal, and the next run met its own release as "another developer pushed".
+    After a squash merge GitHub's main has the same content as this branch, so going there directly touches no changed file."""
+    f = _git("fetch", "origin", BASE)
+    if f.returncode != 0:
+        return False, "GitHub could not be reached: %s" % (f.stderr or "").strip()[:200]
+    if _git("rev-parse", "--verify", "-q", "refs/heads/" + BASE).returncode == 0 and _git("merge-base", "--is-ancestor", BASE, "origin/" + BASE).returncode != 0:
+        return False, "the local %s holds commits that GitHub does not have. They are not thrown away" % BASE
+    c = _git("checkout", "-B", BASE, "origin/" + BASE)
+    if c.returncode != 0:
+        return False, (c.stderr or "").strip()[:600]
+    return True, ""
+
+
+def leave_merged_branch():
+    """A ship/ branch whose pull request is merged is finished: go to main with the open work, never "resume" it. (ok, why not)."""
+    cur = (_git("rev-parse", "--abbrev-ref", "HEAD").stdout or "").strip()
+    if not cur.startswith("ship/"):
+        return True, ""
+    d = _json(["pr", "view", cur, "--repo", REPO, "--json", "state,headRefOid,number"])
+    if not isinstance(d, dict) or d.get("state") != "MERGED":
+        return True, ""                      # still open, or nobody knows: run() resumes it
+    if d.get("headRefOid") != current_sha():
+        return False, "pull request #%s is merged, but this branch has newer commits. They would be lost" % d.get("number")
+    ok, why = land()
+    if ok:
+        print("  release #%s is finished: back on %s, with the files you changed since" % (d.get("number"), BASE))
+    return ok, why
+
+
 def run(message, dry=False):
     """branch -> push -> PR -> wait for the gate -> merge. (ok, info).
 
@@ -251,6 +284,10 @@ def run(message, dry=False):
     than remembered. A laptop that dies mid-flow is recovered by running the same command again.
     """
     info = {}
+    if not dry:
+        ok, why = leave_merged_branch()
+        if not ok:
+            return False, {"error": "the last release is finished, but this folder cannot go back to %s: %s" % (BASE, why)}
     base_before = (_git("rev-parse", "--abbrev-ref", "HEAD").stdout or "").strip()
 
     # RESUME, RATHER THAN BRANCH OFF A BRANCH.
@@ -326,8 +363,13 @@ def run(message, dry=False):
     print("  merged : #%s (branch deleted)" % num)
 
     # Back to the base branch, fast-forwarded, so the next command starts where GitHub is.
-    _git("checkout", base_before if base_before != br else BASE)
-    _git("pull", "--ff-only", "origin", BASE, timeout=300)
+    landed, why = land()
+    if not landed:
+        print("  [!] this PC is still on %s: %s" % (br, why))
+    late = [ln.split(None, 1)[-1] for ln in (_git("status", "--porcelain").stdout or "").splitlines() if ln.strip()]
+    if late:
+        print("  [!] %d file(s) were changed here while the release was on its way. They are NOT in it, run ship.py again for them: %s" % (
+            len(late), ", ".join(late[:5]) + (" ..." if len(late) > 5 else "")))
     # GitHub's own answer, not this PC's HEAD: another developer's merge may already be on top.
     v = _gh(["pr", "view", str(num), "--repo", REPO, "--json", "mergeCommit", "-q", ".mergeCommit.oid"])
     info["merge_sha"] = (v.stdout or "").strip() or (_git("rev-parse", "origin/%s" % BASE).stdout or "").strip()

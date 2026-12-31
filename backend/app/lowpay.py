@@ -47,7 +47,7 @@ LATAM = ("latam", "latin america", "south america", "central america", "mexico",
          "panama city")
 # HIS WORDS, 26 Dec 2026: "in the job name its clearly written INDIA!!! this is a super low paid job". Morocco he rejected himself; the others are the same pay level.
 FAR_LOW = ("india", "bharat", "bangalore", "bengaluru", "hyderabad", "mumbai", "pune", "chennai", "noida", "gurgaon", "gurugram", "new delhi", "delhi", "kolkata", "ahmedabad", "pakistan", "karachi", "lahore", "islamabad",
-           "bangladesh", "dhaka", "sri lanka", "colombo", "nepal", "philippines", "manila", "cebu", "vietnam", "hanoi", "ho chi minh", "indonesia", "jakarta", "morocco", "casablanca", "rabat", "algeria", "tunisia", "tunis",
+           "bangladesh", "dhaka", "sri lanka", "colombo", "nepal", "malaysia", "kuala lumpur", "thailand", "bangkok", "philippines", "manila", "cebu", "vietnam", "hanoi", "ho chi minh", "indonesia", "jakarta", "morocco", "casablanca", "rabat", "algeria", "tunisia", "tunis",
            "egypt", "cairo", "nigeria", "kenya", "nairobi", "ghana", "accra", "ethiopia", "uganda", "tanzania", "senegal")
 _FL = re.compile(r"\b(%s)\b" % "|".join(re.escape(x) for x in sorted(FAR_LOW, key=len, reverse=True)), re.I)
 _EE = re.compile(r"\b(%s)\b" % "|".join(re.escape(x) for x in sorted(EASTERN_EUROPE, key=len, reverse=True)), re.I)
@@ -202,11 +202,15 @@ def tongue(title: str, location: str = "", text: str = "", url: str = "", speaks
     return "Job in France: %s" % fr if fr else ""
 
 
-# 31 Dec 2026, "why email was sent to low paying tech job in philipines?": Senior Solutions Engineer APAC in Singapore. He lives in Germany; a job for a person who lives in Asia is not for him, whatever it pays.
-FAR_EAST = ("apac", "asia", "asia[- ]pacific", "anz", "singapore", "hong kong", "japan", "tokyo", "osaka", "china", "shanghai", "beijing", "shenzhen", "south korea", "korea", "seoul", "taiwan", "taipei", "malaysia", "kuala lumpur", "thailand", "bangkok",
-            "australia", "sydney", "melbourne", "brisbane", "canberra", "new zealand", "auckland")
+# ASIA-PACIFIC, HIS WORDS, 31 Dec 2026: "Singapore has good salaries. Do not refuse jobs in good APAC countries such as: Singapore, Hong Kong, Japan, and even China, Australia, NZ and Pacific islands like Fiji, Vanuatu ... if the position is
+# senior enough and good pay I'm willing to hear about it. Korea is also good". For one morning all of Asia-Pacific was refused. The poor-pay countries of FAR_LOW stay refused; a stated salary is compared with his floor as everywhere.
+FAR_EAST = ("apac", "asia", "asia[- ]pacific", "anz", "oceania", "pacific islands?", "singapore", "hong kong", "macau", "japan", "tokyo", "osaka", "china", "shanghai", "beijing", "shenzhen", "guangzhou", "south korea", "korea", "seoul", "taiwan", "taipei",
+            "australia", "sydney", "melbourne", "brisbane", "perth", "adelaide", "canberra", "new zealand", "auckland", "wellington", "christchurch", "fiji", "suva", "vanuatu", "port vila", "samoa", "tonga", "new caledonia", "noumea", "french polynesia", "tahiti", "cook islands", "palau", "guam")
 _FE = re.compile(r"(?<![\w])(%s)(?![\w])" % "|".join(sorted(FAR_EAST, key=len, reverse=True)), re.I)
-_CODE = {"SG": "Singapore", "HK": "Hong Kong", "JP": "Japan", "CN": "China", "KR": "Korea", "TW": "Taiwan", "MY": "Malaysia", "TH": "Thailand", "AU": "Australia", "NZ": "New Zealand", "PH": "Philippines", "VN": "Vietnam", "PK": "Pakistan", "BD": "Bangladesh", "LK": "Sri Lanka"}
+_CODE = {"SG": "Singapore", "HK": "Hong Kong", "JP": "Japan", "CN": "China", "KR": "Korea", "TW": "Taiwan", "AU": "Australia", "NZ": "New Zealand", "FJ": "Fiji", "VU": "Vanuatu"}
+_CODE_LOW = {"PH": "Philippines", "VN": "Vietnam", "PK": "Pakistan", "BD": "Bangladesh", "LK": "Sri Lanka", "MY": "Malaysia", "TH": "Thailand"}
+SENIOR = re.compile(r"\b(senior|sr|lead|principal|staff|head|director|vp|vice president|chief|c[teio]o|cfo|president|partner|country manager|general manager|regional|global|program(?:me)? (manager|director)|architect|field (engineer|cto))\b|^\W*manager\b|"
+                    r"\b(engineering|sales|presales|pre-sales|delivery|portfolio|services) manager\b", re.I)
 
 
 def far_east(title: str, location: str) -> str:
@@ -216,15 +220,15 @@ def far_east(title: str, location: str) -> str:
     for s in segs:
         code = re.search(r"(?:^|,\s*|-\s*)([A-Z]{2})$", s)
         m = _FE.search(s)
-        if _ELSE.search(s) or (code and code.group(1) not in _CODE):
-            return ""
-        if not m and not code:
+        if _ELSE.search(s) or (code and code.group(1) not in _CODE) or not (m or code):
             return ""
         hit.append(m.group(0).title() if m else _CODE[code.group(1)])
     if hit:
         return hit[0]
     m = _FE.search(str(title or ""))
-    return m.group(0).upper() if m and len(m.group(0)) < 5 and not _ELSE.search(str(title)) else m.group(0).title() if m and not _ELSE.search(str(title)) else ""
+    if not m or _ELSE.search(str(title)):
+        return ""
+    return m.group(0).upper() if len(m.group(0)) < 5 else m.group(0).title()
 
 
 def in_title(title: str) -> str:
@@ -262,13 +266,15 @@ def _region(location: str) -> str:
 
 
 # pounds and francs too (28 Dec 2026): compared at a rate ABOVE every rate of the last years, so only a salary that is under 120k EUR for certain is refused
-_CEIL = {"GBP": 1.30, "CHF": 1.15}
-_CUR = r"(?P<cur>€|\$|£|eur\b|euro?s?\b|usd\b|us\$|gbp\b|chf\b)"
+_CEIL = {"GBP": 1.30, "CHF": 1.15, "SGD": 0.80, "AUD": 0.80, "NZD": 0.75, "HKD": 0.13, "JPY": 0.010, "CNY": 0.16, "KRW": 0.00095}
+_SIGN = {"s$": "SGD", "sg$": "SGD", "sgd": "SGD", "a$": "AUD", "au$": "AUD", "aud": "AUD", "nz$": "NZD", "nzd": "NZD", "hk$": "HKD", "hkd": "HKD", "\u00a5": "JPY", "jpy": "JPY", "yen": "JPY", "cny": "CNY", "rmb": "CNY", "\u20a9": "KRW", "krw": "KRW",
+         "\u20ac": "EUR", "eur": "EUR", "euro": "EUR", "euros": "EUR", "\u00a3": "GBP", "gbp": "GBP", "chf": "CHF"}
+_CUR = r"(?P<cur>(?<![a-z])(?:s|sg|a|au|nz|hk)\$|\u00a5|\u20a9|sgd\b|aud\b|nzd\b|hkd\b|jpy\b|cny\b|rmb\b|krw\b|€|\$|£|eur\b|euro?s?\b|usd\b|us\$|gbp\b|chf\b)"
 _BAD_CUR_PREFIX = re.compile(r"(c|ca|cad|a|au|aud|nz|hk|s|sg|r|mx)\$\s*$", re.I)
 _NUM = r"(?P<{n}>\d{{1,3}}(?:[.,\s]\d{{3}})+|\d+(?:[.,]\d+)?)\s*(?P<{n}k>k\b|K\b|thousand)?"
 _AMT_RX = re.compile(
-    r"(?:" + _CUR + r"\s*" + _NUM.format(n="a") + r"(?:\s*(?:-|–|—|to|bis)\s*(?:€|\$|£|eur|usd|us\$|gbp|chf)?\s*" + _NUM.format(n="b") + r")?"
-    r"|" + _NUM.format(n="c") + r"(?:\s*(?:-|–|—|to|bis)\s*" + _NUM.format(n="d") + r")?\s*(?P<cur2>€|£|eur\b|euros?\b|usd\b|gbp\b|chf\b)"
+    r"(?:" + _CUR + r"\s*" + _NUM.format(n="a") + r"(?:\s*(?:-|–|—|to|bis)\s*(?:(?:s|sg|a|au|nz|hk)\$|\u00a5|\u20a9|sgd|aud|nzd|hkd|jpy|cny|rmb|krw|€|\$|£|eur|usd|us\$|gbp|chf)?\s*" + _NUM.format(n="b") + r")?"
+    r"|" + _NUM.format(n="c") + r"(?:\s*(?:-|–|—|to|bis)\s*" + _NUM.format(n="d") + r")?\s*(?P<cur2>€|£|eur\b|euros?\b|usd\b|gbp\b|chf\b|sgd\b|aud\b|nzd\b|hkd\b|jpy\b|cny\b|rmb\b|krw\b|yen\b)"
     r")", re.I)
 _PAY_WORDS = re.compile(r"salary|compensation|pay\b|pay range|base\b|ote\b|on-target|range|per year|annual|annually|/\s*y(ea)?r|"
                         r"a year|per annum|p\.?\s?a\.?|brutto|gehalt|jahresgehalt|vergütung|verguetung|hourly|per hour|/\s*h(ou)?r|"
@@ -340,9 +346,9 @@ def salaries(text: str) -> list:
                 re.search(r"monthly|per month|monatlich", before[-30:], re.I):
             unit = "month"
         annual = top * {"year": 1, "month": 12, "day": 220, "hour": 2080}[unit]
-        if not 15000 <= annual <= 2000000:
+        c = _SIGN.get(cur, "USD")
+        if not 15000 <= annual * _CEIL.get(c, 1) <= 2000000:
             continue
-        c = "EUR" if cur in ("€", "eur", "euro", "euros") else "GBP" if cur in ("£", "gbp") else "CHF" if cur == "chf" else "USD"
         how = "" if unit == "year" else " (%s %g/%s x %d)" % (c, top, unit, {"month": 12, "day": 220, "hour": 2080}[unit])
         out.append((annual, c, how))
     return out
@@ -386,9 +392,12 @@ def reject(title: str = "", location: str = "", text: str = "", url: str = "") -
         nm = in_title(title)
         if nm:
             return "Low pay: %s in the job title" % nm.title()
+        lc = re.search(r"(?:^|,\s*|-\s*)([A-Z]{2})$", str(location or "").strip())      # "PH" alone: a country in two letters
+        if lc and lc.group(1) in _CODE_LOW:
+            return "Low pay: low-pay country (%s)" % _CODE_LOW[lc.group(1)]
         fe = far_east(title, location)
-        if fe:
-            return "Far away: Asia-Pacific (%s)" % fe
+        if fe and not SENIOR.search(str(title or "")):
+            return "Not senior enough for a job in %s" % fe
         ln = re.search(r"(?im)^\W*(?:job |work )?location\W{1,4}([^\n]{3,60})$", str(text or "")[:3000]) if not str(location or "").strip() or re.fullmatch(r"\W*remote\W*", str(location), re.I) else None
         ln = ln or re.search(r"(?m)^\W*([A-Z][A-Za-z ,&]{3,60}?) only\W*$", str(text or "")[:4000])      # a job board: "Mexico only"
         rg = _region(ln.group(1)) if ln else ""             # "Remote" on the board, "Location: Bangalore, India" in the posting
@@ -472,10 +481,17 @@ def _selftest() -> int:
                 "Santiago de Compostela, Spain", "Guadalajara, Spain", "Lima, OH", "Munich, Germany", ""):
         ck(R("PM", loc) == "", "NOT low pay by region: %r" % loc, R("PM", loc))
     ck(R("PM", "Remote", "Our offices in Brazil and Poland support customers.") == "", "the TEXT never decides the region")
-    for t, loc in (("Senior Solutions Engineer -APAC", "SG"), ("Senior Solutions Engineer -APAC", ""), ("Sales Engineer", "Singapore - Remote"), ("Senior Solutions Architect (Japan)", "Remote"), ("PM", "Remote, Japan"), ("PM", "Singapore, SG"), ("PM", "Sydney, Australia; Tokyo"), ("PM", "PH")):
-        ck(R(t, loc).startswith("Far away: Asia-Pacific"), "Asia-Pacific: %s / %s" % (t, loc), R(t, loc))
-    for t, loc in (("PM", "Singapore or London, UK"), ("PM", "Melbourne, FL"), ("PM", "Sydney, NS"), ("PM EMEA & APAC", ""), ("PM", "Remote - EMEA / APAC"), ("PM", "Berlin, DE"), ("PM", "Remote"), ("PM", "Frankfurt"), ("PM (Asia desk)", "Hamburg"), ("PM", "Tel Aviv, IL")):
-        ck(R(t, loc) == "", "not Asia-Pacific: %s / %s" % (t, loc), R(t, loc))
+    for t, loc in (("Senior Solutions Engineer -APAC", "SG"), ("Senior Solutions Engineer -APAC", ""), ("Sales Engineer Lead", "Singapore - Remote"), ("Senior Solutions Architect Presales (Japan)", "Remote"), ("Technical Program Manager", "Singapore, SG"), ("Director Delivery", "Sydney, Australia; Tokyo"),
+                   ("Head of PMO", "Hong Kong"), ("Senior Project Manager", "Seoul, South Korea"), ("Senior Project Manager", "Suva, Fiji"), ("Programme Director", "Port Vila, Vanuatu"), ("Senior Project Manager", "Auckland, NZ"), ("Manager, Cyber Delivery", "Shanghai, China"),
+                   ("PM", "Singapore or London, UK"), ("PM", "Melbourne, FL"), ("PM", "Sydney, NS"), ("PM EMEA & APAC", ""), ("PM", "Remote - EMEA / APAC"), ("PM", "Berlin, DE"), ("PM", "Frankfurt"), ("PM (Asia desk)", "Hamburg"), ("PM", "Perth, UK")):
+        ck(R(t, loc) == "", "a good place, senior enough, or not Asia-Pacific: %s / %s" % (t, loc), R(t, loc))
+    for t, loc in (("Project Manager", "Singapore"), ("Project Coordinator", "Tokyo, JP"), ("Junior Project Manager", "Australia"), ("Project Manager (Japan)", "Remote")):
+        ck(R(t, loc).startswith("Not senior enough for a job in"), "Asia-Pacific, but not senior: %s / %s" % (t, loc), R(t, loc))
+    for loc in ("PH", "Manila, PH", "Manila, Philippines", "Ho Chi Minh City", "Bangalore, India", "Kuala Lumpur, Malaysia", "Bangkok"):
+        ck(R("Senior Project Manager", loc).startswith("Low pay: low-pay country"), "a low-pay country stays refused, senior or not: %s" % loc, R("Senior Project Manager", loc))
+    for t, low in (("Salary: S$250,000 per year", False), ("Salary: S$90,000 - S$110,000 per year", True), ("Salary: SGD 14,000 per month", False), ("Salary: SGD 140,000 per year", True), ("Salary: A$180,000 per annum", False), ("Salary: AUD 110,000 per annum", True), ("Salary: \u00a520,000,000 per year", False),
+                   ("Salary: JPY 7,000,000 per year", True), ("Salary: HKD 1,200,000 per year", False), ("Salary: HK$45,000 per month", True), ("Salary: KRW 60,000,000 per year", True), ("C$90,000 salary per year", False)):
+        ck(R("Senior Project Manager", "Singapore", t).startswith("Low pay: salary") == low, "%s -> %s" % (t, "below his floor" if low else "ok"), R("Senior Project Manager", "Singapore", t))
     # salaries
     for t, low in (("The salary range for this role is $90,000 - $110,000 per year.", True),
                    ("Base salary: $130,000 - $160,000.", False),
