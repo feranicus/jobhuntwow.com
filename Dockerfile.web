@@ -26,7 +26,7 @@ RUN npm run build && test -f /fe/dist/index.html \
 # findings (util-linux, krb5, sqlite3, curl, glibc, perl, ncurses ...) have status "affected": no
 # fixed package exists, so no rebuild could clear them. Ubuntu 24.04 ships the same CPython 3.12,
 # patches these packages, and colttechbot on it had 2 HIGH, both fixed by the upgrade below.
-FROM ubuntu:24.04
+FROM ubuntu:26.04
 ARG SOURCE_URL=https://github.com/feranicus/jobhuntwow-app
 LABEL org.opencontainers.image.source=$SOURCE_URL \
       org.opencontainers.image.title="jhw-web" \
