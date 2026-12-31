@@ -69,6 +69,8 @@ export default function Pipeline() {
   const [rows, setRows] = useState([]);
   const [err, setErr] = useState("");
   const [note, setNote] = useState("loading…");
+  const [amt, setAmt] = useState(false);         // his account only: the server says so, and refuses everybody else
+  const [amtDays, setAmtDays] = useState("0");
   const [over, setOver] = useState("");          // the column the pointer is currently above
   const [busy, setBusy] = useState("");          // the job_id being saved
   const [open, setOpen] = useState(null);        // the row shown in the details panel
@@ -87,10 +89,12 @@ export default function Pipeline() {
       const r = await getJSON("/api/applications?days=365");
       const list = Array.isArray(r && r.applications) ? r.applications : [];
       setRows(list);
+      setAmt(!!(r && r.report));
       setNote(
         list.length
           ? `${list.length} application${list.length === 1 ? "" : "s"} · drag a card to move it` +
-            (r.incomplete ? ` · ${r.incomplete} record(s) cannot prove which resume went where` : "")
+            (r.incomplete ? ` · ${r.incomplete} record(s) cannot prove which resume went where` : "") +
+            (r.older_rejected ? ` · ${r.older_rejected} older rejected card(s) not shown` : "")
           : "Nothing tracked yet — tailor a resume on the Tailor page and it lands here."
       );
     } catch (e) {
@@ -286,6 +290,14 @@ export default function Pipeline() {
         record the end-of-day digest reports. <b>Drag a card into another column to move it.</b>
       </p>
       <Rebuild />
+      {amt && (
+        <div className="row" style={{ gap: 8, flexWrap: "wrap", alignItems: "center", margin: "10px 0" }}>
+          <a className="btn sm" href={`/api/applications/report/arbeitsagentur?days=${amtDays}`} target="_blank" rel="noopener noreferrer"
+            title="a PDF in German: company, position, when it was sent, how many emails, status. Print or save it, nothing is sent to anybody.">Print report to Arbeitsagentur</a>
+          <select value={amtDays} onChange={(e) => setAmtDays(e.target.value)} aria-label="period of the report">
+            <option value="0">all applications</option><option value="30">last 30 days</option><option value="90">last 90 days</option>
+          </select>
+        </div>)}
       {err && <div className="err">{err}</div>}
       {note && <p className="muted">{note}</p>}
       {/* THE BOARD IS ITS OWN SCROLL AREA (2026-12-14): it used to grow with its tallest column, so

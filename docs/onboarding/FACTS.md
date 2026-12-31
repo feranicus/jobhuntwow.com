@@ -332,6 +332,9 @@ web onboarding / chat answer -> profiles.learn (source 'onboarding' / 'web')
 - `flows/employer_mail.py`: the website and address of the company. Order: the posting's own address, the applicant system's record, a link on the posting, a guess proven by the text of the site, then ONE Exa.ai search (`by_search`, kind `site`). `uncover` looks for the employer behind an agency. No proof, no mail.
 - `backend/app/resolve.py::true_employer`: the employer out of "X at Deepgram - Jobicy". `BOARD_NAME`: a job board is never the employer.
 - `mailrun.fill` (button "Send all missing emails", `POST /api/autopilot/alt-email/missing-preview|missing-start|missing-start-all`): jobs without emails or with a part of them, in any search, also paused; LinkedIn people too. `mailrun.idle`: the sentence that says why nothing runs.
+- `arbeitsamt.py` (button "Print report to Arbeitsagentur" on the Pipeline, main account only, `GET /api/applications/report/arbeitsagentur?days=`): German PDF of every application: date, company, position, emails, status. "Absage" only when the employer said no.
+- `mailapply.late`: a second letter to the same person goes out when their seven days are over (mailbox pass, three letters to one person in 30 days at most).
+- `lowpay.far_east`: jobs in Asia-Pacific are refused for the main account ("Far away: Asia-Pacific (Singapore)").
 - `mailrun.again`: jobs without an address have one more turn; `mailrun.employer`: the name an agency had hidden.
 - `backend/app/linkedin.py` + `network.py`: people he knows at the company and the proven people, each with a finished message. HE presses Send; nothing signs in to LinkedIn to write. One person once in 21 days.
 - `backend/app/members.py`: who has letters, home address and LinkedIn: the main account and the named members, each from their own mailbox after a yes. Everybody else: letters after they connected a mailbox.

@@ -49,7 +49,9 @@ def client_ip(request):
     Order: CF-Connecting-IP (set by Cloudflare when it fronts us) -> first X-Forwarded-For entry
     (videodead-caddy appends) -> socket peer. CF-Connecting-IP is authoritative when present because
     only Cloudflare sets it and it reaches us via the trusted Caddy hop."""
-    cf = request.headers.get("cf-connecting-ip")
+    # Only with TRUST_CF_HEADER=1 (Cloudflare in front AND the origin closed to everybody else).
+    # Caddy passes this header on, so without the switch any client could choose its own address.
+    cf = request.headers.get("cf-connecting-ip") if os.environ.get("TRUST_CF_HEADER") == "1" else ""
     if cf:
         return cf.strip()
     xff = request.headers.get("x-forwarded-for", "")

@@ -1931,8 +1931,11 @@ class Middleware:
         except Exception:
             pass
         # Exactly one proxy sits in front of every site on this box, so the FIRST forwarded entry
-        # is the client. CF-Connecting-IP wins if Cloudflare is ever put in front.
-        ip = (hdr.get("cf-connecting-ip")
+        # is the client. CF-Connecting-IP counts ONLY with TRUST_CF_HEADER=1, set together with an
+        # origin that accepts nobody but Cloudflare. Caddy replaces X-Forwarded-For but passes this
+        # one on, so without the switch anybody could send a new address with every request and
+        # never be blocked (measured 31 Dec 2026).
+        ip = ((hdr.get("cf-connecting-ip") if os.environ.get("TRUST_CF_HEADER") == "1" else "")
               or (hdr.get("x-forwarded-for", "").split(",")[0].strip())
               or ((scope.get("client") or ("", 0))[0]))
         ua = hdr.get("user-agent", "")

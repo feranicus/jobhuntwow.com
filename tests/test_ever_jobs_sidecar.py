@@ -102,6 +102,31 @@ _new = {"packages": {"node_modules/parse5": {"version": "8.2.0"}}}
 check(pins.apply({}, _new) == [] and _new["packages"]["node_modules/parse5"]["version"] == "8.2.0",
       "a newer upstream version is never lowered")
 
+# --- nested pins (30 Dec 2026): semver 6.3.1 under the Babel build tools, CVE-2026-137201 -------------------------
+for _k, (_v, _cve, _parent) in pins.NESTED.items():
+    _e = pins.LOCK.get(_k) or {}
+    check(_k.startswith("node_modules/%s/node_modules/" % _parent) and _e.get("version") == _v
+          and _e.get("integrity", "").startswith("sha512-") and _e.get("resolved", "").endswith("-%s.tgz" % _v),
+          "%s: nested pin and lockfile entry agree" % _k, _e)
+_nl = {"packages": {"": {}, "node_modules/semver": {"version": "7.8.6"},
+                    "node_modules/@babel/core/node_modules/semver": {"version": "6.3.1"},
+                    "node_modules/@babel/helper-compilation-targets/node_modules/semver": {"version": "6.3.1"}}}
+_np = {"overrides": {"glob": "^15.0.3", "cosmiconfig": {"js-yaml": "^4.3.3"}}}
+_got = pins.apply(_np, _nl)
+check(sorted(_got) == sorted(pins.NESTED), "both nested semver copies are raised", _got)
+check(all(_nl["packages"][k]["version"] == "6.3.2" for k in pins.NESTED)
+      and _nl["packages"]["node_modules/semver"]["version"] == "7.8.6",
+      "the nested copies go to 6.3.2 and the top-level semver 7 is left alone", _nl)
+check(_np["overrides"] == {"glob": "^15.0.3", "cosmiconfig": {"js-yaml": "^4.3.3"}, "@babel/core": {"semver": "6.3.2"},
+                           "@babel/helper-compilation-targets": {"semver": "6.3.2"}},
+      "package.json gets the nested override form and keeps upstream's own overrides", _np)
+check(pins.apply(_np, _nl) == [], "a second run raises nothing")
+_keep = {"packages": {"node_modules/@babel/core/node_modules/semver": {"version": "6.3.1"}}}
+check(pins.apply({"overrides": {"@babel/core": "7.30.0"}}, _keep) == []
+      and _keep["packages"]["node_modules/@babel/core/node_modules/semver"]["version"] == "6.3.1",
+      "a parent that upstream overrides with a plain version is left alone (npm ci would refuse a mix)")
+check(pins.label(list(pins.NESTED)[0]) == "semver 6.3.2 under @babel/core (CVE-2026-137201)", "the deploy log names it")
+
 # --- the build files (24 Dec 2026) -----------------------------------------------------------------------
 import json                                                                    # noqa: E402
 import tempfile                                                                # noqa: E402

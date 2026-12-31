@@ -202,6 +202,31 @@ def tongue(title: str, location: str = "", text: str = "", url: str = "", speaks
     return "Job in France: %s" % fr if fr else ""
 
 
+# 31 Dec 2026, "why email was sent to low paying tech job in philipines?": Senior Solutions Engineer APAC in Singapore. He lives in Germany; a job for a person who lives in Asia is not for him, whatever it pays.
+FAR_EAST = ("apac", "asia", "asia[- ]pacific", "anz", "singapore", "hong kong", "japan", "tokyo", "osaka", "china", "shanghai", "beijing", "shenzhen", "south korea", "korea", "seoul", "taiwan", "taipei", "malaysia", "kuala lumpur", "thailand", "bangkok",
+            "australia", "sydney", "melbourne", "brisbane", "canberra", "new zealand", "auckland")
+_FE = re.compile(r"(?<![\w])(%s)(?![\w])" % "|".join(sorted(FAR_EAST, key=len, reverse=True)), re.I)
+_CODE = {"SG": "Singapore", "HK": "Hong Kong", "JP": "Japan", "CN": "China", "KR": "Korea", "TW": "Taiwan", "MY": "Malaysia", "TH": "Thailand", "AU": "Australia", "NZ": "New Zealand", "PH": "Philippines", "VN": "Vietnam", "PK": "Pakistan", "BD": "Bangladesh", "LK": "Sri Lanka"}
+
+
+def far_east(title: str, location: str) -> str:
+    """'' or the place in Asia-Pacific the job is in. Every place of the location has to be there; "Singapore or London" and "Melbourne, FL" are not."""
+    segs = [s.strip() for s in _SEG.split(str(location or "")) if re.search(r"\w{2,}", s) and not re.fullmatch(r"\W*(remote|hybrid|on-?site|office|flexible)\W*", s, re.I)]
+    hit = []
+    for s in segs:
+        code = re.search(r"(?:^|,\s*|-\s*)([A-Z]{2})$", s)
+        m = _FE.search(s)
+        if _ELSE.search(s) or (code and code.group(1) not in _CODE):
+            return ""
+        if not m and not code:
+            return ""
+        hit.append(m.group(0).title() if m else _CODE[code.group(1)])
+    if hit:
+        return hit[0]
+    m = _FE.search(str(title or ""))
+    return m.group(0).upper() if m and len(m.group(0)) < 5 and not _ELSE.search(str(title)) else m.group(0).title() if m and not _ELSE.search(str(title)) else ""
+
+
 def in_title(title: str) -> str:
     """A low-pay country in the job's NAME: "Principal Security Engineer (India)". Not when the title names another place beside it."""
     t = _NOT.sub(" ", str(title or ""))
@@ -361,6 +386,9 @@ def reject(title: str = "", location: str = "", text: str = "", url: str = "") -
         nm = in_title(title)
         if nm:
             return "Low pay: %s in the job title" % nm.title()
+        fe = far_east(title, location)
+        if fe:
+            return "Far away: Asia-Pacific (%s)" % fe
         ln = re.search(r"(?im)^\W*(?:job |work )?location\W{1,4}([^\n]{3,60})$", str(text or "")[:3000]) if not str(location or "").strip() or re.fullmatch(r"\W*remote\W*", str(location), re.I) else None
         ln = ln or re.search(r"(?m)^\W*([A-Z][A-Za-z ,&]{3,60}?) only\W*$", str(text or "")[:4000])      # a job board: "Mexico only"
         rg = _region(ln.group(1)) if ln else ""             # "Remote" on the board, "Location: Bangalore, India" in the posting
@@ -444,6 +472,10 @@ def _selftest() -> int:
                 "Santiago de Compostela, Spain", "Guadalajara, Spain", "Lima, OH", "Munich, Germany", ""):
         ck(R("PM", loc) == "", "NOT low pay by region: %r" % loc, R("PM", loc))
     ck(R("PM", "Remote", "Our offices in Brazil and Poland support customers.") == "", "the TEXT never decides the region")
+    for t, loc in (("Senior Solutions Engineer -APAC", "SG"), ("Senior Solutions Engineer -APAC", ""), ("Sales Engineer", "Singapore - Remote"), ("Senior Solutions Architect (Japan)", "Remote"), ("PM", "Remote, Japan"), ("PM", "Singapore, SG"), ("PM", "Sydney, Australia; Tokyo"), ("PM", "PH")):
+        ck(R(t, loc).startswith("Far away: Asia-Pacific"), "Asia-Pacific: %s / %s" % (t, loc), R(t, loc))
+    for t, loc in (("PM", "Singapore or London, UK"), ("PM", "Melbourne, FL"), ("PM", "Sydney, NS"), ("PM EMEA & APAC", ""), ("PM", "Remote - EMEA / APAC"), ("PM", "Berlin, DE"), ("PM", "Remote"), ("PM", "Frankfurt"), ("PM (Asia desk)", "Hamburg"), ("PM", "Tel Aviv, IL")):
+        ck(R(t, loc) == "", "not Asia-Pacific: %s / %s" % (t, loc), R(t, loc))
     # salaries
     for t, low in (("The salary range for this role is $90,000 - $110,000 per year.", True),
                    ("Base salary: $130,000 - $160,000.", False),

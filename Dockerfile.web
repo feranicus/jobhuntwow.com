@@ -41,7 +41,7 @@ ENV PYTHONUNBUFFERED=1 \
 # OS_PATCH_LEVEL is the date the OS packages were last refreshed. It is COMMITTED on purpose: an
 # unchanged RUN line is served from the layer cache for months, and `apt-get upgrade` inside a cached
 # layer upgrades nothing. Changing the date is what makes the fixes arrive.
-ARG OS_PATCH_LEVEL=2026-12-25
+ARG OS_PATCH_LEVEL=2026-12-31
 # tzdata and the `python` name come with python:3.12-slim and not with ubuntu:24.04; the healthcheck,
 # the build steps below and autopilot_deploy.py's probe all say `python`.
 RUN echo "OS patch level $OS_PATCH_LEVEL" && export DEBIAN_FRONTEND=noninteractive \

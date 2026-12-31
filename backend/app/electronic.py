@@ -1290,7 +1290,7 @@ async def generate(req: GenerateReq, _user: str = Depends(require_user)):
     _btxt = _bl.get(req.email, country).get("text", "") if bl_sha else ""
     _ix = _tr.index("\n".join((_btxt, ptxt, role_block, region_note)))
     _pix = _tr.index(str(jd.get("text") or ""))
-    for _w in _tr.letter(cover, _ix, _pix, _tr.own_letter(_btxt), lang, bool(sig_pair), str(jd.get("title") or ""), str(jd.get("company") or "")):
+    for _w in _tr.letter(cover, _ix, _pix, dict(_tr.own_letter(_btxt), reasons_de=_tr.own_german(ptxt)), lang, bool(sig_pair), str(jd.get("title") or ""), str(jd.get("company") or "")):
         runlog.line(rid, "[truth] taken out of the letter, not in your facts: %s" % _w)
     reach = _tr.reach(_us.presence(ptxt, "letter_header"), country, lang, _eng.classify(str(jd.get("title") or ""), str(jd.get("text") or "")).get("group") == "contract")
 

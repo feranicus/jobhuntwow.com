@@ -76,6 +76,7 @@ def same_business(home: str, posting: str, company: str) -> int:
 
 
 def words(company: str) -> list:
+    company = re.sub(r"\((?:https?://)?(?:www\.)?[\w-]+(?:\.[\w-]+)+/?\)", " ", str(company or ""))      # "Cyderes (cyderes.com)" is Cyderes
     return [w for w in re.findall(r"[a-z0-9à-ÿ]+", LEGAL.sub(" ", str(company or "").lower())) if len(w) > 1]
 
 
@@ -230,7 +231,10 @@ def by_search(company: str, jd: str, api, get=fetch, title: str = "", place: str
             there = all(re.search(r"(?<![^\W_])%s(?![^\W_])" % re.escape(x), t, re.I) for x in w)
             n = same_business(t, text, company)
             how = "the web search found it and it speaks about the same things as the posting (%d words)" % n if there and mine and n >= 8 else ""
-            if not how and d == said and (mine or there and n >= 8):
+            # knk Software is at knkpublishingsoftware.com (62 words in common), ttmtech at ttm.com: another name, the same business. Only when a second vendor's model says the same
+            lab, slug = re.sub(r"[^a-z0-9]", "", d.split(".")[0]), ascii_("".join(words(company)))
+            kin = len(lab) >= 3 and slug.startswith(lab)
+            if not how and d == said and (mine or (there or kin) and n >= 8 or n >= 30):
                 two = door({"prompt": q, "not_model": str(r.get("model") or "?")})
                 other = domain_of(str((two.get("data") or {}).get("website") or "")) if two.get("ok") else ""
                 how = "two web searches by models of different vendors name it" if other == d else ""

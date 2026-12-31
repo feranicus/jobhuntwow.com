@@ -82,6 +82,8 @@ def salutation(raw: str, lang: str = "en") -> str:
                                        "sehr geehrte damen und herren", "damen und herren")
     if generic:
         return lb["salutation"] + ","
+    if lang == "de" and not s.lower().startswith("sehr geehrte"):      # "Hallo Team Acme" (31 Dec 2026): not his form, and the check then refused the whole letter
+        return lb["salutation"] + ","
     if lang == "en" and not s.lower().startswith("dear"):
         s = "Dear " + s
     return s + ","
