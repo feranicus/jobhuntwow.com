@@ -109,7 +109,7 @@ UK_RX = re.compile(r"\b(united kingdom|great britain|england|scotland|northern i
                    r"(?-i:(?<![A-Za-z])(UK|U\.K\.|GBR|GB)(?![A-Za-z]))", re.I)
 UK_TEXT_RX = re.compile(r"\b(?:remote|based|work(?:ing)?|located|live|reside)\b[^.\n]{0,25}\b(?:united kingdom|(?-i:UK))\b|(?-i:\bUK)[- ](?:based|remote|only|wide)\b|right to work in the (?:united kingdom|(?-i:UK))\b|\u00a3\s?\d{2}[\d,.]*k?\b", re.I)
 FAR_RX = re.compile(r"\b(switzerland|schweiz|suisse|z(?:\u00fc|u|ue)rich|geneva|gen(?:\u00e8|e)ve|basel|bern|united arab emirates|dubai|abu dhabi|saudi arabia|riyadh|qatar|doha|kuwait|bahrain|singapore|india|bangalore|bengaluru|"
-                    r"australia|sydney|melbourne|new zealand|japan|tokyo|hong kong|south africa|johannesburg|cape town|turkey|t\u00fcrkiye|istanbul|serbia|belgrade)\b", re.I)
+                    r"australia|sydney|melbourne|new zealand|japan|tokyo|hong kong|china|shanghai|beijing|korea|seoul|taiwan|fiji|vanuatu|south africa|johannesburg|cape town|turkey|t\u00fcrkiye|istanbul|serbia|belgrade)\b", re.I)
 
 
 def b2b(location: str = "", text: str = "", title: str = "") -> str:

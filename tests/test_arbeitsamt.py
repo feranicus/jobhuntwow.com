@@ -125,13 +125,14 @@ ck("_ma.late" in src and "run_once(most=" in src, "the mailbox pass calls it")
 
 print("[4] 'on hold' without a letter says why")
 job("nomail", why="stuck")
-job("asia", title="Senior Solutions Engineer -APAC", loc="SG")
+job("asia", title="Senior Solutions Engineer -APAC", loc="PH")
+job("sing", title="Senior Solutions Engineer -APAC", loc="SG")
 with ap._lock, ap._con() as c:
     MR._table(c)
     c.execute("INSERT INTO mail_run VALUES ('nomail', ?, 'all-1', 1, 'done', '', 0, 1, 'no address found, the web search did not find the original posting', ?)", (ME, t0))
 s = {x["id"]: x for x in ap.status(ME, state="hold")["recent"]}
-ck(s["nomail"].get("mail_no", "").startswith("no address found") and "Asia-Pacific" in s["asia"].get("mail_no", "") and "mail_no" not in s["one"], "the reason stands beside the job", {k: v.get("mail_no") for k, v in s.items()})
-ck("Asia-Pacific" in ap.may_mail(ap.item_owner("asia")), "and no letter leaves for a job in Singapore any more")
+ck(s["nomail"].get("mail_no", "").startswith("no address found") and "Philippines" in s["asia"].get("mail_no", "") and s["sing"].get("mail_no") == "" and "mail_no" not in s["one"], "the reason stands beside the job", {k: v.get("mail_no") for k, v in s.items()})
+ck("Philippines" in ap.may_mail(ap.item_owner("asia")) and ap.may_mail(ap.item_owner("sing")) == "", "no letter for a job in the Philippines; a senior job in Singapore gets its letters (his words, 31 Dec 2026)")
 ck(all(MR.OUTAGE.search(x) for x in ("Submit was pressed on the form, so", "its documents are old and could not be redone (x)", "(ttm.com: 9 words in common with the posting)")) and not MR.OUTAGE.search("the web search did not find the original posting"), "what this release repairs may be tried again at once")
 
 print("[5] the letters that could not be written")

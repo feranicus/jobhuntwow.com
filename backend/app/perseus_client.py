@@ -1836,7 +1836,7 @@ def check(ip, path, authed=False):
 
 
 def observe(ip, path, status=200, ms=0, ua="", ref="", method="GET", hv=None, hvs=None, sf=None,
-            av=None):
+            av=None, claim=None):
     """REPORT WHAT HAPPENED, so the brain can alert on it.
 
     The client could once only BLOCK; it had no way to say a word about who arrived. It now writes
@@ -1874,7 +1874,8 @@ def observe(ip, path, status=200, ms=0, ua="", ref="", method="GET", hv=None, hv
           "ip": _ident(ip), "method": method, "path": (path or "")[:200],
           "status": int(status or 0), "ms": int(ms or 0),
           "ua": (ua or "")[:180], "ref": (ref or "")[:180],
-          "bot": ua_bot(ua), "hv": hv, "hvs": hvs, "sf": sf, "av": av}
+          "bot": ua_bot(ua), "hv": hv, "hvs": hvs, "sf": sf, "av": av,
+          "claim": str(claim)[:45] if claim else None}     # an address the caller chose himself: a sign, never the address
     _write({k: v for k, v in ev.items() if v is not None})
 
 
@@ -1938,6 +1939,7 @@ class Middleware:
         ip = ((hdr.get("cf-connecting-ip") if os.environ.get("TRUST_CF_HEADER") == "1" else "")
               or (hdr.get("x-forwarded-for", "").split(",")[0].strip())
               or ((scope.get("client") or ("", 0))[0]))
+        _claim = hdr.get("cf-connecting-ip") if os.environ.get("TRUST_CF_HEADER") != "1" else None
         ua = hdr.get("user-agent", "")
         cred = credential_hint(hdr)
         # READ ONCE, PASSED TO EVERY observe() BELOW. The three exits (refused by the hub, refused
@@ -1981,7 +1983,7 @@ class Middleware:
         if not allowed:
             await self._refuse(send, retry)
             observe(ip, path, 429, (time.time() - t0) * 1000, ua, hdr.get("referer", ""), method,
-                    hv=_hv, hvs=_hvs, sf=_sf, av=_av)
+                    hv=_hv, hvs=_hvs, sf=_sf, av=_av, claim=_claim)
             watch(ip, path, 429, ua, method, cred)
             return
 
@@ -1995,7 +1997,7 @@ class Middleware:
             # with a retry window is the truth: we are refusing you, for this long.
             await self._refuse(send, cfg("block_s"))
             observe(ip, path, 429, (time.time() - t0) * 1000, ua, hdr.get("referer", ""), method,
-                    hv=_hv, hvs=_hvs, sf=_sf, av=_av)
+                    hv=_hv, hvs=_hvs, sf=_sf, av=_av, claim=_claim)
             watch(ip, path, 429, ua, method, cred)
             return
         if verdict == "TARPIT":
@@ -2022,7 +2024,7 @@ class Middleware:
             await self.app(scope, receive, _send)
         finally:
             observe(ip, path, status["code"], (time.time() - t0) * 1000, ua,
-                    hdr.get("referer", ""), method, hv=_hv, hvs=_hvs, sf=_sf, av=_av)
+                    hdr.get("referer", ""), method, hv=_hv, hvs=_hvs, sf=_sf, av=_av, claim=_claim)
             watch(ip, path, status["code"], ua, method, cred)
 
     @staticmethod

@@ -460,6 +460,49 @@ with put((notify, "telegram_document", lambda n, d, c: got.update(tg=(n, d, c)) 
     rc = said(ship_log.main, ["--name", "a b.log", "--rc", "1", "--what", "promote"], b"x\n  [X] the deploy failed\n")[0]
 ck(rc == 0 and got["tg"][0] == "a_b.log" and "the deploy failed" in got["tg"][2] and got["ml"][1][0][1].startswith(b"x"), "the log of a step on GitHub reaches him whole, on two channels", got)
 
+# FILES CHANGED WHILE A RELEASE IS ON ITS WAY (31 Dec 2026, release #31): git refused `checkout main`, nobody read it, the folder stayed
+# on the finished branch. Played with a real git repository; GitHub makes one squash commit with the same content.
+import shutil  # noqa: E402
+import tempfile  # noqa: E402
+if shutil.which("git"):
+    tmp = tempfile.mkdtemp()
+    work, hub, org = os.path.join(tmp, "work"), os.path.join(tmp, "hub"), os.path.join(tmp, "o.git")
+
+    def sh(where, *a):
+        return subprocess.run(["git", "-C", where, "-c", "user.email=t@example.invalid", "-c", "user.name=T", "-c", "commit.gpgsign=false"] + list(a), check=True, capture_output=True, text=True).stdout.strip()
+
+    def put_file(name, text):
+        with open(os.path.join(work, name), "w", encoding="utf-8", newline="") as fh:
+            fh.write(text)
+    subprocess.run(["git", "init", "-q", "--bare", "-b", "main", org], check=True, capture_output=True)
+    subprocess.run(["git", "clone", "-q", org, work], check=True, capture_output=True)
+    for k, v in (("user.email", "t@example.invalid"), ("user.name", "T"), ("commit.gpgsign", "false")):
+        sh(work, "config", k, v)
+    put_file("a.txt", "one\n")
+    sh(work, "add", "-A"), sh(work, "commit", "-m", "init"), sh(work, "push", "-q", "-u", "origin", "main")
+    put_file("a.txt", "in the release\n")
+
+    def merge(_n):
+        subprocess.run(["git", "clone", "-q", org, hub], check=True, capture_output=True)
+        sh(hub, "merge", "--squash", "origin/" + sh(work, "rev-parse", "--abbrev-ref", "HEAD")), sh(hub, "commit", "-m", "release"), sh(hub, "push", "-q", "origin", "main")
+        put_file("a.txt", "changed meanwhile\n")
+        return True, ""
+    with put((flow, "HERE", work), (flow, "_json", lambda a: None), (flow, "open_pr", lambda b, m: (31, "u")), (flow, "wait_for_gate", lambda s: (True, "")), (flow, "other_checks", lambda s: []),
+             (flow, "merge_pr", merge), (flow, "_gh", lambda *a, **k: R("", 1))):
+        (ok, info), out = said(flow.run, "m")
+    ck(ok and sh(work, "rev-parse", "--abbrev-ref", "HEAD") == "main" and sh(work, "rev-parse", "HEAD") == sh(work, "rev-parse", "origin/main"), "files changed during a release: the folder is back on main", out)
+    with open(os.path.join(work, "a.txt"), encoding="utf-8") as fh:
+        ck(fh.read() == "changed meanwhile\n" and "NOT in it" in out and "a.txt" in out, "the open work stays, and he hears that it is not in the release", out)
+    sh(work, "checkout", "-q", "-B", "ship/old", "HEAD")
+    head = sh(work, "rev-parse", "HEAD")
+    for state, oid, good, on in (("OPEN", head, True, "ship/old"), ("MERGED", "0" * 40, False, "ship/old"), ("MERGED", head, True, "main")):
+        with put((flow, "HERE", work), (flow, "_json", lambda a: {"state": state, "headRefOid": oid, "number": 31})):
+            (ok, why), out = said(flow.leave_merged_branch)
+        ck(ok is good and sh(work, "rev-parse", "--abbrev-ref", "HEAD") == on, "a release branch that is %s with %s: %s" % (state, "the same commit" if oid == head else "newer commits", on), why)
+    shutil.rmtree(tmp, ignore_errors=True)
+else:
+    print("  [!] git is not here: the way back to main was NOT checked")
+
 print("-" * 70)
 print("%d check(s) failed" % len(FAILS))
 sys.exit(1 if FAILS else 0)

@@ -1829,6 +1829,18 @@ def letters_news(item: dict, state: str, why: str, mails) -> str:
 
 
 def letters(item: dict, post=None) -> str:
+    """The step with its own name in the LangGraph log, so its cost has a name too (31 Dec 2026: letters stood under "fetch" in the cost report, $3.47 of $9.03)."""
+    line = lambda w, x: _append("graph.log", "%s  %-13s %s  %s  %s" % (time.strftime("%Y-%m-%d %H:%M:%S"), "letters", w, item.get("id", "?"), x))  # noqa: E731
+    line("ENTER", "%s - %s" % (str(item.get("title", ""))[:60], str(item.get("company", ""))[:40]))
+    st = "raised"
+    try:
+        st = _letters(item, post)
+        return st
+    finally:
+        line("LEFT ", st)
+
+
+def _letters(item: dict, post=None) -> str:
     """ONE JOB OF HIS "RESTART ALT EMAIL": no form, no browser, only the letters. The server keeps the job's own state."""
     if item.get("people_only"):                              # his button "Find them on LinkedIn": the people only, no mail
         try:

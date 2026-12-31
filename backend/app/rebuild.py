@@ -173,7 +173,7 @@ def redo(owner: str, job_id: str, generate=None) -> bool:
     owner, card = str(owner or "").strip().lower(), _t.get(job_id) or {}
     if str(card.get("email") or "").strip().lower() != owner or int(card.get("sent_ts") or 0) or job_id in _busy:
         return False
-    job = {"job_id": job_id, "item": "", "campaign": "", "baseline_sha": _sha(owner, card)}
+    job = {"job_id": job_id, "item": "", "campaign": "", "baseline_sha": _sha(owner, card), "fresh": True}      # his click: new words
 
     async def go():
         say(owner, "=== your button: %s - %s is written again" % (card.get("title", ""), card.get("employer", "")))
@@ -644,7 +644,7 @@ async def _rebuild_one(owner: str, job: dict, profile: str, generate=None) -> tu
         answers = extra or None
     _lm.set_current_user(owner, lane="electronic")
     g = _el.GenerateReq(jd=jd, profile=prof, cover_format="top5", answers=answers, evidence=evidence or None,
-                        job_id=job["job_id"])
+                        job_id=job["job_id"], fresh=bool(job.get("fresh")))
     try:
         out = await asyncio.wait_for((generate or _el.generate)(g, _user=owner), timeout=JOB_TIMEOUT_S)
     except asyncio.TimeoutError:

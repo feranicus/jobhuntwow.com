@@ -204,7 +204,7 @@ PROCESS = [   # (step, what happens, which AI, who decides, look)
      "no AI", "he presses Start", "host"),
     ("2 SORT OUT + SCORE", ["the same job twice is removed (samejob.py)", "his rules: languages he does not speak, France, low pay, roles he never wants (lowpay.py, lessons.py)", "then 2 yes votes qualify it, 2 no votes reject it (qualify.py)"],
      "Jev: same job? language needed? score. Then DeepSeek, Mistral, Nemotron, Kimi until two agree", "code counts the votes", "green"),
-    ("3 TAILOR", ["resume and cover letter from his baseline resume; roles and dates are kept by code", "a card on the Pipeline"],
+    ("3 TAILOR", ["finished papers of a similar job are used again (reuse.py); else models write from his baseline resume", "a card on the Pipeline"],
      "DeepSeek writes, a model of another vendor checks", "code refuses a bad draft", "green"),
     ("4 FIND THE COMPANY AND ITS PEOPLE", ["the company's website and mail address (employer_mail.py)", "VP or Head, HR, hiring manager (people_graph.py)", "a hidden employer behind an agency"],
      "Exa.ai web search through DigitalOcean; DeepSeek, Nemotron, Kimi read the results", "code: no proof, no mail", "violet"),

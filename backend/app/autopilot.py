@@ -279,7 +279,7 @@ def start(owner: str, jobs: list, query: str = "", params: dict | None = None) -
             "duplicate": dup, "duplicates_rejected": dups, "no_link": bad}
 
 
-RETRY_WHY = ("could not read the posting", "the posting mentions his field")
+RETRY_WHY = ("could not read the posting", "the posting mentions his field", "Far away: Asia-Pacific")      # 31 Dec 2026: refused for one morning, against his wish
 
 
 def rescore(owner: str) -> dict:

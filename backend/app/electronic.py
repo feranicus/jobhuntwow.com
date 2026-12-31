@@ -557,6 +557,7 @@ class GenerateReq(BaseModel):
     # SINCE 2026-12-19 EVERY LETTER IS TOP 5 ("the Cover letter should be always in format of top 5
     # reasons ... for every candidate"): COVER_FORMAT decides, a request cannot turn it off.
     cover_format: str = "top5"
+    fresh: bool = False            # his button "Write new ones": new words by the models, nothing out of the bank (reuse.py)
 
 
 # ONE FORMAT FOR EVERY LETTER. JHW_COVER_FORMAT=letter is the operator's way back, never the caller's.
@@ -1245,7 +1246,12 @@ async def generate(req: GenerateReq, _user: str = Depends(require_user)):
     role_kind, role_block = _wa.focus(str(jd.get("title") or ""), str(jd.get("text") or ""), ptxt)
     if role_kind:
         runlog.line(rid, "[role] %s role%s" % (role_kind, ": your facts for it lead the profile" if role_block else " - no facts for it in ## role_focus"))
-    con = await RC.tailor(role_block + ptxt, jd_for_models, cover_format=req.cover_format, on_event=_chain_event)
+    # HIS OWN PAPERS FIRST (31 Dec 2026, reuse.py). What he added for this one job (answers, files, chosen projects) needs a writer
+    from . import reuse as _ru
+    con, _why = (None, "he asked for new ones") if req.fresh else (None, "this run has facts of its own") if (answered or ev_used or link_used or req.portfolio_ids or not RC.is_top5(req.cover_format)) else await _ru.take(
+        req.email, jid, jd, lang, country, bl_sha, role_block + ptxt, _bl.get(req.email, country).get("text", "") if bl_sha else "", main_task.get("quote", ""), doclang.split_reason(sig) if (sig and not sig_translate) else None)
+    runlog.line(rid, "[reuse] %s: %s" % ("YES, no writer needed" if con else "no, the models write", _why))
+    con = con or await RC.tailor(role_block + ptxt, jd_for_models, cover_format=req.cover_format, on_event=_chain_event)
     runlog.progress(rid, 70, "documents drafted, audited and revised")
     tailored = con["resume"] or {}
     cover = con["cover"] or {}
@@ -1470,6 +1476,7 @@ async def generate(req: GenerateReq, _user: str = Depends(require_user)):
         # point of having an adversarial reviewer at all.
         "audit": con["audit"],
         "audit_rounds": con["audit_rounds"],
+        "reused": con.get("reused") or None,
         "audit_refused": con["audit_refused"],
         "quality": con["quality"],
         "consensus_ms": con["elapsed_ms"],
