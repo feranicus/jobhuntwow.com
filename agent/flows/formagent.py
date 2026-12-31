@@ -216,7 +216,8 @@ async def _call(png: bytes, text: str) -> str:
                                      {"type": "image_url", "image_url": {
                                          "url": "data:image/png;base64," + base64.b64encode(png).decode()}}]}]}
     async with httpx.AsyncClient(timeout=TIMEOUT) as c:
-        r = await c.post(PROXY + "/chat/completions", headers={"Authorization": "Bearer " + TOKEN}, json=body)
+        from vision import post_quiet
+        r = await post_quiet(c, body, TOKEN, url=PROXY + "/chat/completions")
         r.raise_for_status()
         return r.json()["choices"][0]["message"].get("content") or ""
 

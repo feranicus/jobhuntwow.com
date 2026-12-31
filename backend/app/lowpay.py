@@ -215,6 +215,8 @@ SENIOR = re.compile(r"\b(senior|sr|lead|principal|staff|head|director|vp|vice pr
 
 def far_east(title: str, location: str) -> str:
     """'' or the place in Asia-Pacific the job is in. Every place of the location has to be there; "Singapore or London" and "Melbourne, FL" are not."""
+    if re.search(r"time ?zone", str(title or ""), re.I):       # "Infra - Pacific/NZ timezone" names working hours, not a place
+        return ""
     segs = [s.strip() for s in _SEG.split(str(location or "")) if re.search(r"\w{2,}", s) and not re.fullmatch(r"\W*(remote|hybrid|on-?site|office|flexible)\W*", s, re.I)]
     hit = []
     for s in segs:
@@ -483,7 +485,7 @@ def _selftest() -> int:
     ck(R("PM", "Remote", "Our offices in Brazil and Poland support customers.") == "", "the TEXT never decides the region")
     for t, loc in (("Senior Solutions Engineer -APAC", "SG"), ("Senior Solutions Engineer -APAC", ""), ("Sales Engineer Lead", "Singapore - Remote"), ("Senior Solutions Architect Presales (Japan)", "Remote"), ("Technical Program Manager", "Singapore, SG"), ("Director Delivery", "Sydney, Australia; Tokyo"),
                    ("Head of PMO", "Hong Kong"), ("Senior Project Manager", "Seoul, South Korea"), ("Senior Project Manager", "Suva, Fiji"), ("Programme Director", "Port Vila, Vanuatu"), ("Senior Project Manager", "Auckland, NZ"), ("Manager, Cyber Delivery", "Shanghai, China"),
-                   ("PM", "Singapore or London, UK"), ("PM", "Melbourne, FL"), ("PM", "Sydney, NS"), ("PM EMEA & APAC", ""), ("PM", "Remote - EMEA / APAC"), ("PM", "Berlin, DE"), ("PM", "Frankfurt"), ("PM (Asia desk)", "Hamburg"), ("PM", "Perth, UK")):
+                   ("PM", "Singapore or London, UK"), ("PM", "Melbourne, FL"), ("PM", "Sydney, NS"), ("PM EMEA & APAC", ""), ("PM", "Remote - EMEA / APAC"), ("PM", "Berlin, DE"), ("PM", "Frankfurt"), ("PM (Asia desk)", "Hamburg"), ("PM", "Perth, UK"), ("Infra - Pacific/NZ timezone", "Samoa")):
         ck(R(t, loc) == "", "a good place, senior enough, or not Asia-Pacific: %s / %s" % (t, loc), R(t, loc))
     for t, loc in (("Project Manager", "Singapore"), ("Project Coordinator", "Tokyo, JP"), ("Junior Project Manager", "Australia"), ("Project Manager (Japan)", "Remote")):
         ck(R(t, loc).startswith("Not senior enough for a job in"), "Asia-Pacific, but not senior: %s / %s" % (t, loc), R(t, loc))

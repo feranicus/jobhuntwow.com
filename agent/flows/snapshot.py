@@ -140,7 +140,7 @@ def take(cdp: str, out_dir: str, item_id: str, reason: str, host_hint: str = "",
     try:
         from playwright.sync_api import sync_playwright
     except Exception as e:
-        print("[snapshot] playwright unavailable: %s" % type(e).__name__, flush=True)
+        print("[snapshot] no page saved: Playwright is not installed on this machine. Normal on the PC, where only the tests run; the browser lives on the server (%s)" % type(e).__name__, flush=True)
         return {}
     try:
         with sync_playwright() as pw:

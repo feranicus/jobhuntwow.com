@@ -183,6 +183,19 @@ async def _ask(png: bytes, log, system: str | None = None) -> dict:
     return got
 
 
+async def post_quiet(c, body: dict, token: str, log=print, url: str = ""):
+    """One picture to the vision model, WITHOUT thinking before the answer. 31 Dec 2026, MEASURED: 171 reads came back as "None", and 20 of 50 calls ended at exactly 1200 tokens: the room was used up by thinking.
+    A server that does not know the setting, or an answer that is still empty, gets ONE more call with room to think. The same setting as backend/app/llm.py."""
+    async def send(b):
+        return await c.post(url or f"{PROXY}/chat/completions", headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"}, json=b)
+    r = await send(dict(body, reasoning_effort="none"))
+    empty = r.status_code < 400 and not ((r.json().get("choices") or [{}])[0].get("message") or {}).get("content")
+    if empty or r.status_code in (400, 422):
+        log("    [vision] %s - asked once more, with more room" % ("empty answer" if empty else "HTTP %d" % r.status_code))
+        r = await send(dict(body, max_tokens=max(3000, int(body.get("max_tokens") or 0))))
+    return r
+
+
 async def _ask_model(png: bytes, log, system: str | None = None) -> dict:
     b64 = base64.b64encode(png).decode()
     msgs = [{"role": "system", "content": system or _SYS},
@@ -190,17 +203,13 @@ async def _ask_model(png: bytes, log, system: str | None = None) -> dict:
                 {"type": "text", "text": "What can I interact with here? Strict JSON."},
                 {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{b64}"}}]}]
     async with httpx.AsyncClient(timeout=TIMEOUT) as c:
-        r = await c.post(f"{PROXY}/chat/completions",
-                         headers={"Authorization": f"Bearer {TOKEN}",
-                                  "Content-Type": "application/json"},
-                         json={"model": MODEL, "messages": msgs, "temperature": 0,
-                               "max_tokens": int(os.getenv("JHW_VISION_MAXTOK", "1200"))})
+        r = await post_quiet(c, {"model": MODEL, "messages": msgs, "temperature": 0, "max_tokens": int(os.getenv("JHW_VISION_MAXTOK", "1200"))}, TOKEN, log)
         if r.status_code >= 400:
             # NEVER discard the error body. A 4xx is the server telling you what it wants -- this
             # repo has paid for that lesson three times (kimi's temperature, response_format, ...).
             log(f"    [vision] HTTP {r.status_code}: {r.text[:180]}")
             r.raise_for_status()
-        txt = r.json()["choices"][0]["message"]["content"]
+        txt = ((r.json().get("choices") or [{}])[0].get("message") or {}).get("content")
     m = re.search(r"\{.*\}", txt or "", re.S)
     if not m:
         raise ValueError(f"vision model returned no JSON: {str(txt)[:100]!r}")
