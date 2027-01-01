@@ -38,12 +38,12 @@ def li(i, title="Technical Project Manager", co="Acme", place="Haifa, Haifa Dist
     return dict({"site": "linkedin", "title": title, "companyName": co, "jobUrl": "https://www.linkedin.com/jobs/view/%d" % i, "location": place, "datePosted": day(ago), "description": LONG}, **k)
 
 
-LINKEDIN = [li(4507000000 + n, co="Firm %d" % n, ago=n % 2) for n in range(9)] + [li(4490000000, co="Again Ltd"), li(4507000050, title="Nurse"), li(4507000051, place="London, United Kingdom"), li(4507000052, co="Old One", ago=20), li(4507000053, co="Direct Ltd", jobUrlDirect="https://direct.test/jobs/1")]
+POSTS = [li(4507000000 + n, co="Firm %d" % n, ago=n % 2) for n in range(9)] + [li(4490000000, co="Again Ltd"), li(4507000050, title="Nurse"), li(4507000051, place="London, United Kingdom"), li(4507000052, co="Old One", ago=20), li(4507000053, co="Direct Ltd", jobUrlDirect="https://direct.test/jobs/1")]
 
 
 def post(url, body, headers, timeout):
     ASKED.append(body)
-    return {"jobs": LINKEDIN, "problemSources": [{"site": "linkedin", "reason": "partial"}]}
+    return {"jobs": POSTS, "problemSources": [{"site": "linkedin", "reason": "partial"}]}
 
 
 def index(t, p, days):
@@ -98,7 +98,7 @@ print("[3] the next day")
 ck(W.due(NOW + 3600) == [], "not again within 24 hours")
 w2 = W.due(NOW + 25 * 3600)
 ck(len(w2) == 1, "and again after 24")
-LINKEDIN.append(li(4507000999, co="Tomorrow Ltd"))
+POSTS.append(li(4507000999, co="Tomorrow Ltd"))
 SLUG = "https://il.linkedin.com/jobs/view/technical-project-manager-at-firm-3-4507000003?trk=x"  # as a hand-made search had stored it
 with ap._lock, ap._con() as c:
     ck(ap.url_key(SLUG) != ap.url_key("https://www.linkedin.com/jobs/view/4507000003"), "the fixture: the same job under an address the address check alone does not know")
@@ -179,7 +179,7 @@ async def late(req):
     with ap._lock, ap._con() as c:
         c.execute("UPDATE watches SET state='off'")
     return {"ok": True, "seen": []}
-LINKEDIN.append(li(4507001999, co="Too Late Ltd"))
+POSTS.append(li(4507001999, co="Too Late Ltd"))
 ck(run(W.due(NOW + 90 * 3600)[0], ask=late)["new"] == 0, "switched off while it searches: nothing is handed over")
 W.act(ME, wid, "on")
 keep, W.run = W.run, lambda *a_, **k: 1 / 0

@@ -351,6 +351,58 @@ check(not sweep,
       "NO tracked file outside the allowlist would trip the three rules that have actually fired - "
       "this is the local early warning for `quality-and-secrets`", sweep or "none")
 
+# ---- 4f. A COMPANY NAME NEAR A WORD OF THE RIGHT LENGTH (1 Jan 2027, release #37) ---------------
+# A list called after LinkedIn stood before a field name of 14 letters: for gitleaks that is a LinkedIn client id. The local
+# run was green, GitHub red. These rules all share one frame; the list beside this file is the vendor's own. Files that are
+# not committed yet count too: the one that stopped the release was new, and `git ls-files` alone does not show it.
+import math  # noqa: E402
+_FRAME = (r"(?i)[\w.-]{0,50}?(?:%s)(?:[ \t\w.-]{0,20})[\s'\"]{0,3}(?:=|>|:{1,3}=|\|\||:|=>|\?=|,)[\x60'\"\s=]{0,5}(%s)"
+          r"(?:[\x60'\"\s;]|\\[nr]|\Z)")
+RULES = []
+for _ln in open(os.path.join(ROOT, "tests", "gitleaks_vendor_rules.txt"), encoding="utf-8"):
+    if _ln.strip() and not _ln.startswith("#"):
+        _id, _name, _shape, _ent = _ln.rstrip("\r\n").split(" ~ ")
+        RULES.append((_id, re.compile("(?i)" + _name), re.compile(_FRAME % (_name, _shape)), float(_ent)))
+_SKIP = re.compile(r"(?i)\.(?:bmp|gif|jpe?g|png|svg|tiff?|eot|[ot]tf|woff2?|docx?|xlsx?|pdf|bin|zip)$|(?:^|/)package-lock\.json$")  # gitleaks' own
+
+
+def entropy(s):
+    return -sum(n / len(s) * math.log2(n / len(s)) for n in (s.count(c) for c in set(s)))
+
+
+def vendor_hits(txt):
+    out = set()
+    for i, name, rx, e in RULES:
+        for w in name.finditer(txt):                         # from the name on: the whole file through 69 frames takes minutes
+            m = rx.match(txt, w.start())
+            if m and entropy(m.group(1)) > e:
+                n = txt[:m.start(1)].count("\n")
+                if "gitleaks:allow" not in txt.split("\n")[n]:
+                    out.add((n + 1, i))
+    return sorted(out)
+
+
+_li = "LINKED" + "IN"
+check(len(RULES) > 60 and vendor_hits('\n{"jobs": %s, "%s": []}' % (_li, "problem" + "Sources")) == [(2, "linkedin-client-id")],
+      "the line that stopped release #37 is found here, before the push", len(RULES))
+check(not vendor_hits('{"jobs": POSTS, "problemSources": []}') and not vendor_hits("%s, '%s'" % (_li, "a" * 14)), "a harmless neighbour and a row of one letter are not")
+_ver = re.search(r"VER=([\d.]+)", open(os.path.join(ROOT, ".github", "workflows", "ci.yml"), encoding="utf-8").read())
+check(bool(_ver) and "gitleaks v%s " % _ver.group(1) in open(os.path.join(ROOT, "tests", "gitleaks_vendor_rules.txt"), encoding="utf-8").read(),
+      "the list is of the gitleaks version GitHub runs", _ver and _ver.group(1))
+_untracked = subprocess.run(["git", "ls-files", "-z", "-o", "--exclude-standard"], cwd=ROOT, capture_output=True).stdout.decode("utf-8", "replace").split("\0")
+_found = []
+for rel in sorted(set(files) | {f for f in _untracked if f}):
+    if _SKIP.search(rel) or any(re.compile(pat).search(rel) for pat in paths):
+        continue
+    try:
+        with open(os.path.join(ROOT, rel), "rb") as _fh:
+            blob = _fh.read()
+    except OSError:
+        continue
+    if b"\0" not in blob[:8000]:
+        _found += ["%s:%d rule=%s" % (rel, n, i) for n, i in vendor_hits(blob.decode("utf-8", "replace"))]
+check(not _found, "no file, committed or new, looks like a company's key to gitleaks (rename the neighbour word, never allowlist)", _found or "none")
+
 # ---- 5. the real secrets are NOT tracked ------------------------------------------------------
 NEVER = ("gmail_sa.json", ".env", "agent/.env", "userdata/atscreds.json")
 # HIS REAL MAILBOX PASSWORD STOOD IN A SELFTEST OF A PUBLIC REPO FOR FOUR MONTHS (found 26 Dec 2026): no scanner knows what HIS secrets look like, his own .env does.

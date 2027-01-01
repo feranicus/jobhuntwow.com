@@ -344,6 +344,9 @@ def run(message, dry=False):
     ok, detail = wait_for_gate(sha)
     info["gate"] = detail
     if not ok:
+        job = re.search(r"/job/(\d+)", detail)
+        for ln in (why_failed(job.group(1)) if job else []) or ["(GitHub gave no log, open the link)"]:
+            print("      " + ln)
         # LEAVE IT OPEN. The branch and the PR are the evidence, and deleting them would destroy
         # the only artefact that says what failed.
         return False, dict(info, error="gate not green: %s" % detail)
@@ -432,6 +435,13 @@ def why_failed(job_id, log=None):
         r = _gh(["api", "repos/%s/actions/jobs/%s/logs" % (REPO, job_id)])
         log = r.stdout if r.returncode == 0 else ""
     out = [re.sub(r"^\S+Z\s+", "", ln).strip()[:220] for ln in str(log).splitlines()]
+    leak = {"RuleID": [], "File": [], "Line": []}            # the secret scanner names rule, file and line, never with FAIL (1 Jan 2027)
+    for ln in out:
+        m = re.match(r"(RuleID|File|Line):\s+(\S.*)$", ln)
+        if m:
+            leak[m.group(1)].append(m.group(2))
+    if leak["RuleID"] and len({len(v) for v in leak.values()}) == 1:
+        return ["the secret scan stopped it: %s line %s looks like a %s" % (f, n, r) for r, f, n in zip(*leak.values())][:14]
     said, take = [], 0                                       # what the reviewers who said no wrote, not only their names (26 Dec 2026)
     for ln in out:
         who = re.match(r"\[(?:soldier|auditor)\]\s+(\S+)\s+(NO-GO|UNSURE|GO)\b", ln)
