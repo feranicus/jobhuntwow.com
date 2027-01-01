@@ -323,6 +323,41 @@ def rescore(owner: str) -> dict:
 #   requalify - a job whose verdict never happened (Models disagree / Models unavailable / the AI allowance):
 #               screened again, and tailored if it qualifies.
 #   untouched - applied, rejected (by the models or by him), skipped, and any card he moved past Tailored.
+def unfair(r) -> bool:
+    """PURE. A "no" of the models that was about OUR blindness: an empty Comeet page (all of them, until 1 Jan 2027), no text, or Israel as a reason."""
+    from . import qualify as _q
+    try:
+        sc = json.loads(r["score"] or "{}")
+    except (ValueError, TypeError):
+        return False
+    vs = [v for v in sc.get("votes") or [] if isinstance(v, dict) and v.get("score") is not None]
+    if not vs or sc.get("by") == "him" or str(r["why"] or "").startswith(("Skipped by you", "Paused by you", REJECTED_BY_YOU, DUPLICATE_OF, "Emailed to", "Sent by email", "No longer online")):
+        return False
+    return "comeet.com/jobs/" in str(r["url"] or "") or any(v["score"] < _q.MIN_SCORE and (_q.NO_TEXT.search(str(v.get("why"))) or _q.NO_REASON.search(str(v.get("why")))) for v in vs)
+
+
+def requalify_unfair(c, owners, now: int) -> int:
+    """Once for each account: these jobs of the last 30 days are read and scored again, in the search they came from or the newest running one."""
+    osql, oargs = _owner_sql(owners)
+    done = {x["owner"] for x in c.execute("SELECT owner FROM settings WHERE key='fair_2027_01'").fetchall()}
+    rows = [r for r in c.execute("SELECT i.* FROM items i WHERE i.state='rejected' AND i.created>?" + osql, [now - 30 * 86400] + list(oargs)).fetchall() if r["owner"] not in done]
+    n = 0
+    for owner in sorted({r["owner"] for r in rows}):
+        cp = [x["id"] for x in c.execute("SELECT id FROM campaigns WHERE owner=? AND state='active' AND params NOT LIKE '%retailor_only%' ORDER BY created DESC", (owner,)).fetchall()]
+        if not cp:
+            continue                                     # nothing runs: asked again when he starts something
+        mine = [r for r in rows if r["owner"] == owner and unfair(r) and not (r["job_id"] and _card_moved(r["job_id"]))]
+        for r in mine:
+            cid = r["campaign"] if r["campaign"] in cp else cp[0]
+            c.execute("UPDATE items SET campaign=?, state='queued', stage='', attempts=0, lease_until=0, worker='', why='', updated=? WHERE id=?", (cid, now, r["id"]))
+            _event(c, r["id"], cid, "SCORED AGAIN: we had not read this page, or counted Israel against it. It was rejected as: %s" % str(r["why"] or "")[:120])
+        c.execute("INSERT OR REPLACE INTO settings VALUES (?, 'fair_2027_01', ?)", (owner, str(len(mine))))
+        n += len(mine)
+    if n:
+        _log(evt="requalify_unfair", n=n)
+    return n
+
+
 def requalify_wanted(c, owners, now: int) -> int:
     """HIS NEW WORDS REACH THE OLD REJECTIONS (28 Dec 2026: "all jobs that were rejected based on those qualifications need to be requalified"). Once per job: the new score carries the new version.
     Never: his own no, a job that is gone, a rejection the same rule would repeat (wanted.STAYS), a card he moved himself."""
@@ -1239,6 +1274,7 @@ def claim(worker: str, owners=None, mail: bool = False, site: bool = False) -> d
             _REQUALIFIED[0] = time.time()
             try:
                 requalify_wanted(c, owners, now)
+                requalify_unfair(c, owners, now)
             except Exception as e:                 # looking back must never stop the work in front
                 print("[autopilot] requalify: %s: %s" % (type(e).__name__, str(e)[:160]), flush=True)
         from .qualify import RETRY_ITSELF

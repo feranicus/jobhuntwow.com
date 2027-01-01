@@ -935,19 +935,54 @@ const formFromParams = (p) => ({ ...DEFAULT_FORM, query: txt(p.query), company: 
   engagement: txt(p.engagement) || "any", engagement_unknown: !!p.engagement_unknown });
 
 // THE DAILY WATCH (1 Jan 2027, backend watch.py): new jobs are found, scored, answered by email and prepared for LinkedIn without him. The server decides who has it.
+function WatchLog({ busy }) {
+  const [open, setOpen] = useState(true);
+  const [lines, setLines] = useState([]);
+  const last = useRef(0);
+  const box = useRef(null);
+  useEffect(() => {
+    if (!open) return undefined;
+    let dead = false;
+    const look = async () => {
+      try {
+        const r = await getJSON(`/api/watch/log?after=${last.current}`);
+        const got = Array.isArray(r.lines) ? r.lines : [];
+        if (dead || !got.length) return;
+        last.current = Number(got[got.length - 1].ts) || last.current;
+        setLines((a) => [...a, ...got].slice(-500));
+      } catch (e) { /* the next look asks again */ }
+    };
+    look(); const t = setInterval(look, busy ? 3000 : 10000);
+    return () => { dead = true; clearInterval(t); };
+  }, [open, busy]);
+  useEffect(() => { if (box.current) box.current.scrollTop = box.current.scrollHeight; }, [lines]);
+  const clock = (ts) => new Date(Number(ts) * 1000).toLocaleTimeString([], { hour12: false });
+  return (
+    <div style={{ marginTop: 10 }}>
+      <div className="row" style={{ gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+        <b>Live log of the daily watch</b>
+        <span className="page-sub" style={{ margin: 0 }}>{busy ? "searching now" : "waiting for the next search"}</span>
+        <button className="btn sm ghost" type="button" onClick={() => setOpen(!open)}>{open ? "Hide" : "Show"}</button>
+        <a className="btn sm ghost" href="/api/watch/log.txt" download>Download watch log</a>
+      </div>
+      {open && <pre ref={box} style={{ background: "#0b1020", color: "#d7e3ff", padding: 12, borderRadius: 8, height: 240, resize: "vertical", overflow: "auto", fontSize: 12, whiteSpace: "pre-wrap", margin: "8px 0 0" }}>
+        {lines.length ? lines.map((x) => `${clock(x.ts)}  ${txt(x.line)}`).join("\n") : "Nothing yet. The first lines come when a search starts."}</pre>}
+    </div>);
+}
+
 function DailyWatch({ query, place }) {
   const [d, setD] = useState(null);
   const [f, setF] = useState(null);
   const [msg, setMsg] = useState("");
   const load = async () => { try { setD(await getJSON("/api/watch")); } catch (e) { setD(null); } };
-  useEffect(() => { load(); const t = setInterval(load, 30000); return () => clearInterval(t); }, []);
+  useEffect(() => { load(); const t = setInterval(load, 10000); return () => clearInterval(t); }, []);
   if (!d || !d.allowed) return null;
   const list = Array.isArray(d.watches) ? d.watches : [];
   const when = (ts) => (Number(ts) > 0 ? new Date(Number(ts) * 1000).toLocaleString([], { dateStyle: "short", timeStyle: "short" }) : "in a few minutes");
-  const act = async (id, what) => { try { const r = await postJSON(`/api/watch/${encodeURIComponent(txt(id))}/${what}`, {}); setMsg(r.ok ? (what === "run" ? "It starts within 5 minutes." : "") : txt(r.why)); load(); } catch (e) { setMsg(txt(e?.message || e)); } };
+  const act = async (id, what) => { try { const r = await postJSON(`/api/watch/${encodeURIComponent(txt(id))}/${what}`, {}); setMsg(r.ok ? (what === "run" ? "It starts in a few seconds, the log below shows it." : "") : txt(r.why)); load(); } catch (e) { setMsg(txt(e?.message || e)); } };
   const save = async () => {
     if (!confirm(`Switch on the daily watch?\n\nJobs: ${f.titles}\nPlaces: ${f.places}\nEvery ${f.every_h} hours.\n\nNew jobs are scored by your rules. Those that fit get a resume and cover letter, REAL EMAILS to the company and its people, and the form, without asking you again. On LinkedIn you press Send yourself.\nYou can switch it off at any time.`)) return;
-    try { const r = await postJSON("/api/watch", { titles: f.titles, places: f.places, every_h: Number(f.every_h) }); if (r.ok) { setF(null); setMsg("It is on. The first search starts within 5 minutes."); } else setMsg(txt(r.why || r.detail)); load(); }
+    try { const r = await postJSON("/api/watch", { titles: f.titles, places: f.places, every_h: Number(f.every_h) }); if (r.ok) { setF(null); setMsg("It is on. The first search starts in a few seconds, the log below shows it."); } else setMsg(txt(r.why || r.detail)); load(); }
     catch (e) { setMsg(txt(e?.message || e)); }
   };
   const field = { display: "flex", flexDirection: "column", gap: 4, flex: "1 1 240px" };
@@ -968,21 +1003,23 @@ function DailyWatch({ query, place }) {
       {list.map((w) => { const l = w.last || {}; const p = l.per || {}; const j = w.jobs || {}; const on = txt(w.state) === "on"; return (
         <div key={txt(w.id)} style={{ borderTop: "1px solid var(--line, #e2e8f0)", marginTop: 10, paddingTop: 10 }}>
           <div className="row" style={{ flexWrap: "wrap", gap: 8, alignItems: "center" }}>
-            <b style={{ color: on ? "#16a34a" : "#b45309" }}>{on ? "ON" : "OFF"}</b>
+            <b style={{ color: on ? "#16a34a" : "#b45309" }}>{on ? (d.busy && !(Number(w.next_ts) * 1000 > Date.now()) ? "SEARCHING" : "ON") : "OFF"}</b>
             <span>{(w.titles || []).map(txt).join(", ")} · {(w.places || []).map(txt).join(", ")} · every {Number(w.every_h)} h</span>
             <button className="btn sm ghost" type="button" onClick={() => act(w.id, on ? "off" : "on")}>{on ? "Switch off" : "Switch on"}</button>
             <button className="btn sm ghost" type="button" onClick={() => act(w.id, "run")}>Search now</button>
             <button className="btn sm ghost" type="button" onClick={() => { if (confirm("Delete this watch? Its jobs stay, paused.")) act(w.id, "delete"); }}>Delete</button>
           </div>
           <p className="page-sub" style={{ margin: "6px 0 0" }}>
-            {Number(l.ts) > 0 ? <>Last search {when(l.ts)}: <b>{Number(l.new) || 0} new</b> of {Number(l.found) || 0} found (LinkedIn {Number(p.LinkedIn) || 0}, job index {Number(p["job index"]) || 0}, X-ray {Number(p["X-ray"]) || 0}), {Number(l.known) || 0} you had already.{on ? ` Next: ${when(w.next_ts)}.` : ""}</> : "Not searched yet."}
+            {Number(l.ts) > 0 ? <>Last search {when(l.ts)}: <b>{Number(l.new) || 0} new</b> of {Number(l.found) || 0} found (LinkedIn {Number(p.LinkedIn) || 0}, LinkedIn mail {Number(p["LinkedIn mail"]) || 0}, job index {Number(p["job index"]) || 0}, X-ray {Number(p["X-ray"]) || 0}), {Number(l.known) || 0} you had already.{on ? ` Next: ${when(w.next_ts)}.` : ""}</> : "Not searched yet."}
             {txt(l.note) ? <span style={{ color: "#b45309" }}> {txt(l.note)}.</span> : null}
             {" "}All jobs of this watch: {Number(j.queued) || 0} to score, {(Number(j.qualified) || 0) + (Number(j.working) || 0)} in work, {Number(j.applied) || 0} applied, {Number(j.hold) || 0} on hold, {Number(j.rejected) || 0} rejected. <a href="/pipeline">LinkedIn messages to send</a></p>
+          {!(Number(p["LinkedIn mail"]) > 0) && <p className="page-sub" style={{ margin: "6px 0 0" }}><b>Get all LinkedIn jobs, once for each title:</b> open it, press "Get job alerts" (or "Set alert"), choose daily and email. LinkedIn then mails every new job and this watch reads it: {(w.alerts || []).map((x) => <a key={txt(x.url)} style={{ marginRight: 10 }} href={txt(x.url)} target="_blank" rel="noopener noreferrer">{txt(x.label)}</a>)}</p>}
           <details><summary className="page-sub" style={{ margin: 0 }}>Newest jobs and Google X-ray</summary>
             {(l.jobs || []).map((x) => <div key={txt(x.url)}><a href={txt(x.url)} target="_blank" rel="noopener noreferrer">{txt(x.title)} - {txt(x.company)}</a> <small>{txt(x.place)} · {txt(x.found)}</small></div>)}
             <p className="page-sub" style={{ margin: "6px 0 0" }}>LinkedIn jobs Google saw in the last 24 hours, opened by you: {(w.xray || []).map((x) => <a key={txt(x.url)} style={{ marginRight: 10 }} href={txt(x.url)} target="_blank" rel="noopener noreferrer">{txt(x.label)}</a>)}</p>
           </details>
         </div>); })}
+      {list.length > 0 && <WatchLog busy={!!d.busy} />}
     </div>);
 }
 

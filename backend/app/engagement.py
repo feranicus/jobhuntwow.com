@@ -80,7 +80,7 @@ _P = [
                     r"\bon\s+a\s+contract(?:ing|ual)?\s+basis\b|\bcontract\s+(?:of|for)\s+\d+\s*(?:months?|weeks?)\b|"
                     r"\b\d+\s*(?:-|to|–)?\s*\d*\s*(?:months?|mo|weeks?)\s+(?:initial\s+)?contract\b|\binitial\s+contract\b|"
                     r"\binitial\s+(?:term|period|duration)?\s*(?:of\s+)?\d+\s*(?:months?|weeks?)\b|"
-                    r"\bcontractors?\b(?!\s+(?:management|manager|safety|compliance|onboarding))|"
+                    r"(?<!general )(?<!sub)(?<!sub-)(?<!trade )(?<!our )(?<!with )(?<!manage )(?<!managing )(?<!and )(?<!coordinate )(?<!for )\bcontractors?\b(?!\s+(?:management|manager|safety|compliance|onboarding|and\b))|"
                     r"\bday\s*rate\b|\bdaily\s+rate\b|\bper\s+(?:day|diem)\b(?!\s+allowance)|\bp/d\b|\bpd\s+rate\b|"
                     r"\btagessatz\w*|\bstundensatz\w*|\btjm\b|\btaux\s+journalier\b|\btarif\s+journalier\b|"
                     r"\b(?:inside|outside)\s+(?:of\s+)?ir35\b|\bir35\b|\bumbrella\s+(?:company|rate|compan\w+)\b|"

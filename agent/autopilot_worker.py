@@ -182,6 +182,24 @@ def tell(text: str) -> None:
         log("[i] telegram notify skipped:", type(e).__name__)
 
 
+def own_data(raw: str) -> str:
+    """Comeet writes the job as data into its page and draws it with JavaScript: read as HTML, EVERY job there was the same 1,032 characters with "No open positions"
+    (1 Jan 2027, eight of eight; Comeet is the most used system in Israel). -> the job's text, '' for another page."""
+    i = (raw or "").find("POSITION_DATA = {")
+    if i < 0:
+        return ""
+    try:
+        d, _ = json.JSONDecoder().raw_decode(raw[i + len("POSITION_DATA = "):])
+        loc = d.get("location") or {}
+        parts = [str(d.get("name") or ""), str(d.get("company_name") or ""), ", ".join(str(loc.get(k)) for k in ("city", "state", "country") if loc.get(k))]
+        parts += [str(d.get(k) or "") for k in ("employment_type", "experience_level", "workplace_type", "department")]
+        for x in sorted((d.get("custom_fields") or {}).get("details") or [], key=lambda x: int(x.get("order") or 0)):
+            parts.append("%s: %s" % (x.get("name") or "", x.get("value") or ""))
+        return page_text(" . ".join(p for p in parts if p))
+    except (ValueError, TypeError, AttributeError):
+        return ""
+
+
 def page_text(html_text: str) -> str:
     t = re.sub(r"(?is)<(script|style|noscript)[^>]*>.*?</\1>", " ", html_text or "")
     t = re.sub(r"(?s)<[^>]+>", " ", t)
@@ -835,7 +853,7 @@ def fetch_jd(url: str, opener=None) -> str:
         req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": "text/html"})
         with (opener or urllib.request.urlopen)(req, timeout=30) as r:
             raw = r.read(3_000_000).decode("utf-8", "replace")
-            text = page_text(raw)
+            text = own_data(raw) or page_text(raw)
         how.append("http %d chars" % len(text))
         _SEEN[url] = {"status": 200, "final": url}
     except Exception as e:
@@ -848,7 +866,7 @@ def fetch_jd(url: str, opener=None) -> str:
     waf = bool(BLOCK_RX.search(raw or ""))
     if waf:
         how.append("http body is a WAF block page - browser render skipped (same address, same answer)")
-    if not waf and (len(text) < 1200 or (board and not target)):
+    if not waf and not own_data(raw) and (len(text) < 1200 or (board and not target)):
         try:
             t2, raw2 = render_posting(url)
             how.append("browser %d chars" % len(t2))
@@ -866,12 +884,16 @@ def fetch_jd(url: str, opener=None) -> str:
             with _opener(HOME_PROXY).open(req, timeout=30) as r:
                 raw_h = r.read(3_000_000).decode("utf-8", "replace")
             if not BLOCK_RX.search(raw_h):
-                raw, text = raw_h, page_text(raw_h)
+                text_h = own_data(raw_h) or page_text(raw_h)
+                # THE LONGER TEXT STAYS (1 Jan 2027): this reader does not run JavaScript. It put the empty shell of a page over the full text our own browser had read.
+                if len(text_h) >= len(text) or BLOCK_RX.search(text or "") or BLOCK_RX.search(raw or ""):
+                    text = text_h
+                raw = raw_h
                 target = target or ats_link_in(raw_h, url)
                 if target:
                     _APPLY_TARGET[url] = target
                 _VIA_HOME[url] = True
-                how.append("home bridge %d chars" % len(text))
+                how.append("home bridge %d chars, kept %d" % (len(text_h), len(text)))
             else:
                 how.append("home bridge: refused there too")
         except Exception as e:

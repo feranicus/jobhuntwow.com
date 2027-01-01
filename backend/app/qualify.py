@@ -206,6 +206,17 @@ def _vote_prompt_base(title: str, company: str, jd: str, profile: str) -> list:
     ]
 
 
+# WHAT IS NO REASON (1 Jan 2027). He asked why Buildots was a "construction site PM": it sells AI software and the job is its rollout. All 46 scores of that hour read one by
+# one: "but Israel" (he lives and searches there), "not telecom/AI" for an IT job (his wishes are a list, one is enough), 0 points for a page without text, the customer's trade taken for the job.
+FAIR = ("\n\nLAST, AND ABOVE EVERYTHING: (1) Judge the WORK, not who buys it. A company that sells software, AI, SaaS or IT to builders, banks, hospitals or factories is a tech company, and its project, "
+        "delivery, implementation or onboarding manager is an IT project manager: 7. Only a manager who builds the building or the machine is 'construction' or 'hardware'. (2) The jobs he wants are a LIST, ONE is enough: "
+        "never lower a software, ERP, CRM, SaaS, data or IT project, programme, PMO or delivery role because it is not telecom, cloud or AI. (3) Israel is his home market and he speaks Hebrew: the place, Hebrew, work "
+        "at the office in Israel, or a guess about pay there is never a minus. (4) No text, or only a menu: score the title and the employer, never 0.")
+NO_TEXT = re.compile(r"no (?:job )?(?:description|open position|detail)|description (?:is )?missing|(?:job|posting|position) (?:is )?(?:unavailable|not available|missing)", re.I)
+NO_REASON = re.compile(r"\bbut israel\b|\bisrael[- ](?:only|based)\b|not his location|\bhebrew (?:role|required|needed)\b", re.I)
+UNREAD = "The page of the job could not be read - not judged"
+
+
 def parse_vote(text: str):
     """-> (score:int|None, why:str). Tolerates prose around the JSON; never invents a score."""
     m = re.search(r"\{.*\}", str(text or ""), re.S)
@@ -380,9 +391,11 @@ async def qualify(title: str, company: str, jd: str, profile: str, ask=None, jev
         msgs[0]["content"] += lessons["block"]     # the models see his own rejections, in his words
     if na and not own:
         _about(msgs, NA_RUBRIC % {"US": "US", "CA": "Canadian"}[na])
+    if owner_rules and not own:
+        msgs[0]["content"] += FAIR
     tech = bool(TECH_TITLE.search(str(title or "")))
     bar = CONTRACT_MIN_SCORE if tag["track"] == "contract" else None
-    votes = []
+    votes, unread, place = [], 0, []
     # JEV FIRST, when configured (2026-12-12): a calibrated scorer in ~0.1-0.5 s for a fraction of a cent.
     # It is ONE vote - an unsure Jev abstains, and it can never reject alone (decide() needs two).
     if jev_vote is None and ask_is_default and not own:      # Jev's question describes the main account's field
@@ -401,13 +414,24 @@ async def qualify(title: str, company: str, jd: str, profile: str, ask=None, jev
             s, why = None, "%s: %s" % (type(e).__name__, str(e)[:120])
         if s is None:                                          # which model gave no score, and why: "Models down" alone could not be repaired
             print(json.dumps({"service": "jhw-web", "evt": "vote_empty", "role": role, "why": str(why)[:140]}), flush=True)
+        low = s is not None and s < (bar or (TECH_MIN_SCORE if tech else MIN_SCORE))
+        if low and NO_TEXT.search(str(why)):                   # a page we could not read says nothing about the job
+            unread, s = unread + 1, None
+        elif low and owner_rules and not own and NO_REASON.search(str(why)):
+            place.append((role, s, why))
+            s = None
         votes.append((role, s, why))
         if decide(votes, tech, bar)["verdict"] in ("qualified", "rejected"):
             break                                  # two agreeing models end it
     d = decide(votes, tech, bar)
+    if d["verdict"] == "hold" and len([1 for v in votes if v[1] is not None]) < 2 and place:
+        votes = [next((p for p in place if p[0] == v[0]), v) for v in votes]      # nobody else answered: then their word counts after all
+        d = decide(votes, tech, bar)
     if d["verdict"] == "hold":
         d = settle(votes, tech, bar) or d
     why = short_why(d["verdict"], d["rule"], votes)
+    if d["verdict"] == "hold" and unread:
+        why = UNREAD
     # SAY WHICH WALL (2026-12-15): a call the budget gate refused never reached a model, so 'Models
     # unavailable' was a lie that sent the operator to the wrong place. It is the allowance, and it says so.
     if d["verdict"] == "hold" and any(str(w).startswith("BudgetExceeded") for _, _, w in votes):
