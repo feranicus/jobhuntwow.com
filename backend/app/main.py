@@ -778,6 +778,40 @@ def watch_view(user: str = Depends(require_user)):
     return _w.view(user)
 
 
+def _care_user(user: str) -> None:
+    from . import autopilot as _ap
+    if not _ap.is_main(user):
+        raise HTTPException(status_code=403, detail="mail health belongs to the main account")
+
+
+@app.get("/api/mailcare")
+def mailcare_view(user: str = Depends(require_user)):
+    from . import mailcare as _mc
+    return _mc.view(user)
+
+
+@app.post("/api/mailcare/check")
+def mailcare_check(user: str = Depends(require_user)):
+    from . import mailcare as _mc
+    _care_user(user)
+    _mc.check()
+    return _mc.view(user)
+
+
+@app.post("/api/mailcare/stop/{on}")
+def mailcare_stop(on: str, user: str = Depends(require_user)):
+    from . import mailcare as _mc
+    _care_user(user)
+    return {"ok": True, "stop": _mc.set_stop(on == "on")}
+
+
+@app.post("/api/mailcare/appeal/{domain}")
+def mailcare_appeal(domain: str, user: str = Depends(require_user)):
+    from . import mailcare as _mc
+    _care_user(user)
+    return _mc.send_appeal(user, domain)
+
+
 @app.get("/api/watch/log")
 def watch_log(after: float = 0, user: str = Depends(require_user)):
     from . import watch as _w

@@ -470,10 +470,13 @@ def _person_back(back: set, mail=None, docs=None, box: str = "") -> str:
         if not r:
             return ""
         more = int(r["idx"]) + 1 < len(json.loads(r["addrs"] or "[]"))
+        from . import mailcare
+        end = mailcare.hopeless(c, r["rcpt"].split("@")[1], time.time()) if more else ""
+        more = more and not end
         c.execute("UPDATE mail_letters SET back=? WHERE item=? AND rcpt=?", (r["rcpt"], r["item"], r["rcpt"]))
-        c.execute("UPDATE mail_people SET state=?, idx=?, why=? WHERE item=? AND slot=?", ("waiting" if more else "bounced", int(r["idx"]) + (1 if more else 0), "%s does not exist" % r["rcpt"], r["item"], r["slot"]))
+        c.execute("UPDATE mail_people SET state=?, idx=?, why=? WHERE item=? AND slot=?", ("waiting" if more else "bounced", int(r["idx"]) + (1 if more else 0), end or "%s does not exist" % r["rcpt"], r["item"], r["slot"]))
         it = c.execute("SELECT * FROM items WHERE id=?", (r["item"],)).fetchone()
-        AP._event(c, r["item"], it["campaign"] if it else "", "ALT EMAIL CAME BACK, %s: %s%s" % (label(r["slot"], r["role"]), r["rcpt"], ", the next spelling is tried" if more else ", no spelling left"))
+        AP._event(c, r["item"], it["campaign"] if it else "", "ALT EMAIL CAME BACK, %s: %s%s" % (label(r["slot"], r["role"]), r["rcpt"], ", the next spelling is tried" if more else ", " + (end or "no spelling left")))
     if more and it:
         _one(dict(it), r["slot"], mail, docs)
     return r["item"]
