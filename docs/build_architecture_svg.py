@@ -200,8 +200,8 @@ TOP = 92
 
 # ---------------------------------------------------------------- THE BUSINESS PROCESS, the first thing a reader sees (29 Dec 2026, his words: "fetch, qualify, tailor, browser, apply, finish is now wrong because we changed it")
 PROCESS = [   # (step, what happens, which AI, who decides, look)
-    ("1 FIND", ["Job Scout searches job boards and the companies' own applicant systems; last 30 days", "a new job enters with its real employer, not the job board (resolve.py)"],
-     "no AI", "he presses Start", "host"),
+    ("1 FIND", ["he searches in Job Scout, or the daily watch does it by itself: LinkedIn, own index, X-ray (watch.py)", "a new job enters with its real employer, not the job board (resolve.py)"],
+     "Exa.ai for the X-ray, else no AI", "he presses Start, or switched the watch on", "host"),
     ("2 SORT OUT + SCORE", ["the same job twice is removed (samejob.py)", "his rules: languages he does not speak, France, low pay, roles he never wants (lowpay.py, lessons.py)", "then 2 yes votes qualify it, 2 no votes reject it (qualify.py)"],
      "Jev: same job? language needed? score. Then DeepSeek, Mistral, Nemotron, Kimi until two agree", "code counts the votes", "green"),
     ("3 TAILOR", ["finished papers of a similar job are used again (reuse.py); else models write from his baseline resume", "a card on the Pipeline"],

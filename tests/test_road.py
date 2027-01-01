@@ -239,6 +239,10 @@ with put((flow, "subprocess", types.SimpleNamespace(run=lambda *a, **k: R())), (
     red = []
     (ok, info), out = said(flow.run, "m")
     ck(ok and merged == [5] and info["merge_sha"] == "d" * 40, "all green: merged, and GitHub says which commit it became", info)
+with put((flow, "subprocess", types.SimpleNamespace(run=lambda *a, **k: R())), (flow, "_git", lambda *a, **k: R("ship/x" if "--abbrev-ref" in a else "")), (flow, "open_pr", lambda b, m: (5, "u")),
+         (flow, "wait_for_gate", lambda s: (False, "gate concluded failure  https://github.com/a/b/actions/runs/1/job/77")), (flow, "why_failed", lambda job: ["the reason of job %s" % job]), (flow, "_gh", lambda *a, **k: R("d" * 40))):
+    (ok, info), out = said(flow.run, "m")
+    ck(not ok and "the reason of job 77" in out, "a red gate says its reason in this window, not only a link", out)
 
 
 def checks(looks):

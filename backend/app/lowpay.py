@@ -370,6 +370,12 @@ _REMOTE_OK = re.compile(r"\b(fully remote|100\s*% remote|remote[- ]first|remote 
 
 def hybrid(title: str, location: str, text: str) -> str:
     loc, ttl, t = str(location or ""), str(title or ""), str(text or "")[:30000]
+    try:
+        from . import usjob as _us                         # 1 Jan 2027: he opened 22 jobs in Israel by hand, hybrid ones too. There he can come to the office
+    except ImportError:                                    # started as a single file
+        import usjob as _us
+    if _us.is_il(loc, t):
+        return ""
     if re.search(r"\bhybrid\b", loc, re.I) and not re.search(r"\bremote\b", loc, re.I):
         return "location says Hybrid"
     if re.search(r"[(\-–|,]\s*hybrid\s*\)?\s*$|\(hybrid\)", ttl, re.I) and not re.search(r"\bremote\b", ttl, re.I):
@@ -468,6 +474,7 @@ def _selftest() -> int:
        "everything after a 'similar / other jobs' heading is somebody else's")
 
     R = reject
+    ck(R("Technical Project Manager", "Haifa, Haifa District, Israel", "Workplace type: Hybrid. We build ERP software.") == "" and R("Technical Project Manager", "Munich, Germany", "Workplace type: Hybrid. We build ERP software.").startswith("Hybrid"), "hybrid is fine in Israel (his Priority Software tab), not elsewhere")
     ck(R("Senior Solution Consultant").startswith("Low pay: consultant"), "a consultant title")
     ck(R("SAP Berater (m/w/d)").startswith("Low pay: consultant"), "a German Berater title")
     ck(R("PM", "London", "Salary: £70,000 per year").startswith("Low pay: salary up to GBP 70,000") and R("PM", "Zurich", "Salary: CHF 95,000 - 100,000 per year").startswith("Low pay") and R("PM", "Zurich", "Salary: CHF 130,000 per year") == "", "pounds and francs under his floor for certain", R("PM", "London", "Salary: £70,000 per year"))

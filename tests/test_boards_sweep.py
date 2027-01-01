@@ -1,4 +1,5 @@
 """The ATS boards directory: 12 readers, the daily sweep, the merged search - no network (fake opener)."""
+import email.utils
 import io
 import json
 import os
@@ -40,7 +41,7 @@ RESP = {
     "api.smartrecruiters.com": J({"content": [{"name": "Cloud SRE", "id": "x1", "location": {"city": "Madrid", "country": "es", "remote": False}, "releasedDate": today}], "totalFound": 1}),
     "acme.recruitee.com": J({"offers": [{"title": "Cloud Dev", "location": "Amsterdam", "careers_url": "https://acme.recruitee.com/o/1", "published_at": today}]}),
     "acme.jobs.personio.de": b"<workzag-jobs><position><id>7</id><name>Cloud Consultant</name><office>Hamburg</office><createdAt>" + today.encode() + b"</createdAt></position></workzag-jobs>",
-    "acme.teamtailor.com": b'<rss xmlns:tt="https://teamtailor.com/locations"><channel><item><title>Cloud Lead</title><link>https://acme.teamtailor.com/jobs/1</link><pubDate>Wed, 09 Dec 2026 10:00:00 +0000</pubDate></item></channel></rss>',
+    "acme.teamtailor.com": b'<rss xmlns:tt="https://teamtailor.com/locations"><channel><item><title>Cloud Lead</title><link>https://acme.teamtailor.com/jobs/1</link><pubDate>' + email.utils.formatdate(time.time() - 9 * 86400).encode() + b'</pubDate></item></channel></rss>',
     "acme.bamboohr.com": J({"result": [{"jobOpeningName": "Cloud Support", "id": 5, "location": {"city": "Austin", "state": "TX"}}]}),
     "acme.breezy.hr": J([{"name": "Cloud QA", "url": "https://acme.breezy.hr/p/1", "location": {"name": "Remote"}, "published_date": today}]),
     "acme.pinpointhq.com": J({"data": [{"title": "Cloud Analyst", "url": "https://acme.pinpointhq.com/p/1", "location": {"name": "London"}}]}),
@@ -94,12 +95,14 @@ ck(by["lever"]["level"] == "senior" and by["rippling"]["level"] == "intern", "ex
 
 # A second sweep keeps the FIRST-SEEN date - an undated job does not look new every day
 import sqlite3  # noqa: E402
+# TEN DAYS AGO, never a fixed date: '2026-12-01' left the 30-day window on 1 January 2027 and turned this red
+AGO = time.strftime("%Y-%m-%d", time.gmtime(time.time() - 10 * 86400))
 c = sqlite3.connect(os.environ["JHW_BOARDS_DB"])
-c.execute("UPDATE jobs SET first_seen='2026-12-01', posted='2026-12-01' WHERE ats='bamboohr'")
+c.execute("UPDATE jobs SET first_seen=?, posted=? WHERE ats='bamboohr'", (AGO, AGO))
 c.commit()
 c.close()
 bs.sweep(boards=[b for b in boards if b["ats"] == "bamboohr"], opener=opener)
-ck(ats_feed.search("cloud support")["jobs"][0]["posted"] == "2026-12-01",
+ck(ats_feed.search("cloud support")["jobs"][0]["posted"] == AGO,
    "a re-swept undated job keeps the day it was first seen")
 
 # 429: that ATS backs off and, after 5 in a row, is skipped for tonight - others are untouched

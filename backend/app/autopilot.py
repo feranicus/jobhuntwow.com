@@ -221,20 +221,24 @@ def dedupe(c, owners=None) -> int:
     return n
 
 
-def start(owner: str, jobs: list, query: str = "", params: dict | None = None) -> dict:
+def start(owner: str, jobs: list, query: str = "", params: dict | None = None, into: str = "", by_hand: bool = True) -> dict:
     """A search's jobs -> a campaign. A URL he already has in ANY campaign is not queued twice
     (an application is sent once; a rejected job stays rejected)."""
     owner = str(owner or "").strip().lower()
     if not allowed(owner):
         return {"ok": False, "why": "the autopilot is not enabled for this account"}
-    cid = "ap-" + uuid.uuid4().hex[:10]
     now = int(time.time())
-    release_brake(owner)                          # he pressed Start: his word opens it
+    with _lock, _con() as c:                       # the daily watch adds to its one search (watch.py)
+        cid = into if into and c.execute("SELECT 1 FROM campaigns WHERE id=? AND owner=? AND state='active'", (into, owner)).fetchone() else ""
+    fresh_one, cid = not cid, cid or "ap-" + uuid.uuid4().hex[:10]
+    if by_hand:
+        release_brake(owner)                      # he pressed Start: his word opens it. A watch is no word of his
     from . import resolve as _res
     added, dup, bad, requeued, carried = 0, 0, 0, 0, 0
     with _lock, _con() as c:
-        c.execute("INSERT INTO campaigns VALUES (?,?,?,?,?,?)",
-                  (cid, owner, now, str(query or "")[:200], json.dumps(params or {})[:4000], "active"))
+        if fresh_one:
+            c.execute("INSERT INTO campaigns VALUES (?,?,?,?,?,?)",
+                      (cid, owner, now, str(query or "")[:200], json.dumps(params or {})[:4000], "active"))
         for j in jobs or []:
             url = str((j or {}).get("url") or "")
             if not url.startswith(("http://", "https://")):
@@ -266,6 +270,9 @@ def start(owner: str, jobs: list, query: str = "", params: dict | None = None) -
                       " state, stage, created, updated) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
                       (iid, cid, owner, url[:1000], k, role[:300], firm[:200], str(j.get("location") or "")[:200],
                        str(j.get("ats") or "")[:40], "queued", "", now, now))
+            if j.get("text"):
+                from . import watch as _wt
+                _wt.keep_text(c, iid, j["text"])
             added += 1
         dups = dedupe(c, [owner])
         c.execute("UPDATE campaigns SET params=? WHERE id=?", (json.dumps(dict(params or {}, found={"all": len(jobs or []), "new": added, "again": requeued, "carried": carried, "done": dup, "no_link": bad, "same": dups}))[:4000], cid))
@@ -1264,7 +1271,23 @@ def claim(worker: str, owners=None, mail: bool = False, site: bool = False) -> d
             if ml:
                 card = _t.get(ml["job_id"]) if ml.get("job_id") else {}
                 return {"item": dict(ml, jd=str((card or {}).get("jd_text") or "")[:20000], route=_route(c, ml["owner"]))}
-        rows = c.execute("SELECT i.* FROM items i JOIN campaigns cp ON cp.id=i.campaign "
+        # FIRST COME, FIRST SERVED (1 Jan 2027, watch.py): the new jobs of a daily watch are scored, get their papers and their letters before any other search goes on
+        from . import watch as _wt
+        fast = sorted(_wt.lane(c, owners))
+        quick = []
+        if fast:
+            inq = " AND i.campaign IN (%s)" % ",".join("?" * len(fast))
+            quick = c.execute("SELECT i.* FROM items i WHERE (i.state='queued' OR (i.state='working' AND i.lease_until<?))" + inq + osql + " ORDER BY CASE WHEN i.state='working' THEN 0 ELSE 1 END, i.created LIMIT 20", [now] + fast + oargs).fetchall()
+            good = [] if quick else c.execute("SELECT i.* FROM items i WHERE i.state='qualified'" + inq + osql, fast + oargs).fetchall()
+            quick = quick or [r for r in good if not r["job_id"] or r["stage"] == RETAILOR][:20]
+            if good and not quick and mail:
+                from . import mailrun as _mrf
+                _mrf.first(c, good, now)
+                ml = _mrf.take(c, worker, owners, time.time(), only=fast)
+                if ml:
+                    card = _t.get(ml["job_id"]) if ml.get("job_id") else {}
+                    return {"item": dict(ml, jd=str((card or {}).get("jd_text") or "")[:20000], route=_route(c, ml["owner"]))}
+        rows = quick or c.execute("SELECT i.* FROM items i JOIN campaigns cp ON cp.id=i.campaign "
                          "WHERE cp.state='active' AND (i.state='queued' OR (i.state='working' AND i.lease_until<?))" + osql +
                          " ORDER BY CASE WHEN i.state='working' THEN 0 ELSE 1 END, i.created LIMIT 20", [now] + oargs).fetchall()
         if not rows:
@@ -1330,6 +1353,7 @@ def claim(worker: str, owners=None, mail: bool = False, site: bool = False) -> d
             d.update(state="working", attempts=r["attempts"] + 1, epoch=int(r["epoch"] or 0) + 1, phase=phase_for(r["state"], r["stage"], r["job_id"]),
                      retailor=(r["state"] == "qualified" and r["stage"] == RETAILOR), mailed=_mailed(c, r["id"]))
             d["route"] = route_for(c, r["owner"])
+            d["posting"] = _wt.text_of(c, r["id"]) if fast else ""      # the source gave the text: nobody has to open LinkedIn to read it
             return {"item": d}
         if owners is not None and not all(is_main(o) for o in owners):
             # a slot's log never sees anyone else's counts, and only a member's slot uses the home address
