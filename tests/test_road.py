@@ -99,6 +99,10 @@ ck(Server(main="b" * 40).go(going_back=True)[0] == 0, "going back on purpose is 
 for kept in ("", "KEPT_OK BACKUP_NOTHING_FOUND", "BACKUP_OK 9"):
     s = Server(kept=kept)
     ck(s.go()[0] == 2 and s.did == ["keep"], "no copy of the version or of the data (%r): nothing starts" % kept, s.did)
+for kept, want, looks in ((promote.NO_SERVER, "server does not answer", 3), ("FAILED BACKUP_NO_ROOM: 900 MB needed, 12 MB free", "900 MB needed", 1), ("FAILED NOTHING_RUNS", "NOTHING_RUNS", 1)):
+    s = Server(kept=kept)
+    rc, out = s.go(sleep=lambda x: None)
+    ck(rc == 2 and want in out and s.did == ["keep"] * looks, "the reason is named: %s" % want, (out, s.did))
 for text in (promote.REMEMBER, promote.BACK):
     ck("docker build" not in text and "--build" not in text.replace("--no-build", ""), "the scripts for the server never compile")
     if os.name != "nt" and shutil.which("bash"):
@@ -145,6 +149,13 @@ with put((promote, "go", lambda tag, v, ssh, back: seen.update(v=v) or 0), (ship
     ck(said(seen["v"])[0] is False, "three times no is no")
     for bad in ("main", "a" * 11, "$(id)", "A" * 12):
         ck(said(ship.do_promote, bad)[0] == 2, "%r is not an image tag" % bad)
+got = {}
+with put((promote, "go", lambda tag, verify, ssh, back: got.update(ssh=ssh) or 0)):
+    said(ship.do_promote, "a" * 12)
+for rc_, text, want in ((255, b"ssh: connect to host x port 22: Connection timed out", promote.NO_SERVER), (1, b"BACKUP_OK 9 KEPT_OK BACKUP_BAD", "FAILED"), (0, b"KEPT_OK BACKUP_OK 9", "KEPT_OK")):
+    with put((ship.subprocess, "run", lambda *a, **k: types.SimpleNamespace(returncode=rc_, stdout=text, stderr=b""))):
+        ans = said(got["ssh"], "x", 5)[0]
+    ck(ans.startswith(want) and (rc_ == 0 or "KEPT_OK" not in ans), "ssh ended with %d: %s, and a failed script never reads as kept" % (rc_, want), ans)
 
 print("[Ever Jobs] pulled, last, and never able to stop the site")
 old = os.environ.get("EVER_JOBS_TAG")

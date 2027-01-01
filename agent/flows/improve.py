@@ -10,6 +10,7 @@ opinion of itself. Two renderings for Job Scout: the chronological ledger and on
 An IMPROVEMENT CYCLE = one SAVE of an unfinished form (then learn, then continue or ask him).
 """
 from __future__ import annotations
+import collections
 import json, os, re, time
 
 OUT = os.getenv("JHW_OUT_DIR", os.getenv("JHW_OUT", "/agent/out"))
@@ -72,7 +73,7 @@ def record(item: dict, step: str, out: str = "", **kw) -> None:
 def load(out: str = "", limit: int = 20000) -> list:
     try:
         with open(ledger_path(out), encoding="utf-8") as fh:
-            lines = fh.readlines()[-limit:]
+            lines = collections.deque(fh, maxlen=limit)      # never the whole file in memory
     except OSError:
         return []
     rows = []
