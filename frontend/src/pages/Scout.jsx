@@ -935,6 +935,34 @@ const formFromParams = (p) => ({ ...DEFAULT_FORM, query: txt(p.query), company: 
   engagement: txt(p.engagement) || "any", engagement_unknown: !!p.engagement_unknown });
 
 // THE DAILY WATCH (1 Jan 2027, backend watch.py): new jobs are found, scored, answered by email and prepared for LinkedIn without him. The server decides who has it.
+function MailHealth() {
+  const [d, setD] = useState(null);
+  const [msg, setMsg] = useState("");
+  const load = async () => { try { setD(await getJSON("/api/mailcare")); } catch (e) { setD(null); } };
+  useEffect(() => { load(); const t = setInterval(load, 120000); return () => clearInterval(t); }, []);
+  if (!d || !d.allowed) return null;
+  const l = d.last || {}, w = l.week || {}, k = w.kinds || {}, words = d.words || {};
+  const listed = (l.lists || []).some((x) => txt(x.state) === "LISTED"), spam = (Number(k.spam) || 0) > 0;
+  const color = (s) => (["LISTED", "MISSING", "BROKEN"].includes(txt(s)) ? "#b91c1c" : ["clean", "ok"].includes(txt(s)) ? "#16a34a" : "#b45309");
+  const post = async (u, ok) => { setMsg("..."); try { const r = await postJSON(u, {}); setMsg(r.ok === false ? txt(r.why) : ok); load(); } catch (e) { setMsg(txt(e?.message || e)); } };
+  return (
+    <div className="card" style={{ marginBottom: 16 }}>
+      <div className="row" style={{ justifyContent: "space-between", flexWrap: "wrap", gap: 8 }}>
+        <b>Mail health: <span style={{ color: listed || spam ? "#b91c1c" : l.ts ? "#16a34a" : "#b45309" }}>{listed ? "ON A BLOCKLIST" : spam ? "REFUSED AS SPAM SOMEWHERE" : l.ts ? "no sign of spam" : "not checked yet"}</span></b>
+        <button className="btn sm" type="button" onClick={() => post("/api/mailcare/check", "Checked.")}>Check now</button>
+      </div>
+      {msg && <p className="page-sub" style={{ margin: "6px 0 0" }}>{msg}</p>}
+      <p className="page-sub" style={{ margin: "6px 0 0" }}>Last 7 days: letters to {Number(w.sent) || 0} addresses, {Number(w.back) || 0} came back{Object.keys(k).length ? " (" + Object.entries(k).map(([a, n]) => `${Number(n)} ${txt(words[a] || a)}`).join(", ") + ")" : ""}.</p>
+      <p style={{ margin: "6px 0 0" }}>{[...(l.lists || []), ...(l.papers || [])].map((x) => <span key={txt(x.name)} style={{ marginRight: 14 }}>{txt(x.name)}: <b style={{ color: color(x.state) }}>{txt(x.state)}</b>{x.link && txt(x.state) !== "clean" ? <> <a href={txt(x.link)} target="_blank" rel="noopener noreferrer">look there</a></> : null}</span>)}</p>
+      {(d.appeals || []).map((a) => <details key={txt(a.domain)} style={{ marginTop: 6 }}><summary><b>{txt(a.domain)}</b> refused a letter as spam. Letter to {txt(a.to)}: {txt(a.state)}</summary>
+        <pre style={{ whiteSpace: "pre-wrap", fontSize: 12, border: "1px solid #e2e8f0", borderRadius: 8, padding: 10 }}>{txt(a.text)}</pre>
+        {txt(a.state) === "ready" && <button className="btn sm" type="button" onClick={() => { if (confirm(`Send this letter to ${txt(a.to)}?`)) post(`/api/mailcare/appeal/${encodeURIComponent(txt(a.domain))}`, "Sent."); }}>Send</button>}</details>)}
+      <label style={{ display: "block", marginTop: 8 }}><input type="checkbox" checked={!!d.stop} onChange={(e) => post(`/api/mailcare/stop/${e.target.checked ? "on" : "off"}`, "Saved.")} /> When three addresses of one company do not exist, stop guessing there</label>
+      <details><summary className="page-sub" style={{ margin: 0 }}>Returned letters and why</summary>
+        {(d.back || []).map((b, i) => <div key={i}><small>{new Date(Number(b.ts) * 1000).toLocaleString([], { dateStyle: "short", timeStyle: "short" })} <b>{txt(b.addr)}</b> {txt(b.word)}</small></div>)}</details>
+    </div>);
+}
+
 function WatchLog({ busy }) {
   const [open, setOpen] = useState(true);
   const [lines, setLines] = useState([]);
@@ -1163,6 +1191,7 @@ export default function Scout() {
         </div>
       </div>
       <DailyWatch query={txt(f.query)} place={txt(f.location)} />
+      <MailHealth />
       {showTerms && <ContractTerms />}
       {err && <p className="page-sub" style={{ color: "var(--danger, #c0392b)" }}>{err}</p>}
       {runId && (

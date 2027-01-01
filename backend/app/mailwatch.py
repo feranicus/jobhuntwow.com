@@ -81,6 +81,11 @@ def run_once(fetch=None, rows=None, messages=None, tell=None, now=None, most=Non
             already = tr.mail_seen(mid)
         except Exception:
             already = False
+        try:                                      # why it came back, for the mail health card: also for mails read before this existed
+            from . import mailcare as _mc
+            _mc.note(msg)
+        except Exception as e:
+            _log(evt="mail_care_error", err=repr(e)[:160])
         if not already:
             try:                                  # an application mail that came back (mailapply.py)
                 from . import mailapply as _ma
@@ -174,6 +179,11 @@ async def scheduler():
             most = None
         except Exception as e:
             _log(evt="mail_watch_error", err=repr(e)[:160])
+        try:
+            from . import mailcare as _mc
+            await asyncio.get_event_loop().run_in_executor(None, _mc.daily)
+        except Exception as e:
+            _log(evt="mail_care_error", err=repr(e)[:160])
         try:
             from . import mailapply as _ma
             await asyncio.get_event_loop().run_in_executor(None, _ma.late)

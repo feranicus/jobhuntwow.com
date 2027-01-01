@@ -136,6 +136,7 @@ Nine services, measured with `yaml.safe_load`:
 | `firsthand.py` | A LETTER SPEAKS AS "I", FROM THE RIGHT HOME. |
 | `lessons.py` | Electronic LEARNS from every job he rejects, with his reason. |
 | `linkedin.py` | WHO CAN OPEN THE DOOR: for every open application the people he already knows at that company, and the people who are responsible for the job, each with a finished person |
+| `mailcare.py` | MAIL HEALTH, daily: why letters came back, blocklists (each proven with its own test entry), SPF, DKIM, DMARC; an appeal he sends himself |
 | `mailconnect.py` | "Connect my email": Gmail and Outlook of any user (send only), or "I send it myself"; `docs/EMAIL_CONNECT.md` |
 | `netguard.py` | a page address typed by a person is opened on the public internet only: the door is at the connection, so redirects and changing names pass it too |
 | `lowpay.py` | his reject rules: low-pay countries, consultants, hybrid, languages he does not speak, France |
