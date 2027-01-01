@@ -19,8 +19,8 @@ import uuid
 
 HOURS = (6, 12, 24)
 TITLES_MAX, PLACES_MAX, WATCH_MAX, NEW_MAX = 8, 4, 5, 80
-TICK_S, PAUSE_S = 300, 20                              # LinkedIn is asked one title at a time, with a pause
-LINKEDIN_EACH, XRAY_MAX = 40, 8
+TICK_S, LOOK_S, PAUSE_S = 300, 10, 20                              # LinkedIn is asked one title at a time, with a pause
+LINKEDIN_EACH, XRAY_MAX = 20, 8                         # 20 = two questions to LinkedIn for a title. With 40 and every text it said 429 and all was lost (1 Jan 2027)
 LI_JOB = re.compile(r"https?://(?:[a-z]{2,3}\.)?linkedin\.com/jobs/view/(?:[^/?#]*?-)?(\d{8,12})(?=[/?#]|$)", re.I)
 LI_TITLE = re.compile(r"^(?P<co>.{2,90}?) (?:is )?hiring (?P<title>.{3,160}?) in (?P<place>[^|]{2,90}?)\s*(?:\||$)", re.I)
 CLOSED = re.compile(r"no longer accepting applications|\u05dc\u05d0 \u05de\u05ea\u05e7\u05d1\u05dc\u05d5\u05ea \u05e2\u05d5\u05d3|nimmt keine bewerbungen mehr", re.I)
@@ -41,6 +41,41 @@ def _table(c):
     c.execute("CREATE TABLE IF NOT EXISTS watches(id TEXT PRIMARY KEY, owner TEXT, titles TEXT, places TEXT, every_h INTEGER, state TEXT, created REAL, last_ts REAL DEFAULT 0, campaign TEXT DEFAULT '', last TEXT DEFAULT '{}')")
     c.execute("CREATE TABLE IF NOT EXISTS li_ids(id INTEGER PRIMARY KEY, day TEXT)")
     c.execute("CREATE TABLE IF NOT EXISTS postings(item TEXT PRIMARY KEY, ts REAL, text TEXT)")
+    c.execute("CREATE TABLE IF NOT EXISTS watch_log(ts REAL, owner TEXT, watch TEXT, line TEXT)")
+
+
+# ------------------------------------------------------------------------------------------ the log: live on the card, and as a file
+def say(w: dict, *lines) -> None:
+    """A line when something HAPPENED. A source that gives nothing says why: the first pass showed "LinkedIn 0" and nobody could see the reason."""
+    AP = _ap()
+    try:
+        with AP._lock, AP._con() as c:
+            _table(c)
+            c.execute("DELETE FROM watch_log WHERE ts<?", (time.time() - 30 * 86400,))
+            c.executemany("INSERT INTO watch_log VALUES (?,?,?,?)", [(time.time(), w["owner"], w["id"], str(x)[:600]) for x in lines])
+    except Exception as e:                                    # a log never stops the search
+        AP._log(evt="watch_log", err=type(e).__name__)
+
+
+def log(owner: str, after: float = 0, most: int = 300) -> dict:
+    """The searches and, for each job they brought, every step after it. One line of time. {lines: [{ts, line}], busy}"""
+    AP, owner = _ap(), str(owner or "").strip().lower()
+    with AP._lock, AP._con() as c:
+        _table(c)
+        rows = c.execute("SELECT ts, line FROM (SELECT l.ts ts, l.line line FROM watch_log l WHERE l.owner=? AND l.ts>? UNION ALL "
+                         "SELECT e.ts, '  ' || COALESCE(i.title, '?') || ' - ' || COALESCE(i.company, '?') || ': ' || e.line FROM events e JOIN watches w ON w.campaign=e.campaign AND w.campaign<>'' AND w.owner=? LEFT JOIN items i ON i.id=e.item WHERE e.ts>?) "
+                         "ORDER BY ts DESC LIMIT ?", (owner, after, owner, after, most)).fetchall()
+    return {"lines": [{"ts": r["ts"], "line": r["line"]} for r in reversed(rows)], "busy": _BUSY.locked()}
+
+
+def log_text(owner: str) -> str:
+    """The same as a file, and under it every job of the watch with its state and the reason."""
+    t, AP, o = lambda x: time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(float(x or 0))), _ap(), str(owner or "").strip().lower()  # noqa: E731
+    out = ["DAILY WATCH LOG, times in UTC, made %s" % t(time.time()), ""] + ["%s  %s" % (t(x["ts"]), x["line"]) for x in log(o, 0, 20000)["lines"]]
+    with AP._lock, AP._con() as c:
+        rows = c.execute("SELECT i.* FROM items i JOIN watches w ON w.campaign=i.campaign AND w.campaign<>'' AND w.owner=? ORDER BY i.state, i.company", (o,)).fetchall()
+    out += ["", "ALL JOBS OF THE WATCH (%d)" % len(rows)] + ["%-11s %s - %s, %s%s\n            %s" % (r["state"], r["title"], r["company"], r["location"], ": " + " ".join(str(r["why"]).split())[:300] if r["why"] else "", r["url"]) for r in rows]
+    return "\n".join(out) + "\n"
 
 
 def _list(v, most: int) -> list:
@@ -96,7 +131,7 @@ def view(owner: str) -> dict:
             cp = c.execute("SELECT state FROM campaigns WHERE id=?", (r["campaign"],)).fetchone()
             ts, ps = json.loads(r["titles"]), json.loads(r["places"])
             out.append({"id": r["id"], "titles": ts, "places": ps, "every_h": r["every_h"], "state": "off" if r["state"] == "on" and cp and cp["state"] != "active" else r["state"], "last_ts": r["last_ts"],
-                        "next_ts": r["last_ts"] + r["every_h"] * 3600 if r["last_ts"] else 0, "last": json.loads(r["last"] or "{}"), "jobs": n, "xray": [{"label": "%s, %s" % (t, p), "url": google(t, p)} for p in ps for t in ts]})
+                        "next_ts": r["last_ts"] + r["every_h"] * 3600 if r["last_ts"] else 0, "last": json.loads(r["last"] or "{}"), "jobs": n, "xray": [{"label": "%s, %s" % (t, p), "url": google(t, p)} for p in ps for t in ts], "alerts": [{"label": "%s, %s" % (t, p), "url": alert_link(t, p)} for p in ps for t in ts]})
     return {"allowed": True, "watches": out, "busy": _BUSY.locked()}
 
 
@@ -118,26 +153,100 @@ def clean(job: dict) -> dict:
 
 
 def from_linkedin(title: str, place: str, days: int, post=None) -> tuple:
-    """(jobs, note). LinkedIn's newest postings for one title and place through the Ever Jobs service, with their text, so that nobody has to open LinkedIn to read them."""
+    """(jobs, note). LinkedIn's newest postings for one title and place through the Ever Jobs service. Only the list: with the text of each job it needed longer than the service allows (120 s), and ten found jobs were thrown away."""
     import datetime as dt
     from . import ever_jobs as EJ
     if not EJ._key():
         return [], "not configured"
-    body = {"searchTerm": title, "location": place, "siteType": ["linkedin"], "resultsWanted": LINKEDIN_EACH, "hoursOld": days * 24, "descriptionFormat": "plain", "linkedinFetchDescription": True}
+    body = {"searchTerm": title, "location": place, "siteType": ["linkedin"], "resultsWanted": LINKEDIN_EACH, "hoursOld": days * 24, "descriptionFormat": "plain", "linkedinFetchDescription": False}
     try:
         d = (post or EJ._post)(EJ._url() + "/api/jobs/search", body, {"Content-Type": "application/json", "x-api-key": EJ._key()}, 240)
     except Exception as e:
         return [], "no answer (%s)" % type(e).__name__
-    cut, out = (dt.datetime.now(dt.timezone.utc).date() - dt.timedelta(days=days)).isoformat(), []
+    cut, out, no = (dt.datetime.now(dt.timezone.utc).date() - dt.timedelta(days=days)).isoformat(), [], {}
     for j in (d or {}).get("jobs") or []:
         if not isinstance(j, dict):
             continue
         job, why = EJ.to_job(dict(j, jobUrlDirect=None, applyUrl=None, jobUrl=j.get("jobUrl") or j.get("jobUrlDirect")), cut)
-        if job and not EJ._keep(job, "", "", None, place, title):
+        why = why if not job else EJ._keep(job, "", "", None, place, title)
+        if why:
+            no[why] = no.get(why, 0) + 1
+        else:
             own = str(j.get("jobUrlDirect") or "")
             out.append(dict(clean(job), text=str(j.get("description") or "")[:20000], own=own if own.startswith("https://") and "linkedin." not in own else "", found="LinkedIn"))
     bad = [p for p in (d or {}).get("problemSources") or [] if isinstance(p, dict)]
-    return out, "; ".join("%s" % p.get("reason") for p in bad[:2])
+    said = ["%s" % p.get("reason") for p in bad[:2]]
+    if (d or {}).get("complete") is False:
+        said.append("LinkedIn answered too slowly, the search was cut off")
+    if no:
+        said.append("left out: " + ", ".join("%d %s" % (n, WHY.get(k, k)) for k, n in no.items()))
+    return out, "; ".join(said) or ("" if out else "no job for this title")
+
+
+# LINKEDIN SENDS THEM ITSELF (1 Jan 2027). Without a login LinkedIn shows a program about 20 jobs for a title, and he saw 99+. His own search page has the
+# button "Get job alerts": then LinkedIn mails the new ones, and his mailbox is read here anyway. Nothing is opened at LinkedIn for it.
+ALERTS = "from:(jobalerts-noreply@linkedin.com OR jobs-listings@linkedin.com OR jobs-noreply@linkedin.com)"
+MAIL_JOB = re.compile(r"https?://(?:[a-z]{2,3}\.)?linkedin\.com/(?:comm/)?jobs/view/(?:[^/?#\s]*?-)?(\d{8,12})", re.I)
+NOT_A_LINE = re.compile(r"^(?:[-_=*\s]+|view job.*|apply.*|see all.*|https?://.*|.{0,40}(?:actively (?:hiring|recruiting|reviewing)|early applicant|easy apply|connections?|alumni|applicants?|promoted|school).*|\$.*|.*(?:/yr|/mo|/hr).*)$", re.I)
+
+
+def read_alert(m: dict, titles: list, places: list) -> tuple:
+    """PURE. One mail of LinkedIn -> (jobs, {why not: n}). Each job is a block that ends with its link: title, company, place stand above it. Only the job's NUMBER is taken from the link."""
+    from . import ever_jobs as EJ
+    out, no = [], {}
+    if not re.search(r"@(?:[\w-]+\.)?linkedin\.com>?\s*$", str(m.get("from") or ""), re.I):
+        return [], {"not from LinkedIn": 1}
+    text, at, seen = str(m.get("plain") or ""), 0, set()
+    about = (str(m.get("subject") or "") + " " + text[:400]).lower()
+    for x in MAIL_JOB.finditer(text):
+        block, at = text[at:x.start()], x.end()
+        if x.group(1) in seen:
+            continue
+        seen.add(x.group(1))
+        ls = [" ".join(ln.split()) for ln in re.split(r"\n\s*[-_=]{5,}\s*\n", block)[-1].splitlines()]
+        ls = [ln for ln in ls if ln and not NOT_A_LINE.match(ln)][-3:]
+        if len(ls) < 3:
+            no["without title, company and place"] = no.get("without title, company and place", 0) + 1
+            continue
+        role, co, loc = ls
+        if " \u00b7 " in co:
+            co, loc = co.split(" \u00b7 ", 1)
+        job = {"role": role[:300], "company": co[:200], "location": loc[:200], "remote": "remote" in loc.lower(), "level": "", "url": "https://www.linkedin.com/jobs/view/" + x.group(1), "li": int(x.group(1)), "ats": "linkedin",
+               "posted": time.strftime("%Y-%m-%d", time.gmtime(float(m.get("ts") or 0))), "found": "LinkedIn mail"}
+        if not any(EJ.title_matches(t, role) for t in titles):
+            no["with another title"] = no.get("with another title", 0) + 1
+        elif not any(EJ.place_matches(p, loc, job["remote"]) or p.lower() in about for p in places):      # "Petah Tikva (Hybrid)" names no country, the alert does
+            no["in another place"] = no.get("in another place", 0) + 1
+        else:
+            out.append(job)
+    return out, no
+
+
+def from_mail(owner: str, titles: list, places: list, days: int, fetch=None) -> tuple:
+    """(jobs, note). LinkedIn's job alerts in the mailboxes this account lets us read."""
+    from . import gmail_read as GM, members as MB
+    boxes = list(GM.BOXES) if _ap().is_main(owner) else [b for b in MB.read_boxes() if b == owner]
+    if not boxes:
+        return [], "this account does not let us read its mailbox"
+    jobs, no, mails, notes = [], {}, 0, []
+    for b in boxes:
+        ms, note = GM.fetch_recent(days=days, query=ALERTS, limit=60, box=b, fetch=fetch, lists=True)
+        if not ms and "no new mail" not in note:
+            notes.append(note)
+        for m in ms:
+            got, why = read_alert(m, titles, places)
+            mails += 1
+            jobs += got
+            for k, v in why.items():
+                no[k] = no.get(k, 0) + v
+    if not mails and not notes:
+        return [], "no job alert of LinkedIn in the mailbox. Switch it on once, the links stand on the card"
+    return jobs, "; ".join(notes + ["%d mail(s) read" % mails] + (["left out: " + ", ".join("%d %s" % (n, k) for k, n in no.items())] if no else []))
+
+
+def alert_link(title: str, place: str) -> str:
+    """LinkedIn's own search of the last 24 hours, for him to open: there he switches the alert on."""
+    return "https://www.linkedin.com/jobs/search/?" + urllib.parse.urlencode({"keywords": title, "location": place, "f_TPR": "r86400"})
 
 
 def from_index(title: str, place: str, days: int) -> list:
@@ -146,21 +255,31 @@ def from_index(title: str, place: str, days: int) -> list:
     return [dict(clean(j), found="job index") for j in r.get("jobs") or []]
 
 
+WHY = {"title": "with another title", "place": "in another place", "too_old": "too old", "undated": "without a date", "no_url_or_title": "without a link"}
+
+
 def page(x: dict, title: str, place: str):
-    """PURE. One result of the web search -> a job, or None. The page itself has to say title, company and place."""
+    return read_page(x, title, place)[0]
+
+
+def read_page(x: dict, title: str, place: str) -> tuple:
+    """PURE. One result of the web search -> (job, "") or (None, why not). The page itself has to say title, company and place."""
     from . import ever_jobs as EJ
     i = li_id(x.get("url"))
     text, head = str(x.get("text") or ""), " ".join(str(x.get("title") or "").split())
-    if not i or CLOSED.search(text) or CLOSED.search(head):
-        return None
+    if not i:
+        return None, "not the page of one LinkedIn job"
+    if CLOSED.search(text) or CLOSED.search(head):
+        return None, "closed"
     m = LI_TITLE.match(head)
     if not m:
-        return None
+        return None, "its title does not name company and place"
     job = {"role": m.group("title").strip(), "company": m.group("co").strip(), "location": m.group("place").strip(" -\u2013"), "remote": False, "level": "", "url": "https://www.linkedin.com/jobs/view/%d" % i, "li": i, "ats": "linkedin", "posted": "", "text": text, "found": "X-ray"}
-    return None if EJ._keep(job, "", "", None, place, title) else job
+    why = EJ._keep(job, "", "", None, place, title)
+    return (None, WHY.get(why, why)) if why else (job, "")
 
 
-async def from_xray(title: str, place: str, ask=None) -> tuple:
+async def from_xray(title: str, place: str, ask=None, tell=lambda *a: None) -> tuple:
     """(jobs, note). Exa.ai through the paid door of the people search: one or two searches, $0.01 each. The model only searches; code reads the results."""
     from . import llm_meter as LM, people_search as PS
     q = ("Use the web search tool once or twice to find the NEWEST open job postings on LinkedIn: pages of linkedin.com/jobs/view for the job title \"%s\" in %s, posted in the last days.\n"
@@ -171,7 +290,13 @@ async def from_xray(title: str, place: str, ask=None) -> tuple:
         return [], "today's budget for searches is used"
     except Exception as e:
         return [], "no answer (%s)" % type(e).__name__
-    jobs = [j for j in (page(x, title, place) for x in (r or {}).get("seen") or [] if isinstance(x, dict)) if j]
+    jobs, seen = [], [x for x in (r or {}).get("seen") or [] if isinstance(x, dict)]
+    for x in seen:
+        j, no = read_page(x, title, place)
+        jobs += [j] if j else []
+        tell("    %s  %s  %s" % ("kept:" if j else "left out (%s):" % no, " ".join(str(x.get("title") or "").split())[:110], str(x.get("url") or "")[:140]))
+    if not seen and (r or {}).get("ok"):
+        return [], "the search engine gave no page"
     return jobs, "" if jobs or (r or {}).get("ok") else str((r or {}).get("why") or "no answer")[:100]
 
 
@@ -238,16 +363,28 @@ def _tell(owner: str, text: str, uid: str) -> None:
         _ap()._log(evt="watch_tell", err=type(e).__name__)
 
 
-async def run(w: dict, post=None, ask=None, index=None, tell=None, now=None, pause: float = PAUSE_S) -> dict:
+async def run(w: dict, post=None, ask=None, index=None, mail=None, tell=None, now=None, pause: float = PAUSE_S) -> dict:
     """One pass of one watch. Every source may fail alone and is named."""
     AP, now, owner = _ap(), now or time.time(), w["owner"]
     titles, places = json.loads(w["titles"]), json.loads(w["places"])
     since = (now - w["last_ts"]) / 86400 if w.get("last_ts") else 7
     days = max(2, min(7, int(since) + 2))                 # the first time a week back, then yesterday and the day before: LinkedIn shows days, not hours
-    got, per, notes, n = [], {"LinkedIn": 0, "job index": 0, "X-ray": 0}, [], 0
+    got, per, notes, n = [], {"LinkedIn": 0, "LinkedIn mail": 0, "job index": 0, "X-ray": 0}, [], 0
+    put = lambda *a: say(w, *a)  # noqa: E731
+    put("SEARCH STARTED: %s in %s, jobs of the last %d days" % (", ".join(titles), ", ".join(places), days))
+    try:
+        m, why = await asyncio.to_thread(mail or from_mail, owner, titles, places, days)
+    except Exception as e:
+        m, why = [], "could not be read (%s)" % type(e).__name__
+        notes.append("LinkedIn mail: " + why)
+    per["LinkedIn mail"] = len(m)
+    got += m
+    put("LinkedIn's own job alerts in the mailbox: %d job(s)%s" % (len(m), ". " + why if why else ""))
     for p in places:
         for t in titles:
+            put("%s, %s: asking LinkedIn" % (t, p))
             a, why = await asyncio.to_thread(from_linkedin, t, p, days, post)
+            put("  LinkedIn: %d job(s)%s" % (len(a), ". " + why if why else ""))
             if why:
                 notes.append("LinkedIn, %s: %s" % (t, why))
             try:
@@ -255,10 +392,12 @@ async def run(w: dict, post=None, ask=None, index=None, tell=None, now=None, pau
             except Exception as e:
                 b = []
                 notes.append("job index: %s" % type(e).__name__)
+            put("  job index: %d job(s)" % len(b))
             x, why = [], ""
             if n < XRAY_MAX:
                 n += 1
-                x, why = await from_xray(t, p, ask)
+                x, why = await from_xray(t, p, ask, put)
+                put("  X-ray: %d job(s)%s" % (len(x), ". " + why if why else ""))
             if why:
                 notes.append("X-ray, %s: %s" % (t, why))
             for k, v in (("LinkedIn", a), ("job index", b), ("X-ray", x)):
@@ -271,6 +410,7 @@ async def run(w: dict, post=None, ask=None, index=None, tell=None, now=None, pau
         new, no = sift(c, owner, got, days, now)
         cur = c.execute("SELECT state, campaign FROM watches WHERE id=?", (w["id"],)).fetchone()
     if not cur or cur["state"] != "on":                       # switched off while it was searching
+        put("STOPPED: switched off while it was searching")
         return {"found": len(got), "new": 0, "note": "switched off meanwhile"}
     rest, new = new[NEW_MAX:], new[:NEW_MAX]
     out = {"ts": now, "days": days, "found": len(got), "per": per, "new": 0, "known": no["known"], "old": no["old"], "later": len(rest), "note": "; ".join(dict.fromkeys(notes))[:400], "jobs": [{"title": j["role"], "company": j["company"], "place": j["location"], "url": j["url"], "found": j["found"]} for j in new[:15]]}
@@ -286,6 +426,8 @@ async def run(w: dict, post=None, ask=None, index=None, tell=None, now=None, pau
             out["note"] = (str(r.get("why")) + "; " + out["note"])[:400]
     with AP._lock, AP._con() as c:
         c.execute("UPDATE watches SET last_ts=?, last=? WHERE id=?", (now, json.dumps(out), w["id"]))
+    put("SEARCH DONE: %d found, %d new, %d you had already, %d the same twice, %d LinkedIn pages without a date and too old or not sure%s" % (len(got), out["new"], no["known"], no["twice"], no["old"], ", %d wait for the next search" % len(rest) if rest else ""))
+    put(*["  new: %s - %s, %s (%s) %s" % (j["role"], j["company"], j["location"], j["found"], j["url"]) for j in new])
     AP._log(evt="watch_run", watch=w["id"], found=out["found"], new=out["new"], known=no["known"], old=no["old"], linkedin=per["LinkedIn"], index=per["job index"], xray=per["X-ray"], note=out["note"][:200])
     if out["new"]:
         (tell or _tell)(owner, "DAILY WATCH: %d new job(s) for %s in %s. They are scored now; the ones that fit get papers, emails and a LinkedIn message for you to send.\n%s" % (
@@ -324,6 +466,7 @@ async def tick(now=None, **k) -> int:
                 n += 1
             except Exception as e:                              # one broken watch never stops the next; it is tried again in an hour
                 _ap()._log(evt="watch_run", watch=w["id"], result="error", err="%s: %s" % (type(e).__name__, str(e)[:160]))
+                say(w, "THIS SEARCH BROKE (%s). The next try is in an hour, or press Search now." % type(e).__name__)
                 AP = _ap()
                 with AP._lock, AP._con() as c:
                     c.execute("UPDATE watches SET last_ts=?, last=? WHERE id=?", (time.time() - w["every_h"] * 3600 + 3600, json.dumps({"ts": time.time(), "note": "this pass failed (%s), the next one is in an hour" % type(e).__name__}), w["id"]))
@@ -333,11 +476,14 @@ async def tick(now=None, **k) -> int:
 async def scheduler():
     if os.getenv("JHW_WATCH", "1") != "1":
         return
-    await asyncio.sleep(90)
-    while True:
+    await asyncio.sleep(60)
+    woke = 0.0
+    while True:                                               # a look each 10 seconds costs nothing: "Search now" means now
         try:
             await tick()
-            await asyncio.to_thread(wake, time.time())
+            if time.time() - woke >= TICK_S:
+                woke = time.time()
+                await asyncio.to_thread(wake, woke)
         except Exception as e:
             _ap()._log(evt="watch_tick", err="%s: %s" % (type(e).__name__, str(e)[:160]))
-        await asyncio.sleep(TICK_S)
+        await asyncio.sleep(LOOK_S)

@@ -75,24 +75,81 @@ ck(not W.act("other@example.org", wid, "delete")["ok"] and not W.act(ME, wid, "e
 print("[2] one pass")
 told = []
 w = W.due(NOW)[0]
-run = lambda w_, **k: asyncio.run(W.run(w_, **dict(dict(post=post, ask=ask, index=index, tell=lambda *a: told.append(a), pause=0), **k)))  # noqa: E731
+run = lambda w_, **k: asyncio.run(W.run(w_, **dict(dict(post=post, ask=ask, index=index, mail=lambda *a: ([], "no job alert"), tell=lambda *a: told.append(a), pause=0), **k)))  # noqa: E731
 ap_brake = ap._log
 with ap._lock, ap._con() as c:
     c.execute("INSERT INTO brake VALUES (?,?,?,?)", (ME, NOW, "three forms failed", "b"))
 out = run(dict(w, titles=json.dumps(["technical project manager"])))
 b = ASKED[0]
-ck(b["siteType"] == ["linkedin"] and b["linkedinFetchDescription"] and b["hoursOld"] == 7 * 24 and b["location"] == "Israel", "LinkedIn is asked for the newest postings with their text, the first time a week back", b)
+ck(b["siteType"] == ["linkedin"] and b["linkedinFetchDescription"] is False and b["resultsWanted"] <= 20 and b["hoursOld"] == 7 * 24 and b["location"] == "Israel", "LinkedIn is asked for the short list only (with every text it said 429 and ten found jobs were lost), the first time a week back", b)
 with ap._con() as c:
     items = {r["company"]: dict(r) for r in c.execute("SELECT * FROM items")}
     camp = c.execute("SELECT * FROM campaigns").fetchall()
 ck(set(items) == {"Firm %d" % n for n in range(9)} | {"Again Ltd", "Direct Ltd", "Comeet Co", "Fresh Ltd"}, "kept: title and place fit, new, each once. Not: nurse, London, 20 days old, closed, a list page, an old number", sorted(items))
 ck(items["Fresh Ltd"]["url"] == "https://www.linkedin.com/jobs/view/4507000900" and items["Firm 1"]["url"].endswith("/4507000001") and items["Direct Ltd"]["url"].endswith("/4507000053"), "one address for one LinkedIn job, whatever source showed it")
-ck(out["new"] == 13 and out["per"] == {"LinkedIn": 11, "job index": 2, "X-ray": 2} and "partial" in out["note"] and len(camp) == 1 and "watch" in camp[0]["params"], "the numbers, and a source that gave only a part is named", out)
+ck(out["new"] == 13 and out["per"] == {"LinkedIn": 11, "LinkedIn mail": 0, "job index": 2, "X-ray": 2} and "partial" in out["note"] and len(camp) == 1 and "watch" in camp[0]["params"], "the numbers, and a source that gave only a part is named", out)
 ck(len(told) == 1 and "13 new job(s)" in told[0][1] and "https://www.linkedin.com/jobs/view/" in told[0][1], "he is told once, with the links", told)
 with ap._con() as c:
     ck(c.execute("SELECT 1 FROM brake WHERE owner=?", (ME,)).fetchone() is not None, "a brake on his forms stays: only his own Start opens it")
     c.execute("DELETE FROM brake")
 ck(QS[0]["kind"] == "jobs" and QS[0]["uses"] == 2 and "site:linkedin.com/jobs/view" in QS[0]["prompt"], "the X-ray is one paid question", QS[0])
+
+print("[2b] the log says what each source gave, and why not")
+lg = W.log(ME)
+text = "\n".join(x["line"] for x in lg["lines"])
+for want in ("SEARCH STARTED: technical project manager in Israel", "LinkedIn: 11 job(s). partial", "1 with another title", "1 in another place", "1 too old", "job index: 2 job(s)", "X-ray: 2 job(s)", "left out (closed):", "left out (not the page of one LinkedIn job):", "left out (with another title):", "SEARCH DONE: 15 found, 13 new", "new: Technical Project Manager - Fresh Ltd"):
+    ck(want in text, "in the log: " + want, text)
+ck(W.log(ME, lg["lines"][-1]["ts"])["lines"] == [] and W.log("other@example.org")["lines"] == [] and "ALL JOBS OF THE WATCH (0)" in W.log_text("other@example.org"), "each look brings only what is new, and nobody reads another's log")
+with ap._lock, ap._con() as c:
+    c.execute("INSERT INTO events VALUES (?,?,?,?)", (items["Firm 1"]["id"], camp[0]["id"], time.time(), "rejected: too junior"))
+ck(W.log(ME)["lines"][-1]["line"].endswith("Firm 1: rejected: too junior"), "what happens to its jobs later stands in the same log")
+ck("ALL JOBS OF THE WATCH (13)" in W.log_text(ME) and "linkedin.com/jobs/view/4507000900" in W.log_text(ME), "and the file lists every job with its state")
+j, why = W.from_linkedin("pm", "Israel", 2, lambda *a: {"jobs": [], "complete": False})
+ck(j == [] and "cut off" in why and "no job" in W.from_linkedin("pm", "Israel", 2, lambda *a: {"jobs": []})[1], "a search that was cut off is never shown as 'no jobs'", why)
+
+print("[2c] LinkedIn's own job alerts, read in the mailbox")
+import base64  # noqa: E402
+from app import gmail_read as GM  # noqa: E402
+LINE = "-" * 57
+MAIL = """Your job alert for project manager in Israel
+30+ new jobs match your preferences.
+
+Technical Project Manager
+Priority Example
+Haifa (Hybrid)
+
+This company is actively hiring
+View job: https://www.linkedin.com/comm/jobs/view/4508000001/?trackingId=abc%3D%3D&refId=x
+""" + LINE + """
+Senior Project Manager
+Commit Example \u00b7 Petah Tikva (Hybrid)
+Petah Tikva
+1 connection
+View job: https://www.linkedin.com/comm/jobs/view/4508000002/?trackingId=abc
+""" + LINE + """
+Nurse
+Hospital
+Haifa, Israel
+View job: https://www.linkedin.com/comm/jobs/view/4508000003/?x=1
+""" + LINE + """
+See all jobs on LinkedIn: https://www.linkedin.com/comm/jobs/search?geoId=1
+"""
+enc = lambda s: base64.urlsafe_b64encode(s.encode()).decode().rstrip("=")  # noqa: E731
+
+
+def gmail(url, headers=None, params=None, timeout=20, sender="LinkedIn Job Alerts <jobalerts-noreply@linkedin.com>"):
+    if url.endswith("/messages"):
+        return (200, {"messages": [{"id": "m1"}]}) if "linkedin.com" in params["q"] else (200, {})
+    return 200, {"id": "m1", "internalDate": str(int(NOW * 1000)), "payload": {"mimeType": "multipart/alternative", "headers": [{"name": "From", "value": sender}, {"name": "Subject", "value": "30+ new jobs in Israel"}],
+                 "parts": [{"mimeType": "text/plain", "body": {"data": enc(MAIL + "x" * 5000)}}, {"mimeType": "text/html", "body": {"data": enc("<p>y</p>" * 2000)}}]}}
+GM.BOXES[:] = [ME]
+js, why = W.from_mail(ME, ["project manager"], ["Israel"], 2, gmail)
+ck([(j["role"], j["company"], j["li"], j["posted"]) for j in js] == [("Technical Project Manager", "Priority Example", 4508000001, day(0)), ("Senior Project Manager", "Commit Example", 4508000002, day(0))], "title, company, place and number of each job; a clean address without tracking", js)
+ck(js[0]["url"] == "https://www.linkedin.com/jobs/view/4508000001" and "1 with another title" in why, "and what was left out is said", why)
+ck(W.from_mail(ME, ["project manager"], ["Germany"], 2, gmail)[0] == [], "another country is not taken")
+ck(W.read_alert({"from": "x@linkedin.com.evil.example", "plain": MAIL}, ["project manager"], ["Israel"])[0] == [], "only LinkedIn's own address counts")
+ck("Switch it on" in W.from_mail(ME, ["pm"], ["Israel"], 2, lambda *a, **k: (200, {}))[1] and W.from_mail("other@example.org", ["pm"], ["Israel"], 2, gmail)[0] == [], "no alert yet: it says what to do; nobody's mailbox is read for another account")
+ck(W.view(ME)["watches"][0]["alerts"][0]["url"].startswith("https://www.linkedin.com/jobs/search/?keywords=technical+project+manager&location=Israel"), "the card links to the page with the button")
 
 print("[3] the next day")
 ck(W.due(NOW + 3600) == [], "not again within 24 hours")

@@ -135,6 +135,23 @@ def _body_text(payload) -> str:
     return re.sub(r"\n{3,}", "\n\n", text).strip()[:BODY_CHARS]
 
 
+def plain_text(payload, most: int = 60000) -> str:
+    """Only the text/plain part, with its lines and its links: for a mail that is a LIST (LinkedIn's job alerts). _body_text cuts at 4,000 characters and drops links of HTML."""
+    out, stack = [], [payload if isinstance(payload, dict) else {}]
+    while stack:
+        p = stack.pop(0)
+        if not isinstance(p, dict):
+            continue
+        data = (p.get("body") or {}).get("data") or ""
+        if data and str(p.get("mimeType") or "") == "text/plain":
+            try:
+                out.append(base64.urlsafe_b64decode(data + "===").decode("utf-8", "replace"))
+            except Exception:
+                continue
+        stack.extend((p.get("parts") or [])[:20])
+    return "\n".join(out)[:most]
+
+
 def parse_message(d: dict) -> dict:
     """One Gmail message resource -> the flat shape mailmatch and the UI use. Never raises."""
     d = d if isinstance(d, dict) else {}
@@ -172,7 +189,7 @@ def fetch_all(days=None, fetch=None, limit=None) -> tuple:
     return msgs, "; ".join(notes)
 
 
-def fetch_recent(days=None, query=None, limit=None, fetch=None, token=None, box="") -> tuple:
+def fetch_recent(days=None, query=None, limit=None, fetch=None, token=None, box="", lists=False) -> tuple:
     """(messages, note). Reads the last `days` of the mailbox. NEVER raises: a mail fault must not
     touch the pipeline, and an empty list with a stated reason is an honest answer."""
     if not configured() and fetch is None:
@@ -201,7 +218,7 @@ def fetch_recent(days=None, query=None, limit=None, fetch=None, token=None, box=
             code, d = http("%s/messages/%s" % (base, mid), headers=hdr,
                            params={"format": "full"})
             if code == 200:
-                out.append(parse_message(d))
+                out.append(dict(parse_message(d), **({"plain": plain_text(d.get("payload"))} if lists else {})))
         except Exception:
             continue                      # one unreadable message must not lose the other 59
     return out, ("read %d of %d message(s)" % (len(out), len(ids)) if ids else "no new mail")

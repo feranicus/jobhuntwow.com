@@ -778,6 +778,22 @@ def watch_view(user: str = Depends(require_user)):
     return _w.view(user)
 
 
+@app.get("/api/watch/log")
+def watch_log(after: float = 0, user: str = Depends(require_user)):
+    from . import watch as _w
+    _watch_user(user)
+    return _w.log(user, after)
+
+
+@app.get("/api/watch/log.txt")
+def watch_log_file(user: str = Depends(require_user)):
+    import time as _t
+    from fastapi.responses import Response as _R
+    from . import watch as _w
+    _watch_user(user)
+    return _R(_w.log_text(user), media_type="text/plain; charset=utf-8", headers={"Content-Disposition": 'attachment; filename="daily-watch-%s.log"' % _t.strftime("%Y%m%d-%H%M"), "Cache-Control": "no-store"})
+
+
 @app.post("/api/watch")
 def watch_save(req: WatchReq, user: str = Depends(require_user)):
     from . import autopilot as _ap, watch as _w
