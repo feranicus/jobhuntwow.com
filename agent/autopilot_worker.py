@@ -1493,7 +1493,9 @@ def n_fetch(s):
         return {"jd": c["jd"], "apply_url": c.get("apply_url", ""), "blocked": c.get("blocked", ""), "via_home": c.get("via_home", "")}
     report(it["id"], "working", "fetching")
     _TITLE[it["url"]] = it.get("title", "")
-    jd = fetch_jd(it["url"])
+    jd = str(it.get("posting") or "")                 # a daily watch brings the text with it (backend/app/watch.py)
+    if len(jd) < 600:
+        jd = fetch_jd(it["url"])
     no = _GONE.pop(it["url"], "")
     target = _APPLY_TARGET.get(it["url"], "")
     if not target and is_board(it["url"]):

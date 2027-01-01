@@ -127,7 +127,7 @@ def card(result: dict) -> dict:
     url, title, text = str(result.get("url") or ""), " ".join(str(result.get("title") or "").split())[:200], str(result.get("text") or "")
     out = {"url": url, "title": title}
     if not re.search(r"linkedin\.com/in/|xing\.com/profile/", url, re.I):
-        return dict(out, text=text[:3000]) if not re.search(r"linkedin\.com", url, re.I) else out
+        return dict(out, text=text[:8000 if "/jobs/view/" in url else 3000]) if not re.search(r"linkedin\.com/(?!jobs/view/)", url, re.I) else out
     head = [x.strip() for x in text.split("## ")[0].split("\n") if x.strip()]
     name = (head[0].lstrip("# ") if head and head[0].startswith("#") else title).split(",")[0].strip()
     out["name"] = name.title() if name.islower() or name.isupper() else name
@@ -306,7 +306,7 @@ async def check(post=None) -> str:
 async def ask(req: dict, post=None) -> dict:
     """The worker's one door. kind=search: round 0, 1, 2 takes the next best model. kind=confirm: a model of ANOTHER vendor than the one that found the person."""
     from . import llm
-    kind, item = req.get("kind") if req.get("kind") in ("confirm", "site") else "search", str(req.get("item") or "")      # site = the company's website (employer_mail.by_search): not counted when the models are compared for people
+    kind, item = req.get("kind") if req.get("kind") in ("confirm", "site", "jobs") else "search", str(req.get("item") or "")      # site = the company's website (employer_mail.by_search): not counted when the models are compared for people
     no = off()
     if not no and searches_today() >= DAY_SEARCHES:
         no = "today's %d searches are used, it goes on by itself tomorrow" % DAY_SEARCHES

@@ -384,7 +384,7 @@ def one(owner: str, item_id: str) -> dict:
     return {"ok": True, "why": why}
 
 
-def take(c, worker: str, owners, now: float, his: bool = False) -> dict:
+def take(c, worker: str, owners, now: float, his: bool = False, only=None) -> dict:
     """The next job for its letters, or {}. Called inside the queue's own lock. his = only the ones he asked for by the button on the job."""
     from . import autopilot as AP
     _table(c)
@@ -397,7 +397,7 @@ def take(c, worker: str, owners, now: float, his: bool = False) -> dict:
     from . import mailapply as MA, people_search as PS
     MA._table(c)
     off = PS.off(c, now)                       # the search for people is down: the company still gets its general mail now, only the letters to people wait
-    r = c.execute("SELECT m.item FROM mail_run m JOIN items i ON i.id=m.item WHERE " + _WAITING + " AND LOWER(i.owner)" + who + (" AND m.run LIKE 'his-%'" if his else "") + " ORDER BY m.ts, i.updated DESC LIMIT 1", [not off] + mine).fetchone()
+    r = c.execute("SELECT m.item FROM mail_run m JOIN items i ON i.id=m.item WHERE " + _WAITING + " AND LOWER(i.owner)" + who + (" AND m.run LIKE 'his-%'" if his else "") + (" AND i.campaign IN (%s)" % ",".join("?" * len(only)) if only else "") + " ORDER BY m.ts, i.updated DESC LIMIT 1", [not off] + mine + list(only or [])).fetchone()
     if not r:
         return {}
     it = dict(c.execute("SELECT * FROM items WHERE id=?", (r["item"],)).fetchone())

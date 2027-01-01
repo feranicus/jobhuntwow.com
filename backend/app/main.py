@@ -257,6 +257,14 @@ try:
         import asyncio as _aio
         _aio.create_task(_digest.scheduler())
 
+    # THE DAILY WATCH (1 Jan 2027): new jobs for his titles and places, found and handed over without him (watch.py)
+    from . import watch as _watch
+
+    @app.on_event("startup")
+    async def _start_watch():
+        import asyncio as _aio
+        _watch._task = _aio.create_task(_watch.scheduler())
+
     # WHY HE SAID NO (26 Dec 2026): once a day, 03:40 UTC, his rejections are studied (whyno.py)
     from . import whyno as _whyno
 
@@ -749,6 +757,45 @@ def scout_run_start(req: ScoutReq, user: str = Depends(require_user)):
                            "translate": req.translate, "engagement": _eng.mode(req.engagement),
                            "engagement_unknown": bool(req.engagement_unknown)})
     return {"run_id": rid}
+
+
+# THE DAILY WATCH (watch.py): the main account and nick@s4biz.io only, decided here
+class WatchReq(BaseModel):
+    titles: str = ""
+    places: str = ""
+    every_h: int = 24
+
+
+def _watch_user(user: str) -> None:
+    from . import watch as _w
+    if not _w.allowed(user):
+        raise HTTPException(status_code=403, detail="the daily watch is not part of this account")
+
+
+@app.get("/api/watch")
+def watch_view(user: str = Depends(require_user)):
+    from . import watch as _w
+    return _w.view(user)
+
+
+@app.post("/api/watch")
+def watch_save(req: WatchReq, user: str = Depends(require_user)):
+    from . import autopilot as _ap, watch as _w
+    _watch_user(user)
+    if not _ap.is_main(user):
+        from . import members as _mb, profiles as _prof
+        if not _prof.complete(user):
+            return {"ok": False, "why": "Finish your profile with Electronic first (the robot button, bottom right)"}
+        if _mb.mail_off(user):
+            return {"ok": False, "why": _mb.mail_off(user)}
+    return _w.save(user, req.titles[:600], req.places[:300], req.every_h)
+
+
+@app.post("/api/watch/{wid}/{what}")
+def watch_act(wid: str, what: str, user: str = Depends(require_user)):
+    from . import watch as _w
+    _watch_user(user)
+    return _w.act(user, wid, what)
 
 
 # DECLARED BEFORE /{run_id}: Starlette matches in order, and "latest" would otherwise be a run id.
