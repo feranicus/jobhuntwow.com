@@ -8,9 +8,12 @@ A BUILDING BLOCK: pipeline.yml runs `python ship.py --promote TAG` while it hold
   5. anything wrong: the kept images start again and are checked; the job fails and says both facts
 """
 import os
+import re
 import subprocess
 import sys
+import time
 
+NO_SERVER = "NO_SERVER"                          # what ssh() answers when nobody is there
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 APP = "/opt/jobhuntwow"
 KEEP = "jhw-rollback/jhw-web:previous"          # "rollback" in the name: herkos.net's storage cleaning leaves it alone
@@ -106,7 +109,7 @@ def newest(run=subprocess.run):
     return here == main, "this is commit %s, main is at %s" % (here[:7], main[:7])
 
 
-def go(tag, verify, ssh, going_back=False, run=subprocess.run):
+def go(tag, verify, ssh, going_back=False, run=subprocess.run, sleep=time.sleep):
     """-> 0 live, 1 went back, 2 not started, 3 broken and the way back failed too. The caller holds the deploy lock."""
     if not going_back:
         ok, words = newest(run)
@@ -114,8 +117,19 @@ def go(tag, verify, ssh, going_back=False, run=subprocess.run):
             print("  [X] NOT DEPLOYED: %s. Only the newest version may go live." % words)
             return 2
     kept = ssh(REMEMBER, 900)
+    for _ in range(2):                            # a second and third look: one lost connection is not a dead server
+        if kept != NO_SERVER:
+            break
+        sleep(30)
+        kept = ssh(REMEMBER, 900)
+    if kept == NO_SERVER:                         # 1 Jan 2027: this was told as "could not be kept" while all sites were down
+        print("  [X] NOT DEPLOYED: the production server does not answer. Nothing was changed by this release.")
+        print("  [X] Open the site. If it does not open: DigitalOcean, the production droplet, Power, Power cycle. Then python ship.py again.")
+        return 2
     if "KEPT_OK" not in kept or "BACKUP_OK" not in kept:
-        print("  [X] NOT DEPLOYED: the running version or its data could not be kept, so there would be no way back.")
+        why = re.search(r"NO_DATA_VOLUME|BACKUP_NO_ROOM: \d+ MB needed, \d+ MB free|BACKUP_BAD|BACKUP_NOTHING_FOUND|NOTHING_RUNS", kept)
+        print("  [X] NOT DEPLOYED: the running version or its data could not be kept, so there would be no way back. Reason: %s"
+              % (why.group(0) if why else "not named, see the whole log"))
         return 2
     broken = ""
     try:

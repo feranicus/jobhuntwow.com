@@ -928,7 +928,8 @@ async def from_url(url: str) -> dict:
 
     try:
         # follow_redirects=False: a redirect to a login/consent domain is not our JD.
-        async with httpx.AsyncClient(timeout=TIMEOUT, follow_redirects=False) as client:
+        from . import netguard              # the address comes from a stranger: public pages only
+        async with httpx.AsyncClient(timeout=TIMEOUT, follow_redirects=False, transport=netguard.transport()) as client:
             for parser in (_greenhouse, _lever, _smartrecruiters, _ashby, _workday, _workable, _breezy):
                 name = parser.__name__.strip("_")
                 try:

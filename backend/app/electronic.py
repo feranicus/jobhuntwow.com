@@ -881,7 +881,8 @@ async def evidence_upload(email: str = Depends(require_user), file: UploadFile =
 async def _fetch_link(url: str) -> dict:
     """Best-effort: read an article/portfolio URL. Many sites block bots - we never pretend."""
     try:
-        async with httpx.AsyncClient(timeout=jd_ingest.TIMEOUT, follow_redirects=True) as c:
+        from . import netguard              # the address comes from a stranger: public pages only, redirects included
+        async with httpx.AsyncClient(timeout=jd_ingest.TIMEOUT, follow_redirects=True, transport=netguard.transport()) as c:
             r = await c.get(url, headers={"User-Agent": jd_ingest.UA})
         if r.status_code >= 400:
             return {"url": url, "ok": False, "note": f"HTTP {r.status_code}", "text": ""}
@@ -1736,6 +1737,9 @@ def mark_applied(req: AppliedReq, _user: str = Depends(require_user)):
     """
     if isinstance(_user, str):      # FastAPI injected the session identity: it wins over the body.
         req.email = _user           # (a direct in-process call gets the raw Depends marker; tests do that)
+    from . import tracker as _own
+    if isinstance(_user, str) and req.job_id and _own.get(req.job_id) and not _own.is_mine(_own.get(req.job_id), _user):
+        raise HTTPException(404, "No such job for this account.")      # record_sent() below writes by id only
     d = user_dir(req.email)
     os.makedirs(d, exist_ok=True)
     jid = req.job_id or _new_job_id(req.company or "", req.title or "")

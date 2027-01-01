@@ -743,6 +743,21 @@ def get(job_id: str) -> dict:
         return {}
 
 
+def is_mine(row: dict, user) -> bool:
+    """May this account see and change this card? Cards from before the accounts have no address: they are the main account's."""
+    owner, me = str((row or {}).get("email") or "").strip().lower(), str(user or "").strip().lower()
+    if not row or not me:
+        return False
+    if owner:
+        return owner == me
+    try:
+        from . import autopilot as _ap
+        return bool(_ap.is_main(me))
+    except Exception as e:
+        _log(evt="tracker_error", where="is_mine", err=repr(e)[:180])
+        return False                            # nobody can say whose it is: nobody gets it
+
+
 def digest_mark(kind: str, ts: int, count: int) -> None:
     try:
         with _conn() as c:
@@ -817,17 +832,25 @@ try:
         return Response(_aa.report(email, max(0, min(3650, int(days)))), media_type="application/pdf",
                         headers={"Content-Disposition": 'inline; filename="Bewerbungen_Agentur_fuer_Arbeit_%s.pdf"' % time.strftime("%Y-%m-%d"), "Cache-Control": "no-store"})
 
+    def _mine(job_id: str, user) -> dict:
+        """The row, when it belongs to the caller. 404 and never 403: a 403 confirms that the id exists.
+        1 Jan 2027: reading, moving, re-reading a card and deleting a note asked only for a sign-in, and sign-up is open."""
+        row = get(job_id)
+        if not is_mine(row, user):
+            raise HTTPException(status_code=404, detail="no such application")
+        return row
+
     @router.get("/{job_id}")
-    def get_application(job_id: str, _user: str = Depends(require_user)):
+    def get_application(job_id: str, user: str = Depends(require_user)):
+        _mine(job_id, user)
         r = detail(job_id)
         if not r:
             raise HTTPException(status_code=404, detail="no such application")
         return r
 
     @router.patch("/{job_id}")
-    def patch_application(job_id: str, req: StageReq, _user: str = Depends(require_user)):
-        if not get(job_id):
-            raise HTTPException(status_code=404, detail="no such application")
+    def patch_application(job_id: str, req: StageReq, user: str = Depends(require_user)):
+        _mine(job_id, user)
         touched = False
         if req.stage is not None:
             if not canon_stage(req.stage):
@@ -854,8 +877,7 @@ try:
 
     @router.post("/{job_id}/notes")
     def add_application_note(job_id: str, req: NoteReq, user: str = Depends(require_user)):
-        if not get(job_id):
-            raise HTTPException(status_code=404, detail="no such application")
+        _mine(job_id, user)
         body = (req.body or "").strip()
         if not body:
             raise HTTPException(status_code=400, detail="an empty note is not an update")
@@ -879,7 +901,8 @@ try:
         return out
 
     @router.delete("/{job_id}/notes/{note_id}")
-    def delete_application_note(job_id: str, note_id: str, _user: str = Depends(require_user)):
+    def delete_application_note(job_id: str, note_id: str, user: str = Depends(require_user)):
+        _mine(job_id, user)
         if not delete_note(job_id, note_id):
             raise HTTPException(status_code=404, detail="no such note on this application")
         return detail(job_id)
@@ -889,15 +912,9 @@ try:
 
         A row carries the address it was tailored for. If it is somebody else's, the caller is
         told the application does not exist: a 403 confirms the id, a 404 says nothing."""
-        row = get(job_id)
-        if not row:
-            raise HTTPException(status_code=404, detail="no such application")
-        owner = (row.get("email") or "").strip().lower()
-        me = (user or "").strip().lower()
-        if owner and me and owner != me:
-            raise HTTPException(status_code=404, detail="no such application")
+        _mine(job_id, user)
         from .electronic import job_dir
-        return job_dir(me or owner, job_id)
+        return job_dir(str(user).strip().lower(), job_id)
 
     @router.post("/{job_id}/attachments")
     async def upload_attachment(job_id: str, file: UploadFile = File(...),
@@ -959,7 +976,7 @@ try:
         return detail(job_id)
 
     @router.post("/{job_id}/reread")
-    async def reread_application(job_id: str, _user: str = Depends(require_user)):
+    async def reread_application(job_id: str, user: str = Depends(require_user)):
         """Read the employer and the role out of the job description AGAIN, on demand.
 
         The rows on his board were written before the sniff understood how postings are actually
@@ -967,9 +984,7 @@ try:
         description is the one case where re-reading is worth an inference call. Same ladder and the
         same guard as a fresh tailor: the text, then the model (accepted ONLY if the name appears
         verbatim in the posting), then the posting's address. It never touches the documents."""
-        row = get(job_id)
-        if not row:
-            raise HTTPException(status_code=404, detail="no such application")
+        row = _mine(job_id, user)
         text = row.get("jd_text") or ""
         # Imported HERE, not at module scope: electronic.py imports this module, and a cycle at
         # import time would take the whole API down for a convenience feature.
