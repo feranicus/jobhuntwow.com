@@ -779,9 +779,9 @@ def watch_view(user: str = Depends(require_user)):
 
 
 def _care_user(user: str) -> None:
-    from . import autopilot as _ap
-    if not _ap.is_main(user):
-        raise HTTPException(status_code=403, detail="mail health belongs to the main account")
+    from . import mailcare as _mc
+    if not _mc.allowed(user):
+        raise HTTPException(status_code=403, detail="mail health is not part of this account")
 
 
 @app.get("/api/mailcare")
@@ -802,7 +802,7 @@ def mailcare_check(user: str = Depends(require_user)):
 def mailcare_stop(on: str, user: str = Depends(require_user)):
     from . import mailcare as _mc
     _care_user(user)
-    return {"ok": True, "stop": _mc.set_stop(on == "on")}
+    return {"ok": True, "stop": _mc.set_stop(on == "on", user)}
 
 
 @app.post("/api/mailcare/appeal/{domain}")

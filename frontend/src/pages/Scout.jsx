@@ -952,6 +952,7 @@ function MailHealth() {
         <button className="btn sm" type="button" onClick={() => post("/api/mailcare/check", "Checked.")}>Check now</button>
       </div>
       {msg && <p className="page-sub" style={{ margin: "6px 0 0" }}>{msg}</p>}
+      <p className="page-sub" style={{ margin: "6px 0 0" }}>Mailbox {txt(d.box)}: sending <b style={{ color: txt(d.off) ? "#b91c1c" : "#16a34a" }}>{txt(d.off) ? "off" : "on"}</b>, reading answers <b style={{ color: d.reads ? "#16a34a" : "#b45309" }}>{d.reads ? "on" : "off"}</b>{txt(d.off) ? `. ${txt(d.off)}` : ""}</p>
       <p className="page-sub" style={{ margin: "6px 0 0" }}>Last 7 days: letters to {Number(w.sent) || 0} addresses, {Number(w.back) || 0} came back{Object.keys(k).length ? " (" + Object.entries(k).map(([a, n]) => `${Number(n)} ${txt(words[a] || a)}`).join(", ") + ")" : ""}.</p>
       <p style={{ margin: "6px 0 0" }}>{[...(l.lists || []), ...(l.papers || [])].map((x) => <span key={txt(x.name)} style={{ marginRight: 14 }}>{txt(x.name)}: <b style={{ color: color(x.state) }}>{txt(x.state)}</b>{x.link && txt(x.state) !== "clean" ? <> <a href={txt(x.link)} target="_blank" rel="noopener noreferrer">look there</a></> : null}</span>)}</p>
       {(d.appeals || []).map((a) => <details key={txt(a.domain)} style={{ marginTop: 6 }}><summary><b>{txt(a.domain)}</b> refused a letter as spam. Letter to {txt(a.to)}: {txt(a.state)}</summary>

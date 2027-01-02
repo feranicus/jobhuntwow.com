@@ -67,7 +67,7 @@ with AP._lock, AP._con() as c:
         c.execute("INSERT INTO items(id, campaign, owner, url, title, company, location, state, why, score, job_id, created, updated) VALUES (?, 'c0', ?, ?, ?, 'Acme', ?, 'rejected', ?, ?, ?, 1, 1)", (i, ME, "https://jobs.%s.test" % i, title, loc, why, OLD(why, **extra), "j-moved" if i == "card" else ""))
     c.execute("INSERT INTO items(id, campaign, owner, url, title, company, location, state, why, score, job_id, created, updated) VALUES ('oth', 'c0', 'other@example.org', 'https://o.test', 'Head of IT', 'Acme', 'Berlin', 'rejected', 'x', ?, '', 1, 1)", (OLD("Director"),))
 AP._card_moved, keep = (lambda j: j == "j-moved"), AP._card_moved
-AP._REQUALIFIED[0] = 0.0
+AP._REQUALIFIED.clear()
 AP.claim("twin", owners=[ME], mail=True)
 with AP._con() as c:
     got = {r["id"]: (r["state"], r["campaign"]) for r in c.execute("SELECT id, state, campaign FROM items")}

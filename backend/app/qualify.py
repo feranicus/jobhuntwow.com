@@ -212,6 +212,8 @@ FAIR = ("\n\nLAST, AND ABOVE EVERYTHING: (1) Judge the WORK, not who buys it. A 
         "delivery, implementation or onboarding manager is an IT project manager: 7. Only a manager who builds the building or the machine is 'construction' or 'hardware'. (2) The jobs he wants are a LIST, ONE is enough: "
         "never lower a software, ERP, CRM, SaaS, data or IT project, programme, PMO or delivery role because it is not telecom, cloud or AI. (3) Israel is his home market and he speaks Hebrew: the place, Hebrew, work "
         "at the office in Israel, or a guess about pay there is never a minus. (4) No text, or only a menu: score the title and the employer, never 0.")
+FAIR_ANY = ("\n\nLAST, AND ABOVE EVERYTHING: (1) Judge the WORK, not the trade of the company's customers. (2) The jobs they want are a LIST, ONE is enough: never lower a job because it is not one of the others. "
+            "(3) The place of a job is no minus here; places they refuse are handled elsewhere. (4) No text, or only a menu: score the title and the employer, never 0.")
 NO_TEXT = re.compile(r"no (?:job )?(?:description|open position|detail)|description (?:is )?missing|(?:job|posting|position) (?:is )?(?:unavailable|not available|missing)", re.I)
 NO_REASON = re.compile(r"\bbut israel\b|\bisrael[- ](?:only|based)\b|not his location|\bhebrew (?:role|required|needed)\b", re.I)
 UNREAD = "The page of the job could not be read - not judged"
@@ -393,6 +395,8 @@ async def qualify(title: str, company: str, jd: str, profile: str, ask=None, jev
         _about(msgs, NA_RUBRIC % {"US": "US", "CA": "Canadian"}[na])
     if owner_rules and not own:
         msgs[0]["content"] += FAIR
+    elif own:
+        msgs[0]["content"] += FAIR_ANY
     tech = bool(TECH_TITLE.search(str(title or "")))
     bar = CONTRACT_MIN_SCORE if tag["track"] == "contract" else None
     votes, unread, place = [], 0, []

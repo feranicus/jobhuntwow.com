@@ -10,6 +10,7 @@ He is told once when something changes for the worse. An appeal is written by co
 from __future__ import annotations
 
 import base64
+import html
 import json
 import os
 import random
@@ -25,6 +26,8 @@ FULL = re.compile(r"mailbox (?:is |was )?(?:full|over quota)|quota exceeded|5\.2
 DEAD = re.compile(r"connection to the remote server|despite repeated attempts|4\.4\.\d|5\.4\.(?:14|6|7)\b|hop count|host (?:unknown|not found)|timed? ?out", re.I)
 NOBODY = re.compile(r"5\.1\.(?:1|10|0)\b|5\.4\.1\b|does not exist|user unknown|wasn.?t found|couldn.?t be found|recipient (?:unknown|address rejected)|no such user|\u05dc\u05d0 \u05e0\u05de\u05e6\u05d0\u05d4", re.I)
 WORDS = {"spam": "REFUSED AS SPAM", "nobody": "the address does not exist", "closed": "the address takes no mail from outside", "full": "the mailbox is full", "dead": "their mail server does not answer", "other": "another reason"}
+# in the whole mail only a line with a full server code counts ("550 5.1.1 ...", "Status: 5.1.1"): some mails bring our own letter FIRST, and a letter may say "450 users"
+SURE = re.compile(r"(?:\b[45]\d\d[ -]|Status: ?|#)[45]\.\d{1,3}\.\d{1,4}\b.{0,200}", re.I)
 QUOTE = re.compile(r"\n\s*(?:Original message headers|ARC-Seal:|Dear |Sehr geehrte|Hello |Hi )", re.I)
 LISTS = (  # name, zone, its own test entry, servers to ask when the usual one is refused, where a removal is asked for
     ("Spamhaus DBL", "dbl.spamhaus.org", "dbltest.com", ("a.gns.spamhaus.org", "b.gns.spamhaus.org", "c.gns.spamhaus.org"), "https://check.spamhaus.org/"),
@@ -51,12 +54,13 @@ def read_back(msg: dict):
     """PURE. A returned mail -> {addr, kind, said} or None. Only the server's own words count: our letter is quoted below them, and a letter may talk about anything."""
     if not re.search(r"mailer-daemon|postmaster", str(msg.get("from") or ""), re.I):
         return None
-    text = QUOTE.split("%s\n%s" % (msg.get("snippet") or "", msg.get("body") or ""))[0]
+    snip, body = html.unescape(str(msg.get("snippet") or "")), str(msg.get("body") or "")
+    text = QUOTE.split("%s\n%s" % (snip, body))[0]
     from .mailapply import ADDR
     addr = next((a.lower() for a in ADDR.findall(text) if not re.search(r"postmaster|mailer-daemon|@s4biz\.io$|prod\.outlook\.com$", a, re.I)), "")
     if not addr:
         return None
-    lines = [" ".join(m.group(0).split())[:300] for m in CODE.finditer(text)]
+    lines = [" ".join(m.group(0).split())[:300] for rx, t in ((SURE, body), (CODE, text)) for m in rx.finditer(t)]
     said = " | ".join(dict.fromkeys(lines)) or " ".join(text.split())[:300]
     both = said + " " + " ".join(text.split())[:700]
     kind = "spam" if SPAM.search(said if lines else both) and not CLOSED.search(both) else next((k for k, rx in (("closed", CLOSED), ("full", FULL), ("nobody", NOBODY), ("dead", DEAD)) if rx.search(both)), "other")
@@ -72,8 +76,10 @@ def note(msg: dict) -> str:
     with AP._lock, AP._con() as c:
         _table(c)
         n = c.execute("INSERT OR IGNORE INTO mail_back VALUES (?,?,?,?,?,?,?)", (str(msg["id"]), float(msg.get("ts") or time.time()), str(msg.get("box") or "").lower(), r["addr"], r["domain"], r["kind"], r["said"])).rowcount
+        if not n and r["kind"] != "other":               # read before we understood it
+            c.execute("UPDATE mail_back SET kind=?, said=?, addr=?, domain=? WHERE id=? AND kind='other'", (r["kind"], r["said"], r["addr"], r["domain"], str(msg["id"])))
     if n and r["kind"] == "spam":
-        _tell("MAIL HEALTH: %s refused a letter AS SPAM.\n%s\nJob Scout, card \"Mail health\": a letter to their postmaster is ready, you press Send." % (r["domain"], r["said"][:200]))
+        _tell_box(str(msg.get("box") or ""), "MAIL HEALTH: %s refused a letter AS SPAM.\n%s\nJob Scout, card \"Mail health\": a letter to their postmaster is ready, you press Send." % (r["domain"], r["said"][:200]))
     return r["kind"] if n else ""
 
 
@@ -180,14 +186,30 @@ def papers(domain: str, ask=None) -> list:
 
 
 # ------------------------------------------------------------------------------------------ 3 the daily look
-def week(c, now: float) -> dict:
+def _mine(owner: str) -> tuple:
+    """(sql, args) for mail_back: what came back to THIS account's mailbox. A member sees his own, the main account its own."""
+    from . import gmail_read as GM, members
+    if owner and not _ap().is_main(owner):
+        return " AND box=?", [members.mailbox(owner).lower()]
+    bs = [b.lower() for b in GM.BOXES] + [""]
+    return " AND box IN (%s)" % ",".join("?" * len(bs)), bs
+
+
+def allowed(owner: str) -> bool:
+    """The main account and the full members with an own mailbox (nick@s4biz.io), not the test account."""
+    from . import members
+    return _ap().is_main(owner) or (members.member(owner) and not members.test_account(owner))
+
+
+def week(c, now: float, owner: str = "") -> dict:
     from . import mailapply as MA
     MA._table(c)
     _table(c)
     t = now - 7 * 86400
-    sent = c.execute("SELECT COALESCE(SUM(1 + LENGTH(rcpt) - LENGTH(REPLACE(rcpt, ',', ''))), 0) FROM mail_letters WHERE ts>? AND state='sent'", (t,)).fetchone()[0]
-    kinds = dict(c.execute("SELECT kind, COUNT(*) FROM mail_back WHERE ts>? GROUP BY kind", (t,)).fetchall())
-    worst = [dict(r) for r in c.execute("SELECT domain, COUNT(*) n FROM mail_back WHERE ts>? AND kind IN ('nobody', 'dead') GROUP BY domain HAVING n>=3 ORDER BY n DESC LIMIT 8", (t,))]
+    w, a = _mine(owner)
+    sent = c.execute("SELECT COALESCE(SUM(1 + LENGTH(rcpt) - LENGTH(REPLACE(rcpt, ',', ''))), 0) FROM mail_letters WHERE ts>? AND state='sent'" + MA._of(owner), (t,)).fetchone()[0]
+    kinds = dict(c.execute("SELECT kind, COUNT(*) FROM mail_back WHERE ts>?" + w + " GROUP BY kind", [t] + a).fetchall())
+    worst = [dict(r) for r in c.execute("SELECT domain, COUNT(*) n FROM mail_back WHERE ts>? AND kind IN ('nobody', 'dead')" + w + " GROUP BY domain HAVING n>=3 ORDER BY n DESC LIMIT 8", [t] + a)]
     return {"sent": sent, "back": sum(kinds.values()), "kinds": kinds, "companies": worst}
 
 
@@ -233,6 +255,19 @@ def _tell(text: str) -> None:
         _ap()._log(evt="mail_care_tell", err=type(e).__name__)
 
 
+def _tell_box(box: str, text: str) -> None:
+    """To the person whose mailbox it is: a member reads it in the chat on the site, the main account on Telegram."""
+    from . import members
+    m = next((x for x in members.listed() if allowed(x) and not _ap().is_main(x) and members.mailbox(x).lower() == box.lower()), "") if box else ""
+    if not m:
+        return _tell(text)
+    try:
+        from . import electronic_chat as EC
+        EC.hear([m], text, "mailcare:%d" % int(time.time()))
+    except Exception as e:
+        _ap()._log(evt="mail_care_tell", err=type(e).__name__)
+
+
 def daily(now=None) -> bool:
     """From the mail loop, every few minutes: once a day it looks."""
     AP, now = _ap(), now or time.time()
@@ -255,10 +290,11 @@ def appeal(domain: str, said: str, name: str, box: str) -> tuple:
             "Kind regards\n%s\n%s" % (box, said[:300], name or box, box))
 
 
-def appeals(c, now: float) -> list:
+def appeals(c, now: float, owner: str = "") -> list:
     _table(c)
+    w, a = _mine(owner)
     done = {r["domain"]: r["state"] for r in c.execute("SELECT domain, state FROM mail_appeal")}
-    rows = c.execute("SELECT domain, said, box, MAX(ts) ts FROM mail_back WHERE kind='spam' AND ts>? GROUP BY domain ORDER BY ts DESC", (now - 30 * 86400,)).fetchall()
+    rows = c.execute("SELECT domain, said, box, MAX(ts) ts FROM mail_back WHERE kind='spam' AND ts>?" + w + " GROUP BY domain ORDER BY ts DESC", [now - 30 * 86400] + a).fetchall()
     return [{"domain": r["domain"], "said": r["said"], "box": r["box"], "state": done.get(r["domain"], "ready")} for r in rows]
 
 
@@ -268,8 +304,8 @@ def send_appeal(owner: str, domain: str, name: str = "", leave=None) -> dict:
     AP = _ap()
     owner = str(owner or "").lower()
     with AP._lock, AP._con() as c:
-        a = next((x for x in appeals(c, time.time()) if x["domain"] == str(domain).lower()), None)
-        if not a or not AP.is_main(owner):
+        a = next((x for x in appeals(c, time.time(), owner) if x["domain"] == str(domain).lower()), None)
+        if not a or not allowed(owner):
             return {"ok": False, "why": "there is nothing to appeal there"}
         if a["state"] != "ready":
             return {"ok": False, "why": "the letter to %s went out already" % domain}
@@ -291,27 +327,32 @@ def send_appeal(owner: str, domain: str, name: str = "", leave=None) -> dict:
 
 
 # ------------------------------------------------------------------------------------------ 5 his switch, OFF until he presses it
-def stop_on(c) -> bool:
+def _key(owner: str) -> str:
+    o = str(owner or "").lower()
+    return "stop" if not o or _ap().is_main(o) else "stop:" + o
+
+
+def stop_on(c, owner: str = "") -> bool:
     _table(c)
-    r = c.execute("SELECT v FROM mail_care WHERE k='stop'").fetchone()
+    r = c.execute("SELECT v FROM mail_care WHERE k=?", (_key(owner),)).fetchone()
     return bool(r and r["v"] == "1")
 
 
-def set_stop(on: bool) -> bool:
+def set_stop(on: bool, owner: str = "") -> bool:
     AP = _ap()
     with AP._lock, AP._con() as c:
         _table(c)
-        c.execute("INSERT OR REPLACE INTO mail_care VALUES ('stop', ?, ?)", (time.time(), "1" if on else "0"))
+        c.execute("INSERT OR REPLACE INTO mail_care VALUES (?, ?, ?)", (_key(owner), time.time(), "1" if on else "0"))
     return bool(on)
 
 
-def hopeless(c, domain: str, now: float) -> str:
+def hopeless(c, domain: str, now: float, owner: str = "") -> str:
     """'' or why the next spelling at this company is not tried. Their dead server: always (no spelling reaches it). Three unknown addresses: only when he switched that on."""
     _table(c)
     n = dict(c.execute("SELECT kind, COUNT(DISTINCT addr) FROM mail_back WHERE domain=? AND ts>? GROUP BY kind", (domain, now - 30 * 86400)).fetchall())
     if n.get("dead", 0) >= 2:
         return "their mail server does not answer"
-    return "%d addresses there do not exist, you chose to stop after three" % n["nobody"] if n.get("nobody", 0) >= 3 and stop_on(c) else ""
+    return "%d addresses there do not exist, you chose to stop after three" % n["nobody"] if n.get("nobody", 0) >= 3 and stop_on(c, owner) else ""
 
 
 def _his_name(owner: str) -> str:
@@ -324,16 +365,17 @@ def _his_name(owner: str) -> str:
 
 def view(owner: str) -> dict:
     AP = _ap()
-    if not AP.is_main(owner):
+    if not allowed(owner):
         return {"allowed": False}
     from . import members
     with AP._lock, AP._con() as c:
         _table(c)
         r = c.execute("SELECT v FROM mail_care WHERE k='last'").fetchone()
         last = json.loads(r["v"]) if r else {}
-        last["week"] = week(c, time.time())
-        back = [dict(x, word=WORDS.get(x["kind"], x["kind"])) for x in c.execute("SELECT ts, addr, kind, said FROM mail_back ORDER BY ts DESC LIMIT 60")]
-        ap, stop = appeals(c, time.time()), stop_on(c)
+        last["week"] = week(c, time.time(), owner)
+        w, a = _mine(owner)
+        back = [dict(x, word=WORDS.get(x["kind"], x["kind"])) for x in c.execute("SELECT ts, addr, kind, said FROM mail_back WHERE 1=1" + w + " ORDER BY ts DESC LIMIT 60", a)]
+        ap, stop = appeals(c, time.time(), owner), stop_on(c, owner)
     for a in ap:
         a["to"], a["subject"], a["text"] = appeal(a["domain"], a["said"], _his_name(owner), members.mailbox(owner))
-    return {"allowed": True, "last": last, "words": WORDS, "back": back, "appeals": ap, "stop": stop}
+    return {"allowed": True, "last": last, "words": WORDS, "back": back, "appeals": ap, "stop": stop, "box": members.mailbox(owner), "off": members.mail_off(owner), "reads": AP.is_main(owner) or members.read_on(owner)}
