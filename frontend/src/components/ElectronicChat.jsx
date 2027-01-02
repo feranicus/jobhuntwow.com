@@ -123,6 +123,15 @@ export default function ElectronicChat() {
     }
   }, [open, profile]);
 
+  // A FULL MEMBER WHO HAS NOT SAID WHETHER WE MAY SEND AND READ HIS MAIL (2 Jan 2027): nothing runs for him until he
+  // answers, so the question opens by itself after he signs in. Once per page load; he can close it.
+  const askedMail = useRef(false);
+  useEffect(() => {
+    if (askedMail.current || !profile) return;
+    askedMail.current = true;
+    if (txt(profile.next && profile.next.key) === "mail_consent") { setTab("profile"); setOpen(true); }
+  }, [profile]);
+
   // POLL ONLY WHILE OPEN: a closed launcher costs the server nothing.
   useEffect(() => {
     if (!open) return undefined;

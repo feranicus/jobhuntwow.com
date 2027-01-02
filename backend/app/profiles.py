@@ -123,7 +123,7 @@ CONTRACT_ENTITY = ["Own company (B2B / Ltd / GmbH)", "Freelancer / sole trader",
 BANK = [
     # ---- contact
     # FULL MEMBERS ONLY (28 Dec 2026, members.py): what their own search, their letters and their mailbox need
-    {"key": "mail_consent", "section": "mail", "member": True, "question": "May Electronic send your applications by email from {me}?",
+    {"key": "mail_consent", "section": "mail", "member": True, "question": "May Electronic send your applications from {me}, and read the answers that come back to it?",
      "help": "Every letter leaves from your own address, with your resume and cover letter. \"Read the answers\" means: it looks in this mailbox for replies of the companies you applied to and shows them on the job's card. You can change the answer at any time.",
      "type": "choice", "options": ["Yes, send and read the answers", "Yes, send only", "No"], "required": True, "group": "Your mailbox"},
     {"key": "jobs_wanted", "section": "job_focus", "member": True, "question": "Which jobs do you want? Name the titles, separated by commas.",
