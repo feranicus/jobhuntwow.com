@@ -381,7 +381,7 @@ def requalify_wanted(c, owners, now: int) -> int:
     return len(pick)
 
 
-_REQUALIFIED = [0.0]          # looked through once an hour, not on every claim
+_REQUALIFIED: dict = {}          # looked through once an hour, not on every claim
 REPAIR_HOLDS = ("Models disagree", "Models unavailable", "AI allowance")
 
 
@@ -1270,8 +1270,9 @@ def claim(worker: str, owners=None, mail: bool = False, site: bool = False) -> d
         # A HOLD ABOUT OUR CAPACITY RETRIES BY ITSELF (2026-12-15): 'Models unavailable' / the AI allowance
         # are not facts about the job. After RETRY_HOLD_S they go back in the queue - no Start needed.
         dedupe(c, owners)                          # a duplicate is never screened, tailored or sent
-        if time.time() - _REQUALIFIED[0] > 3600 and (owners is None or any(is_main(o) for o in owners)):
-            _REQUALIFIED[0] = time.time()
+        _who = ",".join(sorted(owners)) if owners else ""
+        if time.time() - _REQUALIFIED.get(_who, 0.0) > 3600 and (owners is None or any(full(o) for o in owners)):
+            _REQUALIFIED[_who] = time.time()
             try:
                 requalify_wanted(c, owners, now)
                 requalify_unfair(c, owners, now)

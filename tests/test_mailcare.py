@@ -42,6 +42,12 @@ for body, kind, addr in (
     ck(r and r["kind"] == kind and r["addr"] == addr, "%s: %s" % (kind, body[:60].replace("\n", " ")), r)
 ck(MC.read_back(back("x@firm.test 550 5.1.1", who="hr@firm.test")) is None, "an ordinary mail is no returned mail")
 
+first = {"id": "x", "ts": NOW, "from": "MAILER-DAEMON@relay.test", "subject": "Returned mail", "snippet": "The original message was received ... permanent fatal errors ----- &lt;jobs@firm.test&gt; (reason:", "body": "Dear Hiring Manager, I moved 450 users and fought spam.\n<jobs@firm.test> (reason: 550-5.1.1 The email account that you tried to reach does not exist)"}
+r = MC.read_back(first)
+ck(r["kind"] == "nobody" and "450 users" not in r["said"], "our own letter stands first in the mail: the server's code is found behind it", r)
+r = MC.read_back({"id": "x", "from": "postmaster@firm.test", "snippet": "Delivery has failed to these recipients or groups: info@firm.test The email address you entered couldn&#39;t be found.", "body": "Dear Hiring Manager"})
+ck(r["kind"] == "nobody", "the short text of Gmail is read with its signs", r)
+
 print("[2] blocklists: no answer is never clean")
 KEY = base64.b64encode(b"\x30\x82\x01\x22" + bytes(290)).decode()           # the shape of a 2048-bit key: 392 characters
 ZONES = {z: t for _n, z, t, _s, _l in MC.LISTS}
@@ -108,6 +114,29 @@ with ap._lock, ap._con() as c:
     ck("you chose" in MC.hopeless(c, "gone.test", NOW) and MC.hopeless(c, "new.test", NOW) == "", "switched on: after three unknown addresses it stops at that company only")
 src = open(os.path.join(ROOT, "backend", "app", "mailapply.py"), encoding="utf-8").read()
 ck("mailcare.hopeless(c," in src.split("def _person_back", 1)[1].split("\ndef ", 1)[0] and "_mc.note(msg)" in open(os.path.join(ROOT, "backend", "app", "mailwatch.py"), encoding="utf-8").read(), "and the mail loop uses it")
+
+print("[6] nick has his own")
+from app import gmail_read as GM, members as MB, qualify as Q  # noqa: E402
+NICK = "nick@s4biz.io"
+GM.BOXES[:] = [BOX]
+MB.answers = lambda o: {}
+v = MC.view(NICK)
+ck(v["allowed"] and v["back"] == [] and v["box"] == NICK and "has not asked you yet" in v["off"] and v["reads"] is False and v["stop"] is False, "his card, his mailbox, and what is missing; nothing of the main account", {k: v[k] for k in ("box", "off", "reads", "stop")})
+MB.answers = lambda o: {"mail_consent": MB.YES_READ}
+from app import electronic_chat as EC  # noqa: E402
+heard = []
+EC.hear = lambda who, text, uid="", *a: heard.append((who, text))
+n = len(TOLD)
+MC.note(dict(back("hr@his.test\n554 5.7.1 rejected as spam", "n1"), box=NICK))
+v, m = MC.view(NICK), MC.view(ME)
+ck(v["off"] == "" and v["reads"] and [b["addr"] for b in v["back"]] == ["hr@his.test"] and "hr@his.test" not in [b["addr"] for b in m["back"]], "a letter that came back to him stands on his card only")
+ck(heard and heard[0][0] == [NICK] and len(TOLD) == n, "he is told in his chat, not the main account on Telegram", heard)
+ck(not MC.send_appeal(ME, "his.test", leave=leave)["ok"] and MC.send_appeal(NICK, "his.test", leave=leave)["ok"] and NICK.encode() in went[-1], "he sends his own appeal from his own mailbox")
+MC.set_stop(True, NICK)
+MC.set_stop(False)
+with ap._lock, ap._con() as c:
+    ck(MC.stop_on(c, NICK) and not MC.stop_on(c, ME), "each has his own switch")
+ck(not MC.allowed("evgeny@s4biz.io") and "one of the others" in Q.FAIR_ANY, "not the test account; and a fair judgement for members")
 
 print("test_mailcare: %s" % ("ALL OK" if not FAILS else "%d FAILED: %s" % (len(FAILS), FAILS)))
 sys.exit(1 if FAILS else 0)

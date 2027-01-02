@@ -471,7 +471,8 @@ def _person_back(back: set, mail=None, docs=None, box: str = "") -> str:
             return ""
         more = int(r["idx"]) + 1 < len(json.loads(r["addrs"] or "[]"))
         from . import mailcare
-        end = mailcare.hopeless(c, r["rcpt"].split("@")[1], time.time()) if more else ""
+        who = c.execute("SELECT owner FROM items WHERE id=?", (r["item"],)).fetchone()
+        end = mailcare.hopeless(c, r["rcpt"].split("@")[1], time.time(), who["owner"] if who else "") if more else ""
         more = more and not end
         c.execute("UPDATE mail_letters SET back=? WHERE item=? AND rcpt=?", (r["rcpt"], r["item"], r["rcpt"]))
         c.execute("UPDATE mail_people SET state=?, idx=?, why=? WHERE item=? AND slot=?", ("waiting" if more else "bounced", int(r["idx"]) + (1 if more else 0), end or "%s does not exist" % r["rcpt"], r["item"], r["slot"]))
