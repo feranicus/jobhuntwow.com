@@ -68,6 +68,9 @@ ck(re.search(r"profile\.complete === false && <span className=\"ec-badge\"", w),
 ck(re.search(r"open && !greeted\.current && profile && profile\.complete === false[\s\S]{0,120}setTab\(\"profile\"\)", w),
    "the first open with an incomplete profile starts the Q&A, not small talk")
 
+ck(re.search(r'askedMail\.current = true;\s*if \(txt\(profile\.next && profile\.next\.key\) === "mail_consent"\) \{ setTab\("profile"\); setOpen\(true\); \}', w),
+   "a member who has not answered the mail question sees it by itself after he signs in")
+
 print("[3] the chat opens from anywhere, and polls only while open")
 ck(re.search(r'window\.addEventListener\("electronic:open", onOpen\)', w) and re.search(r'window\.removeEventListener\("electronic:open", onOpen\)', w),
    "ElectronicChat listens for electronic:open (and stops listening on unmount)")
